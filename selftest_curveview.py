@@ -38,8 +38,7 @@ def check(name, cond, detail=""):
 
 
 def tree_on(win):
-    # 每个数据组的第一项是"X 轴数据列"表头行（不是曲线、不勾选）：按 UserRole
-    # 只数真正的曲线条目，否则"勾了几条"会凭空多出一行
+    # 组下只有曲线（X 轴提示行已去掉）：按 UserRole 只数 series 条目
     return sum(
         1
         for i in range(win.tree.topLevelItemCount())
@@ -233,7 +232,7 @@ a0.set_layout(1, 2, confirm=False)
 app.processEvents()
 sp1, sp2 = a0.subplots
 top0 = win.tree.topLevelItem(0)
-top0.child(2).setCheckState(0, Qt.Checked)      # 只勾一条，便于看轴
+top0.child(1).setCheckState(0, Qt.Checked)      # 只勾一条，便于看轴
 app.processEvents()
 check("默认轴 = 时间列", sp1.canvas._xkind == "value" and sp1.canvas._xlabel == "SysTime",
       f"{sp1.canvas._xkind}/{sp1.canvas._xlabel}")
@@ -275,10 +274,10 @@ check("子图 2 切到序号轴", sp2.canvas._xkind == "index" and sp2.canvas._x
       f"{sp2.canvas._xkind}/{sp2.canvas._xlabel}")
 check("子图 1 不受影响", sp1.canvas._xkind == "value" and sp1.x_sel == cv.X_AUTO,
       f"{sp1.canvas._xkind}/{sp1.x_sel!r}")
-sp2.visible.add(top0.child(2).data(0, Qt.UserRole)[1])
+sp2.visible.add(top0.child(1).data(0, Qt.UserRole)[1])
 sp2.refresh()
 app.processEvents()
-k = top0.child(2).data(0, Qt.UserRole)[1]
+k = top0.child(1).data(0, Qt.UserRole)[1]
 xs_idx, _ = sp2.canvas._data[k]
 check("序号轴数据从 0 起", abs(float(xs_idx[0])) < 1e-9, f"{xs_idx[0]}")
 check("时间轴数据仍为秒值", abs(float(sp1.canvas._data[k][0][0]) - 195.4) < 1e-6,
@@ -304,6 +303,18 @@ win._rebuild_tree()
 app.processEvents()
 top0 = win.tree.topLevelItem(0)
 check("切子图后树同步", tree_on(win) == 0, f"{tree_on(win)}")
+check("组下不再有单独的 X 轴提示行",
+      top0.childCount() == len(win._groups[0].series), str(top0.childCount()))
+_mark = [j for j in range(top0.childCount())
+         if "X 轴数据列" in top0.child(j).toolTip(0)]
+_xidx = win._groups[0].x_idx
+check("X 轴那一列用图标上的 X 标记",
+      (_xidx is None and not _mark)
+      or (len(_mark) == 1
+          and top0.child(_mark[0]).data(0, Qt.UserRole)[1].endswith(f"/{_xidx}")),
+      f"mark={_mark} x_idx={_xidx}")
+check("组名 tooltip 里带着当前 X 轴",
+      "X 轴" in top0.toolTip(0), top0.toolTip(0))
 check("组名没有复选框", not bool(top0.flags() & Qt.ItemIsUserCheckable),
       str(top0.flags()))
 check("组名是加粗字体", top0.font(0).bold(), "")
@@ -318,7 +329,7 @@ n_ser0 = len(win._groups[0].series)
 check("逐条勾满 = 全选", tree_on(win) == n_ser0 and
       len(sp1.canvas.visible_keys()) == n_ser0,
       f"{tree_on(win)}/{n_ser0} vs {len(sp1.canvas.visible_keys())}")
-top0.child(2).setCheckState(0, Qt.Unchecked)      # 0 号子是「X 轴数据列」，曲线从 1 号起
+top0.child(1).setCheckState(0, Qt.Unchecked)      # 第一条曲线
 app.processEvents()
 check("取消一条只影响那一条", tree_on(win) == n_ser0 - 1
       and len(sp1.canvas.visible_keys()) == n_ser0 - 1,
@@ -352,23 +363,23 @@ for j in range(top0.childCount()):
     if cd and cd[0] == "series":
         ch.setCheckState(0, Qt.Unchecked)
 app.processEvents()
-top0.child(2).setCheckState(0, Qt.Checked)       # 单条
+top0.child(1).setCheckState(0, Qt.Checked)       # 单条
 app.processEvents()
 left = sp2.canvas.getPlotItem().getAxis("left")
 check("单条：纵轴标题留空（名字进图例）", left.labelText == "", repr(left.labelText))
 check("单条：图例也显示", sp2.canvas._legend.isVisible())
 check("单条：图例条目就是变量名",
       len(sp2.canvas._legend.items) == 1
-      and sp2.canvas._legend.items[0][1].text.endswith(top0.child(2).text(0)),
+      and sp2.canvas._legend.items[0][1].text.endswith(top0.child(1).text(0)),
       str([i[1].text for i in sp2.canvas._legend.items]))
-top0.child(3).setCheckState(0, Qt.Checked)       # 两条
+top0.child(2).setCheckState(0, Qt.Checked)       # 两条
 app.processEvents()
 check("多条：纵轴仍为空", left.labelText == "", repr(left.labelText))
 check("多条：图例出现在图内", sp2.canvas._legend.isVisible())
 check("图例条目数 = 可见曲线数",
       len(sp2.canvas._legend.items) == len(sp2.canvas.visible_keys()),
       f"{len(sp2.canvas._legend.items)} vs {len(sp2.canvas.visible_keys())}")
-top0.child(3).setCheckState(0, Qt.Unchecked)
+top0.child(2).setCheckState(0, Qt.Unchecked)
 app.processEvents()
 check("回到单条：图例留一条", len(sp2.canvas._legend.items) == 1,
       str(len(sp2.canvas._legend.items)))
@@ -440,7 +451,7 @@ for i in range(win.tree.topLevelItemCount()):     # 只留一个文件：秒轴�
 app.processEvents()
 top0 = win.tree.topLevelItem(0)
 app.processEvents()
-key = top0.child(2).data(0, Qt.UserRole)[1]
+key = top0.child(1).data(0, Qt.UserRole)[1]
 xv, yv = sp1.canvas._data[key]
 vb = sp1.canvas.getPlotItem().vb
 pt = vb.mapViewToScene(QPointF(float(xv[100]), float(yv[100])))
@@ -2065,8 +2076,8 @@ try:
 
     w18._edit_curve_style = _fake_style
     try:
-        # v27：每个数据组的第一项是"X 轴数据列"，曲线从第 2 项起
-        item0 = w18.tree.topLevelItem(0).child(1)
+        # v40：组下只有曲线，X 轴列用图标上的 X 标记
+        item0 = w18.tree.topLevelItem(0).child(0)
         w18._on_tree_menu(w18.tree.visualItemRect(item0).center())
     finally:
         w18._edit_curve_style = orig_style

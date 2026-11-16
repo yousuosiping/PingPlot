@@ -7183,20 +7183,17 @@ class MainWindow(QMainWindow):
                 f = top.font(0)
                 f.setBold(True)
                 top.setFont(0, f)
+                top.setToolTip(0, f"{g.path}\nX 轴：{group_x_label(g)}\n"
+                                   "右键可改 X 轴数据列；双击展开/收起")
                 self.tree.addTopLevelItem(top)
-                # 每组数据的第一项就是"X 轴数据列"：改了它，所有没自定义横轴
-                # 的子图一起换轴（自定义过的子图与 3D 视图不受影响）。
-                # 它是**表头行**不是曲线：不勾选、置顶不跟着滚动。
-                ax = QTreeWidgetItem([f"X 轴数据列：{group_x_label(g)}"])
-                ax.setData(0, Qt.UserRole, ("group_x", g.uid))
-                ax.setToolTip(0, "该数据源的统一横轴；双击或右键可改。\n"
-                                 "改了之后所有跟随「自动」的子图一起换轴；"
-                                 "单独设置过横轴的子图与 3D 视图不受影响。")
-                f = ax.font(0)
-                f.setBold(True)
-                ax.setFont(0, f)
-                ax.setForeground(0, QColor(ACCENT))
-                top.addChild(ax)
+                # 不单列"X 轴数据列"提示行：直接把被选作 X 轴的那一列图标
+                # 画成"色块 + X"，标记不显眼但一眼能认出来。
+                if g.x_col == X_INDEX:
+                    x_idx = None
+                elif getattr(g, "x_col", X_AUTO) in ("", X_AUTO):
+                    x_idx = g.x_idx
+                else:
+                    x_idx = next((i for i, n in g.x_any if n == g.x_col), None)
                 for s in g.series:
                     ch = QTreeWidgetItem([s.name])
                     ch.setFlags(ch.flags() | Qt.ItemIsUserCheckable)
@@ -7206,8 +7203,17 @@ class MainWindow(QMainWindow):
                         0,
                         f"{len(s)} 点，范围 {s.lo:.6g} ~ {s.hi:.6g}",
                     )
-                    pm = QPixmap(10, 10)
+                    pm = QPixmap(14, 14)
                     pm.fill(QColor(s.color))
+                    if s.idx == x_idx:
+                        painter = QPainter(pm)
+                        painter.setRenderHint(QPainter.Antialiasing)
+                        light = QColor(s.color).lightness() > 150
+                        painter.setPen(QPen(QColor("#111111" if light else "#ffffff"), 2.0))
+                        painter.drawLine(3, 3, 10, 10)
+                        painter.drawLine(10, 3, 3, 10)
+                        painter.end()
+                        ch.setToolTip(0, ch.toolTip(0) + "\nX 轴数据列（右键组名可改）")
                     ch.setIcon(0, QIcon(pm))
                     top.addChild(ch)
                 top.setExpanded(not self._ws_folded)
@@ -7307,9 +7313,6 @@ class MainWindow(QMainWindow):
 
     def _on_tree_double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         data = item.data(0, Qt.UserRole)
-        if data and data[0] == "group_x":
-            self._ask_group_x(data[1])
-            return
         if not data or data[0] != "series":
             return
         key = data[1]
@@ -7329,14 +7332,6 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         if item is None:
             menu.addAction("清空整个工作区…", self._ask_clear_all)
-            return menu
-        if data and data[0] == "group_x":
-            uid = data[1]
-            menu.addAction("设置 X 轴数据列…", lambda: self._ask_group_x(uid))
-            g = self._group_by_uid(uid)
-            act = menu.addAction("恢复为自动时间列",
-                                 lambda: self._set_group_x(uid, X_AUTO))
-            act.setEnabled(g is not None and getattr(g, "x_col", X_AUTO) != X_AUTO)
             return menu
         if data and data[0] == "group":
             g = self._group_by_uid(data[1])
