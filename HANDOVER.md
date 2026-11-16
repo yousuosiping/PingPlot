@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v35**（`curveview.py` 7839 行，自测 580 条全通过）
+> 当前版本：**v35**（`curveview.py` 7839 行，自测 582 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -51,7 +51,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 文件 | 作用 |
 |---|---|
 | `curveview.py` | **主程序**，单文件（含 UI、绘图、统计、工程存取） |
-| `selftest_curveview.py` | **自测**，43 节 / 580 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，43 节 / 582 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v32.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -250,7 +250,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 580 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 582 条 PASS
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
 python shot_v32.py
@@ -260,7 +260,7 @@ python shot_v32.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 580）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 582）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 

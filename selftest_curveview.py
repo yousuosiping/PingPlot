@@ -3184,6 +3184,7 @@ try:
     g_date = cv.load_group(p_date, "u_date")
     check("YYYY/MM/DD 识别成日期列", g_date.x_kind == "time" and g_date.x_idx == 0,
           f"{g_date.x_kind}/{g_date.x_idx}")
+    check("纯日期列被标记 date_only", cv.x_date_only(g_date, g_date.x_idx) is True, "")
 
     w43 = cv.MainWindow()
     w43.resize(1000, 700)
@@ -3219,6 +3220,10 @@ try:
         check("带时刻的仍显示时分秒",
               cv._fmt_ab_x(ts + 5 * 3600 + 52 * 60 + 46.05, "time") == "05:52:46.05",
               cv._fmt_ab_x(ts + 5 * 3600 + 52 * 60 + 46.05, "time"))
+        check("日期轴的非零点也按日期写",
+              cv._fmt_ab_x(ts + 6 * 3600 + 55 * 60 + 7.15, "time", False, True)
+              == "2026-08-05",
+              cv._fmt_ab_x(ts + 6 * 3600 + 55 * 60 + 7.15, "time", False, True))
 
         a43 = w43.area()
         a43.set_ab_mode("two")
@@ -3232,10 +3237,12 @@ try:
               and blocks[0].startswith("2026-") and blocks[1].startswith("2026-"),
               str(blocks))
         can43._on_mouse_moved(can43._plot.vb.mapViewToScene(
-            QPointF(float(xs43[3]), 1000.0)))
+            QPointF(float(xs43[3]) + 6 * 3600, 1000.0)))
         app.processEvents()
-        check("状态栏日期列只写日期",
-              "2026-08" in w43._readout.text() and "00:00:00" not in w43._readout.text(),
+        check("状态栏日期列只写日期（非零点也一样）",
+              "2026-08" in w43._readout.text()
+              and "00:00:00" not in w43._readout.text()
+              and "06:00:00" not in w43._readout.text(),
               w43._readout.text())
     finally:
         w43.close()

@@ -331,11 +331,14 @@ def _fmt_axis_time(v: float) -> str:
     return dt.strftime("%H:%M:%S.%f")[:-4]
 
 
-def _fmt_ab_x(v: float, kind: str, bj: bool = False) -> str:
+def _fmt_ab_x(v: float, kind: str, bj: bool = False,
+             date_only: bool = False) -> str:
     """AB 面板里的"时间"格，和图上刻度行的时间块**同格式**（2 位小数）。"""
     if kind == "time":
         if bj:
             return _fmt_clock(v)
+        if date_only:
+            return datetime.fromtimestamp(float(v), tz=timezone.utc).strftime("%Y-%m-%d")
         return _fmt_axis_time(v)
     if kind == "value":
         return _fmt_value(v, 2)
@@ -1193,6 +1196,15 @@ def _pick_default_x(cands: list[tuple[int, str]], header: list[str]) -> int | No
     return cands[0][0]
 
 
+def x_date_only(g: Group, idx: int | None) -> bool:
+    """该横轴列是不是纯日期（解析出来全落在 UTC 零点）。"""
+    if idx is None or idx not in g.times:
+        return False
+    t = g.times[idx]
+    fin = t[np.isfinite(t)]
+    return fin.size >= 2 and bool(np.all(np.mod(fin, 86400.0) == 0.0))
+
+
 def x_values(g: Group, idx: int | None) -> tuple[np.ndarray, str, str]:
     """取某一列的 X 值，返回 (数组, kind, 轴标签)。"""
     if idx is None:
@@ -1625,6 +1637,7 @@ class PlotCanvas(pg.PlotWidget):
         axis = self._new_axis("bottom", "index")
         self._plot.setAxisItems({"bottom": axis})
         self._xkind = "index"
+        self._x_date_only = False
 
         # 「A」是 pyqtgraph 的自动缩放小按钮：鼠标一进子图，它就浮在左下角。
         # 这里缩放全靠框选/滚轮/工具条，那个按钮只会挡住曲线和刻度。
@@ -2170,9 +2183,11 @@ class PlotCanvas(pg.PlotWidget):
                             bold=self._style.font_bold,
                             italic=self._style.font_italic)
 
-    def set_x_axis(self, kind: str, label: str) -> None:
+    def set_x_axis(self, kind: str, label: str,
+                    date_only: bool = False) -> None:
         """切换横轴类型（序号/数值/日期）。类型不变时只更新标签。"""
         self._xlabel = label
+        self._x_date_only = bool(date_only) and kind == "time"
         if kind != self._xkind:
             axis = self._new_axis("bottom", kind)
             self._plot.setAxisItems({"bottom": axis})
@@ -2545,6 +2560,8 @@ class PlotCanvas(pg.PlotWidget):
         if self._xkind == "time":
             if _is_bj_time_col(self._xlabel):
                 return _fmt_clock(x)
+            if self._x_date_only:
+                return datetime.fromtimestamp(float(x), tz=timezone.utc).strftime("%Y-%m-%d")
             return _fmt_axis_time(x)
         if self._xkind == "value":
             return _fmt_value(x, 2)
@@ -4321,6 +4338,17 @@ class SubPlot(QFrame):
         self._fmask = masks
         self._filter_ver = ver
 
+    def x_date_only(self) -> bool:
+        """当前横轴是不是纯日期列（用于 A/B、状态栏显示日期而不是时刻）。"""
+        kind, label = self.x_axis_meta()
+        if kind != "time" or _is_bj_time_col(label):
+            return False
+        for g in self._groups:
+            if any(s.key in self.visible for s in g.series):
+                return x_date_only(g, resolve_x(g, self.x_sel))
+        return bool(self._groups) and x_date_only(
+            self._groups[0], resolve_x(self._groups[0], self.x_sel))
+
     def x_axis_meta(self) -> tuple[str, str]:
         """本子图当前的横轴类型与标签：多文件不一致时给一个中性标签。"""
         labels, kinds = [], []
@@ -4349,7 +4377,8 @@ class SubPlot(QFrame):
 
         was_empty = not self.canvas.visible_keys()
         old_axis = (self.canvas._xkind, self.canvas._xlabel)
-        self.canvas.set_x_axis(*self.x_axis_meta())
+        kind, label = self.x_axis_meta()
+        self.canvas.set_x_axis(kind, label, self.x_date_only())
         axis_changed = (self.canvas._xkind, self.canvas._xlabel) != old_axis
         multi = len(self._groups) > 1
         alive: set[str] = set()
@@ -5246,6 +5275,7 @@ class PlotArea(QWidget):
                         "name": f"{tag}/{name}" if tag else name,
                         "xkind": kind,
                         "bj": _is_bj_time_col(sp.canvas._xlabel),
+                        "date_only": bool(getattr(sp.canvas, "_x_date_only", False)),
                         "t0": float(self.ab_a), "t1": None, "span": None, "n": None,
                         "y0": float(col[row]), "y1": None, "dt": None,
                         "vmax": None, "vmin": None, "mean": None, "std": None,
@@ -5283,6 +5313,7 @@ class PlotArea(QWidget):
                     "name": f"{tag}/{name}" if tag else name,
                     "xkind": kind,
                     "bj": _is_bj_time_col(sp.canvas._xlabel),
+                    "date_only": bool(getattr(sp.canvas, "_x_date_only", False)),
                     # 时间和间隔用**游标位置**（图上写的就是这两个数），
                     # 数值仍取最近采样点——两边必须能对上
                     "t0": float(self.ab_a), "t1": float(self.ab_b),
@@ -6240,8 +6271,9 @@ class MainWindow(QMainWindow):
         if rows and a is not None and a.ab_on:
             kind = rows[0]["xkind"]
             bj = bool(rows[0].get("bj"))
+            donly = bool(rows[0].get("date_only"))
             self.ab_info.setText(
-                f"A = {_fmt_ab_x(a.ab_a, kind, bj)}    B = {_fmt_ab_x(a.ab_b, kind, bj)}"
+                f"A = {_fmt_ab_x(a.ab_a, kind, bj, donly)}    B = {_fmt_ab_x(a.ab_b, kind, bj, donly)}"
                 f"    间隔 {_fmt_ab_span(abs(a.ab_b - a.ab_a), kind)}"
                 f"    {len(rows)} 条曲线"
             )
@@ -6306,10 +6338,11 @@ class MainWindow(QMainWindow):
                 w.writerow([c for c, _ in AB_COLUMNS])
                 for d in rows:
                     bj = bool(d.get("bj"))
+                    donly = bool(d.get("date_only"))
                     w.writerow([
                         d["sub"], d["name"],
-                        _fmt_ab_x(d["t0"], d["xkind"], bj),
-                        _fmt_ab_x(d["t1"], d["xkind"], bj),
+                        _fmt_ab_x(d["t0"], d["xkind"], bj, donly),
+                        _fmt_ab_x(d["t1"], d["xkind"], bj, donly),
                         _fmt_ab_span(d["span"], d["xkind"]),
                         int(d["n"]) if d.get("n") is not None else "",
                         num(d["y0"]), num(d["y1"]),
@@ -6337,10 +6370,11 @@ class MainWindow(QMainWindow):
         for r, d in enumerate(rows):
             kind = d["xkind"]
             bj = bool(d.get("bj"))
+            donly = bool(d.get("date_only"))
             texts = {
                 "sub": str(d["sub"]), "name": str(d["name"]),
-                "t0": _fmt_ab_x(d["t0"], kind, bj),
-                "t1": cell(d["t1"], lambda v: _fmt_ab_x(v, kind, bj)),
+                "t0": _fmt_ab_x(d["t0"], kind, bj, donly),
+                "t1": cell(d["t1"], lambda v: _fmt_ab_x(v, kind, bj, donly)),
                 "span": cell(d["span"], lambda v: _fmt_ab_span(v, kind)),
                 "n": cell(d["n"], _fmt_count),
                 "y0": cell(d["y0"], _fmt_value),
@@ -7692,6 +7726,8 @@ class MainWindow(QMainWindow):
                 # 北京时间列可能只有时分秒（BJTimeInt），日期是补出来的坐标，
                 # 写出来只会误导，所以状态栏只给时刻
                 stamp = _fmt_clock(xd)
+            elif getattr(canvas, "_x_date_only", False):
+                stamp = datetime.fromtimestamp(xd, tz=timezone.utc).strftime("%Y-%m-%d")
             else:
                 dt = datetime.fromtimestamp(xd, tz=timezone.utc)
                 stamp = dt.strftime("%Y-%m-%d") if (
