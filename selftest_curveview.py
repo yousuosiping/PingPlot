@@ -16,9 +16,9 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import (QColor, QMouseEvent, QPainter, QPicture,
-                           QWheelEvent, QTextDocument)
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import (QColor, QDropEvent, QMouseEvent, QPainter,
+                           QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QPushButton
 
 import curveview as cv
@@ -621,12 +621,14 @@ finally:
     cv.QInputDialog.getText = orig_input
 
 a.subplots[1].set_style(cv.PlotStyle(font_size=150, grid="y", log_y=False))
-a.set_layout(1, 3, confirm=False)
-app.processEvents()
-check("新格子继承当前子图样式", a.subplots[2].pstyle.font_size == 150 and a.subplots[2].pstyle.grid == "y",
-      f"{a.subplots[2].pstyle.font_size}/{a.subplots[2].pstyle.grid}")
-check("新格子继承横轴选择", a.subplots[2].x_sel == a.subplots[1].x_sel,
-      f"{a.subplots[2].x_sel!r} vs {a.subplots[1].x_sel!r}")
+a.set_active(a.subplots[1])
+fresh = a._new_subplot()          # 直接验证"新建"路径（收起的旧格不再算新格）
+check("新格子继承当前子图样式",
+      fresh.pstyle.font_size == 150 and fresh.pstyle.grid == "y",
+      f"{fresh.pstyle.font_size}/{fresh.pstyle.grid}")
+check("新格子继承横轴选择", fresh.x_sel == a.subplots[1].x_sel,
+      f"{fresh.x_sel!r} vs {a.subplots[1].x_sel!r}")
+fresh.deleteLater()
 
 print("\n=== 22. 外观：底色统一 / 无分隔线 / 坐标框贴边 ===")
 check("绘图区底色 = 子图底色 = 画布底色",
@@ -2892,6 +2894,8 @@ try:
         time.sleep(0.08)
         app.processEvents()
     check("连续滚轮缩放，主刻度始终在（不会偶尔消失）", tick_ok, "")
+    # 联动是 16ms 去抖、纵轴再等 60ms：留够时间让两级定时器都跑完
+    QTest.qWait(250)
     # 联动：兄弟子图横轴跟着缩了，纵轴也要按新窗口收缩
     lo32, hi32 = vb32.viewRange()[0]
     cur32 = other32._plot.vb.viewRange()[0]
@@ -3261,6 +3265,138 @@ try:
 finally:
     shutil.rmtree(root43, ignore_errors=True)
 
+print("\n=== 44. v36：布局保留（收起不删）/ 不规则行列 / 拖拽换位 / 3D 长方体 ===")
+w44 = cv.MainWindow()
+w44.resize(1200, 800)
+w44.show()
+app.processEvents()
+try:
+    w44.load_paths([NUM])
+    app.processEvents()
+    a44 = w44.area()
+    a44.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    QTest.qWait(150)
+    g44 = w44._groups[0]
+    title_names = ["Roll", "Pitch", "Alt", "Id"]
+    for i, sp in enumerate(a44.subplots):
+        sp.visible = {s.key for s in g44.series if s.name == title_names[i]}
+        sp.x_sel = "SysTime" if i % 2 == 0 else "Id"
+        sp.refresh()
+    a44.subplots[0].canvas._plot.vb.setXRange(10, 20, padding=0)
+    a44.subplots[1].canvas._plot.vb.setXRange(30, 40, padding=0)
+    app.processEvents()
+    ids44 = [id(sp) for sp in a44.subplots]
+    xsel44 = [sp.x_sel for sp in a44.subplots]
+    vis44 = [set(sp.visible) for sp in a44.subplots]
+
+    # 缩小：只收起，不删、不弹确认框
+    orig_q = cv.QMessageBox.question
+    cv.QMessageBox.question = staticmethod(
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("不该弹缩小确认框")))
+    try:
+        a44.set_layout(1, 1, confirm=True)
+    finally:
+        cv.QMessageBox.question = orig_q
+    app.processEvents()
+    check("缩小布局不弹确认框、子图收进 parked",
+          len(a44.subplots) == 1 and len(a44._parked) == 3,
+          f"{len(a44.subplots)}/{len(a44._parked)}")
+    check("收起的子图对象没被销毁",
+          all(id(sp) not in [id(x) for x in a44.subplots] for sp in a44._parked)
+          and all(sp.parent() is not None for sp in a44._parked), "")
+
+    # 恢复：原对象、原横轴、原可见曲线、原缩放都回来
+    a44.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    QTest.qWait(150)
+    check("恢复行列后原对象按原顺序回来",
+          [id(sp) for sp in a44.subplots] == ids44, "")
+    check("恢复后横轴/可见曲线不变",
+          [sp.x_sel for sp in a44.subplots] == xsel44
+          and [set(sp.visible) for sp in a44.subplots] == vis44, "")
+    xr0 = a44.subplots[0].canvas._plot.vb.viewRange()[0]
+    xr1 = a44.subplots[1].canvas._plot.vb.viewRange()[0]
+    check("恢复后缩放范围不变",
+          abs(xr0[0] - 10) < 1e-6 and abs(xr0[1] - 20) < 1e-6
+          and abs(xr1[0] - 30) < 1e-6 and abs(xr1[1] - 40) < 1e-6,
+          f"{xr0} / {xr1}")
+
+    # 自定义"每行列数不同"
+    a44.set_row_counts([2, 1])
+    app.processEvents()
+    check("自定义每行列数：格数与跨列正确",
+          len(a44.subplots) == 3
+          and a44.cells == [(0, 0, 1, 1), (0, 1, 1, 1), (1, 0, 1, 2)],
+          f"{len(a44.subplots)}/{a44.cells}")
+
+    # 自定义"每列行数不同"
+    a44.set_col_counts([1, 2])
+    app.processEvents()
+    check("自定义每列行数：格数与跨行正确",
+          len(a44.subplots) == 3
+          and a44.cells == [(0, 0, 2, 1), (0, 1, 1, 1), (1, 1, 1, 1)],
+          f"{len(a44.subplots)}/{a44.cells}")
+
+    # 改回等分网格：自定义模式清掉
+    a44.set_layout(1, 3, confirm=False)
+    app.processEvents()
+    check("改回等分网格会清掉自定义布局",
+          a44.row_counts is None and a44.col_counts is None
+          and len(a44.subplots) == 3 and a44.cells
+          == [(0, 0, 1, 1), (0, 1, 1, 1), (0, 2, 1, 1)], "")
+
+    # 交换位置：拖拽把手 + 直接调用两条路
+    check("子图有拖拽把手、能接收拖放",
+          all(hasattr(sp, "grip") and sp.acceptDrops() for sp in a44.subplots), "")
+    before_sel = [sp.x_sel for sp in a44.subplots]
+    ok_swap = a44.swap_subplots(a44.subplots[0], a44.subplots[2])
+    app.processEvents()
+    check("交换两个子图的位置",
+          ok_swap and [sp.x_sel for sp in a44.subplots]
+          == [before_sel[2], before_sel[1], before_sel[0]], "")
+
+    # 模拟一次真实 drop：mime 里带源子图 id，落到目标格
+    mime44 = QMimeData()
+    mime44.setData(cv._SUBPLOT_MIME, str(id(a44.subplots[0])).encode())
+    ev44 = QDropEvent(cv.QPointF(20, 20), Qt.MoveAction, mime44,
+                         Qt.LeftButton, Qt.NoModifier)
+    drop_sel = [sp.x_sel for sp in a44.subplots]
+    a44.subplots[1].dropEvent(ev44)
+    app.processEvents()
+    check("拖放事件能完成换位",
+          [sp.x_sel for sp in a44.subplots]
+          == [drop_sel[1], drop_sel[0], drop_sel[2]], "")
+
+    # 3D 不再锁成立方体
+    a44.set_layout(1, 1, confirm=False)
+    app.processEvents()
+    sp44 = a44.subplots[0]
+    sp44.visible = {s.key for s in g44.series if s.name == "Roll"}
+    sp44.refresh()
+    ok3d44 = sp44._show_3d("SysTime", "Alt", "Roll")
+    app.processEvents()
+    check("3D 视图不锁等比例（可随格子拉伸成长方体）",
+          ok3d44 and sp44.view3d is not None
+          and sp44.view3d._plot.vb.state.get("aspectLocked") is False,
+          str(ok3d44))
+    sp44._back_to_2d()
+
+    # 导出时把手要藏起来；自定义布局要能进工程字典
+    a44.set_row_counts([2, 1])
+    app.processEvents()
+    d44 = w44._area_dict(a44)
+    check("自定义布局写入工程字典", d44.get("row_counts") == [2, 1], str(d44.get("row_counts")))
+    a44.set_export_mode(True)
+    hidden44 = all(not sp.grip.isVisible() for sp in a44.subplots)
+    a44.set_export_mode(False)
+    shown44 = all(sp.grip.isVisible() for sp in a44.subplots)
+    check("导出时隐藏拖拽把手、导出后恢复", hidden44 and shown44,
+          f"{hidden44}/{shown44}")
+finally:
+    w44.close()
+    w44.deleteLater()
+    app.processEvents()
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

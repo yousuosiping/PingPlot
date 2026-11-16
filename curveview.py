@@ -63,6 +63,7 @@ from PySide6.QtGui import (
     QIcon,
     QImage,
     QImageWriter,
+    QDrag,
     QKeySequence,
     QPainter,
     QPageSize,
@@ -151,6 +152,14 @@ QFrame#subFrame {{
 QFrame#subFrame[active="true"] {{
     background: {PLOT_BG}; border: 2px solid {ACCENT}; border-radius: 0px;
 }}
+QFrame#subFrame[dropTarget="true"] {{
+    background: {PLOT_BG}; border: 2px dashed {ACCENT}; border-radius: 0px;
+}}
+QToolButton#dragGrip {{
+    border: none; background: transparent; color: {FG_FAINT};
+    font-size: 13px; padding: 0px;
+}}
+QToolButton#dragGrip:hover {{ background: #e6e9ef; color: {FG}; border-radius: 4px; }}
 QToolBar {{
     background: {PANEL_BG}; border: none; border-bottom: 1px solid {BORDER};
     spacing: 3px; padding: 0px 8px;
@@ -3515,7 +3524,7 @@ class Curve3DView(pg.PlotWidget):
         self._plot.hideButtons()
         self._plot.setMenuEnabled(False)
         self._plot.vb.setMouseEnabled(x=False, y=False)
-        self._plot.vb.setAspectLocked(True)
+        # 不锁等比例：盒子随子图宽高拉伸成长方体（以前锁死是立方体）\n        self._plot.vb.setAspectLocked(False)
         # 视野比 [-1,1] 的盒子留出一圈：刻度数字与轴名现在画在盒外，
         # 1.7 会把最外侧那排文字裁掉（TextItem 的 ignoreBounds 不参与自动量程）
         self._plot.setRange(xRange=(-2.1, 2.1), yRange=(-2.1, 2.1), padding=0)
@@ -4024,6 +4033,52 @@ class Curve3DView(pg.PlotWidget):
 
 
 
+_SUBPLOT_MIME = "application/x-curveview-subplot"
+
+
+class _DragGrip(QToolButton):
+    """子图右上角的小把手：按住拖到另一格就交换位置。"""
+
+    def __init__(self, owner: "SubPlot") -> None:
+        super().__init__(owner)
+        self._owner = owner
+        self._press: QPoint | None = None
+        self.setObjectName("dragGrip")
+        self.setText("⠿")
+        self.setToolTip("按住拖到另一个子图：交换位置")
+        self.setCursor(Qt.OpenHandCursor)
+        self.setFixedSize(20, 20)
+
+    def mousePressEvent(self, ev) -> None:      # noqa: N802
+        if ev.button() == Qt.LeftButton:
+            self._press = ev.position().toPoint()
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev) -> None:       # noqa: N802
+        if self._press is None:
+            return
+        if (ev.position().toPoint() - self._press).manhattanLength() < 6:
+            return
+        self._press = None
+        area = getattr(self._owner, "owner_area", None)
+        if area is None:
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(_SUBPLOT_MIME, str(id(self._owner)).encode())
+        drag.setMimeData(mime)
+        pix = self._owner.grab()
+        drag.setPixmap(pix.scaled(180, 120, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        drag.setHotSpot(QPoint(90, 60))
+        drag.exec(Qt.MoveAction)
+
+    def mouseReleaseEvent(self, ev) -> None:    # noqa: N802
+        self._press = None
+        super().mouseReleaseEvent(ev)
+
+
 class SubPlot(QFrame):
     """绘图区里的一格：一个画布 + 一组可见曲线 + 自己的横轴与样式。"""
 
@@ -4068,6 +4123,9 @@ class SubPlot(QFrame):
         self._stack.addWidget(self.canvas)
         self.canvas.owner_sub = self       # 状态栏读数要写"子图 N"（父级已是 stack）
         lay.addWidget(self._stack, 1)
+        self.grip = _DragGrip(self)
+        self.grip.raise_()
+        self.setAcceptDrops(True)
 
         # 字号/线宽是相对值：格子大小一变（布局调整、拉分隔条、窗口缩放），
         # 基准就得重算。resize 一时storm一次，去抖 150ms 再重套样式。
@@ -4081,9 +4139,51 @@ class SubPlot(QFrame):
         self.canvas.setContextMenuPolicy(Qt.CustomContextMenu)
         self.canvas.customContextMenuRequested.connect(self._show_menu)
 
-    def resizeEvent(self, ev) -> None:      # noqa: N802 (Qt 命名)
+    def resizeEvent(self, ev) -> None:      # noqa: N802
         super().resizeEvent(ev)
+        grip = getattr(self, "grip", None)
+        if grip is not None:
+            grip.move(max(2, self.width() - grip.width() - 4), 4)
+            grip.raise_()
         self._restyle_timer.start()
+
+    def _set_drop_target(self, on: bool) -> None:
+        if bool(self.property("dropTarget")) == bool(on):
+            return
+        self.setProperty("dropTarget", bool(on))
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def dragEnterEvent(self, ev) -> None:      # noqa: N802
+        if ev.mimeData().hasFormat(_SUBPLOT_MIME):
+            ev.acceptProposedAction()
+            self._set_drop_target(True)
+        else:
+            ev.ignore()
+
+    def dragMoveEvent(self, ev) -> None:       # noqa: N802
+        if ev.mimeData().hasFormat(_SUBPLOT_MIME):
+            ev.acceptProposedAction()
+
+    def dragLeaveEvent(self, ev) -> None:      # noqa: N802
+        self._set_drop_target(False)
+
+    def dropEvent(self, ev) -> None:           # noqa: N802
+        self._set_drop_target(False)
+        if not ev.mimeData().hasFormat(_SUBPLOT_MIME):
+            return
+        try:
+            sid = int(bytes(ev.mimeData().data(_SUBPLOT_MIME)).decode())
+        except (TypeError, ValueError):
+            return
+        area = getattr(self, "owner_area", None)
+        if area is None:
+            return
+        src = next((sp for sp in area.subplots if id(sp) == sid), None)
+        if src is None or src is self:
+            return
+        area.swap_subplots(src, self)
+        ev.acceptProposedAction()
 
     def _restyle_after_resize(self) -> None:
         self.canvas.apply_style(self.canvas._style)
@@ -4101,6 +4201,14 @@ class SubPlot(QFrame):
             m.addAction("转为二维曲线（保留 X/Y 轴）", self._back_to_2d_keep_xy)
         else:
             m.addAction("3D 曲线（指定 X / Y / Z 列）…", self._ask_3d)
+        area = getattr(self, "owner_area", None)
+        if area is not None and len(area.subplots) > 1:
+            sub = m.addMenu("与其它子图交换位置")
+            for other in area.subplots:
+                if other is self:
+                    continue
+                sub.addAction(other.display_name(),
+                              lambda _c=False, o=other: area.swap_subplots(self, o))
         m.addSeparator()
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
@@ -4501,6 +4609,13 @@ class PlotArea(QWidget):
         self.active: SubPlot | None = None
         self.rows = max(1, min(MAX_ROWS, rows))
         self.cols = max(1, min(MAX_COLS, cols))
+        # 布局：等分网格（rows×cols），或自定义每行/每列的格数；超出当前格数的
+        # 子图不销毁，收进 _parked，恢复布局时原样放回来
+        self.row_counts: list[int] | None = None
+        self.col_counts: list[int] | None = None
+        self._parked: list[SubPlot] = []
+        self.cells: list[tuple[int, int, int, int]] = []
+        self._grid_dims = (1, 1)
         self.default_style = PlotStyle()
 
         # 数据筛选：**按数据源各存一套规则**（列名跟着各自的文件走）。
@@ -4640,6 +4755,15 @@ class PlotArea(QWidget):
         h.addWidget(cap("×"))
         h.addWidget(self.spin_cols)
 
+        self.btn_layout = self._icon_btn(
+            "other", "自定义布局：每行/每列的格数可以不同\n拖子图右上角的 ⠿ 还能交换位置")
+        menu = QMenu(self.btn_layout)
+        menu.addAction("自定义每行列数…", lambda: self._ask_layout_counts(True))
+        menu.addAction("自定义每列行数…", lambda: self._ask_layout_counts(False))
+        menu.addAction("恢复等分网格", lambda: self.set_layout(self.rows, self.cols))
+        self.btn_layout.setMenu(menu)
+        h.addWidget(self.btn_layout)
+
         # 联动不再做成可选项（下拉太占地方）：横轴同步是唯一模式。
         # 横纵一起同步会把量纲完全不同的格子（高度/过载/迎角）压到一条
         # 纵向量程上，从来没人想看；不同横轴的格子也不会互相拉扯
@@ -4730,81 +4854,191 @@ class PlotArea(QWidget):
         )
 
     # -- 布局 ----------------------------------------------------------
+    @staticmethod
+    def _lcm(a: int, b: int) -> int:
+        a, b = abs(int(a)), abs(int(b))
+        x, y = a, b
+        while y:
+            x, y = y, x % y
+        return max(1, a * b // max(1, x))
+
+    def _layout_cells(self) -> tuple[list[tuple[int, int, int, int]], int, int]:
+        """按当前布局算每个子图的 (行, 列, rowspan, colspan) 与网格尺寸。
+
+        等分网格之外支持两种"不规则"：
+        - row_counts=[2,3,1]：每行 2/3/1 格，行内等宽；
+        - col_counts=[1,2]：每列 1/2 格，列内等高。
+        实现上取各格数的 lcm 当网格数，每格跨 lcm/n 个单元。
+        """
+        if self.row_counts:
+            L = 1
+            for n in self.row_counts:
+                L = self._lcm(L, n)
+            cells: list[tuple[int, int, int, int]] = []
+            for r, n in enumerate(self.row_counts):
+                span = L // n
+                for k in range(n):
+                    cells.append((r, k * span, 1, span))
+            return cells, len(self.row_counts), L
+        if self.col_counts:
+            L = 1
+            for n in self.col_counts:
+                L = self._lcm(L, n)
+            cells = []
+            for c, n in enumerate(self.col_counts):
+                span = L // n
+                for k in range(n):
+                    cells.append((k * span, c, span, 1))
+            return cells, L, len(self.col_counts)
+        cells = [(i // self.cols, i % self.cols, 1, 1)
+                 for i in range(self.rows * self.cols)]
+        return cells, self.rows, self.cols
+
+    def _view_of(self, sp: "SubPlot"):
+        try:
+            (x0, x1), (y0, y1) = sp.canvas._plot.vb.viewRange()
+            return (float(x0), float(x1), float(y0), float(y1))
+        except (AttributeError, RuntimeError, ValueError):
+            return None
+
+    def _new_subplot(self) -> "SubPlot":
+        sp = SubPlot()
+        # 新格子沿用当前子图的样式与横轴：新开一格不该突然变回默认外观
+        src = self.active
+        sp.pstyle = replace(src.pstyle if src is not None else self.default_style)
+        if src is not None:
+            sp.x_sel = src.x_sel
+        sp.canvas.apply_style(sp.pstyle)
+        sp.activated.connect(self.set_active)
+        sp.owner_area = self
+        sp.changed.connect(self._on_sub_changed)
+        sp.x_changed.connect(self._on_x_changed)
+        sp.axes_dirty.connect(self._queue_align)
+        sp.canvas.hovered.connect(self._on_hover)
+        sp.canvas.range_changed.connect(self._on_canvas_range)
+        sp.canvas.ab_dragged.connect(self._on_ab_dragged)
+        sp.update_groups(self._groups)
+        return sp
+
     def set_layout(self, rows: int, cols: int, confirm: bool = True) -> None:
-        rows = max(1, min(MAX_ROWS, int(rows)))
-        cols = max(1, min(MAX_COLS, int(cols)))
-        n = rows * cols
-        if n < len(self.subplots):
-            dying = self.subplots[n:]
-            busy = [sp for sp in dying if sp.visible]
-            if busy and confirm:
-                r = QMessageBox.question(
-                    self, "缩小布局",
-                    f"将移除 {len(dying)} 个子图，其中 {len(busy)} 个已经画了曲线，确定？",
-                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-                )
-                if r != QMessageBox.Yes:
-                    self._sync_spins()
-                    return
-            for sp in dying:
+        """等分网格。confirm 保留兼容：现在的多余子图只是收起，不删除。"""
+        self.row_counts = None
+        self.col_counts = None
+        self.rows = max(1, min(MAX_ROWS, int(rows)))
+        self.cols = max(1, min(MAX_COLS, int(cols)))
+        self._apply_layout()
+
+    def set_row_counts(self, counts: list[int]) -> None:
+        """自定义每行的格数，如 [2, 3, 1]；行内等宽。"""
+        vals = [max(1, min(MAX_COLS, int(c))) for c in counts if int(c) > 0][:MAX_ROWS]
+        if not vals:
+            return
+        self.row_counts = vals
+        self.col_counts = None
+        self.rows, self.cols = len(vals), max(vals)
+        self._apply_layout()
+
+    def set_col_counts(self, counts: list[int]) -> None:
+        """自定义每列的格数，如 [1, 2]；列内等高。"""
+        vals = [max(1, min(MAX_ROWS, int(c))) for c in counts if int(c) > 0][:MAX_COLS]
+        if not vals:
+            return
+        self.col_counts = vals
+        self.row_counts = None
+        self.rows, self.cols = max(vals), len(vals)
+        self._apply_layout()
+
+    def _apply_layout(self) -> None:
+        cells, grows, gcols = self._layout_cells()
+        n = len(cells)
+        restored: list[SubPlot] = []
+
+        # 少了：收起而不是删掉，恢复布局时原样放回
+        if len(self.subplots) > n:
+            extras = self.subplots[n:]
+            for sp in extras:
                 self.grid.removeWidget(sp)
-                sp.setParent(None)
-                sp.deleteLater()
+                sp._parked_view = self._view_of(sp)
+                sp.hide()
+            self._parked = extras + self._parked
             self.subplots = self.subplots[:n]
 
         while len(self.subplots) < n:
-            i = len(self.subplots) + 1
-            sp = SubPlot()
-            sp.set_auto_name(i)
-            # 新格子沿用当前子图的样式与横轴：新开一格不该突然变回默认外观
-            src = self.active
-            sp.pstyle = replace(src.pstyle if src is not None else self.default_style)
-            if src is not None:
-                sp.x_sel = src.x_sel
-            sp.canvas.apply_style(sp.pstyle)
-            sp.activated.connect(self.set_active)
-            sp.owner_area = self
-            sp.changed.connect(self._on_sub_changed)
-            # 换横轴也要重算 AB：A/B 是按"当前横轴单位"记的，从秒换成
-            # 北京时间（epoch 秒）后旧位置会在视野外，竖线看着就"失效"了
-            sp.x_changed.connect(self._on_x_changed)
-            sp.axes_dirty.connect(self._queue_align)
-            sp.canvas.hovered.connect(self._on_hover)
-            sp.canvas.range_changed.connect(self._on_canvas_range)
-            sp.canvas.ab_dragged.connect(self._on_ab_dragged)
+            if self._parked:
+                sp = self._parked.pop(0)
+                restored.append(sp)
+            else:
+                sp = self._new_subplot()
             self.subplots.append(sp)
-            sp.update_groups(self._groups)
-
-        self.rows, self.cols = rows, cols
-        # 重新排位（多余的行列伸缩也一并清掉）
-        for c in range(MAX_COLS):
-            self.grid.setColumnStretch(c, 0)
-        for r in range(MAX_ROWS):
-            self.grid.setRowStretch(r, 0)
-        for idx, sp in enumerate(self.subplots):
-            r, c = divmod(idx, cols)
-            self.grid.addWidget(sp, r, c)
-            # 新建的子图是 hidden 态，而 QLayout 会跳过 hidden 项、不给它下发
-            # 几何（会一直停在 640×480 的初始尺寸并叠在原点）。显式 show 一次，
-            # 布局当场就能把它摆到格子里——否则要等下一轮事件循环才正常。
             sp.show()
+
+        # 重排：先全部摘下来再按格子放（同一个 widget 不能同时在两个 cell）
+        for sp in self.subplots:
+            self.grid.removeWidget(sp)
+        old_r, old_c = self._grid_dims
+        for i in range(max(MAX_ROWS, grows, old_r)):
+            self.grid.setRowStretch(i, 0)
+        for i in range(max(MAX_COLS, gcols, old_c)):
+            self.grid.setColumnStretch(i, 0)
+        for idx, sp in enumerate(self.subplots):
+            r, c, rs, cs = cells[idx]
+            self.grid.addWidget(sp, r, c, rs, cs)
             # 只更新内部编号：人工命名的标题不能被重排布局冲掉
             sp.set_auto_name(idx + 1)
-        for c in range(cols):
-            self.grid.setColumnStretch(c, 1)
-        for r in range(rows):
-            self.grid.setRowStretch(r, 1)
+        for i in range(grows):
+            self.grid.setRowStretch(i, 1)
+        for i in range(gcols):
+            self.grid.setColumnStretch(i, 1)
+        self._grid_dims = (grows, gcols)
+        self.cells = cells
 
-        keep = self.active if self.active in self.subplots else (self.subplots[0] if self.subplots else None)
+        for sp in restored:
+            sp.update_groups(self._groups)
+            view = getattr(sp, "_parked_view", None)
+            if view is not None:
+                sp.canvas._plot.vb.setRange(
+                    xRange=(view[0], view[1]), yRange=(view[2], view[3]), padding=0)
+
+        keep = self.active if self.active in self.subplots else (
+            self.subplots[0] if self.subplots else None)
         self.set_active(keep)
         self._sync_spins()
         self.sync_link_now()
         self._queue_align()     # 新的行列意味着新的列分组
         if self._rules_by_src or self.filter_rules:
-            # 新建的子图还没拿到行掩码（update_groups 只给了组），补一次
             self._push_filter()
         if self.ab_on:          # 新格子也要有线，且位置跟全区一致
             self._sync_ab_all()
+
+    def swap_subplots(self, a: "SubPlot", b: "SubPlot") -> bool:
+        """交换两格的位置（数据、横轴、样式、3D 状态全跟着走）。"""
+        if a is b or a not in self.subplots or b not in self.subplots:
+            return False
+        i, j = self.subplots.index(a), self.subplots.index(b)
+        self.subplots[i], self.subplots[j] = self.subplots[j], self.subplots[i]
+        self._apply_layout()
+        self.set_active(a)
+        return True
+
+    def _ask_layout_counts(self, by_row: bool) -> None:
+        cur = self.row_counts if by_row else self.col_counts
+        if cur:
+            default = ",".join(str(v) for v in cur)
+        else:
+            default = ",".join(["1"] * (self.rows if by_row else self.cols))
+        what = "每行" if by_row else "每列"
+        text, ok = QInputDialog.getText(
+            self, "自定义布局",
+            f"{what}格数（逗号分隔，如 2,3,1）：", text=default)
+        if not ok or not text.strip():
+            return
+        vals = [int(t) for t in re.split(r"[,，\s]+", text.strip()) if t.isdigit()]
+        if not vals:
+            return
+        if by_row:
+            self.set_row_counts(vals)
+        else:
+            self.set_col_counts(vals)
 
     # -- 纵轴取齐 ------------------------------------------------------
     def _queue_align(self) -> None:
@@ -4954,6 +5188,12 @@ class PlotArea(QWidget):
         for sp in self.subplots:
             sp.set_filter(masks, self._filter_ver)
             sp.update_groups(groups)
+        if self._parked:
+            alive = {s.key for g in groups for s in g.series}
+            for sp in self._parked:
+                sp.set_filter(masks, self._filter_ver)
+                sp._groups = groups
+                sp.visible &= alive
         self._sync_filter_btn()
         self._sync_analysis_buttons()
 
@@ -5656,12 +5896,18 @@ class PlotArea(QWidget):
                 sp.canvas._end_busy()
                 sp.canvas._hide_cursor()
                 sp.canvas.show_guide(None)
+                grip = getattr(sp, "grip", None)
+                if grip is not None:
+                    grip.setVisible(False)      # 拖拽把手不印进导出的图
                 sp.set_active(False)        # 活动格的强调色外框不该印进图里
         else:
             keep = getattr(self, "_keep_active", None)
             glow = getattr(self, "_keep_glow", True)
             for sp in self.subplots:
                 sp.set_active(glow and sp is keep)
+                grip = getattr(sp, "grip", None)
+                if grip is not None:
+                    grip.setVisible(True)
 
 
 # ------------------------------------------------------------------ 样式对话框
@@ -7194,6 +7440,7 @@ class MainWindow(QMainWindow):
                 truth.append([ref, [mode[0], mode[1]]])
         return {
             "name": a.area_name, "rows": a.rows, "cols": a.cols,
+            "row_counts": a.row_counts, "col_counts": a.col_counts,
             "style": asdict(a.default_style),
             # 筛选：每个数据源一套（键是文件绝对路径）；"filter" 保留当前数据源
             # 的那一套，兼容旧工程文件
@@ -7298,7 +7545,15 @@ class MainWindow(QMainWindow):
         if ad.get("name"):
             a.area_name = ad["name"]
             self.tabs.setTabText(idx, a.area_name)
-        a.set_layout(int(ad.get("rows", 1)), int(ad.get("cols", 1)), confirm=False)
+        rows = int(ad.get("rows", 1))
+        cols = int(ad.get("cols", 1))
+        rc, cc = ad.get("row_counts"), ad.get("col_counts")
+        if rc:
+            a.set_row_counts([int(v) for v in rc])
+        elif cc:
+            a.set_col_counts([int(v) for v in cc])
+        else:
+            a.set_layout(rows, cols, confirm=False)
         st = ad.get("style")
         if st:
             a.apply_style(PlotStyle(**self._style_kw(st)))
