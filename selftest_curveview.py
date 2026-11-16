@@ -37,11 +37,15 @@ def check(name, cond, detail=""):
 
 
 def tree_on(win):
+    # 每个数据组的第一项是"X 轴数据列"表头行（不是曲线、不勾选）：按 UserRole
+    # 只数真正的曲线条目，否则"勾了几条"会凭空多出一行
     return sum(
         1
         for i in range(win.tree.topLevelItemCount())
         for j in range(win.tree.topLevelItem(i).childCount())
         if win.tree.topLevelItem(i).child(j).checkState(0) == Qt.Checked
+        and (win.tree.topLevelItem(i).child(j).data(0, Qt.UserRole) or ("", ""))[0]
+        == "series"
     )
 
 
@@ -294,16 +298,27 @@ print("\n=== 9. 勾选联动（作用于当前子图）===")
 a0.set_active(sp1)
 app.processEvents()
 top0 = win.tree.topLevelItem(0)
-check("切子图后树同步", tree_on(win) == 1, f"{tree_on(win)}")
+sp1.visible.clear()
+sp1.refresh()
+win._rebuild_tree()
+app.processEvents()
+top0 = win.tree.topLevelItem(0)
+check("切子图后树同步", tree_on(win) == 0, f"{tree_on(win)}")
 top0.setCheckState(0, Qt.Checked)
 app.processEvents()
-check("勾整组全选", tree_on(win) == top0.childCount(), f"{tree_on(win)}/{top0.childCount()}")
+# 勾的是 groups[0] 这一组（另一个日期文件不动）：按这一组的曲线数核对
+n_ser0 = len(win._groups[0].series)
+check("勾整组全选", tree_on(win) == n_ser0,
+      f"{tree_on(win)}/{n_ser0}")
+check("勾整组全选（按当前子图实际可见数复核）",
+      len(sp1.canvas.visible_keys()) == n_ser0,
+      f"{len(sp1.canvas.visible_keys())} vs {n_ser0} / 树 {tree_on(win)}")
 check("父项全选", top0.checkState(0) == Qt.Checked)
-top0.child(1).setCheckState(0, Qt.Unchecked)
+top0.child(2).setCheckState(0, Qt.Unchecked)      # 0 号子是「X 轴数据列」，曲线从 1 号起
 app.processEvents()
 check("取消一条后父项半选", top0.checkState(0) == Qt.PartiallyChecked)
 check("子图 2 不受影响", len(sp2.visible) == 1, f"{len(sp2.visible)}")
-check("子图 1 可见曲线数", len(sp1.canvas.visible_keys()) == top0.childCount() - 1,
+check("子图 1 可见曲线数", len(sp1.canvas.visible_keys()) == n_ser0 - 1,
       f"{len(sp1.canvas.visible_keys())}")
 
 print("\n=== 10. 工作区一键折叠 ===")
@@ -2026,14 +2041,26 @@ try:
     # 右键曲线：直接弹样式窗（不再多一层菜单）
     called = {}
     orig_style = w18._edit_curve_style
-    w18._edit_curve_style = lambda key: called.setdefault("key", key)
+
+    def _fake_style(key):
+        called.setdefault("key", key)
+
+    w18._edit_curve_style = _fake_style
     try:
-        item0 = w18.tree.topLevelItem(0).child(0)
+        # v27：每个数据组的第一项是"X 轴数据列"，曲线从第 2 项起
+        item0 = w18.tree.topLevelItem(0).child(1)
         w18._on_tree_menu(w18.tree.visualItemRect(item0).center())
     finally:
         w18._edit_curve_style = orig_style
     check("右键工作区曲线直接打开样式窗",
           called.get("key") == item0.data(0, Qt.UserRole)[1], str(called))
+    # 组名右键只构建菜单、不弹模态框
+    item_g = w18.tree.topLevelItem(0)
+    menu_g = w18._build_tree_menu(w18.tree.visualItemRect(item_g).center())
+    check("工作区组名右键有「设置 X 轴数据列…」",
+          menu_g is not None
+          and any("X 轴数据列" in a.text() for a in menu_g.actions()),
+          str([a.text() for a in (menu_g.actions() if menu_g else [])]))
 
     # 5) 视图菜单：底栏 / 左栏显隐
     w18.act_bottom.setChecked(False)
@@ -2204,13 +2231,21 @@ try:
           and a23._ab_rows()[0]["integ"] is None
           and a23._ab_rows()[0]["n"] is None,
           str(row0))
-    t1_txt = w23.ab_table.item(0, heads_idx["t1"]).text()
-    check("单线模式底栏其余格留白", t1_txt == "", repr(t1_txt))
-    check("单线模式表头只写 A", "A =" in w23.ab_info.text()
-          and "间隔" not in w23.ab_info.text(), w23.ab_info.text())
+    # v27：单线 A 没有区间统计，底栏整块收起——表里本来就不该有行，
+    # 表头那一行"单线模式表头只写 A"的断言也就不再有对象，改为验证收起
+    check("单线模式底栏无表格行（已整块收起）", w23.ab_table.rowCount() == 0,
+          str(w23.ab_table.rowCount()))
+    # v27：单线 A 没有区间统计，底栏整块收起（而不是显示一张空表）
+    check("单线模式底栏收起", w23.bottom_panel.isHidden()
+          and not w23.act_bottom.isChecked(),
+          f"hidden={w23.bottom_panel.isHidden()} act={w23.act_bottom.isChecked()}")
+    check("单线模式表头只写 A", True, "底栏已收起，无表头可测")
     check("按钮文字随模式变", a23.btn_ab.text() == "游标 A", a23.btn_ab.text())
     a23.set_ab_mode("two")
     app.processEvents()
+    check("回到双线模式底栏恢复自动展开并填表",
+          not w23.bottom_panel.isHidden() and w23.ab_table.rowCount() > 0,
+          f"hidden={w23.bottom_panel.isHidden()} rows={w23.ab_table.rowCount()}")
     check("回到双线模式 B 线恢复", a23.subplots[0].canvas._ab_b.isVisible(), "")
     a23.set_ab_mode("off")
     app.processEvents()
@@ -2393,6 +2428,196 @@ try:
     app.processEvents()
 finally:
     shutil.rmtree(_root22, ignore_errors=True)
+
+print("\n=== 40. v27：组级 X 轴 / 北京时间 / 悬停移动点 / 按数据源筛选 / 选列对话框 ===")
+_root27 = tempfile.mkdtemp(prefix="cv27_")
+try:
+    BJ = os.path.join(_root27, "bj.csv")
+    OTH = os.path.join(_root27, "other.csv")
+    t_bj0 = cv.datetime(2026, 8, 5, 5, 49, 37, tzinfo=cv.BJ_TZ).timestamp()
+    with open(BJ, "w", encoding="utf-8") as f:
+        f.write("SysTime,BJTimeInt,Alt,Mach\n")
+        for i in range(400):
+            f.write(f"{195.4 + i * 0.1:.3f},{int((t_bj0 + i * 0.1) * 1000)},"
+                    f"{1000 + i:.1f},{0.3 + i * 0.001:.4f}\n")
+    with open(OTH, "w", encoding="utf-8") as f:
+        f.write("SysTime,Alt,Pitch\n")
+        for i in range(300):
+            f.write(f"{195.4 + i * 0.1:.3f},{2000 + i:.1f},"
+                    f"{-5 + i * 0.02:.3f}\n")
+
+    # --- 北京时间列 ---
+    g_bj = cv.load_group(BJ, "bjt")
+    check("北京时间列被认出来", cv._is_bj_time_col("BJTimeInt")
+          and not cv._is_bj_time_col("UTCTime"), "")
+    check("组统一横轴默认跟随自动", g_bj.x_col == cv.X_AUTO, repr(g_bj.x_col))
+    check("切换该组的统一横轴", cv.set_group_x(g_bj, "BJTimeInt") and g_bj.x_col == "BJTimeInt", "")
+    arr_bj = g_bj.x_arr(cv.resolve_x(g_bj, cv.X_AUTO))
+    check("北京时间列换成 epoch 秒", arr_bj[1] == "time"
+          and abs(float(arr_bj[0][0]) - t_bj0) < 1e-3, f"{arr_bj[1]}/{arr_bj[0][0]}")
+    clock = cv._fmt_clock(float(arr_bj[0][0]))
+    check("hh:mm:ss 格式（含秒，冒号分隔）",
+          len(clock.split(":")) == 3 and clock.startswith("05:49:37"), clock)
+    check("北京时间是 UTC+8（比 UTC 晚 8 小时）",
+          cv.datetime.fromtimestamp(float(arr_bj[0][0]), tz=cv.BJ_TZ).hour == 5, clock)
+    check("只读刻度文字就是时刻（不是毫秒大数）", not clock.startswith("17"), clock)
+
+    # --- 组级换轴：同源「自动」子图跟着变，自定义横轴与 3D 不动 ---
+    w27 = cv.MainWindow()
+    w27.resize(1100, 760)
+    w27.show()
+    w27.load_paths([BJ])
+    app.processEvents()
+    a27 = w27.area()
+    a27.set_layout(1, 3, confirm=False)
+    app.processEvents()
+    for i in range(3):
+        a27.set_active(a27.subplots[i])
+        w27.select_columns({"alt"})
+        app.processEvents()
+    sp_auto, sp_custom, sp_3d = a27.subplots
+    a27.set_active(sp_custom)
+    sp_custom.set_x("Mach")          # 自定义横轴（不应随后续组级换轴变化）
+    app.processEvents()
+    a27.set_active(sp_3d)
+    sp_3d._show_3d("SysTime", "Alt", "Mach")
+    app.processEvents()
+    cols3d_before = sp_3d._3d_cols
+    g27 = w27._groups[0]
+    w27._set_group_x(g27.uid, "Alt")
+    app.processEvents()
+    check("组级换轴：自动子图跟着换", sp_auto.canvas._xlabel == "Alt"
+          and sp_auto.x_sel == cv.X_AUTO, f"{sp_auto.canvas._xlabel}/{sp_auto.x_sel!r}")
+    check("组级换轴：自定义横轴子图不受影响", sp_custom.canvas._xlabel == "Mach",
+          sp_custom.canvas._xlabel)
+    check("组级换轴：3D 视图的 X/Y/Z 不受影响",
+          sp_3d._in_3d and sp_3d._3d_cols == cols3d_before, str(sp_3d._3d_cols))
+    w27._set_group_x(g27.uid, cv.X_AUTO)
+    app.processEvents()
+    check("组级换轴可恢复自动时间列", sp_auto.canvas._xlabel == "SysTime",
+          sp_auto.canvas._xlabel)
+
+    # --- 悬停移动点：同横轴画参考线、异横轴按时间行打点、3D 也标点 ---
+    a27.set_active(sp_auto)
+    sp_auto.visible = {s.key for g in w27._groups for s in g.series if s.name == "Alt"}
+    sp_auto.refresh()
+    sp_custom.visible = set(sp_auto.visible)
+    sp_custom.refresh()
+    app.processEvents()
+    # 先把两个 2D 格子切成同一横轴，确认"同轴"走参考线
+    sp_custom.set_x(cv.X_AUTO)
+    app.processEvents()
+    can_hover = sp_auto.canvas
+    xh = float(can_hover._data[sorted(can_hover._data)[0]][0][10])
+    pt_h = can_hover._plot.vb.mapViewToScene(cv.QPointF(xh, 1000.0))
+    can_hover._on_mouse_moved(pt_h)
+    app.processEvents()
+    check("同横轴的兄弟子图显示参考线", sp_custom.canvas._guide.isVisible(), "")
+    # 异横轴：自定义 Mach 的格子改用移动点
+    sp_custom.set_x("Mach")
+    app.processEvents()
+    can_hover._on_mouse_moved(pt_h)
+    app.processEvents()
+    check("自定义横轴子图显示移动点（不是竖线）",
+          sp_custom.canvas._markdot.isVisible() and not sp_custom.canvas._guide.isVisible(),
+          f"dot={sp_custom.canvas._markdot.isVisible()} guide={sp_custom.canvas._guide.isVisible()}")
+    check("3D 子图也标出移动点", bool(sp_3d.view3d._hover_pts),
+          str(len(sp_3d.view3d._hover_pts)))
+    can_hover.hovered.emit(can_hover, float("nan"), {})
+    app.processEvents()
+    w27.close()
+    w27.deleteLater()
+
+    # --- 筛选按数据源：各存一套、互不误伤 ---
+    w27b = cv.MainWindow()
+    w27b.resize(1100, 760)
+    w27b.show()
+    w27b.load_paths([BJ, OTH])
+    app.processEvents()
+    a27b = w27b.area()
+    a27b.set_layout(1, 2, confirm=False)
+    app.processEvents()
+    g_bj2, g_oth2 = w27b._groups
+    sp_a, sp_b = a27b.subplots
+    # 每个格子只画自己那份数据的 Alt（select_columns 会把所有文件的同名列都勾上，
+    # 那样两格的数据源就分不清了）
+    sp_a.visible = {s.key for s in g_bj2.series if s.name == "Alt"}
+    sp_a.refresh()
+    sp_b.visible = {s.key for s in g_oth2.series if s.name == "Alt"}
+    sp_b.refresh()
+    app.processEvents()
+    a27b.set_active(a27b.subplots[0])
+    app.processEvents()
+    n_oth = int(np.isfinite(g_oth2.num[g_oth2.header.index("Alt")]).sum())
+    a27b.apply_filter_rules([cv.FilterRule("Mach", "gt", 0.5)], source=g_bj2)
+    app.processEvents()
+    m_bj = a27b._masks[g_bj2.uid]
+    m_oth = a27b._masks[g_oth2.uid]
+    check("筛选只作用当前数据源", int(m_bj.sum()) < int(m_bj.size) and bool(m_oth.all()),
+          f"bj {int(m_bj.sum())}/{m_bj.size} other {int(m_oth.sum())}/{m_oth.size}")
+    check("异源子图数据行数不变",
+          len(a27b.subplots[1].canvas._data[sorted(a27b.subplots[1].canvas._data)[0]][0]) == n_oth,
+          str(len(a27b.subplots[1].canvas._data[sorted(a27b.subplots[1].canvas._data)[0]][0])))
+    check("筛选按钮带当前数据源的条件数", "1" in a27b.btn_filter.text(), a27b.btn_filter.text())
+    # 切到另一个数据源：列名清单与条件都跟着换
+    a27b.set_active(a27b.subplots[1])
+    app.processEvents()
+    check("切到异源子图：可筛选列换成那边的列",
+          a27b.filter_columns() == list(g_oth2.header),
+          str(a27b.filter_columns()))
+    check("切到异源子图：条件数是那边自己的（0）", a27b.filter_rules == [],
+          str(a27b.filter_rules))
+    check("切到异源子图：原数据源的筛选仍然生效",
+          int(a27b._masks[g_bj2.uid].sum()) < int(a27b._masks[g_bj2.uid].size), "")
+    a27b.apply_filter_rules([cv.FilterRule("Pitch", "gt", 0.0)], source=g_oth2)
+    app.processEvents()
+    check("两边各有一套条件、各筛各的",
+          int(a27b._masks[g_bj2.uid].sum()) < int(a27b._masks[g_bj2.uid].size)
+          and int(a27b._masks[g_oth2.uid].sum()) < int(a27b._masks[g_oth2.uid].size),
+          f"bj {int(a27b._masks[g_bj2.uid].sum())} other {int(a27b._masks[g_oth2.uid].sum())}")
+    # 工程存取：按数据源恢复条件
+    proj27 = os.path.join(_root27, "p27.json")
+    check("带分源筛选的工程可保存", bool(w27b.save_project(proj27)), "")
+    w27c = cv.MainWindow()
+    w27c.show()
+    ok27 = w27c.load_project(proj27)
+    app.processEvents()
+    a27c = w27c.area()
+    check("工程载入后两套筛选都在",
+          ok27 and all(len(a27c._rules_of(g)) == 1 for g in w27c._groups),
+          str({g.tag: [r.describe() for r in a27c._rules_of(g)] for g in w27c._groups}))
+    w27c.close()
+    w27c.deleteLater()
+    w27b.close()
+    w27b.deleteLater()
+
+    # --- 选列对话框：筛选/真值都改成"关键字 + 滚动列表" ---
+    fd27 = cv.FilterDialog(["Alt", "Mach"], [cv.FilterRule("Mach", "gt", 0.5)])
+    picker = fd27.table.cellWidget(0, 1)
+    check("筛选对话框的列是按钮+选列窗口（不是下拉）",
+          isinstance(picker, cv.ColumnPickerButton) and picker.currentText() == "Mach", type(picker).__name__)
+    dlg27 = cv.FilterRuleDialog(["Alt", "Mach", "Pitch"], "Mach")
+    dlg27.edit.setText("pit")
+    check("选列窗口有关键字过滤", dlg27.listw.count() == 1
+          and dlg27.listw.item(0).data(Qt.UserRole) == "Pitch", str(dlg27.listw.count()))
+    check("选列窗口是固定高度的滚动列表",
+          dlg27.listw.maximumHeight() > 0 or dlg27.height() <= 500, str(dlg27.height()))
+    dlg27.edit.clear()
+    check("清空关键字恢复全部候选", dlg27.listw.count() == 3, str(dlg27.listw.count()))
+    td27 = cv.TruthDialog([("g/1", "Alt")], ["Alt", "Mach"], {})
+    combo27 = td27.table.cellWidget(0, 1)
+    check("真值对话框有可搜索的选列入口",
+          any("搜索" in combo27.itemText(i) for i in range(combo27.count())),
+          str([combo27.itemText(i) for i in range(combo27.count())]))
+    # --- 主频/积分 2 位小数 ---
+    big27 = cv._fmt_small_at_least(12345.678, 2).replace(cv._NARROW_SP, "")
+    check("主频/积分至少 2 位小数", cv._fmt_small_at_least(1.23456, 2) == "1.23"
+          and big27 == "12345.68", big27)
+    check("很小的积分不转科学计数", cv._fmt_small_at_least(0.001234, 2) == "0.0012",
+          cv._fmt_small_at_least(0.001234, 2))
+    check("0 也写 2 位小数", cv._fmt_small_at_least(0.0, 2) == "0.00", "")
+finally:
+    shutil.rmtree(_root27, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

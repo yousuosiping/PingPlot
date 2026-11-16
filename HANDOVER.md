@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v26**（`curveview.py` 6993 行，自测 463 条全通过）
+> 当前版本：**v27**（`curveview.py` 7188 行，自测 498 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -51,8 +51,8 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 | 文件 | 作用 |
 |---|---|
 | `curveview.py` | **主程序**，单文件（含 UI、绘图、统计、工程存取） |
-| `selftest_curveview.py` | **自测**，39 节 / 463 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v26.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
+| `selftest_curveview.py` | **自测**，40 节 / 498 条断言，offscreen 跑 |
+| `shot_v10.py` … `shot_v27.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
 | `curveview.cvproj.json` | 一份示例工程（早期版本存的，字段不全，仅作参考） |
@@ -99,10 +99,12 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 
 一张子图 = `QStackedWidget`（第 0 页 2D `PlotCanvas`，第 1 页 3D `Curve3DView`）+ 标题条。
 
-- 状态：`visible`(key 集合)、`x_sel`、`pstyle`、`_fmask`（筛选行掩码）、`_filter_ver`、
-  `_in_3d`、`_3d_cols`、`owner_area`（由 `PlotArea` 设置）。
+- 状态：`visible`(key 集合)、`x_sel`（""=跟随该组的统一横轴）、`pstyle`、
+  `_fmask`（筛选行掩码）、`_filter_ver`、`_in_3d`、`_3d_cols`、`owner_area`（由 `PlotArea` 设置）。
 - `refresh()`：按 `visible` 切片数据 → `canvas.set_curve`；同时重算纵轴、图例、AB 标记、
-  3D 数据（若在 3D 页）。
+  3D 数据（若在 3D 页）。签名里带 `g.x_col`：工作组级换轴会自动重切"跟随自动"的格子。
+- 悬停：`canvas.mark_at_time(t)`（异横轴子图按时间行打点）、`clear_mark()`；
+  3D 子图用 `view3d.set_hover_point()`。
 - 交互：`_build_menu()`（右键菜单：设置横轴 / 3D 曲线 / 清空 / 复制子图到剪贴板 /
   **复制到新绘图区（放大观察）** / 导出）、
   `_ask_3d()`、`_show_3d(x,y,z)`（3317）、`_back_to_2d()`、`set_ab3d(a,b)`、
@@ -112,11 +114,14 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 
 一个标签页 = 头部工具条（绘图区下拉、行列、筛选/AB/频谱、复制图/清空/自动缩放）+ 子图网格。
 
-- 状态：`_groups`、`subplots`、`rows/cols`、`default_style`、`filter_rules`/`_masks`、
+- 状态：`_groups`、`subplots`、`rows/cols`、`default_style`、`filter_rules`（当前数据源那套）/
+  `_rules_by_src`（**每个数据源一套筛选规则**，键是文件绝对路径）/ `_masks`、
   `ab_mode("off"/"one"/"two")`/`ab_a`/`ab_b`、`truth_modes`、`derived`（频谱来源）。
-- 关键方法：`set_layout()`、`apply_filter_rules()`、`apply_style()`、
-  `set_ab_mode()`（4140）、`_sync_ab_all()`（4192）、`_ab_point_marks()`、
-  `_ab_rows()`（4269）、`_emit_ab_stats()`、`make_spectrum()`（4434）。
+- 关键方法：`set_layout()`、`apply_filter_rules(rules, source=)`、`apply_style()`、
+  `data_source_of()` / `filter_source()` / `source_subplots()`（筛选按数据源分流）、
+  `set_ab_mode()`、`_sync_ab_all()`、`_ab_point_marks()`、`_ab_rows()`、
+  `_emit_ab_stats()`（单线发 None → 底栏收起）、`make_spectrum()`、
+  `_on_hover()`（同轴参考线 / 异轴与 3D 移动点）。
 - 通知链：子图 `changed` → `_on_sub_changed()` → `changed`（窗口重建树）+ `_ab_update()`。
 
 ### 4.5 3D `Curve3DView(pg.PlotWidget)` —— 2782
@@ -152,9 +157,10 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 
 ### 4.7 对话框
 
-`AxisDialog`（挑横轴，可过滤）· `FilterDialog`（筛选条件表，带勾选列）·
-`TruthDialog`（逐曲线真值）· `CurveStyleDialog`（预设色板+线型）·
-`Plot3DDialog`（X/Y/Z 三列）· `StyleDialog`（全局绘图样式）。
+`AxisDialog`（挑横轴，可过滤）· `FilterRuleDialog`（**可搜索的选列窗口**，筛选/真值/3D 共用）·
+`ColumnPickerButton`（表格里的"按钮 + ▾"，点开就是上面那个窗口）·
+`FilterDialog`（筛选条件表，带勾选列）· `TruthDialog`（逐曲线真值）·
+`CurveStyleDialog`（预设色板+线型）· `Plot3DDialog`（X/Y/Z 三列）· `StyleDialog`（全局绘图样式）。
 
 ---
 
@@ -168,8 +174,11 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 | AB 读数 | **只写数字**；A 的读数在竖线**左侧**、B 的在**右侧**（锚点固定，不自动翻边） | `_refresh_ab_marks()` |
 | AB 时间块 | 与横轴刻度**同一行**、深灰底白字、**2 位小数**；三块允许重叠；中间块只写区间数字 | 场景项 `_ab_axis_texts` + `_place_ab_axis_texts()` |
 | AB 时间口径 | 底栏「开始/结束/间隔」= **游标位置**；「开始值/结束值/最大最小」= **最近采样点** | `_ab_rows()` |
-| 单线模式 | 只画 A、只写一个时间块；底栏只填「开始时间/开始值」，其余**留空** | `ab_mode == "one"` |
-| 筛选 | 删行后折线在断口处**断开**（NaN），分析数组保持紧凑 | `Group.gap_positions()` + `set_curve(breaks=)` |
+| 单线模式 | 只画 A、只写一个时间块；**底栏整块收起**（没有区间统计） | `ab_mode == "one"` → `_emit_ab_stats()` 发 None |
+| 筛选 | **按数据源各一套**：只作用同数据源的子图；删行后折线在断口处断开（NaN），分析数组保持紧凑 | `_rules_by_src` + `Group.gap_positions()` + `set_curve(breaks=)` |
+| 横轴 | 子图 `x_sel=""` = 跟随该数据源的「X 轴数据列」；显式选过列 = 自定义，不跟着变；3D 的 X/Y/Z 独立 | `Group.x_col` / `resolve_x()` |
+| 北京时间 | 列名含 BJ/北京/localtime 的列做横轴时按 **hh:mm:ss** 显示（打包十进制或 epoch 都认）；状态栏读数也用北京时间 | `_is_bj_time_col()` / `_bj_time_array()` / `_ClockAxisItem` |
+| 主频/积分 | 底栏至少 **2 位小数**，不用科学计数（0.001234 → 0.0012） | `_fmt_small_at_least()` |
 | 频谱 | 单边幅值谱；**先去线性趋势**；每条曲线单独成组；Y 轴写「幅值」；X 轴「频率 (Hz)」；频谱区禁止再做频谱 | `make_spectrum()` / `_single_sided_amp()` |
 | 3D | 一条 X/Y/Z 折线；AB 在 3D 里是**点**（单线只标 A） | `_show_3d` / `set_ab3d` |
 
@@ -190,13 +199,14 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
     {
       "name": "绘图区 1", "rows": 2, "cols": 2,
       "style": { /* PlotStyle 全字段 */ },
-      "filter": [{"col": "Mach", "op": "gt", "v1": 0.3, "v2": 0.0}],
+      "filter": [{"col": "Mach", "op": "gt", "v1": 0.3, "v2": 0.0}],   // 当前数据源那套（兼容旧版）
+      "filter_by_src": {"C:/data/flight.csv": [{"col": "Mach", "op": "gt", "v1": 0.3, "v2": 0.0}]},
       "ab": {"on": true, "mode": "two", "a": 800.0, "b": 1600.0},
       "truth": [[["C:/data/flight.csv", "Alt"], ["col", "Roll"]]],  // 逐曲线真值
       "derived": null,                       // 频谱区：{"kind":"spectrum","source":0,"sub":0,"x":"","ab":[a,b]}
       "subplots": [
         {
-          "x": "",                           // "" = 自动（时间列）
+          "x": "",                           // "" = 跟随该数据源的统一横轴；否则是自定义列名
           "visible": [["C:/data/flight.csv", "Alt"]],
           "yrange": [0.0, 9500.0],
           "style": { /* 该格 PlotStyle */ },
@@ -217,17 +227,17 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 463 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 498 条 PASS
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
-python shot_v26.py
+python shot_v27.py
 ```
 
 - 断言写法：`check("描述", 条件, "失败时打印的值")`，按 `=== N. 标题 ===` 分节（1~39）。
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 463）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 498）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -284,7 +294,7 @@ python -m py_compile curveview.py selftest_curveview.py
 python selftest_curveview.py        # 记下 PASS 条数与"全部通过"，退出码应为 0
 
 # 2) 看一眼现状
-python shot_v26.py                  # 出 3 张图：悬停读数 / 3D / 复制放大区
+python shot_v27.py                  # 出 5 张图：组级 X 轴 / 移动点 / 筛选 / 选列 / 单线底栏
 ```
 
 改动时请遵守：
@@ -304,6 +314,8 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v21 双箭头/轴刻度行时间块/3D 子图首版 → v22 预设样式/文件菜单与工程存取/底栏拖拽与导出
 → v23 3D 三列与右键修复、AB 三种游标 → v24 3D 版式对齐 MATLAB、悬停读数、时间一致
 → v25 读数统一 2 位、拖拽让位、3D 四面墙双向网格、复制到新绘图区
-→ **v26 3D 改 MATLAB 版式（黑框/三面网格/水平刻度/真实刻度值）+ 子图右键「复制到新绘图区」入口**。
+→ v26 3D 改 MATLAB 版式（黑框/三面网格/水平刻度/真实刻度值）+ 子图右键「复制到新绘图区」入口
+→ **v27 组级「X 轴数据列」+ 北京时间 hh:mm:ss、悬停移动点联动 2D/3D、单线 A 收底栏、
+筛选按数据源各一套、筛选/真值选列改可搜索滚动列表、主频积分 2 位小数**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
