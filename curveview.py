@@ -1663,18 +1663,6 @@ class _ValueAxisItem(_NoZeroTicksMixin, pg.AxisItem):
     """普通数值轴：同样跳过零长度刻度线。"""
 
 
-class _MappedAxisItem(_ValueAxisItem):
-    """右 Y 轴：刻度画在"映射后的显示坐标"上，标签反算回原始值。"""
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.inv = None
-
-    def tickStrings(self, values, scale, spacing):      # noqa: N802
-        vals = [self.inv(v) if self.inv is not None else v for v in values]
-        return pg.AxisItem.tickStrings(self, vals, scale, spacing)
-
-
 class _ClockAxisItem(_NoZeroTicksMixin, pg.AxisItem):
     """北京时间的横轴：刻度画成 hh:mm:ss（数值是 epoch 秒，由 _bj_time_array 换好）。"""
 
@@ -1771,10 +1759,11 @@ class PlotCanvas(pg.PlotWidget):
         self._disp: dict[str, np.ndarray] = {}   # 显示用 y（归一化/堆叠后）
         self._base_disp: dict[str, np.ndarray] = {}  # 映射右轴前的显示 y
         self._breaks: dict[str, np.ndarray | None] = {}
-        self._right_keys: set[str] = set()
-        self._right_raw: tuple[float, float] = (0.0, 1.0)
-        self._right_map: tuple[float, float, float, float] | None = None
-        self._applying_right = False
+        # 独立 Y 轴：每条曲线在左侧单独一条彩色轴
+        self._indep_keys: set[str] = set()
+        self._indep_raw: dict[str, tuple[float, float]] = {}
+        self._indep_maps: dict[str, tuple[float, float, float, float]] = {}
+        self._applying_indep = False
         self._meta: dict[str, tuple[str, str]] = {}     # key -> (列名, 组显示名)
         self._color: dict[str, str] = {}
         self._lstyle: dict[str, str] = {}               # key -> 线型
@@ -1814,9 +1803,7 @@ class PlotCanvas(pg.PlotWidget):
         axis_l.enableAutoSIPrefix(False)
         self._plot.setAxisItems({"left": axis_l})
 
-        self._right_axis = _MappedAxisItem("right")
-        self._plot.setAxisItems({"right": self._right_axis})
-        self._plot.vb.sigYRangeChanged.connect(self._sync_right_to_view)
+        self._plot.vb.sigYRangeChanged.connect(self._sync_indeps_to_view)
         self._plot.showAxis("right", False)
 
         axis = self._new_axis("bottom", "index")
@@ -2053,8 +2040,8 @@ class PlotCanvas(pg.PlotWidget):
     def left_axis(self) -> pg.AxisItem:
         return self._plot.getAxis("left")
 
-    def left_axis_need(self) -> int:
-        """这条纵轴"需要"多宽（像素），供同列子图取齐。"""
+    def _base_left_need(self) -> int:
+        """主左轴本身需要多宽（不含独立轴）。"""
         ax = self.left_axis()
         if not ax.isVisible():
             return 0
@@ -2083,6 +2070,76 @@ class PlotCanvas(pg.PlotWidget):
         return int(widest + max(0, int(style["tickLength"]))
                    + int(style["tickTextOffset"][0]) + 4)
 
+    def left_axis_need(self) -> int:
+        """主左轴 + 每条独立轴占一条竖带。"""
+        n = len(self._visible_indep_keys()) if hasattr(self, "_curves") else 0
+        return self._base_left_need() + 56 * n
+
+    def paintEvent(self, ev) -> None:        # noqa: N802
+        super().paintEvent(ev)
+        self._paint_indep_strips()
+
+    def _paint_indep_strips(self) -> None:
+        """在主左轴左侧画多条独立 Y 轴：曲线颜色 + 曲线名。"""
+        if not hasattr(self, "_plot") or not hasattr(self, "_curves"):
+            return
+        keys = self._visible_indep_keys()
+        if not keys:
+            return
+        r = self._plot.vb.sceneBoundingRect()
+        tl = self.mapFromScene(r.topLeft())
+        br = self.mapFromScene(r.bottomRight())
+        left, top, bottom = tl.x(), tl.y(), br.y()
+        if bottom <= top:
+            return
+        base = max(24, self._base_left_need())
+        strip = 56
+        fam = self._style.font_family or QApplication.font().family()
+        name_font = QFont(fam)
+        name_font.setPointSize(max(7, int(round(self.eff_font_pt() - 1))))
+        name_font.setBold(True)
+        tick_font = QFont(fam)
+        tick_font.setPointSize(max(6, int(round(self.eff_font_pt() - 2))))
+        fm = QFontMetrics(tick_font)
+        nfm = QFontMetrics(name_font)
+        (lo, hi) = self._plot.vb.viewRange()[1]
+        if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
+            return
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.Antialiasing, True)
+        try:
+            for i, key in enumerate(keys):
+                color = QColor(self._color.get(key, PLOT_FG))
+                x = left - base - i * strip - 8
+                p.setPen(QPen(color, 1.2))
+                p.drawLine(int(x), int(top), int(x), int(bottom))
+                rng = self._indep_raw.get(key)
+                if rng is None:
+                    continue
+                rlo, rhi = rng
+                if abs(rhi - rlo) < 1e-12:
+                    continue
+                p.setFont(tick_font)
+                p.setPen(QPen(color, 1))
+                for v in np.linspace(rlo, rhi, 5):
+                    disp = lo + (float(v) - rlo) * (hi - lo) / (rhi - rlo)
+                    yy = top + (hi - disp) / (hi - lo) * (bottom - top)
+                    if yy < top + 1 or yy > bottom - 1:
+                        continue
+                    p.drawLine(int(x) - 3, int(yy), int(x), int(yy))
+                    text = f"{float(v):.5g}"
+                    p.drawText(int(x) - 6 - fm.horizontalAdvance(text),
+                               int(yy + fm.ascent() * 0.35), text)
+                # 曲线名贴在轴顶部
+                name, tag = self._meta.get(key, (key, ""))
+                label = f"{tag}/{name}" if tag else name
+                label = nfm.elidedText(label, Qt.ElideRight, strip - 10)
+                p.setFont(name_font)
+                p.setPen(QPen(color, 1))
+                p.drawText(int(x) - strip + 4, int(top + nfm.ascent() + 2), label)
+        finally:
+            p.end()
+
     def _base_font_pt(self) -> float:
         """相对字号的基准（pt）：随子图尺寸走。"""
         d = max(120, min(self.width(), self.height()))
@@ -2109,7 +2166,7 @@ class PlotCanvas(pg.PlotWidget):
         tick_font.setItalic(style.font_italic)
 
         axis_lw = max(1.0, self._rel_lw())
-        for side in ("left", "bottom", "right"):
+        for side in ("left", "bottom"):
             ax = self._plot.getAxis(side)
             # 日期轴的月/日/时是多级文字（maxTextLevel 掐成 0 会一个都不显示）；
             # 数值轴和北京时间轴只有一级，保持 0 免得次刻度也标数字。
@@ -2152,7 +2209,6 @@ class PlotCanvas(pg.PlotWidget):
         if log_now:
             self._plot.enableAutoRange(axis="y")
         self._apply_pens()
-        self._color_right_axis()
 
     def _size_key(self) -> tuple[int, int]:
         return (self.width(), self.height())
@@ -2478,32 +2534,24 @@ class PlotCanvas(pg.PlotWidget):
         v = float(arr[i])
         return v if np.isfinite(v) else raw
 
-    def _color_right_axis(self) -> None:
-        """右轴本身用对应曲线的颜色：单条右曲线时取它，多条时取第一条。"""
-        rights = [k for k in self._curves
-                  if k in self._right_keys and self._curves[k].isVisible()]
-        if not rights:
-            self._right_axis.setPen(pg.mkPen(GRID, width=1))
-            self._right_axis.setTextPen(pg.mkPen(PLOT_FG))
-            return
-        color = self._color.get(rights[0], PLOT_FG)
-        self._right_axis.setPen(pg.mkPen(color, width=max(1.0, self._rel_lw())))
-        self._right_axis.setTextPen(pg.mkPen(color))
+    def _visible_indep_keys(self) -> list[str]:
+        return [k for k, it in self._curves.items()
+                if k in self._indep_keys and it.isVisible()]
 
-    def set_right_keys(self, keys) -> None:
-        """指定哪些曲线走右 Y 轴；空集合就隐藏右轴。"""
+    def set_indep_keys(self, keys) -> None:
+        """指定哪些曲线各用一条左侧独立 Y 轴；空集合就没有独立轴。"""
         keys = set(keys or ())
-        if keys == self._right_keys:
+        if keys == self._indep_keys:
             return
-        self._right_keys = keys
-        if not keys:
-            self._plot.showAxis("right", False)
-            self._right_map = None
-            self._right_axis.inv = None
-            self._color_right_axis()
+        self._indep_keys = keys
+        self._indep_raw.clear()
+        self._indep_maps.clear()
+        self.left_axis().setWidth(self.left_axis_need())
+        self.viewport().update()
         self._refresh_labels()
 
-    def _right_span(self, key: str, fit: bool) -> tuple[float, float] | None:
+    # 兼容旧调用（v46 的右轴 API）
+    def _indep_span(self, key: str, fit: bool) -> tuple[float, float] | None:
         arr = self._base_disp.get(key)
         pair = self._data.get(key)
         if arr is None or pair is None:
@@ -2520,32 +2568,6 @@ class PlotCanvas(pg.PlotWidget):
         if not seg.size:
             return None
         return float(seg.min()), float(seg.max())
-
-    def _paint_right(self, target: tuple[float, float]) -> None:
-        """把右轴曲线按 target 显示范围重画；标签反算原始值。"""
-        if not self._right_keys:
-            return
-        rlo, rhi = self._right_raw
-        lo, hi = target
-        span = hi - lo
-        rspan = rhi - rlo
-        self._right_map = (rlo, rhi, lo, hi)
-        if abs(rspan) < 1e-12:
-            self._right_axis.inv = lambda _v: rlo
-            for key in self._right_keys:
-                base = self._base_disp.get(key)
-                if base is None:
-                    continue
-                disp = np.full_like(base, (lo + hi) / 2.0)
-                self._set_display(key, disp)
-            return
-        scale = span / rspan
-        self._right_axis.inv = lambda v: rlo + (float(v) - lo) / scale
-        for key in self._right_keys:
-            base = self._base_disp.get(key)
-            if base is None:
-                continue
-            self._set_display(key, lo + (base - rlo) * scale)
 
     def _set_display(self, key: str, disp: np.ndarray) -> None:
         item = self._curves.get(key)
@@ -2565,60 +2587,76 @@ class PlotCanvas(pg.PlotWidget):
         if finite.size:
             self._yrange[key] = (float(finite.min()), float(finite.max()))
 
-    def apply_right_axis(self, fit_window: bool = False) -> bool:
-        """左右轴各自量程；把右轴曲线映射进左轴坐标。没有右轴返回 False。"""
+    def _paint_indeps(self, target: tuple[float, float]) -> None:
+        """把每条独立轴曲线映射到当前左轴显示范围。"""
+        if not self._indep_keys:
+            return
+        lo, hi = target
+        span = hi - lo
+        for key in self._visible_indep_keys():
+            rng = self._indep_raw.get(key)
+            base = self._base_disp.get(key)
+            if rng is None or base is None:
+                continue
+            rlo, rhi = rng
+            rspan = rhi - rlo
+            self._indep_maps[key] = (rlo, rhi, lo, hi)
+            if abs(rspan) < 1e-12:
+                self._set_display(key, np.full_like(base, (lo + hi) / 2.0))
+            else:
+                self._set_display(key, lo + (base - rlo) * (span / rspan))
+        self.viewport().update()
+
+    def apply_indep_axes(self, fit_window: bool = False) -> bool:
+        """左轴按普通曲线定量程；每条独立轴曲线各自映射进左轴坐标。"""
         visible = [k for k, it in self._curves.items() if it.isVisible()]
-        rights = [k for k in visible if k in self._right_keys]
-        if not rights:
-            self._plot.showAxis("right", False)
-            self._right_map = None
-            self._right_axis.inv = None
+        indeps = [k for k in visible if k in self._indep_keys]
+        if not indeps:
+            self._indep_maps.clear()
+            self.viewport().update()
             return False
-        self._plot.showAxis("right", True)
-        self._color_right_axis()
-        lefts = [k for k in visible if k not in self._right_keys]
-        spans = [(k, self._right_span(k, fit_window)) for k in rights]
-        spans = [(k, r) for k, r in spans if r is not None]
-        if not spans:
-            return False
-        rlo = min(r[0] for _k, r in spans)
-        rhi = max(r[1] for _k, r in spans)
-        if rhi <= rlo:
-            rhi = rlo + 1.0
-        self._right_raw = (rlo, rhi)
-        lspans = [(k, self._right_span(k, fit_window)) for k in lefts]
+        lefts = [k for k in visible if k not in self._indep_keys]
+        lspans = [(k, self._indep_span(k, fit_window)) for k in lefts]
         lspans = [(k, r) for k, r in lspans if r is not None]
+        ispans = [(k, self._indep_span(k, fit_window)) for k in indeps]
+        ispans = [(k, r) for k, r in ispans if r is not None]
+        if not ispans:
+            return False
+        self._indep_raw = {k: r for k, r in ispans}
         if lspans:
             lo = min(r[0] for _k, r in lspans)
             hi = max(r[1] for _k, r in lspans)
         else:
-            lo, hi = rlo, rhi
+            lo = min(r[0] for _k, r in ispans)
+            hi = max(r[1] for _k, r in ispans)
         if hi - lo < 1e-12:
             lo, hi = lo - 1.0, hi + 1.0
         pad = (hi - lo) * 0.04
         lo, hi = lo - pad, hi + pad
-        self._applying_right = True
+        self._applying_indep = True
         try:
             self._plot.setYRange(lo, hi, padding=0)
-            self._paint_right((lo, hi))
+            self._paint_indeps((lo, hi))
         finally:
-            self._applying_right = False
+            self._applying_indep = False
         self._refresh_labels()
         return True
 
-    def _sync_right_to_view(self, *_args) -> None:
-        """用户缩放/平移纵轴后，右轴曲线跟着填满当前显示范围。"""
-        if self._applying_right or not self._right_keys or self._right_map is None:
+    # 兼容旧调用（v46 的右轴 API）
+    def _sync_indeps_to_view(self, *_args) -> None:
+        """用户缩放/平移纵轴后，独立轴曲线跟着填满当前显示范围。"""
+        if self._applying_indep or not self._indep_keys:
             return
         (lo, hi) = self._plot.vb.viewRange()[1]
         if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
             return
-        self._applying_right = True
+        self._applying_indep = True
         try:
-            self._paint_right((float(lo), float(hi)))
+            self._paint_indeps((float(lo), float(hi)))
         finally:
-            self._applying_right = False
+            self._applying_indep = False
 
+    # 兼容旧调用（v46 的右轴 API）
     def has_curve(self, key: str, sig: tuple) -> bool:
         """这条曲线是否已经按同一份数据喂过了。"""
         return self._drawn.get(key) == sig and key in self._curves
@@ -2698,7 +2736,7 @@ class PlotCanvas(pg.PlotWidget):
         self._refresh_labels()      # 图例跟着可见集合走
         if not self._curves:
             return
-        if self._right_keys and self.apply_right_axis():
+        if self._indep_keys and self.apply_indep_axes():
             return
         if self._style.log_y:
             self._plot.enableAutoRange(axis="y")
@@ -2722,7 +2760,7 @@ class PlotCanvas(pg.PlotWidget):
         """把纵轴对到"当前横轴窗口里真的有数据"的那一段。"""
         if not self._visible_items():
             return
-        if self._right_keys and self.apply_right_axis(fit_window=True):
+        if self._indep_keys and self.apply_indep_axes(fit_window=True):
             return
         (x0, x1), _ = self._plot.vb.viewRange()
         if not (np.isfinite(x0) and np.isfinite(x1)) or x1 <= x0:
@@ -4469,7 +4507,7 @@ class SubPlot(QFrame):
         # 纵轴显示方式：raw 原始 / norm 0-1；stack 叠加偏移
         self.view_mode: str = "raw"
         self.stack: bool = False
-        self.right_keys: set[str] = set()   # 走右 Y 轴的曲线
+        self.indep_keys: set[str] = set()   # 走独立 Y 轴的曲线
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -4557,17 +4595,17 @@ class SubPlot(QFrame):
         self.axes_dirty.emit()
 
     # -- 右键菜单 ------------------------------------------------------
-    def set_right_keys(self, keys) -> None:
+    def set_indep_keys(self, keys) -> None:
         keys = set(keys or ())
-        if keys == self.right_keys:
+        if keys == self.indep_keys:
             return
-        self.right_keys = keys
-        self.canvas.set_right_keys(keys)
+        self.indep_keys = keys
+        self.canvas.set_indep_keys(keys)
         self.refresh()
         self.changed.emit()
         self.axes_dirty.emit()
 
-    def _ask_right_axis(self) -> None:
+    def _ask_indep_axes(self) -> None:
         entries = []
         for key in self.canvas.visible_keys():
             name, tag = self.canvas._meta.get(key, (key, ""))
@@ -4575,9 +4613,9 @@ class SubPlot(QFrame):
         if not entries:
             self._notify("当前子图没有可见曲线")
             return
-        dlg = RightAxisDialog(entries, self.right_keys, self)
+        dlg = IndepAxisDialog(entries, self.indep_keys, self)
         if dlg.exec() == QDialog.Accepted:
-            self.set_right_keys(dlg.keys())
+            self.set_indep_keys(dlg.keys())
 
     def _notify(self, text: str) -> None:
         """子图没有状态栏，借 owner_area 的提示；没有就弹一下。"""
@@ -4585,13 +4623,13 @@ class SubPlot(QFrame):
         if area is not None:
             area._notify(text)
         else:
-            QMessageBox.information(self, "右 Y 轴", text)
+            QMessageBox.information(self, "独立 Y 轴", text)
 
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。"""
         m = QMenu(self)
         m.addAction(f"设置横轴…（当前：{self.x_label()}）", self._ask_x)
-        m.addAction(f"右 Y 轴曲线…（{len(self.right_keys)} 条）", self._ask_right_axis)
+        m.addAction(f"独立 Y 轴曲线…（{len(self.indep_keys)} 条）", self._ask_indep_axes)
         if self._in_3d:
             m.addAction("转为二维曲线（保留 X/Y 轴）", self._back_to_2d_keep_xy)
         else:
@@ -4888,7 +4926,7 @@ class SubPlot(QFrame):
             return
 
         self.canvas.set_stacked(self.stack)
-        self.canvas.set_right_keys(self.right_keys)
+        self.canvas.set_indep_keys(self.indep_keys)
         was_empty = not self.canvas.visible_keys()
         old_axis = (self.canvas._xkind, self.canvas._xlabel)
         kind, label = self.x_axis_meta()
@@ -6409,13 +6447,13 @@ class ExportDataDialog(QDialog):
         return (self.scope.currentData(), bool(self.range.currentData()))
 
 
-class RightAxisDialog(QDialog):
-    """选择哪些可见曲线走右 Y 轴。"""
+class IndepAxisDialog(QDialog):
+    """选择哪些可见曲线走独立 Y 轴。"""
 
     def __init__(self, entries: list[tuple[str, str]], checked,
                  parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("右 Y 轴曲线")
+        self.setWindowTitle("独立 Y 轴曲线")
         self.setMinimumWidth(300)
         self._entries = list(entries)
         lay = QVBoxLayout(self)
@@ -8124,7 +8162,7 @@ class MainWindow(QMainWindow):
             "xrange": [float(x0), float(x1)],
             "yrange": [float(y0), float(y1)],
             "style": asdict(sp.pstyle),
-            "right": [ref for k in sp.right_keys
+            "indep": [ref for k in sp.indep_keys
                       if (ref := self._series_ref_of_key(k))],
             "view": sp.view_mode,
             "stack": bool(sp.stack),
@@ -8516,8 +8554,8 @@ class MainWindow(QMainWindow):
             sp.set_x(x_sel)
         sp.view_mode = sd.get("view") if sd.get("view") in ("raw", "norm") else "raw"
         sp.stack = bool(sd.get("stack"))
-        sp.right_keys = {k for k in (self._key_for_ref(r)
-                                     for r in sd.get("right", [])) if k}
+        sp.indep_keys = {k for k in (self._key_for_ref(r)
+                                     for r in sd.get("indep", sd.get("right", []))) if k}
         keys = {self._key_for_ref(r) for r in sd.get("visible", [])}
         sp.visible = {k for k in keys if k}
         sp.refresh()

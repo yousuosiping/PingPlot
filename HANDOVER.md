@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v48**（`curveview.py` 9154 行，自测 656 条全通过）
+> 当前版本：**v49**（`curveview.py` 9192 行，自测 656 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -203,7 +203,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 自定义数据 | 用表达式从现有列生成新列：`Alt*3.28084`、`deriv(Alt)`、`smooth(Alt,5)`、`col("带空格列")`；结果进工作区，可筛选/AB/导出，工程里按表达式重算 | `_eval_derived()` / `add_derived_column()` / `DerivedDialog` |
 | 批量出图 | 每个绘图区/子图各出一张 PNG/PDF/SVG，文件名带区名/子图名 | `batch_export_images()` |
 | 自动保存 | 有改动 8s 后写 `recovery.json`；正常退出/保存工程时删除；下次启动询问恢复 | `_mark_dirty/_autosave/_maybe_recover` |
-| 多 Y 轴 | 子图右键“右 Y 轴曲线…”勾选若干条走右侧独立量程；右轴刻度反算回原始值，左轴只按左曲线定范围；右轴轴线/刻度用对应曲线颜色；读数仍原始值；随工程保存 | `PlotCanvas.set_right_keys/apply_right_axis/_MappedAxisItem` |
+| 多 Y 轴（左侧） | 子图右键“独立 Y 轴曲线…”勾选若干条；每条在左侧单独一条竖带，轴名/刻度/轴线用该曲线颜色；左主轴只按普通曲线定量程；独立轴曲线各自映射；读数仍原始值；随工程保存 | `PlotCanvas.set_indep_keys/apply_indep_axes/_paint_indep_strips` |
 | 显示方式 | 每个子图可选原始值 / 归一化 0-1，可“堆叠显示”把曲线错开；堆叠时纵轴隐藏叠加坐标数字、轴名写“归一化（堆叠）”；只改显示，读数与 A/B 统计仍用原始值；随工程保存 | `SubPlot.set_view_mode/set_stack` / `_display_y` |
 | 子图布局 | 等分网格，或自定义每行/每列的格数（不规则）；**缩小行列只收起不删除**，恢复后对象/横轴/可见曲线/缩放都原样回来；拖子图右上角 ⠿ 或右键菜单交换两格 | `PlotArea.set_layout/set_row_counts/set_col_counts/_parked/swap_subplots` |
 | 3D 盒子 | 不锁等比例，按格子宽高拉伸成长方体（以前是立方体） | `Curve3DView.setAspectLocked(False)` |
@@ -262,7 +262,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 - `areas[].active`：活动子图下标；
 - `subplots[]/parked[]` 的 `xrange`：横轴范围（原来只有 `yrange`）；
 - `subplots[]/parked[]` 的 `view` / `stack`：显示方式与堆叠开关；
-- `subplots[]/parked[]` 的 `right`：走右 Y 轴的曲线引用。
+- `subplots[]/parked[]` 的 `indep`：各用一条独立 Y 轴的曲线引用（旧字段 `right` 兼容读取）。
 
 自动保存写到 `%LOCALAPPDATA%\curveview\recovery.json`（非仓库内），
 关闭时“保存/不保存/取消”，不保存会删掉 recovery。
@@ -395,6 +395,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v45 去掉 z-score（旧工程回落到原始值）；堆叠时纵轴隐藏叠加坐标数字
 → v46 多 Y 轴：每条曲线可选左/右轴，右轴独立量程并反算原始刻度，随工程保存
 → v47 去掉“右 Y 轴”标题与子图右键“交换位置”；右轴曲线在图例里用自身颜色 + “→右”标出
-→ **v48 右轴本身（轴线/刻度/数字）改用对应曲线的颜色；图例恢复原样，不加文字**。
+→ v48 右轴本身（轴线/刻度/数字）改用对应曲线的颜色；图例恢复原样，不加文字
+→ **v49 取消右侧 Y 轴，改为左侧多条独立 Y 轴：每条一条竖带，颜色/轴名/刻度对应曲线；可挂多条，随工程保存**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

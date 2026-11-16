@@ -3813,7 +3813,7 @@ finally:
     w51.deleteLater()
     app.processEvents()
 
-print("\n=== 52. v46：多 Y 轴 ===")
+print("\n=== 52. v49：左侧多条独立 Y 轴 ===")
 _root52 = tempfile.mkdtemp()
 w52 = cv.MainWindow()
 w52.resize(1100, 760)
@@ -3827,45 +3827,45 @@ try:
     alt52 = next(s for s in g52.series if s.name == "Alt")
     roll52 = next(s for s in g52.series if s.name == "Roll")
     sp52.visible = {alt52.key, roll52.key}
-    sp52.right_keys = {roll52.key}
+    base_need52 = sp52.canvas._base_left_need()
+    sp52.indep_keys = {roll52.key}
     sp52.refresh()
     app.processEvents()
     QTest.qWait(200)
     _, (ylo, yhi) = sp52.canvas._plot.vb.viewRange()
-    check("右轴显示且左轴按左曲线定量程",
-          sp52.canvas._plot.getAxis("right").isVisible() and ylo > 1000,
-          f"axis={sp52.canvas._plot.getAxis('right').isVisible()} y={ylo:.1f}..{yhi:.1f}")
+    check("独立轴不显示右轴，左轴仍只按左曲线定量程",
+          not sp52.canvas._plot.getAxis("right").isVisible() and ylo > 1000,
+          f"right={sp52.canvas._plot.getAxis('right').isVisible()} y={ylo:.1f}..{yhi:.1f}")
+    check("左侧为独立轴多留一条竖带",
+          sp52.canvas.left_axis_need() >= base_need52 + 56,
+          f"{base_need52} -> {sp52.canvas.left_axis_need()}")
     disp52 = sp52.canvas._disp[roll52.key]
     finite52 = disp52[np.isfinite(disp52)]
-    check("右轴曲线映射进左轴显示范围",
+    check("独立轴曲线映射进左轴显示范围",
           finite52.size and finite52.min() >= ylo - 1e-6
           and finite52.max() <= yhi + 1e-6,
           f"{finite52.min():.2f}..{finite52.max():.2f} / {ylo:.2f}..{yhi:.2f}")
-    inv52 = sp52.canvas._right_axis.inv
-    mid_raw = inv52((ylo + yhi) / 2.0)
-    check("右轴刻度反算回 Roll 原始量级",
-          inv52 is not None and -40 < mid_raw < 40,
-          f"{mid_raw:.3f}")
-    check("右轴不改原始读数",
+    rng52 = sp52.canvas._indep_raw.get(roll52.key)
+    mid52 = ((rng52[0] + rng52[1]) / 2.0) if rng52 else None
+    check("独立轴记录 Roll 自身量程",
+          rng52 is not None and -40 < mid52 < 40, str(rng52))
+    check("独立轴不改原始读数",
           np.allclose(sp52.canvas._data[roll52.key][1], roll52.y.astype(float),
                       equal_nan=True), "")
-    check("右轴不再显示“右 Y 轴”标题",
-          not getattr(sp52.canvas._plot.getAxis("right"), "labelText", ""), "")
-    check("右轴本身用对应曲线的颜色",
-          sp52.canvas._plot.getAxis("right").textPen().color().name()
-          == roll52.color.lower(),
-          sp52.canvas._plot.getAxis("right").textPen().color().name())
-    check("图例不再加箭头/改文字颜色",
+    check("图例不加箭头/改文字颜色",
           all("→右" not in it[1].text for it in sp52.canvas._legend.items), "")
     _menu52 = sp52._build_menu()
     check("子图右键不再有“交换位置”",
           all("交换" not in a.text() for a in _menu52.actions()), "")
+    check("独立轴绘制不崩", not sp52.canvas.grab().isNull(), "")
 
-    sp52.set_right_keys(set())
+    sp52.set_indep_keys(set())
     app.processEvents()
-    check("取消右轴后隐藏", not sp52.canvas._plot.getAxis("right").isVisible(), "")
+    check("取消独立轴后不占左侧竖带",
+          sp52.canvas.left_axis_need() == sp52.canvas._base_left_need()
+          and not sp52.canvas._indep_maps, "")
 
-    sp52.set_right_keys({roll52.key})
+    sp52.set_indep_keys({roll52.key})
     proj52 = os.path.join(_root52, "p52.json")
     w52.save_project(proj52)
     w52b = cv.MainWindow()
@@ -3876,10 +3876,10 @@ try:
         sp52b = w52b.area().subplots[0]
         g52b = w52b._groups[0]
         roll52b = next(s for s in g52b.series if s.name == "Roll")
-        check("右轴选择随工程恢复",
-              roll52b.key in sp52b.right_keys
-              and sp52b.canvas._plot.getAxis("right").isVisible(),
-              str(len(sp52b.right_keys)))
+        check("独立轴选择随工程恢复",
+              roll52b.key in sp52b.indep_keys
+              and roll52b.key in sp52b.canvas._indep_maps,
+              str(len(sp52b.indep_keys)))
     finally:
         w52b.close()
         w52b.deleteLater()
