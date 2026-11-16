@@ -2073,7 +2073,7 @@ class PlotCanvas(pg.PlotWidget):
     def left_axis_need(self) -> int:
         """主左轴 + 每条独立轴占一条竖带。"""
         n = len(self._visible_indep_keys()) if hasattr(self, "_curves") else 0
-        return self._base_left_need() + 56 * n
+        return self._base_left_need() + (56 * n + 6 if n else 0)
 
     def paintEvent(self, ev) -> None:        # noqa: N802
         super().paintEvent(ev)
@@ -2148,21 +2148,29 @@ class PlotCanvas(pg.PlotWidget):
                 p.setFont(tick_font)
                 p.setPen(QPen(color, 1))
                 ticks, fmt = self._indep_ticks(rlo, rhi)
+                tick_w = 0
+                texts: list[tuple[float, str]] = []
                 for v in ticks:
-                    disp = lo + (float(v) - rlo) * (hi - lo) / (rhi - rlo)
+                    vv = 0.0 if abs(float(v)) < 1e-6 else float(v)
+                    text = fmt.format(vv)
+                    texts.append((float(v), text))
+                    tick_w = max(tick_w, fm.horizontalAdvance(text))
+                for v, text in texts:
+                    disp = lo + (v - rlo) * (hi - lo) / (rhi - rlo)
                     yy = top + (hi - disp) / (hi - lo) * (bottom - top)
                     if yy < top + 1 or yy > bottom - 1:
                         continue
                     p.drawLine(int(x) - 3, int(yy), int(x), int(yy))
-                    vv = 0.0 if abs(float(v)) < 1e-6 else float(v)
-                    text = fmt.format(vv)
                     p.drawText(int(x) - 6 - fm.horizontalAdvance(text),
                                int(yy + fm.ascent() * 0.35), text)
                 # 曲线名竖排在轴带左侧中央：名字再长也不会横向越界
                 avail = max(20, int(bottom - top - 16))
                 label = nfm.elidedText(self._indep_label(key), Qt.ElideRight, avail)
+                # 名称贴紧刻度左缘，而不是固定在轴带最左端
+                cx = max(8.0 + nfm.height() / 2.0,
+                         x - 8 - tick_w - 7)
                 p.save()
-                p.translate(x - strip + 12, (top + bottom) / 2.0)
+                p.translate(cx, (top + bottom) / 2.0)
                 p.rotate(-90)
                 p.setFont(name_font)
                 p.setPen(QPen(color, 1))
