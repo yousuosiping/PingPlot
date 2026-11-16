@@ -1990,8 +1990,12 @@ try:
     check("子图可切成 3D 曲线", ok3d and sp3d._in_3d
           and sp3d._stack.currentIndex() == 1,
           f"{ok3d}/{sp3d._stack.currentIndex()}")
-    check("3D 视图里有坐标框与曲线",
-          len(sp3d.view3d._items) >= 13, str(len(sp3d.view3d._items)))
+    check("3D 视图里有坐标框（12 条棱）与曲线",
+          len(sp3d.view3d._box_segments()) == 12
+          and len(sp3d.view3d._curves) == 1
+          and len(sp3d.view3d._items) >= 4,
+          f"{len(sp3d.view3d._box_segments())}/"
+          f"{len(sp3d.view3d._items)}")
     check("3D 轴向名来自所选列",
           sp3d.view3d._axis_names == ("SysTime", "Alt", "Roll"),
           str(sp3d.view3d._axis_names))
@@ -2006,6 +2010,16 @@ try:
     menu3d = sp3d._build_menu()
     check("3D 状态下右键有「切回 2D」",
           any(a.text() == "切回 2D 曲线" for a in menu3d.actions()), "")
+    check("子图右键有「复制到新绘图区（放大观察）」（2D/3D 共用菜单）",
+          any("复制到新绘图区" in a.text() for a in menu3d.actions()),
+          str([a.text() for a in menu3d.actions()]))
+    n_area_before = len(w18.areas())
+    sp3d._copy_to_new_area()               # 菜单项直接调它：v25 就是这里漏了入口
+    app.processEvents()
+    check("菜单项「复制到新绘图区」真的新建 1×1 区",
+          len(w18.areas()) == n_area_before + 1
+          and (w18.areas()[-1].rows, w18.areas()[-1].cols) == (1, 1),
+          f"{n_area_before}->{len(w18.areas())}")
     sp3d._back_to_2d()
     check("切回 2D 页", (not sp3d._in_3d) and sp3d._stack.currentIndex() == 0, "")
 
@@ -2131,18 +2145,41 @@ try:
     v3d = sp22.view3d
     check("3D 的 Y 轴名来自所选 Y 列",
           v3d._axis_names[1] == "Alt", str(v3d._axis_names))
-    check("3D 网格线：地面 + 四面墙各双向（40 条）",
-          len(v3d._grid_segments()) == 40, str(len(v3d._grid_segments())))
-    check("3D 三轴有刻度短线", len(v3d._tick_marks()) == 18,
-          str(len(v3d._tick_marks())))
+    segs3 = v3d._grid_segments()
+    panes = set()
+    for a, b in segs3:
+        for axis in range(3):
+            if abs(a[axis] - b[axis]) < 1e-9 and abs(abs(a[axis]) - 1.0) < 1e-9:
+                panes.add((axis, round(a[axis], 3)))
+    check("3D 网格铺在背面三块板上（地面 + 两面背墙）",
+          len(segs3) >= 12 and len(panes) == 3,
+          f"{len(segs3)} 条 / {sorted(panes)}")
+    check("3D 坐标框 12 条棱全画（MATLAB box on）",
+          len(v3d._box_segments()) == 12, str(len(v3d._box_segments())))
+    edge_ticks = v3d._edge_ticks()
+    real_ok = bool(edge_ticks)
+    for axis, text, *_rest in edge_ticks:
+        lo, hi = v3d._real_ranges[axis]
+        try:
+            val = float(text)
+        except ValueError:
+            real_ok = False
+            break
+        if not (lo - 1e-6 <= val <= hi + 1e-6):
+            real_ok = False
+            break
+    check("3D 刻度数字取真实工程值（不是归一化 0~1）",
+          real_ok, str([t[1] for t in edge_ticks]))
     ticks22 = v3d._tick_labels()
-    check("3D 刻度数字（X/Y 跳过原点那格，共 10 个）", len(ticks22) == 10
-          and all(np.isfinite(p[0]) and np.isfinite(p[1]) for _t, p, _a in ticks22)
-          and any(abs(a) > 1.0 for _t, _p, a in ticks22),
-          str(len(ticks22)))
-    check("3D 轴名在轴旁中段、且在图内",
-          all(abs(t[1][0]) < 1.6 and abs(t[1][1]) < 1.6 for t in v3d._axis_labels()),
-          str([(n, (round(p[0], 2), round(p[1], 2))) for n, p in v3d._axis_labels()]))
+    check("3D 刻度数字水平、数量随格子大小（4~6 个/轴）",
+          len(ticks22) >= 6 and all(abs(ang) < 1e-9 for *_r, ang in ticks22)
+          and max(len(v3d._axis_ticks(i)) for i in range(3)) <= 6,
+          f"{len(ticks22)} 个 / 每轴 {[len(v3d._axis_ticks(i)) for i in range(3)]}")
+    check("3D 轴名在盒外、且不出视野",
+          all(abs(t[1][0]) <= 2.05 and abs(t[1][1]) <= 2.05
+              for t in v3d._axis_labels()),
+          str([(n, (round(p[0], 2), round(p[1], 2)))
+               for n, p, *_r in v3d._axis_labels()]))
     menu22 = sp22._build_menu()
     check("3D 状态右键菜单仍含「清空本子图」",
           any("清空" in ac.text() for ac in menu22.actions()),

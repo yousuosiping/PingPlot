@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v25**（`curveview.py` 6796 行，自测 460 条全通过）
+> 当前版本：**v26**（`curveview.py` 6993 行，自测 463 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -51,8 +51,8 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 | 文件 | 作用 |
 |---|---|
 | `curveview.py` | **主程序**，单文件（含 UI、绘图、统计、工程存取） |
-| `selftest_curveview.py` | **自测**，39 节 / 460 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v25.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
+| `selftest_curveview.py` | **自测**，39 节 / 463 条断言，offscreen 跑 |
+| `shot_v10.py` … `shot_v26.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
 | `curveview.cvproj.json` | 一份示例工程（早期版本存的，字段不全，仅作参考） |
@@ -63,7 +63,7 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 
 ## 4. 代码结构地图
 
-行号以 v25 为准（仅供定位，改动会漂移）。
+行号以 v26 为准（仅供定位，改动会漂移）。
 
 ### 4.1 数据层
 
@@ -103,7 +103,8 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
   `_in_3d`、`_3d_cols`、`owner_area`（由 `PlotArea` 设置）。
 - `refresh()`：按 `visible` 切片数据 → `canvas.set_curve`；同时重算纵轴、图例、AB 标记、
   3D 数据（若在 3D 页）。
-- 交互：`_build_menu()`（右键菜单：设置横轴 / 3D 曲线 / 清空 / 复制子图 / 导出）、
+- 交互：`_build_menu()`（右键菜单：设置横轴 / 3D 曲线 / 清空 / 复制子图到剪贴板 /
+  **复制到新绘图区（放大观察）** / 导出）、
   `_ask_3d()`、`_show_3d(x,y,z)`（3317）、`_back_to_2d()`、`set_ab3d(a,b)`、
   `_copy_to_new_area()`。
 
@@ -120,16 +121,23 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 
 ### 4.5 3D `Curve3DView(pg.PlotWidget)` —— 2782
 
-纯 Qt 正交投影（**不用 OpenGL**）：
+纯 Qt 正交投影（**不用 OpenGL**），v26 起版式对齐 MATLAB：
 
-- `self._yaw=-37.5, _pitch=30, _zoom`；`_project(P)` 返回 (屏幕x, 屏幕y, 深度)。
+- `self._yaw=37.5, _pitch=30, _zoom`；`_project(P)` 返回 (屏幕x, 屏幕y, 深度)。
+  默认 yaw 取 **+37.5**（X 在左下、Y 在右下）；写成 -37.5 会变成左右镜像。
 - `set_data(x_name, y_name, z_name, curves)`：curves 是 **6 元组**
   `(label, x, y, z, color, time_array)`；记录 `_real_ranges` 用于刻度还原。
-- `_redraw()`：网格(40 条：地面 + 四面墙各双向) → 刻度短线(18) → 立方体(3 条轴边加深)
-  → 曲线(按深度排序) → A/B 点 → 刻度数字(10 个，沿轴旋转) → 轴名(轴中段外侧)。
+- `_redraw()` 分层：网格(地面 + 两块背墙) → 坐标框(12 条棱全黑) → 刻度短线(屏幕坐标)
+  → 曲线(按深度排序) → A/B 点 → 刻度数字(水平，`_text_box` 避让) → 轴名
+  （X/Y 底边中段外侧、Z 最左竖边外侧竖排 90°）。
+- **图元合并**：网格 / 框 / 刻度各合成 1 个 `PlotDataItem`（NaN 断开），
+  旋转时只改数据，不再拆/建 70 个图元。
+- 刻度：`_nice_ticks()` 按 1/2/2.5/5 步长取值（1000、2000…），每轴
+  `_tick_target()` 4~6 个（小格子更少）；`_edge_defs()` 定三条带刻度的边
+  （X/Y 走近底角、Z 走最左竖边），`_edge_ticks()` 是刻度线/数字/网格的唯一数据源。
 - 交互：左键拖动旋转、滚轮缩放；**右键按下**（`eventFilter`）→ `owner_sub._build_menu()`。
-- `_grid_segments()`（3068）、`_tick_labels()`（3036）、`_axis_labels()`（2984）、
-  `_axis_angle()`、`_push_out()`、`clear_data()`。
+- `resizeEvent` 里 0ms 补一次 `_redraw()`：刻度数量按格子大小算，3D 页刚建时
+  拿不到最终尺寸，否则会按"小格子"只标 4 个。
 
 ### 4.6 窗口 `MainWindow(QMainWindow)` —— 4822
 
@@ -209,17 +217,17 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 460 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 463 条 PASS
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
-python shot_v25.py
+python shot_v26.py
 ```
 
 - 断言写法：`check("描述", 条件, "失败时打印的值")`，按 `=== N. 标题 ===` 分节（1~39）。
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 460）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 463）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -251,7 +259,10 @@ python shot_v25.py
   大数据量性能；若要 GL，建议做成「装了 PyOpenGL 才启用」的可选后端，别硬依赖。
 - **3D 无鼠标拾取**：悬停读数只在 2D 里有；3D 的 A/B 点能标，但不能拖。
 - **窄子图里 AB 三块会重叠**：按用户要求"允许重叠、不自动隐藏"，没有再压缩。
-- **3D 小尺寸时刻度/轴名偏挤**：目前 X/Y 跳过原点那格；若还嫌挤可减少到 3 格。
+- **3D 小尺寸时刻度会变少**：v26 起按格子大小每轴标 4~6 个，并用字体度量避让
+  （`_text_box`）；斜视角下会丢掉个别刻度数字，但不会再叠字。
+- **3D 视野留白**：盒外的刻度/轴名要求视野比盒子大一圈（`setRange(-2.1…2.1)`），
+  所以 3D 图比 2D 图显得"框小一点"；放大可用滚轮。
 - **工程文件不含窗口几何、列宽、缩放历史**；也不嵌入数据（依赖原 CSV 路径）。
 - **无 CI**：测试都靠本机 offscreen；建议接手后先跑一遍基线。
 - **性能**：10 万行以上未专门优化；`_read_table` 是逐行解析。
@@ -273,7 +284,7 @@ python -m py_compile curveview.py selftest_curveview.py
 python selftest_curveview.py        # 记下 PASS 条数与"全部通过"，退出码应为 0
 
 # 2) 看一眼现状
-python shot_v25.py                  # 出 3 张图：悬停读数 / 3D / 复制放大区
+python shot_v26.py                  # 出 3 张图：悬停读数 / 3D / 复制放大区
 ```
 
 改动时请遵守：
@@ -292,6 +303,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v18 曲线样式 + 数据筛选 + AB 区间 + 频谱 → v19 AB 视觉与非时间轴 → v20 MATLAB 式读数方框 + 逐曲线真值 + 主频
 → v21 双箭头/轴刻度行时间块/3D 子图首版 → v22 预设样式/文件菜单与工程存取/底栏拖拽与导出
 → v23 3D 三列与右键修复、AB 三种游标 → v24 3D 版式对齐 MATLAB、悬停读数、时间一致
-→ **v25 读数统一 2 位、拖拽让位、3D 四面墙双向网格、复制到新绘图区**。
+→ v25 读数统一 2 位、拖拽让位、3D 四面墙双向网格、复制到新绘图区
+→ **v26 3D 改 MATLAB 版式（黑框/三面网格/水平刻度/真实刻度值）+ 子图右键「复制到新绘图区」入口**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

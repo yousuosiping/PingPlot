@@ -186,6 +186,7 @@ import argparse
 import csv as csvmod
 import json
 import difflib
+import math
 import os
 import sys
 import zlib
@@ -2791,6 +2792,11 @@ class Curve3DView(pg.PlotWidget):
     _EDGES = ((0, 1), (0, 2), (1, 3), (2, 3), (4, 5), (4, 6),
               (5, 7), (6, 7), (0, 4), (1, 5), (2, 6), (3, 7))
 
+    # MATLAB 默认三维框的配色：黑框、浅灰网格、近黑刻度字
+    C_BOX = "#1a1a1a"
+    C_GRID = "#d0d0d0"
+    C_TEXT = "#111111"
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setBackground(PLOT_BG)
@@ -2801,12 +2807,14 @@ class Curve3DView(pg.PlotWidget):
         self._plot.setMenuEnabled(False)
         self._plot.vb.setMouseEnabled(x=False, y=False)
         self._plot.vb.setAspectLocked(True)
-        self._plot.setRange(xRange=(-1.7, 1.7), yRange=(-1.7, 1.7), padding=0)
+        # 视野比 [-1,1] 的盒子留出一圈：刻度数字与轴名现在画在盒外，
+        # 1.7 会把最外侧那排文字裁掉（TextItem 的 ignoreBounds 不参与自动量程）
+        self._plot.setRange(xRange=(-2.1, 2.1), yRange=(-2.1, 2.1), padding=0)
 
         # 构造时的父对象才是"所属子图"：加进 QStackedWidget 后 parent() 会变成 stack
         self.owner_sub = parent
         # MATLAB 默认视角（az≈-37.5°, el≈30°），画出来才像教科书里的三维图
-        self._yaw = -37.5
+        self._yaw = 37.5
         self._pitch = 30.0
         self._zoom = 1.0
         self._curves: list[tuple[str, str, np.ndarray]] = []   # (名, 颜色, N×3 归一化)
@@ -2818,6 +2826,7 @@ class Curve3DView(pg.PlotWidget):
         self._items: list = []
         self._labels: list = []
         self._drag: tuple[float, float] | None = None
+        self._resize_pending = False
 
         self.viewport().installEventFilter(self)
         # 3D 页也要能弹子图菜单（清空/切回 2D/设置横轴都在里面）
@@ -2899,44 +2908,27 @@ class Curve3DView(pg.PlotWidget):
         self._labels.clear()
 
     def _redraw(self) -> None:
+        """MATLAB 观感的三维框：黑框 + 三面浅灰网格 + 盒外水平刻度 + 轴名。
+
+        图元分四层（网格 → 框 → 刻度短线 → 曲线/读数），每层各自合成一个
+        PlotDataItem，旋转时只改数据不增删图元。
+        """
         self._clear_items()
-        # 网格（先画，压在最底下）
-        pen_g = pg.mkPen("#c7d0dc", width=0.5)
-        for p0, p1 in self._grid_segments():
-            seg = np.array([p0, p1], dtype=float)
-            sx, sy2, _d = self._project(seg)
-            self._items.append(self._plot.plot(
-                [sx[0], sx[1]], [sy2[0], sy2[1]], pen=pen_g))
-        # 刻度短线（比网格深一点，贴着三条轴）
-        pen_tick = pg.mkPen("#8b95a3", width=0.9)
-        for p0, p1 in self._tick_marks():
-            seg = np.array([p0, p1], dtype=float)
-            sx, sy2, _d = self._project(seg)
-            self._items.append(self._plot.plot(
-                [sx[0], sx[1]], [sy2[0], sy2[1]], pen=pen_tick))
-        # 坐标框
-        corners = np.array([[x, y, z] for x in (-1.0, 1.0)
-                            for y in (-1.0, 1.0) for z in (-1.0, 1.0)], dtype=float)
-        cs, cy2, _ = self._project(corners)
-        pen_box = pg.mkPen("#c7d0dc", width=0.7)
-        pen_axis = pg.mkPen("#3f4653", width=1.2)
-        # 三条"轴"边（前下角出发的 X / Y / 竖直边）画深，其余棱淡——MATLAB 就是这样
-        axis_edges = set()
-        # 三条带刻度的轴：(-1,-1,-1) 出发的竖直边、两条底边——和刻度数字贴的边一致
-        base = 0
-        for k in range(3):
-            axis_edges.add(frozenset((base, base ^ (1 << (2 - k)))))
-        for i, j in self._EDGES:
-            pen = pen_axis if frozenset((i, j)) in axis_edges else pen_box
-            self._items.append(self._plot.plot(
-                [cs[i], cs[j]], [cy2[i], cy2[j]], pen=pen))
+        # 网格（最底层）：地面 + 两块背墙，位置跟着"好看"的刻度值走
+        self._seg_item(self._grid_segments(), pg.mkPen(self.C_GRID, width=1.1))
+        # 坐标框：12 条棱全部画黑（MATLAB 的 box on），不再分"轴边/淡边"
+        self._seg_item(self._box_segments(), pg.mkPen(self.C_BOX, width=1.5))
+        # 刻度短线：黑色小挑檐，长度按屏幕算，缩放时不会忽长忽短
+        marks = [(px, py, px + dx * 0.035, py + dy * 0.035)
+                 for _axis, _txt, px, py, dx, dy in self._edge_ticks()]
+        self._screen_seg_item(marks, pg.mkPen(self.C_BOX, width=1.0))
         # 曲线：按平均深度从远到近画（近的压在上面）
         ordered = sorted(self._curves,
                          key=lambda c: float(np.mean(self._project(c[2])[2])))
         for _label, color, P in ordered:
             sx, sy2, _d = self._project(P)
             self._items.append(self._plot.plot(
-                sx, sy2, pen=pg.mkPen(color, width=max(1.8, self.eff_line_width()))))
+                sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width()))))
         # A/B 对应的三维点（和 2D 的"非时间横轴"一个意思：标出这两个时刻）
         for pts, color in ((self._ab_pts[0], "#d93b3b"), (self._ab_pts[1], "#1f6fd0")):
             if not pts:
@@ -2949,20 +2941,24 @@ class Curve3DView(pg.PlotWidget):
             item.setData(x=sx, y=sy2)
             self._plot.addItem(item, ignoreBounds=True)
             self._items.append(item)
-        # 刻度数字（淡色小字）
-        for text, pos, ang in self._tick_labels():
-            t = pg.TextItem(html=f"<span style='font-size:7pt'>{text}</span>",
-                            color="#4a5560", anchor=(0.5, 0.5), angle=ang)
-            t.setPos(*pos)
-            self._plot.addItem(t, ignoreBounds=True)
-            self._labels.append(t)
-        # 轴名（写在轴的中段旁边，浅底避免和刻度数字糊在一起）
-        for text, pos in self._axis_labels():
-            t = pg.TextItem(html=f"<span style='font-size:9pt'>{text}</span>",
-                            color=PLOT_FG, anchor=(0.5, 0.5))
-            t.setPos(*pos)
-            self._plot.addItem(t, ignoreBounds=True)
-            self._labels.append(t)
+        # 刻度数字（水平；MATLAB 三维视图里刻度不跟轴转）与三轴名字。
+        # 先放轴名（"这图讲什么"的锚点），再把会压到别人身上的刻度数字丢掉：
+        # 小格子或斜视角下刻度会挤在一起，MATLAB 同样会自动少标几个。
+        tick_pt = self._font_pt(0.95)
+        name_pt = self._font_pt(1.1)
+        boxes = []
+        for text, pos, anchor, angle in self._axis_labels():
+            box = self._text_box(text, pos, anchor, name_pt, angle)
+            if box is not None:
+                boxes.append(box)
+            self._text_item(text, pos, anchor, angle, name_pt)
+        for text, pos, anchor, angle in self._tick_labels():
+            box = self._text_box(text, pos, anchor, tick_pt, angle)
+            if box is not None and any(self._boxes_overlap(box, b) for b in boxes):
+                continue
+            if box is not None:
+                boxes.append(box)
+            self._text_item(text, pos, anchor, angle, tick_pt)
 
     def contextMenuEvent(self, ev) -> None:      # noqa: N802
         """3D 页右键 → 子图菜单（ViewBox 关了自带菜单，事件不会自己往上冒）。"""
@@ -2981,115 +2977,324 @@ class Curve3DView(pg.PlotWidget):
         menu = owner._build_menu()
         menu.exec(self.viewport().mapToGlobal(pos))
 
-    def _axis_labels(self) -> list[tuple[str, tuple[float, float]]]:
-        """三轴名字写在**轴的中段旁边**（径向朝外一点），不是贴在顶点上。"""
-        # 轴名放在轴的中段旁（不贴顶点），并沿法向朝外偏一点
-        mids = np.array([[0.0, -1.0, -1.0], [-1.0, 0.0, -1.0], [-1.0, -1.0, 0.0]])
-        sx, sy2, _d = self._project(mids)
-        out = []
-        for i in range(3):
-            px, py = self._push_out(i, float(sx[i]), float(sy2[i]), 0.34)
-            out.append((self._axis_names[i],
-                        (float(np.clip(px, -1.58, 1.58)),
-                         float(np.clip(py, -1.5, 1.5)))))
+    @staticmethod
+    def _corner_points() -> np.ndarray:
+        """立方体 8 个角：索引 = x*4 + y*2 + z（与 _EDGES 的编号一致）。"""
+        return np.array([[x, y, z] for x in (-1.0, 1.0)
+                         for y in (-1.0, 1.0) for z in (-1.0, 1.0)], dtype=float)
+
+    def _box_segments(self) -> list:
+        """坐标框的 12 条棱（MATLAB 的 box on 是整框都画，不再分深/浅边）。"""
+        corners = self._corner_points()
+        return [(corners[i], corners[j]) for i, j in self._EDGES]
+
+    def _front_corner(self) -> int:
+        """离视点最近的底角（depth 最大）：X/Y 两条轴的刻度都从这里出发。"""
+        corners = self._corner_points()
+        _sx, _sy, depth = self._project(corners)
+        bottom = [i for i in range(len(corners)) if corners[i][2] < 0]
+        return max(bottom, key=lambda i: float(depth[i]))
+
+    @staticmethod
+    def _nice_ticks(lo: float, hi: float, target: int = 6) -> list[float]:
+        """按 1 / 2 / 2.5 / 5 序列取"好看"的刻度值（1000、2000…），最多 target 个。
+
+        等分（lo + k·span/4）会给出 1401、3433、5466 这种读不出来的数；MATLAB
+        的刻度之所以看着顺眼，是因为步长取整。数字的位数也由步长决定。
+        """
+        span = float(hi - lo)
+        if not np.isfinite(span) or span <= 0:
+            return []
+        mag = 10.0 ** math.floor(math.log10(span / max(2.0, target - 1.0)))
+        step = mag
+        for m in (1.0, 2.0, 2.5, 5.0, 10.0):
+            step = m * mag
+            if span / step <= target:
+                break
+        v = math.ceil(lo / step) * step
+        out: list[float] = []
+        # 浮点累加会漂（0.30000000000000004），round 到 10 位再收
+        while v <= hi + step * 1e-6 and len(out) < 64:
+            out.append(round(v, 10))
+            v += step
         return out
 
     @staticmethod
-    def _front_corner(corners: np.ndarray, sx: np.ndarray, sy2: np.ndarray) -> int:
-        """屏幕最靠下的那个底角（三条轴都从这里出发）。"""
-        bottom = [i for i in range(len(corners)) if corners[i][2] < 0]
-        return min(bottom, key=lambda i: sy2[i])
+    def _tick_text(value: float, step: float) -> str:
+        """刻度数字：整数不带小数点（9530 而不是 9530.00），小数按步长定位数。"""
+        if step >= 1.0:
+            return f"{value:.0f}"
+        if step >= 0.1:
+            return f"{value:.1f}"
+        if step >= 0.01:
+            return f"{value:.2f}"
+        return f"{value:.3g}"
 
-    def _axis_dir(self, axis: int) -> np.ndarray:
-        """该轴在屏幕上的单位方向向量。"""
-        p0 = np.array([-1.0, -1.0, -1.0])
-        p1 = p0.copy()
-        p1[axis] = 1.0
-        sx, sy2, _d = self._project(np.array([p0, p1]))
-        d = np.array([sx[1] - sx[0], sy2[1] - sy2[0]], dtype=float)
+    def _norm_t(self, axis: int, value: float) -> float:
+        """真实值 → [-1, 1] 归一化坐标（和曲线的投影共用一把尺）。"""
+        lo, hi = self._real_ranges[axis]
+        span = hi - lo
+        return (float(value) - lo) / span * 2.0 - 1.0 if span else 0.0
+
+    def _edge_defs(self) -> dict:
+        """三条带刻度的轴边：X/Y 走"近底角"的两条底边，Z 走最左边的竖边。
+
+        换视角时"哪条边在左边"会变，所以每次都按当前投影现算，不写死角点。
+        """
+        corners = self._corner_points()
+        front = self._front_corner()
+        fx, fy = float(corners[front][0]), float(corners[front][1])
+        sx, _sy, _d = self._project(corners)
+        verts = [i for i in range(8) if corners[i][2] < 0]
+        left = min(verts, key=lambda i: float(sx[i]))
+        cx, cy = float(corners[left][0]), float(corners[left][1])
+        return {
+            0: ((-1.0, fy, -1.0), (1.0, fy, -1.0)),
+            1: ((fx, -1.0, -1.0), (fx, 1.0, -1.0)),
+            2: ((cx, cy, -1.0), (cx, cy, 1.0)),
+        }
+
+    def _edge_frame(self, p0, p1) -> tuple[np.ndarray, np.ndarray]:
+        """屏幕上的边：方向单位向量 + 指向盒外的法向（用于刻度与文字偏移）。"""
+        sx, sy2, _d = self._project(np.array([p0, p1], dtype=float))
+        d = np.array([float(sx[1] - sx[0]), float(sy2[1] - sy2[0])])
         n = float(np.hypot(d[0], d[1]))
-        return d / n if n > 1e-9 else np.array([1.0, 0.0])
-
-    def _push_out(self, axis: int, px: float, py: float, amount: float):
-        """把点沿"垂直于该轴、朝盒外"的方向推开 amount（屏幕单位）。"""
-        n = self._axis_dir(axis)
-        perp = np.array([-n[1], n[0]])
-        if float(perp @ np.array([px, py])) < 0:
+        if n < 1e-9:
+            return np.array([1.0, 0.0]), np.array([0.0, 1.0])
+        d = d / n
+        perp = np.array([-d[1], d[0]])
+        cx, cy, _ = self._project(np.array([[0.0, 0.0, 0.0]]))
+        mid = np.array([float(sx[0] + sx[1]) / 2.0, float(sy2[0] + sy2[1]) / 2.0])
+        if float(perp @ (mid - np.array([float(cx[0]), float(cy[0])]))) < 0:
             perp = -perp
-        return px + float(perp[0]) * amount, py + float(perp[1]) * amount
+        return d, perp
 
-    def _axis_angle(self, axis: int) -> float:
-        """该轴在屏幕上的倾角（度）：X/Y 的刻度数字跟着轴转，Z 保持水平。"""
-        if axis >= 2:
-            return 0.0
-        p0 = np.array([-1.0, -1.0, -1.0])
-        p1 = np.array([-1.0, -1.0, -1.0])
-        p1[axis] = 1.0
-        sx, sy2, _d = self._project(np.array([p0, p1]))
-        ang = float(np.degrees(np.arctan2(sy2[1] - sy2[0], sx[1] - sx[0])))
-        if ang > 90:
-            ang -= 180
-        elif ang < -90:
-            ang += 180
-        return max(-42.0, min(42.0, ang))
+    def _tick_target(self) -> int:
+        """每个轴标几个刻度：格子越小标得越少（否则 6×3 个数字在 2×2 里会叠）。"""
+        d = max(120, min(self.width(), self.height()))
+        if d < 240:
+            return 4
+        return 5 if d < 360 else 6
 
-    def _tick_labels(self) -> list[tuple[str, tuple[float, float], float]]:
-        """刻度数字：每个网格分度一个，贴在轴外侧并沿轴方向旋转（MATLAB 风格）。"""
-        out: list[tuple[str, tuple[float, float], float]] = []
+    def _axis_ticks(self, axis: int) -> list[float]:
+        """该轴这一屏要标的刻度值（网格线与刻度数字共用同一份）。"""
+        lo, hi = self._real_ranges[axis]
+        return self._nice_ticks(lo, hi, self._tick_target())
+
+    def _edge_ticks(self) -> list[tuple[int, str, float, float, float, float]]:
+        """每条刻度：(轴, 数字, 屏幕x, 屏幕y, 朝外dx, 朝外dy)。
+
+        刻度短线、刻度数字、网格线都从这一份数据来，三处永远对得齐。
+        """
+        out: list[tuple[int, str, float, float, float, float]] = []
         if len(self._real_ranges) != 3:
             return out
-        # 三条轴在左下角会汇到一起：X/Y 的标签错开一点高度，数字少一些
+        edges = self._edge_defs()
         for axis in range(3):
             lo, hi = self._real_ranges[axis]
-            ang = self._axis_angle(axis)
-            # X/Y 的 min 标签正好压在原点那个角上（三轴示数叠一起），跳过
-            ticks = (-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0) if axis == 2 else (
-                -1.0 / 3.0, 1.0 / 3.0, 1.0)
-            push = {0: 0.10, 1: 0.15, 2: 0.18}[axis]
-            for t in ticks:
-                p = np.array([-1.0, -1.0, -1.0], dtype=float)
-                p[axis] = t
-                sx, sy2, _d = self._project(p[None, :])
-                px, py = self._push_out(axis, float(sx[0]), float(sy2[0]), push)
-                val = lo + (t + 1.0) / 2.0 * (hi - lo)
-                out.append((f"{val:.4g}", (px, py), ang))
+            ticks = self._axis_ticks(axis)
+            if not ticks:
+                continue
+            step = (ticks[1] - ticks[0]) if len(ticks) > 1 else (hi - lo)
+            p0, p1 = edges[axis]
+            _d, perp = self._edge_frame(p0, p1)
+            sx, sy2, _dd = self._project(np.array([p0, p1], dtype=float))
+            for v in ticks:
+                u = (self._norm_t(axis, v) + 1.0) / 2.0
+                px = float(sx[0] + (sx[1] - sx[0]) * u)
+                py = float(sy2[0] + (sy2[1] - sy2[0]) * u)
+                out.append((axis, self._tick_text(v, step), px, py,
+                            float(perp[0]), float(perp[1])))
         return out
 
-    def _tick_marks(self) -> list[tuple[tuple[float, float, float],
-                                       tuple[float, float, float]]]:
-        """三轴上的刻度短线：每个 1/5 分度处朝盒外挑一小段。"""
-        segs = []
-        for t in (-1.0, -0.6, -0.2, 0.2, 0.6, 1.0):
-            segs.append(((t, -1.0, -1.0), (t, -1.07, -1.0)))       # X 轴
-            segs.append(((-1.0, t, -1.0), (-1.07, t, -1.0)))       # Y 轴
-            segs.append(((-1.0, -1.0, t), (-1.07, -1.0, t)))       # Z 轴
-        return segs
+    @staticmethod
+    def _anchor_for(dx: float, dy: float) -> tuple[float, float]:
+        """文字往哪边偏，就用哪边的锚点（右偏左对齐、左偏右对齐、下偏顶对齐）。"""
+        if abs(dx) >= abs(dy):
+            return (0.0, 0.5) if dx > 0 else (1.0, 0.5)
+        return (0.5, 1.0) if dy > 0 else (0.5, 0.0)
+
+    def _tick_labels(self) -> list[tuple[str, tuple[float, float],
+                                         tuple[float, float], float]]:
+        """刻度数字：贴轴外 0.10、**水平**（MATLAB 三维视图里刻度不跟轴转）。
+
+        X/Y 两条底边在近角相交，两个"2000"会并列出现在角上（数值不同、单位
+        不同，看着像重复标注）——Y 的那条让位。只按坐标距离判断，不看像素：
+        _redraw 常在布局完成前被调用，用视口宽度算会误删整排。
+        """
+        rows = []
+        for axis, text, px, py, dx, dy in self._edge_ticks():
+            rows.append((axis, text, px + dx * 0.10, py + dy * 0.10, dx, dy))
+        x_pts = [(r[2], r[3]) for r in rows if r[0] == 0]
+        out: list[tuple[str, tuple[float, float], tuple[float, float], float]] = []
+        for axis, text, lx, ly, dx, dy in rows:
+            if axis == 1 and any((lx - px) ** 2 + (ly - py) ** 2 < 0.0324
+                                 for px, py in x_pts):
+                continue
+            out.append((text, (lx, ly), self._anchor_for(dx, dy), 0.0))
+        return out
+
+    def _axis_labels(self) -> list[tuple[str, tuple[float, float],
+                                         tuple[float, float], float]]:
+        """三轴名字：X/Y 在底边中段外侧，Z 在最左竖边外侧竖排（MATLAB 版式）。"""
+        out: list[tuple[str, tuple[float, float], tuple[float, float], float]] = []
+        if len(self._axis_names) != 3:
+            return out
+        edges = self._edge_defs()
+        for axis in range(3):
+            p0, p1 = edges[axis]
+            _d, perp = self._edge_frame(p0, p1)
+            sx, sy2, _dd = self._project(np.array([p0, p1], dtype=float))
+            mx = float((sx[0] + sx[1]) / 2.0)
+            my = float((sy2[0] + sy2[1]) / 2.0)
+            if axis == 2:
+                # 竖轴名字离刻度数字再远一点，旋转 90° 自下而上读
+                out.append((self._axis_names[axis],
+                            (mx + float(perp[0]) * 0.50, my + float(perp[1]) * 0.50),
+                            (0.5, 0.5), 90.0))
+            else:
+                out.append((self._axis_names[axis],
+                            (mx + float(perp[0]) * 0.40, my + float(perp[1]) * 0.40),
+                            self._anchor_for(float(perp[0]), float(perp[1])), 0.0))
+        return out
 
     def _grid_segments(self) -> list[tuple[tuple[float, float, float],
                                           tuple[float, float, float]]]:
-        """网格：地面 + 四面墙，每面墙两个方向。
+        """网格：地面 + 两块背墙（MATLAB 的 grid on 只铺这三面）。
 
-        原来只铺"背墙"，可视角一转，朝前的那面就成空白了；四面都铺最稳，
-        反正数据线画在网格之后，不会被挡住。
+        位置跟着 _nice_ticks 的刻度走，和刻度数字一一对应；四面都铺反而会在
+        靠近视点的那两面画出"隔着数据"的线，看着像多了两个框。
         """
+        if len(self._real_ranges) != 3:
+            return []
+        corners = self._corner_points()
+        front = self._front_corner()
+        wx = -float(corners[front][0])      # 远墙 x
+        wy = -float(corners[front][1])      # 远墙 y
         segs = []
-        for t in (-0.6, -0.2, 0.2, 0.6):
-            segs.append(((t, -1.0, -1.0), (t, 1.0, -1.0)))      # 地面 x=const
-            segs.append(((-1.0, t, -1.0), (1.0, t, -1.0)))      # 地面 y=const
-            for wall in (-1.0, 1.0):
-                # y = wall 的墙：竖向 x=const + 横向 z=const
-                segs.append(((t, wall, -1.0), (t, wall, 1.0)))
-                segs.append(((-1.0, wall, t), (1.0, wall, t)))
-                # x = wall 的墙：竖向 y=const + 横向 z=const
-                segs.append(((wall, t, -1.0), (wall, t, 1.0)))
-                segs.append(((wall, -1.0, t), (wall, 1.0, t)))
+        for axis in range(3):
+            for v in self._axis_ticks(axis):
+                t = self._norm_t(axis, v)
+                if t <= -0.999 or t >= 0.999:
+                    continue     # 和坐标框的棱重合，不重复画
+                if axis == 0:
+                    segs.append(((t, wy, -1.0), (t, wy, 1.0)))          # 背墙竖线
+                    segs.append(((t, -1.0, -1.0), (t, 1.0, -1.0)))      # 地面
+                elif axis == 1:
+                    segs.append(((wx, t, -1.0), (wx, t, 1.0)))
+                    segs.append(((-1.0, t, -1.0), (1.0, t, -1.0)))
+                else:
+                    segs.append(((-1.0, wy, t), (1.0, wy, t)))          # 背墙横线
+                    segs.append(((wx, -1.0, t), (wx, 1.0, t)))
         return segs
+
+    def _font_pt(self, scale: float = 1.0) -> int:
+        """3D 字号跟所属子图的相对字号走（与 2D 刻度同一套基准）。"""
+        canvas = getattr(getattr(self, "owner_sub", None), "canvas", None)
+        base = canvas.eff_font_pt() if canvas is not None else 9
+        return max(6, int(round(base * scale)))
+
+    def _font_family(self) -> str:
+        """绘图样式里选的字体；"" = 跟随应用默认（和 2D 刻度一致）。"""
+        canvas = getattr(getattr(self, "owner_sub", None), "canvas", None)
+        st = getattr(canvas, "_style", None)
+        return getattr(st, "font_family", "") or QApplication.font().family()
+
+    def _text_box(self, text: str, pos, anchor, pt: int,
+                  angle: float = 0.0) -> tuple[float, float, float, float] | None:
+        """文字在绘图坐标里占的框 (左, 下, 右, 上)，按字体度量估算。
+
+        不能用 sceneBoundingRect：_redraw 常在场景还没布局时被调用，那会儿
+        所有 TextItem 都还停在 (0,0)，会把彼此全判成重叠（实测 12 个刻度被
+        一次性误删光）。这里用 QFontMetrics + 视口比例算，和场景状态无关。
+
+        视口还没分到尺寸时返回 None（宁可不避让，也别按 0 宽算——比例会放大
+        几百倍，把刻度全判成重叠）。布局完成后 resizeEvent 会补一次 _redraw，
+        那时才真正开始避让。
+        """
+        vw = self.viewport().width()
+        if vw < 150:
+            return None
+        fm = QFontMetrics(QFont(self._font_family(), pt))
+        (x0, x1), _yr = self._plot.vb.viewRange()
+        scale = (x1 - x0) / float(vw)
+        w = fm.horizontalAdvance(text) * scale
+        h = fm.height() * scale
+        if abs(angle) >= 45.0:
+            w, h = h, w        # 竖排的轴名：宽高互换
+        ax, ay = anchor
+        left = float(pos[0]) - ax * w
+        bottom = float(pos[1]) - (1.0 - ay) * h
+        return left, bottom, left + w, bottom + h
+
+    @staticmethod
+    def _boxes_overlap(a, b, pad: float = 0.015) -> bool:
+        """两个框是否相交（pad 是留白；小格子里宁可少标一个数字也不叠字）。"""
+        return not (a[2] + pad < b[0] or a[0] - pad > b[2]
+                    or a[3] + pad < b[1] or a[1] - pad > b[3])
+
+    def _seg_item(self, segments: list, pen) -> None:
+        """把一组三维线段合成**一个**图元（NaN 断开）。
+
+        v25 及以前是"一条线一个 PlotDataItem"：12 条棱 + 40 条网格 + 18 个
+        刻度，转一下视角就要拆/建 70 个图元。合并成 3 个之后旋转跟手，图元
+        数也不再随刻度密度膨胀。
+        """
+        xs: list[float] = []
+        ys: list[float] = []
+        for p0, p1 in segments:
+            sx, sy2, _d = self._project(np.array([p0, p1], dtype=float))
+            xs += [float(sx[0]), float(sx[1]), np.nan]
+            ys += [float(sy2[0]), float(sy2[1]), np.nan]
+        if not xs:
+            return
+        self._items.append(self._plot.plot(xs, ys, pen=pen, connect="finite"))
+
+    def _screen_seg_item(self, segments: list, pen) -> None:
+        """屏幕坐标的线段（刻度短线：长度不随盒子的缩放变）。"""
+        xs: list[float] = []
+        ys: list[float] = []
+        for x0, y0, x1, y1 in segments:
+            xs += [x0, x1, np.nan]
+            ys += [y0, y1, np.nan]
+        if not xs:
+            return
+        self._items.append(self._plot.plot(xs, ys, pen=pen, connect="finite"))
+
+    def _text_item(self, text: str, pos, anchor, angle: float, pt: int):
+        """图上的字。TextItem 走 html= 分支时 color= 会被忽略，颜色要进 span。"""
+        safe = (text.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;"))
+        t = pg.TextItem(
+            html=f"<span style='color:{self.C_TEXT}; font-size:{pt}pt'>{safe}</span>",
+            anchor=anchor, angle=angle)
+        t.setPos(*pos)
+        self._plot.addItem(t, ignoreBounds=True)
+        self._labels.append(t)
+        return t
 
     def eff_line_width(self) -> float:
         d = max(120, min(self.width(), self.height()))
         return max(0.8, min(6.0, 3.0 * (d / 500.0) ** 0.34))
 
     # -- 交互 ----------------------------------------------------------
+    def resizeEvent(self, ev) -> None:      # noqa: N802
+        """尺寸变了要重算刻度数量（_tick_target 按格子大小给 4~6 个）。
+
+        3D 页刚被塞进 QStackedWidget 时，set_data 里那次 _redraw 拿到的还是
+        默认小尺寸，刻度会按"小格子"只标 4 个；等布局分到真正的尺寸后补一次，
+        刻度密度才和格子大小匹配。用 0ms 合并，拖动窗口时不会每帧重建。
+        """
+        super().resizeEvent(ev)
+        # pyqtgraph 在 __init__ 里就会先调一次 resizeEvent(None)，那时属性还没建
+        if getattr(self, "_curves", None) and not getattr(self, "_resize_pending", False):
+            self._resize_pending = True
+            QTimer.singleShot(0, self._redraw_after_resize)
+
+    def _redraw_after_resize(self) -> None:
+        self._resize_pending = False
+        self._redraw()
+
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
         if obj is self.viewport():
             t = ev.type()
@@ -3212,6 +3417,9 @@ class SubPlot(QFrame):
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
         m.addAction("复制子图到剪贴板", self._copy_self)
+        # v25 只做了复制逻辑，入口忘了挂进菜单（截图脚本直接调方法，所以没露馅）。
+        # 3D 页的右键也转发到这里，格子看大图不用先切回 2D。
+        m.addAction("复制到新绘图区（放大观察）", self._copy_to_new_area)
         m.addAction("导出子图…", self._export_self)
         return m
 
