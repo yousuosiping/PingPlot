@@ -23,6 +23,11 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QP
 
 import curveview as cv
 
+# 自测里不要弹“保存/恢复”框，也不写 recovery 文件
+cv.ASK_BEFORE_CLOSE = False
+cv.AUTOSAVE_ENABLED = False
+cv.RECOVERY_PROMPT = False
+
 app = QApplication.instance() or QApplication([])
 # 真实入口会装 Fusion + QSS；不装的话凡是要走样式表的断言（子图 2px 外框、
 # 内边距）都测不到东西，看上去"通过"其实什么都没验。
@@ -3492,6 +3497,77 @@ try:
 finally:
     w46.close()
     w46.deleteLater()
+    app.processEvents()
+
+print("\n=== 47. v42：工程完整性 / 自动保存 ===")
+_root47 = tempfile.mkdtemp()
+w47 = cv.MainWindow()
+w47.resize(1220, 780)
+w47.show()
+app.processEvents()
+try:
+    w47.load_paths([NUM])
+    app.processEvents()
+    a47 = w47.area()
+    a47.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    g47 = w47._groups[0]
+    names47 = ["Alt", "Roll", "Pitch", "Id"]
+    for i, sp in enumerate(a47.subplots):
+        sp.visible = {s.key for s in g47.series if s.name == names47[i]}
+        sp.x_sel = "SysTime" if i % 2 == 0 else "Id"
+        sp.refresh()
+    a47.set_layout(1, 1, confirm=False)
+    app.processEvents()
+    parked_x = [sp.x_sel for sp in a47._parked]
+    parked_vis = [len(sp.visible) for sp in a47._parked]
+    w47._split.setSizes([320, 900])
+    w47._vsplit.setSizes([560, 200])
+    app.processEvents()
+    proj47 = os.path.join(_root47, "p.json")
+    check("保存工程成功", w47.save_project(proj47) == proj47, proj47)
+    check("保存后未保存标记清除", w47._dirty is False, "")
+
+    w47b = cv.MainWindow()
+    w47b.show()
+    app.processEvents()
+    try:
+        check("载入工程成功", w47b.load_project(proj47), "")
+        a47b = w47b.area()
+        check("收起子图随工程恢复",
+              len(a47b.subplots) == 1 and len(a47b._parked) == 3,
+              f"{len(a47b.subplots)}/{len(a47b._parked)}")
+        check("收起子图的横轴/可见曲线恢复",
+              [sp.x_sel for sp in a47b._parked] == parked_x
+              and [len(sp.visible) for sp in a47b._parked] == parked_vis,
+              str([sp.x_sel for sp in a47b._parked]))
+        check("窗口尺寸恢复", (w47b.width(), w47b.height()) == (1220, 780),
+              f"{w47b.width()}x{w47b.height()}")
+        check("载入工程后未保存标记为假", w47b._dirty is False, "")
+        a47b.set_layout(1, 2, confirm=False)
+        app.processEvents()
+        check("改布局后未保存标记为真", w47b._dirty is True, "")
+
+        cv.AUTOSAVE_ENABLED = True
+        try:
+            w47b._autosave()
+            rp47 = cv._recovery_path()
+            check("自动保存写出 recovery 文件", os.path.isfile(rp47), rp47)
+            with open(rp47, encoding="utf-8") as fh:
+                rec47 = cv.json.load(fh)
+            check("recovery 文件里有收起的子图",
+                  bool((rec47.get("areas") or [{}])[0].get("parked")), "")
+        finally:
+            cv._remove_recovery()
+            cv.AUTOSAVE_ENABLED = False
+    finally:
+        w47b.close()
+        w47b.deleteLater()
+        app.processEvents()
+finally:
+    w47.close()
+    w47.deleteLater()
+    shutil.rmtree(_root47, ignore_errors=True)
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

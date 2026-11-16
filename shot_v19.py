@@ -10,6 +10,9 @@ from PySide6.QtWidgets import QApplication
 
 import numpy as np
 import curveview as cv
+cv.ASK_BEFORE_CLOSE = False
+cv.AUTOSAVE_ENABLED = False
+cv.RECOVERY_PROMPT = False
 
 app = QApplication(sys.argv)
 app.setStyle("Fusion")

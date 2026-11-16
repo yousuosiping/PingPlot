@@ -5,6 +5,9 @@ os.environ["QT_QPA_PLATFORM"] = "windows"
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import QPoint
 import curveview as cv
+cv.ASK_BEFORE_CLOSE = False
+cv.AUTOSAVE_ENABLED = False
+cv.RECOVERY_PROMPT = False
 
 app = QApplication(sys.argv)
 app.setStyle("Fusion"); app.setStyleSheet(cv.QSS)

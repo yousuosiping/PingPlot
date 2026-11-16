@@ -290,6 +290,24 @@ _EXT2FMT = {
     "svg": "svg", "pdf": "pdf",
 }
 
+# 关窗提示 / 自动保存 / 崩溃恢复：自测与截图脚本可关掉，避免弹框和残留文件
+ASK_BEFORE_CLOSE = True
+AUTOSAVE_ENABLED = True
+RECOVERY_PROMPT = True
+
+
+def _remove_recovery() -> None:
+    try:
+        os.remove(_recovery_path())
+    except OSError:
+        pass
+
+
+def _recovery_path() -> str:
+    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    return os.path.join(base, "curveview", "recovery.json")
+
+
 # 子图布局上限
 MAX_ROWS = 8
 MAX_COLS = 8
@@ -5035,6 +5053,7 @@ class PlotArea(QWidget):
             self._push_filter()
         if self.ab_on:          # 新格子也要有线，且位置跟全区一致
             self._sync_ab_all()
+        self.changed.emit()
 
     def swap_subplots(self, a: "SubPlot", b: "SubPlot") -> bool:
         """交换两格的位置（数据、横轴、样式、3D 状态全跟着走）。"""
@@ -6137,6 +6156,12 @@ class MainWindow(QMainWindow):
         self._area_seq = 0
         self._ws_folded = False         # 工作区树是否被"全部折叠"了
         self._project_path: str | None = None   # 最近一次存/载的工程文件
+        self._dirty = False                    # 有未保存改动
+        self._loading = False                  # 正在载入工程（不标脏）
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(8000)
+        self._autosave_timer.timeout.connect(self._autosave)
 
         self._build_path_bar()
         self.tabs = QTabWidget()
@@ -6194,6 +6219,8 @@ class MainWindow(QMainWindow):
         # 子图的高亮收掉。事件走的是各控件自己，只能挂到 QApplication 上；
         # 别处窗口的事件靠 window() is self 挡掉。
         QApplication.instance().installEventFilter(self)
+        if RECOVERY_PROMPT:
+            QTimer.singleShot(400, self._maybe_recover)
 
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
         """点绘图区以外的地方就把子图高亮收掉。"""
@@ -6206,6 +6233,70 @@ class MainWindow(QMainWindow):
                     for ar in self.areas():
                         ar.clear_active_highlight()
         return super().eventFilter(obj, ev)
+
+    def _mark_dirty(self) -> None:
+        if self._loading or not self._groups:
+            return
+        self._dirty = True
+        if AUTOSAVE_ENABLED and not self._autosave_timer.isActive():
+            self._autosave_timer.start()
+
+    def _autosave(self) -> None:
+        """有改动时把工程快照写到 recovery.json（崩溃后能恢复）。"""
+        if not AUTOSAVE_ENABLED or not self._dirty or not self._groups:
+            return
+        try:
+            path = _recovery_path()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self._project_dict(), f, ensure_ascii=False)
+            os.replace(tmp, path)
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def _maybe_recover(self) -> None:
+        path = _recovery_path()
+        if not RECOVERY_PROMPT or not os.path.isfile(path):
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            _remove_recovery()
+            return
+        files = [p for p in (data.get("files") or []) if p and os.path.exists(p)]
+        if not files:
+            _remove_recovery()
+            return
+        r = QMessageBox.question(
+            self, "恢复上次会话",
+            "检测到上次没有正常退出，要恢复当时的绘图设置吗？\n"
+            f"（{len(files)} 个数据文件，{len(data.get('areas') or [])} 个绘图区）",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if r != QMessageBox.Yes:
+            _remove_recovery()
+            return
+        if self.load_project(path):
+            self._project_path = None       # 恢复的不算用户工程，保存时另选路径
+            self._mark_dirty()
+        _remove_recovery()
+
+    def closeEvent(self, ev) -> None:      # noqa: N802
+        if ASK_BEFORE_CLOSE and self._dirty and self._groups:
+            r = QMessageBox.question(
+                self, "关闭曲线查看器",
+                "当前绘图设置还没保存，要先保存吗？",
+                QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+                QMessageBox.Save)
+            if r == QMessageBox.Cancel:
+                ev.ignore()
+                return
+            if r == QMessageBox.Save and not self.save_project():
+                ev.ignore()
+                return
+        _remove_recovery()
+        super().closeEvent(ev)
 
     def _fit_screen(self) -> None:
         """初始尺寸收敛到屏幕可用区域。"""
@@ -6714,6 +6805,7 @@ class MainWindow(QMainWindow):
         area.btn_prev_area.clicked.connect(lambda: self._cycle_area(-1))
         area.btn_next_area.clicked.connect(lambda: self._cycle_area(1))
         area.btn_add_area.clicked.connect(lambda: self.add_area())
+        self._mark_dirty()
         area.btn_copy.clicked.connect(lambda: self.copy_area_image())
         area.btn_close_area.clicked.connect(
             lambda _=False, a=area: self._close_area(self.tabs.indexOf(a)))
@@ -6836,6 +6928,7 @@ class MainWindow(QMainWindow):
 
     def _on_area_changed(self) -> None:
         """活动子图/内容变了：工作区勾选状态与列表面板要跟着换。"""
+        self._mark_dirty()
         # 高亮是"在某一格里提亮某条"，换了格子就不该延续（旧 key 可能根本不在新格里）
         if self.subplot() is not getattr(self, "_hl_owner", None):
             self._hl_owner = self.subplot()
@@ -7099,6 +7192,7 @@ class MainWindow(QMainWindow):
             self._sync_truth_ui(self.area())         # 新列可以当选真值
             QTimer.singleShot(0, self._autoscale_active)
             n = sum(len(s) for g in self._groups for s in g.series)
+            self._mark_dirty()
             self._flash(
                 f"已载入 {ok} 个文件，工作区共 {len(self._groups)} 组 / "
                 f"{_fmt_count(n)} 点，默认全不选",
@@ -7185,6 +7279,7 @@ class MainWindow(QMainWindow):
         self._readout.setText("—")
         self.setWindowTitle("曲线查看器")
         self._refresh_files()
+        self._mark_dirty()
         self._flash("工作区已清空", 4000)
 
     # -- 工作区树 ------------------------------------------------------
@@ -7453,11 +7548,12 @@ class MainWindow(QMainWindow):
         return kw
 
     def _subplot_dict(self, sp) -> dict:
-        (_x0, _x1), (y0, y1) = sp.canvas.getPlotItem().vb.viewRange()
+        (x0, x1), (y0, y1) = sp.canvas.getPlotItem().vb.viewRange()
         return {
             "x": sp.x_sel,
-            "visible": [r for k in sp.canvas.visible_keys()
+            "visible": [r for k in sp.visible
                         if (r := self._series_ref_of_key(k))],
+            "xrange": [float(x0), float(x1)],
             "yrange": [float(y0), float(y1)],
             "style": asdict(sp.pstyle),
             "3d": list(sp._3d_cols) if (sp._in_3d and sp._3d_cols) else None,
@@ -7487,6 +7583,10 @@ class MainWindow(QMainWindow):
             "truth": truth,
             "derived": getattr(a, "derived", None),
             "subplots": [self._subplot_dict(sp) for sp in a.subplots],
+            # 收起的子图也要存：恢复布局时原样放回
+            "parked": [self._subplot_dict(sp) for sp in a._parked],
+            "active": (a.subplots.index(a.active)
+                       if a.active in a.subplots else 0),
         }
 
     def _project_dict(self) -> dict:
@@ -7495,12 +7595,55 @@ class MainWindow(QMainWindow):
                    "color": s.color, "lstyle": s.lstyle}
                   for g in self._groups for s in g.series]
         return {
-            "app": "curveview", "version": 2,
+            "app": "curveview", "version": 3,
             "files": [os.path.abspath(g.path) for g in self._groups],
             "series": series,
             "current": self.tabs.currentIndex(),
+            "window": self._window_state(),
             "areas": [self._area_dict(a) for a in self.areas()],
         }
+
+    def _window_state(self) -> dict:
+        g = self.geometry()
+        return {
+            "x": g.x(), "y": g.y(), "w": g.width(), "h": g.height(),
+            "max": self.isMaximized(),
+            "side": self.side_panel.isVisible(),
+            "bottom": self.bottom_panel.isVisible(),
+            "hsplit": self._split.sizes(),
+            "vsplit": self._vsplit.sizes(),
+            "side_split": self._side_vsplit.sizes(),
+            "workdir": self._workdir,
+        }
+
+    def _apply_window_state(self, st: dict | None) -> None:
+        if not st:
+            return
+        try:
+            w, h = int(st.get("w", 0)), int(st.get("h", 0))
+        except (TypeError, ValueError):
+            w = h = 0
+        if w >= 480 and h >= 320:
+            av = QApplication.primaryScreen().availableGeometry()
+            x = int(st.get("x", av.left() + 40))
+            y = int(st.get("y", av.top() + 40))
+            x = max(av.left(), min(x, av.right() - 240))
+            y = max(av.top(), min(y, av.bottom() - 160))
+            self.resize(w, h)
+            self.move(x, y)
+        for key, split in (("hsplit", self._split), ("vsplit", self._vsplit),
+                           ("side_split", self._side_vsplit)):
+            sizes = st.get(key)
+            if sizes and len(sizes) == 2:
+                split.setSizes([max(0, int(v)) for v in sizes])
+        if "side" in st:
+            self.act_side.setChecked(bool(st["side"]))
+        if "bottom" in st:
+            self.act_bottom.setChecked(bool(st["bottom"]))
+        if st.get("workdir") and os.path.isdir(st["workdir"]):
+            self.set_workdir(st["workdir"])
+        if st.get("max"):
+            self.showMaximized()
 
     def _apply_series_styles(self, data: dict) -> None:
         for rec in (data.get("series") or []):
@@ -7536,6 +7679,8 @@ class MainWindow(QMainWindow):
             return None
         self._project_path = path
         self._last_export_dir = os.path.dirname(path)
+        self._dirty = False
+        _remove_recovery()
         self._flash(f"绘图设置已保存：{os.path.basename(path)}", 6000)
         return path
 
@@ -7564,13 +7709,17 @@ class MainWindow(QMainWindow):
         d3 = sd.get("3d")
         if d3 and len(d3) == 3:
             sp._show_3d(str(d3[0]), str(d3[1]), str(d3[2]))
+        xr = sd.get("xrange")
         yr = sd.get("yrange")
-        if yr and len(yr) == 2:
-            try:
+        try:
+            if xr and len(xr) == 2:
+                sp.canvas.getPlotItem().vb.setXRange(float(xr[0]), float(xr[1]),
+                                                     padding=0)
+            if yr and len(yr) == 2:
                 sp.canvas.getPlotItem().vb.setYRange(float(yr[0]), float(yr[1]),
                                                      padding=0)
-            except (TypeError, ValueError):
-                pass
+        except (TypeError, ValueError):
+            pass
 
     def _apply_area_dict(self, a, idx: int, ad: dict) -> None:
         if ad.get("name"):
@@ -7608,6 +7757,17 @@ class MainWindow(QMainWindow):
             a.apply_filter_rules(rules)
         for sp, sd in zip(a.subplots, ad.get("subplots") or []):
             self._apply_subplot_state(sp, sd)
+        for sd in (ad.get("parked") or []):
+            sp = a._new_subplot()
+            self._apply_subplot_state(sp, sd)
+            sp.hide()
+            a._parked.append(sp)
+        if a.subplots:
+            try:
+                ai = int(ad.get("active", 0))
+            except (TypeError, ValueError):
+                ai = 0
+            a.set_active(a.subplots[max(0, min(ai, len(a.subplots) - 1))])
         ab = ad.get("ab") or {}
         if ab.get("on"):
             a.set_ab_mode(str(ab.get("mode") or "two"))
@@ -7680,6 +7840,11 @@ class MainWindow(QMainWindow):
         cur = int(data.get("current", 0) or 0)
         self.tabs.setCurrentIndex(max(0, min(cur, self.tabs.count() - 1)))
         self._sync_area_selectors()
+        self._apply_window_state(data.get("window"))
+        # 工程里 AB 双线是开的：底栏必须回来（窗口状态可能是当时关着的）
+        if any(a.ab_on and a.ab_mode == "two" for a in self.areas()):
+            self._bottom_hidden_by_user = False
+            self.act_bottom.setChecked(True)
 
     def load_project(self, path: str | None = None) -> bool:
         """载入工程：重新读数据文件，再把布局/范围/AB/颜色线型还原。"""
@@ -7706,10 +7871,16 @@ class MainWindow(QMainWindow):
             self._proj_version = int(data.get("version", 1))
         except (TypeError, ValueError):
             self._proj_version = 1
-        self._reset_for_project()
-        self.load_paths(files)
-        self._apply_series_styles(data)
-        self._apply_project(data)
+        self._loading = True
+        try:
+            self._reset_for_project()
+            self.load_paths(files)
+            self._apply_series_styles(data)
+            self._apply_project(data)
+        finally:
+            self._loading = False
+        self._dirty = False
+        _remove_recovery()
         self._flash(f"已载入绘图设置：{os.path.basename(path)}", 7000)
         return True
 

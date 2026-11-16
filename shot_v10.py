@@ -3,6 +3,9 @@ os.environ["QT_QPA_PLATFORM"] = "windows"
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 import curveview as cv
+cv.ASK_BEFORE_CLOSE = False
+cv.AUTOSAVE_ENABLED = False
+cv.RECOVERY_PROMPT = False
 cv.pg.setConfigOptions(antialias=True)
 
 app = QApplication(sys.argv)
