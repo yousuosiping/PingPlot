@@ -3570,6 +3570,103 @@ finally:
     shutil.rmtree(_root47, ignore_errors=True)
     app.processEvents()
 
+print("\n=== 48. v42：导出选中曲线数据 ===")
+_root48 = tempfile.mkdtemp()
+w48 = cv.MainWindow()
+w48.resize(1100, 760)
+w48.show()
+app.processEvents()
+try:
+    w48.load_paths([NUM])
+    app.processEvents()
+    a48 = w48.area()
+    a48.set_layout(1, 2, confirm=False)
+    app.processEvents()
+    g48 = w48._groups[0]
+    sp48a, sp48b = a48.subplots
+    sp48a.visible = {s.key for s in g48.series if s.name in ("Alt", "Roll")}
+    sp48b.visible = {s.key for s in g48.series if s.name == "Pitch"}
+    for sp in (sp48a, sp48b):
+        sp.refresh()
+    a48.set_active(sp48a)
+    a48.set_ab_mode("two")
+    a48.set_ab(210.0, 230.0)
+    app.processEvents()
+
+    p_wide = os.path.join(_root48, "wide.csv")
+    check("宽表导出成功", w48.export_data(p_wide, scope="area", wide=True) == p_wide, "")
+    import csv as _csv
+    with open(p_wide, encoding="utf-8-sig", newline="") as fh:
+        rows48 = list(_csv.reader(fh))
+    check("宽表表头含时间列 + 勾选的曲线",
+          rows48 and rows48[0][0] == "SysTime"
+          and any("Alt" in h for h in rows48[0])
+          and any("Roll" in h for h in rows48[0])
+          and any("Pitch" in h for h in rows48[0]),
+          str(rows48[0]))
+    check("宽表有数据行", len(rows48) > 5, str(len(rows48)))
+
+    p_ab = os.path.join(_root48, "ab.csv")
+    w48.export_data(p_ab, scope="area", wide=True, ab_only=True)
+    with open(p_ab, encoding="utf-8-sig", newline="") as fh:
+        rows_ab = list(_csv.reader(fh))[1:]
+    times = []
+    for r in rows_ab:
+        if r and r[0]:
+            times.append(float(r[0]))
+    check("只导 A-B 区间时时间都在区间内",
+          bool(times) and min(times) >= 210.0 - 1e-6 and max(times) <= 230.0 + 1e-6,
+          f"{min(times) if times else None}..{max(times) if times else None}")
+
+    p_long = os.path.join(_root48, "long.csv")
+    check("长表导出成功", w48.export_data(p_long, scope="sub", wide=False) == p_long, "")
+    with open(p_long, encoding="utf-8-sig", newline="") as fh:
+        rows_long = list(_csv.reader(fh))
+    check("长表表头正确", rows_long[0] == ["数据源", "曲线", "时间", "值"],
+          str(rows_long[0]))
+    check("长表只含当前子图两条曲线",
+          {r[1] for r in rows_long[1:]} == {"Alt", "Roll"},
+          str({r[1] for r in rows_long[1:]}))
+finally:
+    w48.close()
+    w48.deleteLater()
+    shutil.rmtree(_root48, ignore_errors=True)
+    app.processEvents()
+
+print("\n=== 49. v42：批量导出图片 ===")
+_root49 = tempfile.mkdtemp()
+w49 = cv.MainWindow()
+w49.resize(1100, 760)
+w49.show()
+app.processEvents()
+try:
+    w49.load_paths([NUM])
+    app.processEvents()
+    a49 = w49.area()
+    a49.set_layout(1, 3, confirm=False)
+    app.processEvents()
+    g49 = w49._groups[0]
+    for sp, name in zip(a49.subplots, ("Alt", "Roll", "Pitch")):
+        sp.visible = {s.key for s in g49.series if s.name == name}
+        sp.refresh()
+    app.processEvents()
+    made49 = w49.batch_export_images(_root49, "png")
+    check("批量导出按子图数量出图", made49 is not None and len(made49) == 3,
+          str(len(made49) if made49 else None))
+    check("导出的文件都存在且非空",
+          bool(made49) and all(os.path.getsize(p) > 1000 for p in made49),
+          str([os.path.getsize(p) for p in (made49 or [])]))
+    check("文件名带绘图区和子图名",
+          bool(made49) and all(os.path.basename(p).startswith("绘图区_1_")
+                               and os.path.basename(p).endswith(".png")
+                               for p in made49),
+          str([os.path.basename(p) for p in (made49 or [])]))
+finally:
+    w49.close()
+    w49.deleteLater()
+    shutil.rmtree(_root49, ignore_errors=True)
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

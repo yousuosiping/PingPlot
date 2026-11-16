@@ -5987,6 +5987,43 @@ def _font_families_for_dialog() -> list[str]:
     return [f for f in kept if f in cn_set] + [f for f in kept if f not in cn_set]
 
 
+class ExportDataDialog(QDialog):
+    """导出数据：范围 / 宽表或长表 / 是否只导 A-B 区间。"""
+
+    def __init__(self, has_ab: bool, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("导出数据")
+        self.setMinimumWidth(320)
+        form = QFormLayout(self)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+        self.scope = QComboBox()
+        for text, key in (("当前子图", "sub"), ("当前绘图区", "area"),
+                          ("全部绘图区", "all")):
+            self.scope.addItem(text, key)
+        self.scope.setCurrentIndex(1)
+        form.addRow("范围", self.scope)
+        self.mode = QComboBox()
+        self.mode.addItem("宽表（按第一条曲线的时间对齐，线性插值）", True)
+        self.mode.addItem("长表（每条曲线的原始采样点）", False)
+        form.addRow("格式", self.mode)
+        self.range = QComboBox()
+        self.range.addItem("全部数据", False)
+        self.range.addItem("只导 A-B 区间", True)
+        self.range.setEnabled(has_ab)
+        if not has_ab:
+            self.range.setToolTip("当前绘图区没有开启 A-B 区间")
+        form.addRow("区间", self.range)
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        form.addRow(box)
+
+    def options(self) -> tuple[str, bool, bool]:
+        return (self.scope.currentData(), bool(self.mode.currentData()),
+                bool(self.range.currentData()))
+
+
 class StyleDialog(QDialog):
     """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽。"""
 
@@ -6547,6 +6584,20 @@ class MainWindow(QMainWindow):
         act_pload.triggered.connect(lambda: self.load_project())
         m_file.addAction(act_pload)
         self.addAction(act_pload)
+
+        m_file.addSeparator()
+        act_data = QAction("导出数据…", self)
+        act_data.setShortcut(QKeySequence("Ctrl+Shift+E"))
+        act_data.setToolTip("导出勾选的曲线数据为 CSV（可选 A-B 区间）")
+        act_data.triggered.connect(lambda: self.export_data())
+        m_file.addAction(act_data)
+        self.addAction(act_data)
+
+        act_batch = QAction("批量导出图片…", self)
+        act_batch.setToolTip("把每个绘图区的每个子图导出成一个图片文件")
+        act_batch.triggered.connect(lambda: self.batch_export_images())
+        m_file.addAction(act_batch)
+        self.addAction(act_batch)
 
         m_file.addSeparator()
         act_quit = QAction("退出", self)
@@ -7657,6 +7708,180 @@ class MainWindow(QMainWindow):
                         s.color = str(rec["color"])
                     if rec.get("lstyle") in _LS2QT:
                         s.lstyle = str(rec["lstyle"])
+
+    def collect_export_series(self, scope: str = "area",
+                              ab_only: bool = False) -> list[dict]:
+        """收集要导出的曲线：去重、带上各自的时间/数值数组和 X 轴类型。"""
+        areas = self.areas() if scope == "all" else (
+            [self.area()] if self.area() is not None else [])
+        out: list[dict] = []
+        seen: set[str] = set()
+        for area in areas:
+            ab = None
+            if ab_only and area.ab_on and area.ab_mode == "two":
+                ab = (min(area.ab_a, area.ab_b), max(area.ab_a, area.ab_b))
+            sps = area.subplots if scope in ("area", "all") else (
+                [area.active] if area.active in area.subplots else [])
+            for sp in sps:
+                for key in sp.canvas.visible_keys():
+                    if key in seen:
+                        continue
+                    pair = sp.canvas._data.get(key)
+                    if pair is None or pair[0].size == 0:
+                        continue
+                    g = next((g for g in self._groups
+                              if any(s.key == key for s in g.series)), None)
+                    if g is None:
+                        continue
+                    ser = next((s for s in g.series if s.key == key), None)
+                    if ser is None:
+                        continue
+                    _arr, kind, xlabel = g.x_arr(resolve_x(g, sp.x_sel))
+                    seen.add(key)
+                    out.append({
+                        "label": f"{g.short}/{ser.name}",
+                        "group": g.short, "name": ser.name,
+                        "x": pair[0], "y": pair[1], "kind": kind,
+                        "xlabel": xlabel, "ab": ab,
+                    })
+        return out
+
+    @staticmethod
+    def _fmt_export_x(v: float, kind: str) -> str:
+        if kind == "time":
+            dt = datetime.fromtimestamp(float(v), tz=timezone.utc)
+            return dt.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        return f"{float(v):.10g}"
+
+    def write_data_csv(self, path: str, series: list[dict], wide: bool = True) -> None:
+        """写 CSV：宽表按第一条曲线的时间对齐；长表保留各自采样点。"""
+        def clip(s: dict) -> tuple[np.ndarray, np.ndarray]:
+            x = np.asarray(s["x"], dtype=float)
+            y = np.asarray(s["y"], dtype=float)
+            ab = s.get("ab")
+            if ab:
+                m = (x >= ab[0]) & (x <= ab[1])
+                x, y = x[m], y[m]
+            if x.size >= 2 and not bool(np.all(np.diff(x) >= 0)):
+                order = np.argsort(x)
+                x, y = x[order], y[order]
+            return x, y
+
+        data = [(s, *clip(s)) for s in series]
+        data = [(s, x, y) for s, x, y in data if x.size]
+        if not data:
+            raise ValueError("没有可导出的数据点")
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            w = csvmod.writer(f)
+            if not wide:
+                w.writerow(["数据源", "曲线", "时间", "值"])
+                for s, x, y in data:
+                    for xv, yv in zip(x, y):
+                        w.writerow([s["group"], s["name"],
+                                    self._fmt_export_x(xv, s["kind"]),
+                                    f"{float(yv):.10g}"])
+                return
+            base_s, base_x, _base_y = data[0]
+            w.writerow([base_s["xlabel"] or "时间"]
+                       + [s["label"] for s, _x, _y in data])
+            interp: list[np.ndarray] = []
+            for s, x, y in data:
+                if x.size >= 2 and x.size == y.size:
+                    vals = np.interp(base_x, x, y, left=np.nan, right=np.nan)
+                else:
+                    vals = np.full(base_x.shape, np.nan)
+                interp.append(vals)
+            for i, xv in enumerate(base_x):
+                w.writerow([self._fmt_export_x(xv, base_s["kind"])]
+                           + [("" if not np.isfinite(v) else f"{float(v):.10g}")
+                              for v in (col[i] for col in interp)])
+
+    def export_data(self, path: str | None = None, scope: str | None = None,
+                    wide: bool = True, ab_only: bool = False) -> str | None:
+        """导出选中曲线数据：默认弹选项框，再选保存路径。"""
+        if scope is None:
+            a = self.area()
+            has_ab = bool(a is not None and a.ab_on and a.ab_mode == "two")
+            dlg = ExportDataDialog(has_ab, self)
+            if dlg.exec() != QDialog.Accepted:
+                return None
+            scope, wide, ab_only = dlg.options()
+        if path is None:
+            base = os.path.join(self._last_export_dir, "曲线数据.csv")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出数据", base, "CSV (*.csv);;所有文件 (*)")
+            if not path:
+                return None
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+        series = self.collect_export_series(scope, ab_only)
+        if not series:
+            self._flash("没有可导出的曲线（先勾选曲线）", 6000)
+            return None
+        try:
+            self.write_data_csv(path, series, wide)
+        except (OSError, ValueError) as e:
+            self._flash(f"导出失败：{e}", 8000)
+            return None
+        self._last_export_dir = os.path.dirname(path)
+        self._flash(f"数据已导出：{os.path.basename(path)}"
+                    f"（{len(series)} 条曲线）", 7000)
+        return path
+
+    @staticmethod
+    def _safe_name(text: str, fallback: str) -> str:
+        name = re.sub(r'[\\/:*?"<>|\s]+', "_", (text or "").strip())
+        name = name.strip("_")
+        return name[:60] or fallback
+
+    def batch_export_images(self, folder: str | None = None, fmt: str = "png",
+                            scale: float = 2.0) -> list[str] | None:
+        """按 绘图区/子图 批量出图，文件名自动带区名与子图名。"""
+        if folder is None:
+            fmt, ok = QInputDialog.getItem(
+                self, "批量导出图片", "图片格式：",
+                ["PNG", "PDF", "SVG", "JPEG"], 0, False)
+            if not ok:
+                return None
+            fmt = fmt.lower()
+            folder = QFileDialog.getExistingDirectory(
+                self, "选择导出文件夹", self._last_export_dir)
+            if not folder:
+                return None
+        fmt = (fmt or "png").lower()
+        if fmt == "jpeg":
+            fmt = "jpg"
+        made: list[str] = []
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for a in self.areas():
+                a.set_export_mode(True)
+                try:
+                    for i, sp in enumerate(a.subplots):
+                        base = "_".join(x for x in (
+                            self._safe_name(a.area_name, "area"),
+                            f"{i + 1:02d}",
+                            self._safe_name(sp.display_name(), f"sub{i + 1}"),
+                        ) if x)
+                        path = os.path.join(folder, f"{base}.{fmt}")
+                        if fmt in ("svg", "pdf"):
+                            self._render_vector(sp, path, fmt)
+                        else:
+                            img = self._render_widget(sp, scale=scale)
+                            if img is not None:
+                                self._save_image(img, path, fmt)
+                        if os.path.exists(path):
+                            made.append(path)
+                finally:
+                    a.set_export_mode(False)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not made:
+            self._flash("没有导出任何图片", 6000)
+            return None
+        self._last_export_dir = folder
+        self._flash(f"批量导出完成：{len(made)} 张图 → {folder}", 9000)
+        return made
 
     def save_project(self, path: str | None = None) -> str | None:
         """把文件列表 + 布局 + 数据范围 + AB 区间 + 颜色线型存成工程文件。"""
