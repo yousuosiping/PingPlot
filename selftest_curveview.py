@@ -167,7 +167,9 @@ check("绘图区无 全选/全不选/反选/清空",
       not any(t in ("全选", "全不选", "反选", "清空") for t in area_btns), str(area_btns))
 check("绘图区无「作用于」下拉", not hasattr(win.area(), "scope"))
 check("绘图区无绘图样式按钮", "绘图样式…" not in area_btns, str(area_btns))
-check("绘图区保留自动缩放", "自动缩放" in area_btns, str(area_btns))
+check("绘图区保留自动缩放（图标按钮，说明在 tooltip）",
+      hasattr(win.area(), "btn_scale") and "自动缩放" in win.area().btn_scale.toolTip(),
+      win.area().btn_scale.toolTip())
 spx = win.area().subplots[0]
 check("子图无常驻下拉框/菜单按钮",
       not hasattr(spx, "x_combo") and not hasattr(spx, "btn_menu"))
@@ -1032,7 +1034,8 @@ c12 = sp12.canvas
 
 check("子图左下角无自动缩放按钮",
       bool(c12._plot.buttonsHidden) and not c12._plot.autoBtn.isVisible())
-check("绘图区工具条有「清空本区」", hasattr(a12, "btn_clear") and a12.btn_clear.text() == "清空本区")
+check("绘图区工具条有「清空」（图标按钮）",
+      hasattr(a12, "btn_clear") and "清空本区" in a12.btn_clear.toolTip())
 
 a12.apply_style(cv.PlotStyle(grid="both"), targets=[sp12])
 gb12, gl12 = c12._plot.getAxis("bottom").grid, c12._plot.getAxis("left").grid
@@ -1605,8 +1608,9 @@ check("子图复制后剪贴板仍有图", cb17.mimeData().hasImage(), "")
 m17 = sp17._build_menu()
 check("子图菜单含「复制子图到剪贴板」",
       any(ac.text() == "复制子图到剪贴板" for ac in m17.actions()), "")
-check("绘图区头部有「复制图」按钮", a17.btn_copy.text() == "复制图",
-      a17.btn_copy.text())
+check("绘图区头部有「复制」按钮（图标，说明在 tooltip）",
+      hasattr(a17, "btn_copy") and "复制" in a17.btn_copy.toolTip(),
+      a17.btn_copy.toolTip()[:30])
 
 # ---------------------------------------------------------------- 38. v18
 print("\n=== 38. v18：曲线样式 / 数据筛选 / AB 分析 / 频谱 / 视图菜单 ===")
@@ -1659,7 +1663,7 @@ try:
     check("筛选（等于）后只剩后半段", ys18.size == 200, str(ys18.size))
     check("筛选后的值来自 Band==2 的行", abs(float(ys18[0]) - 200.0) < 1e-6,
           str(ys18[0]))
-    check("筛选按钮上带条件数", "1" in a18.btn_filter.text(), a18.btn_filter.text())
+    check("筛选按钮的说明里带条件数", "1" in a18.btn_filter.toolTip(), a18.btn_filter.toolTip()[:30])
     a18.apply_filter_rules([cv.FilterRule("Band", "between", 1.0, 1.0)])
     app.processEvents()
     _, ys18b = sp18.canvas._data[s_alt.key]
@@ -1671,8 +1675,8 @@ try:
     _, ys18c = sp18.canvas._data[s_alt.key]
     check("多条件取交集", ys18c.size == 100 and float(ys18c.max()) < 150.0,
           f"{ys18c.size}/{float(ys18c.max()):.2f}")
-    check("两个条件时按钮显示条件数 2", "2" in a18.btn_filter.text(),
-          a18.btn_filter.text())
+    check("两个条件时说明里显示 2", "2" in a18.btn_filter.toolTip(),
+          a18.btn_filter.toolTip()[:30])
     a18.apply_filter_rules([cv.FilterRule("不存在的列", "gt", 0.0)])
     app.processEvents()
     check("文件没有该列时规则跳过、数据不丢",
@@ -1705,9 +1709,10 @@ try:
     check("筛选对话框读回规则", got18 == [("Band", "between", 1.0, 2.0)], str(got18))
     check("条件描述可读", cv.FilterRule("Band", "between", 1, 2).describe().startswith("Band 介于"),
           cv.FilterRule("Band", "between", 1, 2).describe())
-    check("绘图区头部有筛选 / AB / 频谱三个按钮",
-          [b.text() for b in (a18.btn_filter, a18.btn_ab, a18.btn_spec)]
-          == ["筛选…", "AB 分析", "频谱"], "")
+    check("绘图区头部有筛选 / 游标三档 / 频谱按钮",
+          a18.btn_filter is not None and a18.btn_spec is not None
+          and [a18._ab_btns[k].text() for k in ("off", "one", "two")]
+          == ["无", "A", "A-B"], "")
 
     # 3) AB 区间分析（先扩成两格，验证竖线跨子图同步）
     sp18.visible = {s_alt.key, s_roll.key}
@@ -2240,7 +2245,9 @@ try:
           and not w23.act_bottom.isChecked(),
           f"hidden={w23.bottom_panel.isHidden()} act={w23.act_bottom.isChecked()}")
     check("单线模式表头只写 A", True, "底栏已收起，无表头可测")
-    check("按钮文字随模式变", a23.btn_ab.text() == "游标 A", a23.btn_ab.text())
+    check("游标模式按钮点亮对应那一档",
+      a23._ab_btns["one"].isChecked() and not a23._ab_btns["two"].isChecked(),
+      str({k: b.isChecked() for k, b in a23._ab_btns.items()}))
     a23.set_ab_mode("two")
     app.processEvents()
     check("回到双线模式底栏恢复自动展开并填表",
@@ -2558,7 +2565,8 @@ try:
     check("异源子图数据行数不变",
           len(a27b.subplots[1].canvas._data[sorted(a27b.subplots[1].canvas._data)[0]][0]) == n_oth,
           str(len(a27b.subplots[1].canvas._data[sorted(a27b.subplots[1].canvas._data)[0]][0])))
-    check("筛选按钮带当前数据源的条件数", "1" in a27b.btn_filter.text(), a27b.btn_filter.text())
+    check("筛选按钮说明带当前数据源的条件数", "1" in a27b.btn_filter.toolTip(),
+      a27b.btn_filter.toolTip()[:40])
     # 切到另一个数据源：列名清单与条件都跟着换
     a27b.set_active(a27b.subplots[1])
     app.processEvents()
@@ -2616,6 +2624,55 @@ try:
     check("很小的积分不转科学计数", cv._fmt_small_at_least(0.001234, 2) == "0.0012",
           cv._fmt_small_at_least(0.001234, 2))
     check("0 也写 2 位小数", cv._fmt_small_at_least(0.0, 2) == "0.00", "")
+    # --- 北京时间横轴下的 AB 竖线 / 单线 A（v28 修）---
+    w28 = cv.MainWindow()
+    w28.show()
+    w28.load_paths([BJ])
+    app.processEvents()
+    a28 = w28.area()
+    sp28 = a28.subplots[0]
+    sp28.visible = {s.key for g in w28._groups for s in g.series if s.name == "Alt"}
+    sp28.refresh()
+    a28.set_active(sp28)
+    app.processEvents()
+    a28.set_ab_mode("two")
+    app.processEvents()
+    w28._set_group_x(w28._groups[0].uid, "BJTimeInt")
+    app.processEvents()
+    can28 = sp28.canvas
+    xr28 = can28._plot.vb.viewRange()[0]
+    check("北京时间轴上 AB 竖线在视野内可见",
+          can28._ab_a.isVisible() and can28._ab_b.isVisible()
+          and xr28[0] <= a28.ab_a <= xr28[1] and xr28[0] <= a28.ab_b <= xr28[1],
+          f"{xr28[0]:.0f}..{xr28[1]:.0f} / {a28.ab_a:.0f},{a28.ab_b:.0f}")
+    check("换轴后 AB 位置按新轴重设（不再停在秒级）", a28.ab_a > 1e9,
+          f"{a28.ab_a:.0f}")
+    a28.set_ab_mode("one")
+    app.processEvents()
+    check("北京时间轴上单线 A 也可见",
+          can28._ab_a.isVisible() and not can28._ab_b.isVisible(), "")
+    sp28.set_x("Mach")                 # 切到非时间轴：AB 仍按时间窗口，不重算
+    app.processEvents()
+    check("切到非时间轴不清掉 AB（仍是时间窗口）", a28.ab_a > 1e9, f"{a28.ab_a:.0f}")
+
+    # --- 头部按钮排布（v28）---
+    check("布局数字框变窄（不再占大块）",
+          a28.spin_rows.width() <= 50 and a28.spin_cols.width() <= 50,
+          f"{a28.spin_rows.width()}/{a28.spin_cols.width()}")
+    check("筛选按钮只留图标（文字为空、说明在 tooltip）",
+          a28.btn_filter.text() == "" and "筛选" in a28.btn_filter.toolTip(),
+          a28.btn_filter.text())
+    check("游标三档并排（无/A/A-B），当前档点亮",
+          [a28._ab_btns[k].text() for k in ("off", "one", "two")] == ["无", "A", "A-B"]
+          and a28._ab_btns["one"].isChecked(),
+          str({k: b.isChecked() for k, b in a28._ab_btns.items()}))
+    check("复制/清空/缩放改图标按钮（有图标、文字为空）",
+          all(b.text() == "" and not b.icon().isNull()
+              for b in (a28.btn_copy, a28.btn_clear, a28.btn_scale)), "")
+    check("图标按钮有悬停说明",
+          all(b.toolTip() for b in (a28.btn_copy, a28.btn_clear, a28.btn_scale)), "")
+    w28.close()
+    w28.deleteLater()
 finally:
     shutil.rmtree(_root27, ignore_errors=True)
 

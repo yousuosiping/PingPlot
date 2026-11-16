@@ -482,13 +482,16 @@ AB_COLUMNS = (
 )
 
 
-def _fmt_ab_x(v: float, kind: str) -> str:
+def _fmt_ab_x(v: float, kind: str, bj: bool = False) -> str:
     """AB 面板里的"时间"格，和图上刻度行的时间块**同格式**（2 位小数）。
 
     两边小数位不一致时，同一个游标在图上写 900.00、表里写 900.000，
-    看着像两个不同的时刻。
+    看着像两个不同的时刻。bj=True（横轴是北京时间列）时按北京时间写
+    hh:mm:ss，和轴上刻度一致。
     """
     if kind == "time":
+        if bj:
+            return _fmt_clock(v)
         return datetime.fromtimestamp(v, tz=timezone.utc).strftime("%H:%M:%S.%f")[:-4]
     if kind == "value":
         return _fmt_value(v, 2)
@@ -665,6 +668,35 @@ def _draw_glyph(p: QPainter, kind: str) -> None:
         p.drawLine(QPointF(2.0, 5.6), QPointF(2.0, 4.2))
         p.drawLine(QPointF(2.0, 4.2), QPointF(5.4, 4.2))
         p.drawLine(QPointF(5.4, 4.2), QPointF(7.0, 5.6))
+    elif kind == "filter":                  # 漏斗：筛选
+        p.drawLine(QPointF(2.8, 3.6), QPointF(13.2, 3.6))
+        p.drawLine(QPointF(13.2, 3.6), QPointF(9.4, 8.4))
+        p.drawLine(QPointF(2.8, 3.6), QPointF(6.6, 8.4))
+        p.drawLine(QPointF(6.6, 8.4), QPointF(6.6, 13.2))
+        p.drawLine(QPointF(9.4, 12.0), QPointF(9.4, 8.4))
+        p.drawLine(QPointF(6.6, 13.2), QPointF(9.4, 12.0))
+    elif kind == "spectrum":                # 正弦：频谱
+        pts = [QPointF(2.4 + i * 0.55, 8.0 - 3.3 * math.sin(i * 0.9))
+               for i in range(21)]
+        for a, b in zip(pts, pts[1:]):
+            p.drawLine(a, b)
+    elif kind == "copy":                    # 两张叠起来的纸：复制
+        p.drawRoundedRect(QRectF(5.4, 2.6, 8.0, 8.8), 1.4, 1.4)
+        p.drawRoundedRect(QRectF(2.6, 5.4, 8.0, 8.8), 1.4, 1.4)
+    elif kind == "trash":                   # 垃圾桶：清空
+        p.drawLine(QPointF(3.0, 4.4), QPointF(13.0, 4.4))
+        p.drawLine(QPointF(6.2, 4.4), QPointF(6.2, 2.9))
+        p.drawLine(QPointF(6.2, 2.9), QPointF(9.8, 2.9))
+        p.drawLine(QPointF(9.8, 2.9), QPointF(9.8, 4.4))
+        p.drawRoundedRect(QRectF(4.2, 4.8, 7.6, 8.4), 1.2, 1.2)
+        p.drawLine(QPointF(6.4, 6.8), QPointF(6.4, 11.2))
+        p.drawLine(QPointF(9.6, 6.8), QPointF(9.6, 11.2))
+    elif kind == "fit":                     # 四角括号：自动缩放/铺满
+        for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            cx = 8.0 + sx * 5.6
+            cy = 8.0 + sy * 5.6
+            p.drawLine(QPointF(cx, cy), QPointF(cx - sx * 3.2, cy))
+            p.drawLine(QPointF(cx, cy), QPointF(cx, cy - sy * 3.2))
     elif kind == "data":                    # 数据文件：一张小表
         p.drawRoundedRect(QRectF(2.2, 3.4, 11.6, 9.2), 1.5, 1.5)
         p.drawLine(QPointF(2.2, 6.6), QPointF(13.8, 6.6))
@@ -1271,10 +1303,15 @@ class _ClockAxisItem(pg.AxisItem):
     """北京时间的横轴：刻度画成 hh:mm:ss（数值是 epoch 秒，由 _bj_time_array 换好）。
 
     不用 DateAxisItem：它按机器本地时区出刻度，换台电脑就换了时刻。
+
+    注意 tickStrings 的 scale 参数：pyqtgraph 会按刻度量级给 SI 前缀比例
+    （epoch 秒这一档算出来是 1e-9），拿 v*scale 去格式化会得到 1970 年附近
+    的同一个时刻，整排刻度全写成 08:00:01.785。我们的 x 就是绝对秒，
+    直接忽略 scale。
     """
 
     def tickStrings(self, values, scale, spacing):      # noqa: N802 (pyqtgraph 接口)
-        return [_fmt_clock(v * scale) if np.isfinite(v) else "" for v in values]
+        return [_fmt_clock(v) if np.isfinite(v) else "" for v in values]
 
 
 class RubberViewBox(pg.ViewBox):
@@ -3864,7 +3901,7 @@ class SubPlot(QFrame):
 
     activated = Signal(object)
     changed = Signal()          # 勾选集合变了（工作区树要重建）
-    x_changed = Signal()        # 只换了横轴（树不用动）
+    x_changed = Signal(object)  # 只换了横轴（树不用动）；带上是哪一格
     axes_dirty = Signal()       # 纵轴宽度可能变了（同列子图要重新取齐）
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -4126,7 +4163,7 @@ class SubPlot(QFrame):
         self.canvas.auto_range()
         # 不发 changed：勾选集合没变，重建工作区树只会白丢滚动位置；
         # 更糟的是外部正拿着的 QTreeWidgetItem 会被这次重建删掉。
-        self.x_changed.emit()
+        self.x_changed.emit(self)
 
     def _ask_rename(self) -> None:
         text, ok = QInputDialog.getText(self, "重命名子图", "标题（留空则不显示）：",
@@ -4204,7 +4241,9 @@ class SubPlot(QFrame):
             return
 
         was_empty = not self.canvas.visible_keys()
+        old_axis = (self.canvas._xkind, self.canvas._xlabel)
         self.canvas.set_x_axis(*self.x_axis_meta())
+        axis_changed = (self.canvas._xkind, self.canvas._xlabel) != old_axis
         multi = len(self._groups) > 1
         alive: set[str] = set()
         # 这份数据的统一横轴动过：所有"跟随自动"的曲线必须重切（签名里带上它）
@@ -4230,10 +4269,10 @@ class SubPlot(QFrame):
         # 每条曲线"这一行是什么时刻"：自定义横轴/兄弟子图要靠它打移动点
         self.canvas.mark_time_series(self._time_arrays_for(alive))
         self.canvas._auto_y()
-        # 从空图变成有图：横轴还没按这批数据对过（此前一直是占位量程），
-        # 不重设的话曲线会画在当前视野之外，看着像"勾了但没反应"。
-        # 只在 0 → 有 的这一下补，其余情况不动 X，免得每次勾选都把人的缩放冲掉。
-        if was_empty and self.canvas.visible_keys():
+        # 从空图变成有图、或者换了横轴：视野必须按新数据重设。
+        # 换轴时单位可能从"秒"跳到"epoch 秒"（北京时间列），不重设的话
+        # 曲线和 A/B 竖线全都落在视野外——看着就是"AB 失效了"。
+        if self.canvas.visible_keys() and (was_empty or axis_changed):
             self.canvas._auto_x()
         if self.canvas._ab_on:
             # 换轴/换筛选后横轴单位变了，竖线标签（时间/序号）要重新格式化
@@ -4485,7 +4524,7 @@ class PlotArea(QWidget):
         self.spin_rows.setValue(self.rows)
         # 46px 时输入区被挤成 0 宽、两个箭头各占一半，看着像"一次跳两格"，
         # 数字也看不见。留 62px 让箭头和数字各归各位。
-        self.spin_rows.setFixedWidth(62)
+        self.spin_rows.setFixedWidth(46)
         self.spin_rows.setFixedHeight(24)
         self.spin_rows.setToolTip("子图行数")
         self.spin_rows.setKeyboardTracking(False)
@@ -4498,7 +4537,7 @@ class PlotArea(QWidget):
         self.spin_cols = QSpinBox()
         self.spin_cols.setRange(1, MAX_COLS)
         self.spin_cols.setValue(self.cols)
-        self.spin_cols.setFixedWidth(62)
+        self.spin_cols.setFixedWidth(46)
         self.spin_cols.setFixedHeight(24)
         self.spin_cols.setToolTip("子图列数")
         self.spin_cols.setKeyboardTracking(False)
@@ -4513,70 +4552,80 @@ class PlotArea(QWidget):
 
         h.addWidget(self._header_sep())
 
-        # —— 数据分析三件套：筛选（全区）/ AB 区间（全区）/ 频谱（当前子图）——
-        self.btn_filter = QPushButton("筛选…")
-        self.btn_filter.setObjectName("flatBtn")
-        self.btn_filter.setFixedHeight(24)
-        self.btn_filter.setToolTip("按任意列的条件筛选数据（作用于本绘图区全部子图）")
+        # —— 数据分析：筛选 / 频谱 / 游标（v28 起都改成小图标按钮，
+        #    悬停看说明；空间全留给布局和画图）——
+        self.btn_filter = self._icon_btn(
+            "filter", "筛选数据（只作用于和当前子图同一数据源的子图）")
         self.btn_filter.clicked.connect(self._open_filter_dialog)
         h.addWidget(self.btn_filter)
 
-        # 游标下拉：三种模式（原来是一个开关，单线/双线只能二选一）
-        self.btn_ab = QToolButton()
-        self.btn_ab.setText("AB 分析")
-        self.btn_ab.setCursor(Qt.PointingHandCursor)
-        self.btn_ab.setPopupMode(QToolButton.InstantPopup)
-        self.btn_ab.setFixedHeight(24)
-        self.btn_ab.setToolTip("游标模式：无 / 单线 A / 双线 A-B（可拖动）")
-        ab_menu = QMenu(self.btn_ab)
-        self._ab_actions: dict[str, QAction] = {}
-        for key, text in (("off", "无游标"), ("one", "单线 A"),
-                          ("two", "双线 A-B")):
-            act = QAction(text, self)
-            act.setCheckable(True)
-            act.triggered.connect(lambda _c=False, k=key: self.set_ab_mode(k))
-            ab_menu.addAction(act)
-            self._ab_actions[key] = act
-        self.btn_ab.setMenu(ab_menu)
-        h.addWidget(self.btn_ab)
-
-        self.btn_spec = QPushButton("频谱")
-        self.btn_spec.setObjectName("flatBtn")
-        self.btn_spec.setFixedHeight(24)
-        self.btn_spec.setToolTip(
+        self.btn_spec = self._icon_btn(
+            "spectrum",
             "对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区\n"
-            "AB 分析开启时只对 [A, B] 区间做谱"
-        )
+            "AB 分析开启时只对 [A, B] 区间做谱")
         self.btn_spec.clicked.connect(self.make_spectrum)
         h.addWidget(self.btn_spec)
 
+        # 游标三种模式直接摊在外面：无 / A / A-B（不再点开下拉）
+        self._ab_btns: dict[str, QToolButton] = {}
+        for key, text, tip in (
+            ("off", "无", "不显示游标"),
+            ("one", "A", "单线 A：只读 A 处的时刻与各曲线读数"),
+            ("two", "A-B", "双线 A-B：区间统计（拖动竖线，其它子图跟着走）"),
+        ):
+            b = QToolButton()
+            b.setText(text)
+            b.setCheckable(True)
+            b.setAutoRaise(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(24)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _c=False, k=key: self.set_ab_mode(k))
+            b.setStyleSheet(
+                f"QToolButton {{ border: none; border-radius: 5px; padding: 0 7px;"
+                f" color: {FG}; background: transparent; }}"
+                f"QToolButton:hover {{ background: #eef1f6; }}"
+                f"QToolButton:checked {{ background: #dfe9f7; color: #17539b; }}"
+            )
+            self._ab_btns[key] = b
+            h.addWidget(b)
+
         h.addStretch(1)
 
-        self.btn_copy = QPushButton("复制图")
-        self.btn_copy.setObjectName("flatBtn")
-        self.btn_copy.setFixedHeight(24)
-        self.btn_copy.setToolTip(
-            "把整个绘图区复制到剪贴板：2 倍分辨率位图"
+        self.btn_copy = self._icon_btn(
+            "copy",
+            "复制整个绘图区到剪贴板：2 倍分辨率位图"
             + ("＋SVG 矢量" if HAVE_SVG else "")
-            + "，可直接粘贴进 Word/WPS"
-        )
+            + "，可直接粘贴进 Word/WPS")
         h.addWidget(self.btn_copy)
 
-        self.btn_clear = QPushButton("清空本区")
-        self.btn_clear.setObjectName("flatBtn")
-        self.btn_clear.setFixedHeight(24)
-        self.btn_clear.setToolTip("清掉本绘图区所有子图的曲线（数据仍留在左侧工作区）")
+        self.btn_clear = self._icon_btn(
+            "trash", "清空本区：清掉本绘图区所有子图的曲线（数据仍留在工作区）")
         self.btn_clear.clicked.connect(self.clear_all_curves)
         h.addWidget(self.btn_clear)
 
-        self.btn_scale = QPushButton("自动缩放")
-        self.btn_scale.setObjectName("flatBtn")
-        self.btn_scale.setFixedHeight(24)
-        self.btn_scale.setToolTip("把本绘图区所有子图缩放到各自数据的范围")
+        self.btn_scale = self._icon_btn(
+            "fit", "自动缩放：把本绘图区所有子图缩放到各自数据的范围")
         self.btn_scale.clicked.connect(self._autoscale_all)
         h.addWidget(self.btn_scale)
 
         return bar
+
+    @staticmethod
+    def _icon_btn(kind: str, tip: str) -> QPushButton:
+        """头部/工具条的纯图标按钮：悬停给说明，不占文字宽。
+
+        空间有限（绘图区头部一行要塞下绘图区切换、布局、筛选、游标、
+        复制/清空/缩放），能看懂的动作一律收成图标。
+        """
+        b = QPushButton()
+        b.setObjectName("flatBtn")
+        b.setIcon(_glyph_icon(kind, 16, FG))
+        b.setIconSize(QSize(16, 16))
+        b.setFixedSize(28, 24)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setToolTip(tip)
+        return b
 
     @staticmethod
     def _arrow_style(btn: QToolButton) -> None:
@@ -4636,8 +4685,9 @@ class PlotArea(QWidget):
             sp.activated.connect(self.set_active)
             sp.owner_area = self
             sp.changed.connect(self._on_sub_changed)
-            # 换横轴也要重算 AB（非时间轴的"对应数据点"会跟着变）
-            sp.x_changed.connect(self._ab_update)
+            # 换横轴也要重算 AB：A/B 是按"当前横轴单位"记的，从秒换成
+            # 北京时间（epoch 秒）后旧位置会在视野外，竖线看着就"失效"了
+            sp.x_changed.connect(self._on_x_changed)
             sp.axes_dirty.connect(self._queue_align)
             sp.canvas.hovered.connect(self._on_hover)
             sp.canvas.range_changed.connect(self._on_canvas_range)
@@ -5001,10 +5051,11 @@ class PlotArea(QWidget):
         src = self.filter_source()
         rules = self._rules_of(src) if src is not None else self.filter_rules
         n = len(rules)
-        self.btn_filter.setText(f"筛选 {n}…" if n else "筛选…")
-        tip = ("按任意列的条件筛选数据（只作用于和当前子图同一数据源的子图；"
+        # 图标按钮不写文字：条件数放进 tooltip（原来"筛选 2…"会被按钮宽度截掉）
+        tip = ("筛选数据（只作用于和当前子图同一数据源的子图；"
                "换到别的数据源时，显示/编辑的是那边自己的一套条件）")
         if n:
+            tip = f"已设 {n} 个筛选条件\n" + tip
             tip += "\n当前数据源：" + (src.tag if src is not None else "—")
             tip += "\n当前条件：\n" + "\n".join("· " + r.describe() for r in rules)
         self.btn_filter.setToolTip(tip)
@@ -5039,14 +5090,13 @@ class PlotArea(QWidget):
         self.set_ab_mode("two" if on else "off")
 
     def _sync_ab_button(self) -> None:
-        for key, act in getattr(self, "_ab_actions", {}).items():
-            act.setChecked(key == self.ab_mode)
-        label = {"off": "AB 分析", "one": "游标 A", "two": "游标 A-B"}[self.ab_mode]
-        self.btn_ab.setText(label)
+        """三种游标模式是三个并排按钮：只把当前模式那个点亮。"""
+        for key, btn in getattr(self, "_ab_btns", {}).items():
+            btn.setChecked(key == self.ab_mode)
 
-    def _default_ab(self) -> tuple[float, float]:
-        """按活动子图当前显示范围定 A/B（20% / 80%）；没视野就退到数据范围。"""
-        sp = self.active or (self.subplots[0] if self.subplots else None)
+    def _default_ab(self, sp=None) -> tuple[float, float]:
+        """按某格当前显示范围定 A/B（20% / 80%）；没视野就退到数据范围。"""
+        sp = sp or self.active or (self.subplots[0] if self.subplots else None)
         lo = hi = None
         if sp is not None:
             (x0, x1), _ = sp.canvas.getPlotItem().vb.viewRange()
@@ -5194,6 +5244,7 @@ class PlotArea(QWidget):
                         "sub": sp.display_name(),
                         "name": f"{tag}/{name}" if tag else name,
                         "xkind": kind,
+                        "bj": _is_bj_time_col(sp.canvas._xlabel),
                         "t0": float(self.ab_a), "t1": None, "span": None, "n": None,
                         "y0": float(col[row]), "y1": None, "dt": None,
                         "vmax": None, "vmin": None, "mean": None, "std": None,
@@ -5230,6 +5281,7 @@ class PlotArea(QWidget):
                     "sub": sp.display_name(),
                     "name": f"{tag}/{name}" if tag else name,
                     "xkind": kind,
+                    "bj": _is_bj_time_col(sp.canvas._xlabel),
                     # 时间和间隔用**游标位置**（图上写的就是这两个数），
                     # 数值仍取最近采样点——两边必须能对上
                     "t0": float(self.ab_a), "t1": float(self.ab_b),
@@ -5305,6 +5357,29 @@ class PlotArea(QWidget):
         if self.ab_on:
             self._sync_ab_all()
             self._emit_ab_stats()
+
+    def _on_x_changed(self, sp=None) -> None:
+        """某格换了横轴：只在**新横轴也是时间**时重设 A/B。
+
+        A/B 是时间刻度：从 SysTime(秒) 切到 BJTimeInt(epoch 秒) 后旧值 200 秒
+        在 1.7e9 的轴上等于不存在——竖线、读数、区间统计全落空，所以要重设。
+        反过来切到 Roll 这类非时间轴时 A/B 仍是"时间窗口"，靠文件时间列选行，
+        位置不能按 Roll 的量程重算（否则窗口变成 -30~30 秒，一行都选不到）。
+        """
+        if not self.ab_on:
+            return
+        sp = sp or self.active or (self.subplots[0] if self.subplots else None)
+        if sp is not None and sp.canvas._ab_is_time_axis():
+            self.ab_a, self.ab_b = self._default_ab(sp)
+        self._sync_ab_all()
+        self._emit_ab_stats()
+
+    def rescale_ab(self) -> None:
+        """数据源的统一横轴变了（组级换轴）：新横轴是时间时才重设 A/B。"""
+        sp = self.active or (self.subplots[0] if self.subplots else None)
+        if self.ab_on and sp is not None and not sp.canvas._ab_is_time_axis():
+            return
+        self._on_x_changed(sp)
 
     # -- 单边谱 --------------------------------------------------------
     def is_spectrum_area(self) -> bool:
@@ -6243,8 +6318,9 @@ class MainWindow(QMainWindow):
         self._fill_ab_table(rows)
         if rows and a is not None and a.ab_on:
             kind = rows[0]["xkind"]
+            bj = bool(rows[0].get("bj"))
             self.ab_info.setText(
-                f"A = {_fmt_ab_x(a.ab_a, kind)}    B = {_fmt_ab_x(a.ab_b, kind)}"
+                f"A = {_fmt_ab_x(a.ab_a, kind, bj)}    B = {_fmt_ab_x(a.ab_b, kind, bj)}"
                 f"    间隔 {_fmt_ab_span(abs(a.ab_b - a.ab_a), kind)}"
                 f"    {len(rows)} 条曲线"
             )
@@ -6308,10 +6384,11 @@ class MainWindow(QMainWindow):
                 w = csvmod.writer(f)
                 w.writerow([c for c, _ in AB_COLUMNS])
                 for d in rows:
+                    bj = bool(d.get("bj"))
                     w.writerow([
                         d["sub"], d["name"],
-                        _fmt_ab_x(d["t0"], d["xkind"]),
-                        _fmt_ab_x(d["t1"], d["xkind"]),
+                        _fmt_ab_x(d["t0"], d["xkind"], bj),
+                        _fmt_ab_x(d["t1"], d["xkind"], bj),
                         _fmt_ab_span(d["span"], d["xkind"]),
                         int(d["n"]) if d.get("n") is not None else "",
                         num(d["y0"]), num(d["y1"]),
@@ -6338,10 +6415,11 @@ class MainWindow(QMainWindow):
             return fmt(v)
         for r, d in enumerate(rows):
             kind = d["xkind"]
+            bj = bool(d.get("bj"))
             texts = {
                 "sub": str(d["sub"]), "name": str(d["name"]),
-                "t0": _fmt_ab_x(d["t0"], kind),
-                "t1": cell(d["t1"], lambda v: _fmt_ab_x(v, kind)),
+                "t0": _fmt_ab_x(d["t0"], kind, bj),
+                "t1": cell(d["t1"], lambda v: _fmt_ab_x(v, kind, bj)),
                 "span": cell(d["span"], lambda v: _fmt_ab_span(v, kind)),
                 "n": cell(d["n"], _fmt_count),
                 "y0": cell(d["y0"], _fmt_value),
@@ -6976,7 +7054,7 @@ class MainWindow(QMainWindow):
             for sp in a.subplots:
                 if sp.x_sel == X_AUTO:
                     sp.refresh()
-            a._ab_update()
+            a.rescale_ab()          # 换了横轴单位，A/B 要按新轴重设
         self._rebuild_tree()
 
     def _toggle_fold_all(self) -> None:
