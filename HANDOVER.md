@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v45**（`curveview.py` 8914 行，自测 646 条全通过）
+> 当前版本：**v46**（`curveview.py` 9149 行，自测 652 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -51,7 +51,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 文件 | 作用 |
 |---|---|
 | `curveview.py` | **主程序**，单文件（含 UI、绘图、统计、工程存取） |
-| `selftest_curveview.py` | **自测**，51 节 / 646 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，52 节 / 652 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -203,6 +203,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 自定义数据 | 用表达式从现有列生成新列：`Alt*3.28084`、`deriv(Alt)`、`smooth(Alt,5)`、`col("带空格列")`；结果进工作区，可筛选/AB/导出，工程里按表达式重算 | `_eval_derived()` / `add_derived_column()` / `DerivedDialog` |
 | 批量出图 | 每个绘图区/子图各出一张 PNG/PDF/SVG，文件名带区名/子图名 | `batch_export_images()` |
 | 自动保存 | 有改动 8s 后写 `recovery.json`；正常退出/保存工程时删除；下次启动询问恢复 | `_mark_dirty/_autosave/_maybe_recover` |
+| 多 Y 轴 | 子图右键“右 Y 轴曲线…”勾选若干条走右侧独立量程；右轴刻度反算回原始值，左轴只按左曲线定范围；读数仍原始值；随工程保存 | `PlotCanvas.set_right_keys/apply_right_axis/_MappedAxisItem` |
 | 显示方式 | 每个子图可选原始值 / 归一化 0-1，可“堆叠显示”把曲线错开；堆叠时纵轴隐藏叠加坐标数字、轴名写“归一化（堆叠）”；只改显示，读数与 A/B 统计仍用原始值；随工程保存 | `SubPlot.set_view_mode/set_stack` / `_display_y` |
 | 子图布局 | 等分网格，或自定义每行/每列的格数（不规则）；**缩小行列只收起不删除**，恢复后对象/横轴/可见曲线/缩放都原样回来；拖子图右上角 ⠿ 或右键菜单交换两格 | `PlotArea.set_layout/set_row_counts/set_col_counts/_parked/swap_subplots` |
 | 3D 盒子 | 不锁等比例，按格子宽高拉伸成长方体（以前是立方体） | `Curve3DView.setAspectLocked(False)` |
@@ -260,7 +261,8 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 - `areas[].parked`：被“收起”的子图（与 `subplots` 同结构）；
 - `areas[].active`：活动子图下标；
 - `subplots[]/parked[]` 的 `xrange`：横轴范围（原来只有 `yrange`）；
-- `subplots[]/parked[]` 的 `view` / `stack`：显示方式与堆叠开关。
+- `subplots[]/parked[]` 的 `view` / `stack`：显示方式与堆叠开关；
+- `subplots[]/parked[]` 的 `right`：走右 Y 轴的曲线引用。
 
 自动保存写到 `%LOCALAPPDATA%\curveview\recovery.json`（非仓库内），
 关闭时“保存/不保存/取消”，不保存会删掉 recovery。
@@ -269,7 +271,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 646 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 652 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -280,7 +282,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 646）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 652）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -390,6 +392,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v42 工程完整性（窗口/分栏/收起子图/自动保存与崩溃恢复）+ 导出选中曲线数据 + 批量导出图片
 → v43 自定义数据/表达式（含安全 AST 求值、工程重算）；导出数据只留宽表；批量导出并入“导出图片”菜单
 → v44 重命名“自定义数据”；子图显示方式（原始/归一化 0-1）+ 堆叠显示，读数仍为原始值并随工程保存
-→ **v45 去掉 z-score（旧工程回落到原始值）；堆叠时纵轴隐藏叠加坐标数字**。
+→ v45 去掉 z-score（旧工程回落到原始值）；堆叠时纵轴隐藏叠加坐标数字
+→ **v46 多 Y 轴：每条曲线可选左/右轴，右轴独立量程并反算原始刻度，随工程保存**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

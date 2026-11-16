@@ -3813,6 +3813,72 @@ finally:
     w51.deleteLater()
     app.processEvents()
 
+print("\n=== 52. v46：多 Y 轴 ===")
+_root52 = tempfile.mkdtemp()
+w52 = cv.MainWindow()
+w52.resize(1100, 760)
+w52.show()
+app.processEvents()
+try:
+    w52.load_paths([NUM])
+    app.processEvents()
+    sp52 = w52.area().subplots[0]
+    g52 = w52._groups[0]
+    alt52 = next(s for s in g52.series if s.name == "Alt")
+    roll52 = next(s for s in g52.series if s.name == "Roll")
+    sp52.visible = {alt52.key, roll52.key}
+    sp52.right_keys = {roll52.key}
+    sp52.refresh()
+    app.processEvents()
+    QTest.qWait(200)
+    _, (ylo, yhi) = sp52.canvas._plot.vb.viewRange()
+    check("右轴显示且左轴按左曲线定量程",
+          sp52.canvas._plot.getAxis("right").isVisible() and ylo > 1000,
+          f"axis={sp52.canvas._plot.getAxis('right').isVisible()} y={ylo:.1f}..{yhi:.1f}")
+    disp52 = sp52.canvas._disp[roll52.key]
+    finite52 = disp52[np.isfinite(disp52)]
+    check("右轴曲线映射进左轴显示范围",
+          finite52.size and finite52.min() >= ylo - 1e-6
+          and finite52.max() <= yhi + 1e-6,
+          f"{finite52.min():.2f}..{finite52.max():.2f} / {ylo:.2f}..{yhi:.2f}")
+    inv52 = sp52.canvas._right_axis.inv
+    mid_raw = inv52((ylo + yhi) / 2.0)
+    check("右轴刻度反算回 Roll 原始量级",
+          inv52 is not None and -40 < mid_raw < 40,
+          f"{mid_raw:.3f}")
+    check("右轴不改原始读数",
+          np.allclose(sp52.canvas._data[roll52.key][1], roll52.y.astype(float),
+                      equal_nan=True), "")
+
+    sp52.set_right_keys(set())
+    app.processEvents()
+    check("取消右轴后隐藏", not sp52.canvas._plot.getAxis("right").isVisible(), "")
+
+    sp52.set_right_keys({roll52.key})
+    proj52 = os.path.join(_root52, "p52.json")
+    w52.save_project(proj52)
+    w52b = cv.MainWindow()
+    w52b.show()
+    app.processEvents()
+    try:
+        w52b.load_project(proj52)
+        sp52b = w52b.area().subplots[0]
+        g52b = w52b._groups[0]
+        roll52b = next(s for s in g52b.series if s.name == "Roll")
+        check("右轴选择随工程恢复",
+              roll52b.key in sp52b.right_keys
+              and sp52b.canvas._plot.getAxis("right").isVisible(),
+              str(len(sp52b.right_keys)))
+    finally:
+        w52b.close()
+        w52b.deleteLater()
+        app.processEvents()
+finally:
+    w52.close()
+    w52.deleteLater()
+    shutil.rmtree(_root52, ignore_errors=True)
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

@@ -1663,6 +1663,18 @@ class _ValueAxisItem(_NoZeroTicksMixin, pg.AxisItem):
     """普通数值轴：同样跳过零长度刻度线。"""
 
 
+class _MappedAxisItem(_ValueAxisItem):
+    """右 Y 轴：刻度画在"映射后的显示坐标"上，标签反算回原始值。"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.inv = None
+
+    def tickStrings(self, values, scale, spacing):      # noqa: N802
+        vals = [self.inv(v) if self.inv is not None else v for v in values]
+        return pg.AxisItem.tickStrings(self, vals, scale, spacing)
+
+
 class _ClockAxisItem(_NoZeroTicksMixin, pg.AxisItem):
     """北京时间的横轴：刻度画成 hh:mm:ss（数值是 epoch 秒，由 _bj_time_array 换好）。"""
 
@@ -1757,6 +1769,12 @@ class PlotCanvas(pg.PlotWidget):
         self._curves: dict[str, pg.PlotDataItem] = {}
         self._data: dict[str, tuple[np.ndarray, np.ndarray]] = {}   # 原始数组（裁剪前）
         self._disp: dict[str, np.ndarray] = {}   # 显示用 y（归一化/堆叠后）
+        self._base_disp: dict[str, np.ndarray] = {}  # 映射右轴前的显示 y
+        self._breaks: dict[str, np.ndarray | None] = {}
+        self._right_keys: set[str] = set()
+        self._right_raw: tuple[float, float] = (0.0, 1.0)
+        self._right_map: tuple[float, float, float, float] | None = None
+        self._applying_right = False
         self._meta: dict[str, tuple[str, str]] = {}     # key -> (列名, 组显示名)
         self._color: dict[str, str] = {}
         self._lstyle: dict[str, str] = {}               # key -> 线型
@@ -1795,6 +1813,11 @@ class PlotCanvas(pg.PlotWidget):
         axis_l.setTextPen(pg.mkPen(PLOT_FG))
         axis_l.enableAutoSIPrefix(False)
         self._plot.setAxisItems({"left": axis_l})
+
+        self._right_axis = _MappedAxisItem("right")
+        self._plot.setAxisItems({"right": self._right_axis})
+        self._plot.vb.sigYRangeChanged.connect(self._sync_right_to_view)
+        self._plot.showAxis("right", False)
 
         axis = self._new_axis("bottom", "index")
         self._plot.setAxisItems({"bottom": axis})
@@ -2086,7 +2109,7 @@ class PlotCanvas(pg.PlotWidget):
         tick_font.setItalic(style.font_italic)
 
         axis_lw = max(1.0, self._rel_lw())
-        for side in ("left", "bottom"):
+        for side in ("left", "bottom", "right"):
             ax = self._plot.getAxis(side)
             # 日期轴的月/日/时是多级文字（maxTextLevel 掐成 0 会一个都不显示）；
             # 数值轴和北京时间轴只有一级，保持 0 免得次刻度也标数字。
@@ -2297,6 +2320,8 @@ class PlotCanvas(pg.PlotWidget):
             left = self._style.y_label if show else ""
         self._plot.setLabel("left", left, **kw)
         self._plot.setLabel("bottom", self._xlabel if show else "", **kw)
+        if self._right_keys:
+            self._plot.setLabel("right", "右 Y 轴" if show else "", **kw)
         axis = self._plot.getAxis("left")
         if axis is not None:
             axis.setStyle(showValues=not self._stacked)
@@ -2409,6 +2434,8 @@ class PlotCanvas(pg.PlotWidget):
                 # 正在缩放时新建的曲线也要走快速路径，否则一帧就回到 200ms
                 self._set_curves_antialias(False)
         yd_src = np.asarray(y if disp is None else disp, dtype=float)
+        self._base_disp[key] = yd_src
+        self._breaks[key] = breaks
         if breaks is not None and len(breaks) and x.size:
             # 断点处插 NaN：pyqtgraph 在非有限点上断开折线，不会把被筛掉的
             # 那段连成一条假直线。插入的是副本，_data 仍存紧凑数组。
@@ -2452,6 +2479,133 @@ class PlotCanvas(pg.PlotWidget):
         v = float(arr[i])
         return v if np.isfinite(v) else raw
 
+    def set_right_keys(self, keys) -> None:
+        """指定哪些曲线走右 Y 轴；空集合就隐藏右轴。"""
+        keys = set(keys or ())
+        if keys == self._right_keys:
+            return
+        self._right_keys = keys
+        if not keys:
+            self._plot.showAxis("right", False)
+            self._right_map = None
+            self._right_axis.inv = None
+        self._refresh_labels()
+
+    def _right_span(self, key: str, fit: bool) -> tuple[float, float] | None:
+        arr = self._base_disp.get(key)
+        pair = self._data.get(key)
+        if arr is None or pair is None:
+            return None
+        if fit:
+            (x0, x1), _ = self._plot.vb.viewRange()
+            i0, i1 = self._span_in(key, pair[0], x0, x1)
+            if i1 <= i0:
+                return None
+            seg = arr[i0:i1]
+        else:
+            seg = arr
+        seg = seg[np.isfinite(seg)]
+        if not seg.size:
+            return None
+        return float(seg.min()), float(seg.max())
+
+    def _paint_right(self, target: tuple[float, float]) -> None:
+        """把右轴曲线按 target 显示范围重画；标签反算原始值。"""
+        if not self._right_keys:
+            return
+        rlo, rhi = self._right_raw
+        lo, hi = target
+        span = hi - lo
+        rspan = rhi - rlo
+        self._right_map = (rlo, rhi, lo, hi)
+        if abs(rspan) < 1e-12:
+            self._right_axis.inv = lambda _v: rlo
+            for key in self._right_keys:
+                base = self._base_disp.get(key)
+                if base is None:
+                    continue
+                disp = np.full_like(base, (lo + hi) / 2.0)
+                self._set_display(key, disp)
+            return
+        scale = span / rspan
+        self._right_axis.inv = lambda v: rlo + (float(v) - lo) / scale
+        for key in self._right_keys:
+            base = self._base_disp.get(key)
+            if base is None:
+                continue
+            self._set_display(key, lo + (base - rlo) * scale)
+
+    def _set_display(self, key: str, disp: np.ndarray) -> None:
+        item = self._curves.get(key)
+        pair = self._data.get(key)
+        if item is None or pair is None:
+            return
+        x, _raw = pair
+        breaks = self._breaks.get(key)
+        if breaks is not None and len(breaks) and x.size:
+            xd = np.insert(np.asarray(x, dtype=float), breaks, np.nan)
+            yd = np.insert(np.asarray(disp, dtype=float), breaks, np.nan)
+        else:
+            xd, yd = x, disp
+        item.setData(xd, yd, pen=self._pen(key))
+        self._disp[key] = np.asarray(disp, dtype=float)
+        finite = disp[np.isfinite(disp)]
+        if finite.size:
+            self._yrange[key] = (float(finite.min()), float(finite.max()))
+
+    def apply_right_axis(self, fit_window: bool = False) -> bool:
+        """左右轴各自量程；把右轴曲线映射进左轴坐标。没有右轴返回 False。"""
+        visible = [k for k, it in self._curves.items() if it.isVisible()]
+        rights = [k for k in visible if k in self._right_keys]
+        if not rights:
+            self._plot.showAxis("right", False)
+            self._right_map = None
+            self._right_axis.inv = None
+            return False
+        self._plot.showAxis("right", True)
+        lefts = [k for k in visible if k not in self._right_keys]
+        spans = [(k, self._right_span(k, fit_window)) for k in rights]
+        spans = [(k, r) for k, r in spans if r is not None]
+        if not spans:
+            return False
+        rlo = min(r[0] for _k, r in spans)
+        rhi = max(r[1] for _k, r in spans)
+        if rhi <= rlo:
+            rhi = rlo + 1.0
+        self._right_raw = (rlo, rhi)
+        lspans = [(k, self._right_span(k, fit_window)) for k in lefts]
+        lspans = [(k, r) for k, r in lspans if r is not None]
+        if lspans:
+            lo = min(r[0] for _k, r in lspans)
+            hi = max(r[1] for _k, r in lspans)
+        else:
+            lo, hi = rlo, rhi
+        if hi - lo < 1e-12:
+            lo, hi = lo - 1.0, hi + 1.0
+        pad = (hi - lo) * 0.04
+        lo, hi = lo - pad, hi + pad
+        self._applying_right = True
+        try:
+            self._plot.setYRange(lo, hi, padding=0)
+            self._paint_right((lo, hi))
+        finally:
+            self._applying_right = False
+        self._refresh_labels()
+        return True
+
+    def _sync_right_to_view(self, *_args) -> None:
+        """用户缩放/平移纵轴后，右轴曲线跟着填满当前显示范围。"""
+        if self._applying_right or not self._right_keys or self._right_map is None:
+            return
+        (lo, hi) = self._plot.vb.viewRange()[1]
+        if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
+            return
+        self._applying_right = True
+        try:
+            self._paint_right((float(lo), float(hi)))
+        finally:
+            self._applying_right = False
+
     def has_curve(self, key: str, sig: tuple) -> bool:
         """这条曲线是否已经按同一份数据喂过了。"""
         return self._drawn.get(key) == sig and key in self._curves
@@ -2480,6 +2634,8 @@ class PlotCanvas(pg.PlotWidget):
             self._lstyle.pop(k, None)
             self._data.pop(k, None)
             self._disp.pop(k, None)
+            self._base_disp.pop(k, None)
+            self._breaks.pop(k, None)
             self._yrange.pop(k, None)
             self._xrange.pop(k, None)
             self._drawn.pop(k, None)
@@ -2529,6 +2685,8 @@ class PlotCanvas(pg.PlotWidget):
         self._refresh_labels()      # 图例跟着可见集合走
         if not self._curves:
             return
+        if self._right_keys and self.apply_right_axis():
+            return
         if self._style.log_y:
             self._plot.enableAutoRange(axis="y")
             return
@@ -2550,6 +2708,8 @@ class PlotCanvas(pg.PlotWidget):
     def fit_y_to_view(self) -> None:
         """把纵轴对到"当前横轴窗口里真的有数据"的那一段。"""
         if not self._visible_items():
+            return
+        if self._right_keys and self.apply_right_axis(fit_window=True):
             return
         (x0, x1), _ = self._plot.vb.viewRange()
         if not (np.isfinite(x0) and np.isfinite(x1)) or x1 <= x0:
@@ -4296,6 +4456,7 @@ class SubPlot(QFrame):
         # 纵轴显示方式：raw 原始 / norm 0-1；stack 叠加偏移
         self.view_mode: str = "raw"
         self.stack: bool = False
+        self.right_keys: set[str] = set()   # 走右 Y 轴的曲线
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -4383,10 +4544,41 @@ class SubPlot(QFrame):
         self.axes_dirty.emit()
 
     # -- 右键菜单 ------------------------------------------------------
+    def set_right_keys(self, keys) -> None:
+        keys = set(keys or ())
+        if keys == self.right_keys:
+            return
+        self.right_keys = keys
+        self.canvas.set_right_keys(keys)
+        self.refresh()
+        self.changed.emit()
+        self.axes_dirty.emit()
+
+    def _ask_right_axis(self) -> None:
+        entries = []
+        for key in self.canvas.visible_keys():
+            name, tag = self.canvas._meta.get(key, (key, ""))
+            entries.append((key, f"{tag}/{name}" if tag else name))
+        if not entries:
+            self._notify("当前子图没有可见曲线")
+            return
+        dlg = RightAxisDialog(entries, self.right_keys, self)
+        if dlg.exec() == QDialog.Accepted:
+            self.set_right_keys(dlg.keys())
+
+    def _notify(self, text: str) -> None:
+        """子图没有状态栏，借 owner_area 的提示；没有就弹一下。"""
+        area = getattr(self, "owner_area", None)
+        if area is not None:
+            area._notify(text)
+        else:
+            QMessageBox.information(self, "右 Y 轴", text)
+
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。"""
         m = QMenu(self)
         m.addAction(f"设置横轴…（当前：{self.x_label()}）", self._ask_x)
+        m.addAction(f"右 Y 轴曲线…（{len(self.right_keys)} 条）", self._ask_right_axis)
         if self._in_3d:
             m.addAction("转为二维曲线（保留 X/Y 轴）", self._back_to_2d_keep_xy)
         else:
@@ -4691,6 +4883,7 @@ class SubPlot(QFrame):
             return
 
         self.canvas.set_stacked(self.stack)
+        self.canvas.set_right_keys(self.right_keys)
         was_empty = not self.canvas.visible_keys()
         old_axis = (self.canvas._xkind, self.canvas._xlabel)
         kind, label = self.x_axis_meta()
@@ -6209,6 +6402,44 @@ class ExportDataDialog(QDialog):
 
     def options(self) -> tuple[str, bool]:
         return (self.scope.currentData(), bool(self.range.currentData()))
+
+
+class RightAxisDialog(QDialog):
+    """选择哪些可见曲线走右 Y 轴。"""
+
+    def __init__(self, entries: list[tuple[str, str]], checked,
+                 parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("右 Y 轴曲线")
+        self.setMinimumWidth(300)
+        self._entries = list(entries)
+        lay = QVBoxLayout(self)
+        tip = QLabel("勾选的曲线用右侧独立量程，其余用左轴；\n"
+                     "读数仍显示原始值。")
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        self.listw = QListWidget()
+        checked = set(checked or ())
+        for key, label in self._entries:
+            it = QListWidgetItem(label)
+            it.setData(Qt.UserRole, key)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if key in checked else Qt.Unchecked)
+            self.listw.addItem(it)
+        lay.addWidget(self.listw, 1)
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def keys(self) -> set[str]:
+        out = set()
+        for i in range(self.listw.count()):
+            it = self.listw.item(i)
+            if it.checkState() == Qt.Checked:
+                out.add(str(it.data(Qt.UserRole)))
+        return out
 
 
 class DerivedDialog(QDialog):
@@ -7888,6 +8119,8 @@ class MainWindow(QMainWindow):
             "xrange": [float(x0), float(x1)],
             "yrange": [float(y0), float(y1)],
             "style": asdict(sp.pstyle),
+            "right": [ref for k in sp.right_keys
+                      if (ref := self._series_ref_of_key(k))],
             "view": sp.view_mode,
             "stack": bool(sp.stack),
             "3d": list(sp._3d_cols) if (sp._in_3d and sp._3d_cols) else None,
@@ -8278,6 +8511,8 @@ class MainWindow(QMainWindow):
             sp.set_x(x_sel)
         sp.view_mode = sd.get("view") if sd.get("view") in ("raw", "norm") else "raw"
         sp.stack = bool(sd.get("stack"))
+        sp.right_keys = {k for k in (self._key_for_ref(r)
+                                     for r in sd.get("right", [])) if k}
         keys = {self._key_for_ref(r) for r in sd.get("visible", [])}
         sp.visible = {k for k in keys if k}
         sp.refresh()
