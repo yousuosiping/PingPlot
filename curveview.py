@@ -15,6 +15,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+import cvstats
+from cvstream import (decode_bytes as _decode_bytes,
+                      split_line as _split_line,
+                      split_text_rows as _split_text_rows,
+                      split_text_rows_ex as _split_text_rows_ex,
+                      guess_encoding as _guess_encoding)
 import csv as csvmod
 import json
 import difflib
@@ -347,7 +353,9 @@ AB_COLUMNS = (
     ("开始时间", "t0"), ("结束时间", "t1"), ("间隔时间", "span"),
     ("数据量", "n"), ("开始值", "y0"), ("结束值", "y1"),
     ("最大值", "vmax"), ("最小值", "vmin"),
-    ("平均值", "mean"), ("标准差", "std"), ("均方根误差", "rmse"),
+    ("平均值", "mean"), ("中位数", "median"), ("标准差", "std"),
+    ("峰峰值", "p2p"), ("过零次数", "zc"), ("趋势斜率", "slope"),
+    ("均方根误差", "rmse"),
     ("主频", "fdom"), ("积分", "integ"),
 )
 
@@ -752,6 +760,7 @@ class Group:
     x_col: str = X_AUTO
     # 用户新增的自定义数据：(列名, 表达式)，工程文件里按这个顺序重算
     exprs: list[tuple[str, str]] = field(default_factory=list)
+    streamed: bool = False      # 是否走了流式读取
     _xcache: dict = field(default_factory=dict, repr=False)
 
     # -- 横轴 ----------------------------------------------------------
@@ -902,71 +911,6 @@ def _numeric_column(cells: list[str]) -> np.ndarray | None:
         if ok2 > ok:
             return alt if ok2 else None
     return out if ok else None
-
-
-def _decode_bytes(raw: bytes) -> str:
-    """文本解码：BOM 优先，其次 utf-8 / gbk；最后 latin-1 兜底。"""
-    if raw.startswith(b"\xef\xbb\xbf"):
-        return raw.decode("utf-8-sig")
-    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return raw.decode("utf-16")
-    for enc in ("utf-8", "gbk", "cp936"):
-        try:
-            return raw.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    if b"\x00" in raw[:400]:
-        try:
-            return raw.decode("utf-16")
-        except UnicodeDecodeError:
-            pass
-    return raw.decode("latin-1")
-
-
-def _split_line(line: str, delim: str | None) -> list[str]:
-    """按分隔符切一行；delim=None 表示按空白切（优先 2 个以上空格）。"""
-    if delim is None:
-        parts = re.split(r"\s{2,}", line.strip())
-        if len(parts) == 1:
-            parts = re.split(r"\s+", line.strip())
-        return [p for p in parts if p != ""]
-    try:
-        return next(csvmod.reader([line], delimiter=delim,
-                                  quotechar='"', skipinitialspace=True))
-    except (csvmod.Error, StopIteration):
-        return line.split(delim)
-
-
-def _split_text_rows(text: str) -> list[list[str]]:
-    """把文本切成二维表：认分隔符、跳过注释行、容忍脏行。"""
-    lines = [ln for ln in text.splitlines()
-             if ln.strip() and not ln.lstrip().startswith(("#", "//"))]
-    if not lines:
-        return []
-    def score(rows: list[list[str]], delim: str | None) -> tuple[float, int, int]:
-        widths = [len(r) for r in rows if r]
-        if not widths:
-            return (0.0, 0, 0)
-        w = max(widths)
-        frac = sum(1 for x in widths if x == w) / len(widths)
-        # 用了错的分隔符时，单元格里会剩下别的分隔符（"0;1"）；扣分。
-        # 逗号例外：分号/制表符分隔的欧洲数字里，逗号是小数点。
-        bad = set(";|\t") - ({delim} if delim else set())
-        dirty = sum(1 for r in rows for c in r if any(ch in c for ch in bad))
-        return (-dirty, round(frac, 3), w)
-
-    cands: list[tuple[tuple[float, int, int], str | None, list[list[str]]]] = []
-    sample = lines[:120]
-    for delim in (",", ";", "\t", "|"):
-        rows = [_split_line(ln, delim) for ln in sample]
-        cands.append((score(rows, delim), delim, rows))
-    white = [_split_line(ln, None) for ln in sample]
-    cands.append((score(white, None), None, white))
-    wide = [c for c in cands if c[0][2] >= 2]
-    if not wide:                        # 一列文本：整行当一列，仍有意义
-        return [[ln.strip()] for ln in lines]
-    best_score, best_delim, _rows = max(wide, key=lambda c: c[0])
-    return [_split_line(ln, best_delim) for ln in lines]
 
 
 def _row_is_data(row: list[str]) -> bool:
@@ -1425,8 +1369,120 @@ def _eval_derived(g: Group, expr: str) -> np.ndarray:
     return arr
 
 
+STREAM_MIN_BYTES = 1_500_000
+
+
+def _load_group_stream(path: str, uid: str) -> Group | None:
+    """大文本文件的流式读取：样本判表头/分隔符，逐行只落数值/时间列。
+
+    数值列不再保存整份字符串；解析失败（脏表头/多行引号等）返回 None，
+    由调用方回退到原来的整表读取。
+    """
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".xlsx", ".xlsm", ".xls"):
+        return None
+    try:
+        if os.path.getsize(path) < STREAM_MIN_BYTES:
+            return None
+        with open(path, "rb") as fh:
+            raw = fh.read(131072)
+    except OSError:
+        return None
+    if not raw:
+        return None
+    sample_text, enc = _guess_encoding(raw)
+    rows, delim = _split_text_rows_ex(sample_text)
+    if not rows:
+        return None
+    try:
+        header, body = _finalize_table(rows)
+    except ValueError:
+        return None
+    ncol = len(header)
+    if ncol < 1:
+        return None
+    skip = len(rows) - len(body)
+    if skip < 0:
+        return None
+    sample_cols = [[(r[i] if i < len(r) else "") for r in body[:200]]
+                   for i in range(ncol)]
+    num_flags = [_numeric_column(c) is not None for c in sample_cols]
+    time_flags = [False if num_flags[i] else (_time_column(sample_cols[i]) is not None)
+                  for i in range(ncol)]
+    if not any(num_flags):
+        return None
+    buckets: list[list[float]] = [[] for _ in range(ncol)]
+    nrows = 0
+    seen = 0
+    try:
+        with open(path, encoding=enc, errors="replace", newline="") as fh:
+            for line in fh:
+                if not line.strip() or line.lstrip().startswith(("#", "//")):
+                    continue
+                if seen < skip:
+                    seen += 1
+                    continue
+                cells = _split_line(line.rstrip("\r\n"), delim)
+                if not any(cells):
+                    continue
+                if len(cells) < ncol:
+                    cells += [""] * (ncol - len(cells))
+                for i in range(ncol):
+                    if num_flags[i]:
+                        v = _as_float(cells[i])
+                        buckets[i].append(np.nan if v is None else float(v))
+                    elif time_flags[i]:
+                        v = _parse_time(cells[i])
+                        buckets[i].append(np.nan if v is None else float(v))
+                nrows += 1
+    except (OSError, UnicodeError):
+        return None
+    if nrows < 2:
+        return None
+    base = os.path.basename(path)
+    short = os.path.splitext(base)[0]
+    num: list[np.ndarray | None] = [None] * ncol
+    times: dict[int, np.ndarray] = {}
+    for i in range(ncol):
+        if num_flags[i]:
+            arr = np.asarray(buckets[i], dtype=float)
+            if arr.size == nrows:
+                num[i] = arr
+        elif time_flags[i]:
+            arr = np.asarray(buckets[i], dtype=float)
+            if arr.size == nrows:
+                times[i] = arr
+    if not any(a is not None for a in num):
+        return None
+    g = Group(uid=uid, path=path, short=short, rows=nrows,
+              header=header, num=num, times=times, streamed=True)
+    for i in range(ncol):
+        if num[i] is not None:
+            if _looks_monotonic(num[i]):
+                g.candidates.append((i, header[i]))
+        elif i in times:
+            g.candidates.append((i, f"{header[i]}（日期）"))
+    g.x_idx = _pick_default_x(g.candidates, header)
+    date_label = {i: n for i, n in g.candidates if i in g.times}
+    for i in range(ncol):
+        if i in g.times:
+            g.x_any.append((i, date_label.get(i, f"{header[i]}（日期）")))
+        elif num[i] is not None:
+            g.x_any.append((i, header[i]))
+    build_series(g)
+    if not g.series:
+        return None
+    g._xcache[g.x_idx] = x_values(g, g.x_idx)
+    g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
+    g.x_col = X_AUTO
+    return g
+
+
 def load_group(path: str, uid: str) -> Group:
-    """读一个数据文件成一个组；X 轴先按默认规则选。"""
+    """读一个数据文件成一个组；大文本走流式，其余走整表解析。"""
+    gfast = _load_group_stream(path, uid)
+    if gfast is not None:
+        return gfast
     header, body, note = _read_table(path)
     ncol = len(header)
     cols = [[row[i] for row in body] for i in range(ncol)]
@@ -3977,6 +4033,9 @@ class Curve3DView(pg.PlotWidget):
         self._yaw = 37.5
         self._pitch = 30.0
         self._zoom = 1.0
+        self._panx = 0.0
+        self._pany = 0.0
+        self._pan_drag: tuple[float, float] | None = None
         self._curves: list[tuple[str, str, np.ndarray]] = []   # (名, 颜色, N×3 归一化)
         self._real_ranges: list[tuple[float, float]] = []
         # A/B 对应的三维点：[(x, y, z, 颜色)]，两条线各一组
@@ -3994,6 +4053,28 @@ class Curve3DView(pg.PlotWidget):
         # 3D 页也要能弹子图菜单（清空/切回 2D/设置横轴都在里面）
         self.viewport().setContextMenuPolicy(Qt.CustomContextMenu)
         self.viewport().customContextMenuRequested.connect(self._on_context_menu)
+
+    def set_view(self, preset: str) -> None:
+        """三维视角预设：iso 等轴 / xy / xz / yz；顺手复位缩放和平移。"""
+        preset = (preset or "iso").lower()
+        angles = {"iso": (37.5, 30.0), "xy": (0.0, 90.0),
+                  "xz": (0.0, 0.0), "yz": (90.0, 0.0)}
+        if preset not in angles:
+            preset = "iso"
+        self._yaw, self._pitch = angles[preset]
+        self._zoom = 1.0
+        self._panx = self._pany = 0.0
+        if self._curves:
+            self._redraw()
+
+    def reset_view(self) -> None:
+        self.set_view("iso")
+
+    def pan_by(self, dx: float, dy: float) -> None:
+        self._panx += float(dx)
+        self._pany += float(dy)
+        if self._curves:
+            self._redraw()
 
     # -- 数据 ----------------------------------------------------------
     def set_data(self, x_name: str, y_name: str, z_name: str,
@@ -4067,8 +4148,8 @@ class Curve3DView(pg.PlotWidget):
         cp, sp = np.cos(pitch), np.sin(pitch)
         X = P[:, 0] * cy - P[:, 1] * sy
         Y = P[:, 0] * sy + P[:, 1] * cy
-        sx = X * self._zoom
-        sy2 = (P[:, 2] * cp - Y * sp) * self._zoom
+        sx = X * self._zoom + self._panx
+        sy2 = (P[:, 2] * cp - Y * sp) * self._zoom + self._pany
         depth = Y * cp + P[:, 2] * sp
         return sx, sy2, depth
 
@@ -4447,9 +4528,20 @@ class Curve3DView(pg.PlotWidget):
                 # QContextMenuEvent，所以在这里直接弹菜单
                 self._on_context_menu(ev.position().toPoint())
                 return True
-            if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+            if t == QEvent.MouseButtonDblClick and ev.button() == Qt.LeftButton:
+                self.reset_view()
+                return True
+            if t == QEvent.MouseButtonPress and ev.button() == Qt.MiddleButton:
+                self._pan_drag = (ev.position().x(), ev.position().y())
+                self.setCursor(Qt.SizeAllCursor)
+            elif t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
                 self._drag = (ev.position().x(), ev.position().y())
                 self.setCursor(Qt.ClosedHandCursor)
+            elif t == QEvent.MouseMove and self._pan_drag is not None:
+                dx = ev.position().x() - self._pan_drag[0]
+                dy = ev.position().y() - self._pan_drag[1]
+                self._pan_drag = (ev.position().x(), ev.position().y())
+                self.pan_by(dx * 0.004, -dy * 0.004)
             elif t == QEvent.MouseMove and self._drag is not None:
                 dx = ev.position().x() - self._drag[0]
                 dy = ev.position().y() - self._drag[1]
@@ -4459,6 +4551,7 @@ class Curve3DView(pg.PlotWidget):
                 self._redraw()
             elif t in (QEvent.MouseButtonRelease, QEvent.Leave):
                 self._drag = None
+                self._pan_drag = None
                 self.unsetCursor()
             elif t == QEvent.ContextMenu:
                 self._on_context_menu(ev.pos())
@@ -4675,6 +4768,12 @@ class SubPlot(QFrame):
         m.addAction(f"设置横轴…（当前：{self.x_label()}）", self._ask_x)
         m.addAction(f"独立 Y 轴曲线…（{len(self.indep_keys)} 条）", self._ask_indep_axes)
         if self._in_3d:
+            view = m.addMenu("3D 视角")
+            view.addAction("等轴（iso）", lambda: self.view3d.set_view("iso"))
+            view.addAction("XY 平面", lambda: self.view3d.set_view("xy"))
+            view.addAction("XZ 平面", lambda: self.view3d.set_view("xz"))
+            view.addAction("YZ 平面", lambda: self.view3d.set_view("yz"))
+            view.addAction("复位视角", self.view3d.reset_view)
             m.addAction("转为二维曲线（保留 X/Y 轴）", self._back_to_2d_keep_xy)
         else:
             m.addAction("3D 曲线（指定 X / Y / Z 列）…", self._ask_3d)
@@ -4690,6 +4789,7 @@ class SubPlot(QFrame):
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
         m.addSeparator()
+        m.addAction("统计摘要…", lambda: self.window().show_stats_dialog(self))
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
         m.addAction("复制子图到剪贴板", self._copy_self)
@@ -6041,8 +6141,9 @@ class PlotArea(QWidget):
                         "date_only": bool(getattr(sp.canvas, "_x_date_only", False)),
                         "t0": float(self.ab_a), "t1": None, "span": None, "n": None,
                         "y0": float(col[row]), "y1": None, "dt": None,
-                        "vmax": None, "vmin": None, "mean": None, "std": None,
-                        "rmse": None, "fdom": None, "integ": None,
+                        "vmax": None, "vmin": None, "mean": None,
+                        "median": None, "std": None, "p2p": None, "zc": None,
+                        "slope": None, "rmse": None, "fdom": None, "integ": None,
                     })
                     continue
                 m &= (tsel >= lo) & (tsel <= hi)
@@ -6070,6 +6171,7 @@ class PlotArea(QWidget):
                         freqs = np.fft.rfftfreq(n, d=dtm)
                         if freqs.size > 1:
                             fdom = float(freqs[1 + int(np.argmax(spec[1:]))])
+                extra = cvstats.summarize(t_win, y)
                 name, tag = sp.canvas._meta.get(key, (key, ""))
                 rows.append({
                     "sub": sp.display_name(),
@@ -6085,6 +6187,8 @@ class PlotArea(QWidget):
                     "dt": float(dx.mean()) if dx.size else 0.0,
                     "vmax": float(y.max()), "vmin": float(y.min()),
                     "mean": float(y.mean()),
+                    "median": extra["median"], "p2p": extra["p2p"],
+                    "zc": extra["zc"], "slope": extra["slope"],
                     "std": float(y.std(ddof=1)) if n > 1 else 0.0,
                     "rmse": self._rmse_for(g, key, m, order, y),
                     "fdom": fdom,
@@ -6610,6 +6714,81 @@ class DerivedDialog(QDialog):
     def accept(self) -> None:
         if self._validate():
             super().accept()
+
+_STAT_HEADERS = ("曲线", "区间", "点数", "最小", "最大", "均值", "中位数",
+                 "标准差", "RMS", "峰峰值", "过零", "斜率", "首值", "末值", "变化量")
+
+
+class StatsDialog(QDialog):
+    """多条曲线的统计摘要（全部数据或 A-B 区间），可导出 CSV。"""
+
+    def __init__(self, rows: list[dict], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("统计摘要")
+        self.resize(1080, 420)
+        self._rows = list(rows)
+        lay = QVBoxLayout(self)
+        tip = QLabel("按当前子图可见曲线统计；斜率单位 = 值/横轴单位。"
+                     "A-B 区间需要先打开双游标。")
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        table = QTableWidget(len(self._rows), len(_STAT_HEADERS))
+        table.setHorizontalHeaderLabels(list(_STAT_HEADERS))
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        table.setAlternatingRowColors(True)
+        table.horizontalHeader().setStretchLastSection(False)
+        for r, d in enumerate(self._rows):
+            vals = [d.get("name", ""), d.get("range", ""),
+                    d.get("n", ""), _fmt_value(d.get("ymin")),
+                    _fmt_value(d.get("ymax")), _fmt_value(d.get("mean")),
+                    _fmt_value(d.get("median")), _fmt_value(d.get("std")),
+                    _fmt_value(d.get("rms")), _fmt_value(d.get("p2p")),
+                    str(d.get("zc", "")), _fmt_value(d.get("slope"), 3),
+                    _fmt_value(d.get("first")), _fmt_value(d.get("last")),
+                    _fmt_value(d.get("delta"))]
+            for c, text in enumerate(vals):
+                item = QTableWidgetItem(str(text))
+                if c >= 2:
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                table.setItem(r, c, item)
+        table.resizeColumnsToContents()
+        self.table = table
+        lay.addWidget(table, 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        btn_csv = QPushButton("导出 CSV…")
+        btn_csv.clicked.connect(self._ask_export)
+        btn_close = QPushButton("关闭")
+        btn_close.clicked.connect(self.accept)
+        row.addWidget(btn_csv)
+        row.addWidget(btn_close)
+        lay.addLayout(row)
+
+    def _ask_export(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出统计摘要", "统计摘要.csv", "CSV (*.csv)")
+        if path:
+            self.export_to(path)
+
+    def export_to(self, path: str) -> str | None:
+        try:
+            with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                w = csvmod.writer(f)
+                w.writerow(_STAT_HEADERS)
+                for d in self._rows:
+                    w.writerow([d.get("name", ""), d.get("range", ""),
+                                d.get("n", ""), d.get("ymin"), d.get("ymax"),
+                                d.get("mean"), d.get("median"), d.get("std"),
+                                d.get("rms"), d.get("p2p"), d.get("zc"),
+                                d.get("slope"), d.get("first"), d.get("last"),
+                                d.get("delta")])
+        except OSError as e:
+            QMessageBox.warning(self, "导出失败", str(e))
+            return None
+        return path
+
 
 class StyleDialog(QDialog):
     """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽。"""
@@ -7386,7 +7565,9 @@ class MainWindow(QMainWindow):
                         int(d["n"]) if d.get("n") is not None else "",
                         num(d["y0"]), num(d["y1"]),
                         num(d["vmax"]), num(d["vmin"]),
-                        num(d["mean"]), num(d["std"]),
+                        num(d["mean"]), num(d.get("median")), num(d["std"]),
+                        num(d.get("p2p")), d.get("zc", ""),
+                        num(d.get("slope")),
                         num(d.get("rmse")), num(d.get("fdom")),
                         num(d["integ"]),
                     ])
@@ -7421,7 +7602,11 @@ class MainWindow(QMainWindow):
                 "vmax": cell(d["vmax"], _fmt_value),
                 "vmin": cell(d["vmin"], _fmt_value),
                 "mean": cell(d["mean"], _fmt_value),
+                "median": cell(d.get("median"), _fmt_value),
                 "std": cell(d["std"], _fmt_value),
+                "p2p": cell(d.get("p2p"), _fmt_value),
+                "zc": cell(d.get("zc"), lambda v: f"{int(v)}"),
+                "slope": cell(d.get("slope"), lambda v: _fmt_value(v, 3)),
                 "rmse": cell(d.get("rmse"), _fmt_value),
                 # 主频/积分：至少 2 位小数，不走科学计数（0.001 不该显示成 1.0e-3）
                 "fdom": cell(d.get("fdom"), lambda v: _fmt_small_at_least(v, 2) + " Hz"),
@@ -7506,6 +7691,67 @@ class MainWindow(QMainWindow):
                           lambda: self._close_area(self.tabs.indexOf(area)))
         act.setEnabled(self.tabs.count() > 1)
         return m
+
+    def stats_rows(self, sp, ab_only: bool = False) -> list[dict]:
+        """当前子图每条可见曲线的统计摘要（供表格/导出）。"""
+        out: list[dict] = []
+        area = getattr(sp, "owner_area", None) or self.area()
+        lo = hi = None
+        if ab_only and area is not None and area.ab_on and area.ab_mode == "two":
+            lo, hi = min(area.ab_a, area.ab_b), max(area.ab_a, area.ab_b)
+        else:
+            ab_only = False
+        for key in sp.canvas.visible_keys():
+            g = next((g for g in self._groups
+                      if any(s.key == key for s in g.series)), None)
+            if g is None:
+                continue
+            ser = next((s for s in g.series if s.key == key), None)
+            if ser is None or ser.y is None:
+                continue
+            name, tag = sp.canvas._meta.get(key, (key, ""))
+            label = f"{tag}/{name}" if tag else name
+            gxi = resolve_x(g, sp.x_sel)
+            x_all, _kind, _ = g.x_arr(gxi)
+            if ab_only:
+                # A-B 是时间区间：横轴不是时间时按该文件时间列选行
+                tsel = x_all if sp.canvas._ab_is_time_axis() else group_time_arr(g)[0]
+                m = np.isfinite(ser.y) & np.isfinite(tsel)
+                if sp.canvas._ab_is_time_axis():
+                    m &= np.isfinite(x_all)
+                fm = getattr(area, "_masks", {}).get(g.uid) if area else None
+                if fm is not None and fm.size == ser.y.size:
+                    m &= fm
+                m &= (tsel >= lo) & (tsel <= hi)
+                xs, ys = tsel[m], ser.y[m]
+            else:
+                m = np.isfinite(ser.y) & np.isfinite(x_all)
+                fm = getattr(area, "_masks", {}).get(g.uid) if area else None
+                if fm is not None and fm.size == ser.y.size:
+                    m &= fm
+                xs, ys = x_all[m], ser.y[m]
+            if not ys.size:
+                continue
+            d = cvstats.summarize(xs, ys)
+            d.update({"sub": sp.display_name(), "name": label,
+                      "range": "A-B" if ab_only else "全部"})
+            out.append(d)
+        return out
+
+    def show_stats_dialog(self, sp) -> None:
+        area = getattr(sp, "owner_area", None) or self.area()
+        ab_only = False
+        if area is not None and area.ab_on and area.ab_mode == "two":
+            mode, ok = QInputDialog.getItem(
+                self, "统计摘要", "范围：", ["全部数据", "A-B 区间"], 0, False)
+            if not ok:
+                return
+            ab_only = mode == "A-B 区间"
+        rows = self.stats_rows(sp, ab_only)
+        if not rows:
+            self._flash("当前子图没有可统计的曲线", 5000)
+            return
+        StatsDialog(rows, self).exec()
 
     def copy_subplot_to_new_area(self, sp) -> "PlotArea":
         """把某个子图（含勾选、横轴、样式、数据范围、筛选、游标、3D）复制成新绘图区。"""

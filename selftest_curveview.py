@@ -3921,6 +3921,119 @@ finally:
     shutil.rmtree(_root52, ignore_errors=True)
     app.processEvents()
 
+print("\n=== 53. v54：统计分析扩展 ===")
+import cvstats as _stats
+_s = _stats.summarize(np.array([0.0, 1.0, 2.0, 3.0]),
+                      np.array([0.0, 2.0, -1.0, 4.0]))
+check("cvstats 基础统计正确",
+      _s["n"] == 4 and abs(_s["mean"] - 1.25) < 1e-9
+      and abs(_s["p2p"] - 5.0) < 1e-9 and _s["zc"] == 2,
+      str(_s))
+check("cvstats 斜率正确", abs(_s["slope"] - 0.9) < 1e-9, str(_s["slope"]))
+
+w53 = cv.MainWindow()
+w53.resize(1100, 760)
+w53.show()
+app.processEvents()
+_root53 = tempfile.mkdtemp()
+try:
+    w53.load_paths([NUM])
+    app.processEvents()
+    sp53 = w53.area().subplots[0]
+    g53 = w53._groups[0]
+    sp53.visible = {s.key for s in g53.series if s.name in ("Alt", "Roll")}
+    sp53.refresh()
+    app.processEvents()
+    rows53 = w53.stats_rows(sp53)
+    check("统计摘要每曲线一行", len(rows53) == 2
+          and all(d["n"] == 500 for d in rows53), str([d["n"] for d in rows53]))
+    check("统计摘要含中位数/RMS/峰峰值/过零",
+          all(k in rows53[0] for k in ("median", "rms", "p2p", "zc")), "")
+    w53.area().set_ab_mode("two")
+    w53.area().set_ab(210.0, 230.0)
+    rows_ab53 = w53.stats_rows(sp53, ab_only=True)
+    check("统计摘要 A-B 区间点数变少",
+          rows_ab53 and all(0 < d["n"] < 500 for d in rows_ab53),
+          str([d["n"] for d in rows_ab53]))
+    dlg53 = cv.StatsDialog(rows53, w53)
+    check("统计摘要对话框行数/列数正确",
+          dlg53.table.rowCount() == 2
+          and dlg53.table.columnCount() == len(cv._STAT_HEADERS), "")
+    out53 = os.path.join(_root53, "stats.csv")
+    check("统计摘要可导出 CSV", dlg53.export_to(out53) == out53
+          and os.path.getsize(out53) > 50, "")
+    dlg53.deleteLater()
+    _menu53 = sp53._build_menu()
+    check("子图右键有统计摘要", any("统计摘要" in a.text()
+                                    for a in _menu53.actions()), "")
+    check("AB 表格含扩展统计列",
+          {"median", "p2p", "zc", "slope"}.issubset({k for _c, k in cv.AB_COLUMNS}), "")
+finally:
+    w53.close()
+    w53.deleteLater()
+    shutil.rmtree(_root53, ignore_errors=True)
+    app.processEvents()
+
+print("\n=== 54. v55：3D 视角预设/平移 ===")
+w54 = cv.MainWindow()
+w54.resize(1050, 760)
+w54.show()
+app.processEvents()
+try:
+    w54.load_paths([NUM])
+    app.processEvents()
+    sp54 = w54.area().subplots[0]
+    g54 = w54._groups[0]
+    sp54.visible = {s.key for s in g54.series if s.name in ("Alt", "Roll")}
+    sp54.refresh()
+    app.processEvents()
+    check("进入 3D", sp54._show_3d("SysTime", "Alt", "Roll")
+          and sp54.view3d is not None, "")
+    v54 = sp54.view3d
+    v54.set_view("xy")
+    check("3D 预设 XY", abs(v54._yaw) < 1e-9 and abs(v54._pitch - 90) < 1e-9,
+          f"{v54._yaw}/{v54._pitch}")
+    v54.set_view("xz")
+    check("3D 预设 XZ", abs(v54._pitch) < 1e-9, str(v54._pitch))
+    v54.pan_by(0.2, -0.1)
+    check("3D 中键/程序平移生效",
+          abs(v54._panx - 0.2) < 1e-9 and abs(v54._pany + 0.1) < 1e-9,
+          f"{v54._panx}/{v54._pany}")
+    v54.reset_view()
+    check("3D 复位回等轴/零平移",
+          abs(v54._yaw - 37.5) < 1e-9 and abs(v54._panx) < 1e-9
+          and abs(v54._zoom - 1.0) < 1e-9, "")
+    menu54 = sp54._build_menu()
+    check("3D 右键有视角预设菜单",
+          any(a.text() == "3D 视角" and a.menu() is not None
+              for a in menu54.actions()), "")
+finally:
+    w54.close()
+    w54.deleteLater()
+    app.processEvents()
+
+print("\n=== 55. v56：大文件流式读取 ===")
+_root55 = tempfile.mkdtemp()
+_big55 = os.path.join(_root55, "big.csv")
+with open(_big55, "w", encoding="utf-8") as _f:
+    _f.write("SysTime,Alt,Roll,Pitch,AirSpeed\n")
+    for _i in range(50000):
+        _f.write(f"{_i * 0.02:.3f},{1400 + _i * 0.01:.2f},"
+                 f"{np.sin(_i / 50) * 30:.3f},{np.cos(_i / 40) * 8:.3f},"
+                 f"{100 + _i * 0.002:.3f}\n")
+check("大文件样本超过流式阈值", os.path.getsize(_big55) > cv.STREAM_MIN_BYTES,
+      str(os.path.getsize(_big55)))
+_g55 = cv.load_group(_big55, "g55")
+check("大文件走流式读取", _g55.streamed is True and _g55.rows == 50000,
+      f"{_g55.streamed}/{_g55.rows}")
+check("流式数值/默认 X 正确",
+      abs(float(_g55.num[_g55.header.index("Alt")][-1]) - 1899.99) < 1e-6
+      and _g55.x_idx == _g55.header.index("SysTime"),
+      f"{_g55.num[_g55.header.index('Alt')][-1]}/{_g55.x_idx}")
+_small55 = cv.load_group(NUM, "g55s")
+check("小文件仍走整表解析", _small55.streamed is False, str(_small55.streamed))
+shutil.rmtree(_root55, ignore_errors=True)
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
