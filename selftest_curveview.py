@@ -3262,4 +3262,12 @@ print("\n" + ("全部通过" if not fails else f"失败 {len(fails)} 项: {fails
 # 全绿的运行也会报失败退出码。先把输出刷出去，再直接给码，不跑 atexit。
 sys.stdout.flush()
 sys.stderr.flush()
-os._exit(1 if fails else 0)
+_exit_code = 1 if fails else 0
+if os.name == "nt":
+    # os._exit 仍会走 ExitProcess → 各 DLL 的 PROCESS_DETACH；PySide/Qt 偶尔在
+    # 这里崩（0xC0000005），全绿的运行也会被记成失败。TerminateProcess 直接结束
+    # 进程，不再跑 detach，退出码才是确定的。
+    import ctypes
+    ctypes.windll.kernel32.TerminateProcess(
+        ctypes.windll.kernel32.GetCurrentProcess(), _exit_code)
+os._exit(_exit_code)

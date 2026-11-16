@@ -251,6 +251,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 ```bash
 # 自测（offscreen，约 20~40 秒）
 python selftest_curveview.py      # 期望最后一行："全部通过"；正常 582 条 PASS
+# 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
 python shot_v32.py
