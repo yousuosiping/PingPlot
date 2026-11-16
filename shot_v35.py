@@ -64,5 +64,21 @@ try:
                    if getattr(t, "textItem", None)])
     print("状态栏:", win._readout.text())
     sp.grab().save("shot_v35_date_ab.png")
+
+    # 双线 A-B：间隔跨 8 天，中间块应写 "8 天" 而不是 192:00:00.000
+    a.set_ab_mode("two")
+    app.processEvents()
+    QTest.qWait(100)
+    xa = float(xs[200]) + 2 * 3600
+    xb = xa + 8 * 86400
+    can.set_ab_pos(xa, xb, "two")
+    app.processEvents()
+    can._plot.vb.setXRange(xa - 3 * 86400, xb + 3 * 86400, padding=0)
+    app.processEvents()
+    QTest.qWait(200)
+    blocks = [t.textItem.toPlainText() for t in can._ab_axis_texts
+              if getattr(t, "textItem", None)]
+    print("A/B/间隔块:", blocks)
+    sp.grab().save("shot_v35_span.png")
 finally:
     shutil.rmtree(root, ignore_errors=True)

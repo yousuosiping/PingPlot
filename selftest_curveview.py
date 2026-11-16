@@ -3220,6 +3220,16 @@ try:
         check("带时刻的仍显示时分秒",
               cv._fmt_ab_x(ts + 5 * 3600 + 52 * 60 + 46.05, "time") == "05:52:46.05",
               cv._fmt_ab_x(ts + 5 * 3600 + 52 * 60 + 46.05, "time"))
+        check("A-B 间隔跨天按「天」写（不再 192:00:00）",
+              cv._fmt_ab_span(8 * 86400, "time") == "8 天",
+              cv._fmt_ab_span(8 * 86400, "time"))
+        check("A-B 间隔非整天保留两位小数",
+              cv._fmt_ab_span(1.5 * 86400, "time") == "1.50 天",
+              cv._fmt_ab_span(1.5 * 86400, "time"))
+        check("A-B 间隔一天以内仍是秒/时分秒",
+              cv._fmt_ab_span(10.0, "time") == "10.000 s"
+              and cv._fmt_ab_span(90.0, "time") == "1:30.000",
+              f"{cv._fmt_ab_span(10.0, 'time')}/{cv._fmt_ab_span(90.0, 'time')}")
         check("日期轴的非零点也按日期写",
               cv._fmt_ab_x(ts + 6 * 3600 + 55 * 60 + 7.15, "time", False, True)
               == "2026-08-05",

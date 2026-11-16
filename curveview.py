@@ -504,6 +504,12 @@ def _x_sel_meta(g: Group, sel: str) -> tuple[int | None, str]:
 def _fmt_ab_span(v: float, kind: str) -> str:
     if kind == "time":
         v = abs(v)
+        # 超过一天就别再写成 192:00:00.000：日期轴的间隔按"天"读才直观
+        if v >= 86400:
+            days = v / 86400.0
+            if abs(days - round(days)) < 1e-6:
+                return f"{int(round(days))} 天"
+            return f"{days:.2f} 天"
         if v < 60:
             return f"{v:.3f} s"
         m, s = divmod(v, 60)
