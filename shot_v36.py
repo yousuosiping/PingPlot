@@ -65,5 +65,12 @@ try:
     QTest.qWait(400)
     sp.grab().save("shot_v36_3d.png")
     print("3D aspectLocked:", sp.view3d._plot.vb.state.get("aspectLocked"))
+
+    # v41：文件区 + 工作区都折叠时，两行标题应贴左栏顶部
+    win.btn_files.setChecked(False)
+    win.btn_ws.setChecked(False)
+    app.processEvents()
+    QTest.qWait(300)
+    win.side_panel.grab().save("shot_v41_folded.png")
 finally:
     shutil.rmtree(root, ignore_errors=True)

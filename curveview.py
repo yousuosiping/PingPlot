@@ -6291,16 +6291,33 @@ class MainWindow(QMainWindow):
     def _balance_vsplit(self) -> None:
         """哪一节收起了，就把竖向空间全让给展开的那节。"""
         f_on, w_on = self.btn_files.isChecked(), self.btn_ws.isChecked()
-        vs = self._vsplit
+        vs = self._side_vsplit
         h = max(1, vs.height())
+        lay = self._side_lay
+        if not (f_on and w_on):
+            self._fsec.setMinimumHeight(0)
+            self._wsec.setMinimumHeight(0)
         if f_on and w_on:
+            lay.setStretch(lay.indexOf(vs), 1)
+            lay.setAlignment(vs, Qt.Alignment())
             vs.setSizes([int(h * 200 / 640), int(h * 440 / 640)])
         elif f_on:
+            lay.setStretch(lay.indexOf(vs), 1)
+            lay.setAlignment(vs, Qt.Alignment())
             vs.setSizes([h, 0])
         elif w_on:
+            lay.setStretch(lay.indexOf(vs), 1)
+            lay.setAlignment(vs, Qt.Alignment())
             vs.setSizes([0, h])
         else:
-            vs.setSizes([1, 1])
+            # 两节都收起：只留两个标题行，固定高度并顶到左栏最上面
+            fh = self.btn_files.sizeHint().height() + 6
+            wh = self.btn_ws.sizeHint().height() + 6
+            # 两节都收起：把 splitter 的纵向拉伸关掉，让它按 sizeHint 贴顶；
+            # 直接设 maxHeight 会被 QLayout 反复改回，靠 stretch 更稳
+            lay.setStretch(lay.indexOf(vs), 0)
+            lay.setAlignment(vs, Qt.AlignTop)
+            vs.setSizes([fh, wh])
 
     def _build_side_panel(self) -> QWidget:
         panel = QWidget()
@@ -6391,6 +6408,8 @@ class MainWindow(QMainWindow):
         self.tree.setIconSize(QSize(14, 14))
         self.tree.setAlternatingRowColors(True)
         self.tree.itemChanged.connect(self._on_tree_changed)
+        self.tree.itemExpanded.connect(self._on_group_fold_changed)
+        self.tree.itemCollapsed.connect(self._on_group_fold_changed)
         self.tree.itemDoubleClicked.connect(self._on_tree_double_clicked)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._on_tree_menu)
@@ -6405,7 +6424,8 @@ class MainWindow(QMainWindow):
         vsplit.addWidget(wsec)
         vsplit.setSizes([200, 440])
         self._fsec, self._wsec = fsec, wsec
-        self._vsplit = vsplit
+        self._side_vsplit = vsplit
+        self._side_lay = lay
         lay.addWidget(vsplit, 1)
         return panel
 
@@ -7176,7 +7196,8 @@ class MainWindow(QMainWindow):
         try:
             self.tree.clear()
             for g in self._groups:
-                top = QTreeWidgetItem([f"{g.tag}  ({len(g.series)} 列)"])
+                arrow = "▸" if self._ws_folded else "▾"
+                top = QTreeWidgetItem([f"{arrow} {g.tag}  ({len(g.series)} 列)"])
                 top.setFlags(top.flags() & ~Qt.ItemIsUserCheckable)
                 top.setData(0, Qt.UserRole, ("group", g.uid))
                 top.setToolTip(0, f"{g.path}\n双击展开/收起该组")
@@ -7206,14 +7227,21 @@ class MainWindow(QMainWindow):
                     pm = QPixmap(14, 14)
                     pm.fill(QColor(s.color))
                     if s.idx == x_idx:
+                        # 不画 X（像"这列有问题"），画一个迷你坐标轴：横线+竖线+两个箭头
                         painter = QPainter(pm)
                         painter.setRenderHint(QPainter.Antialiasing)
                         light = QColor(s.color).lightness() > 150
-                        painter.setPen(QPen(QColor("#111111" if light else "#ffffff"), 2.0))
-                        painter.drawLine(3, 3, 10, 10)
-                        painter.drawLine(10, 3, 3, 10)
+                        pen = QPen(QColor("#111111" if light else "#ffffff"), 1.6)
+                        pen.setCapStyle(Qt.RoundCap)
+                        painter.setPen(pen)
+                        painter.drawLine(3, 11, 3, 3)
+                        painter.drawLine(3, 11, 11, 11)
+                        painter.drawLine(3, 3, 1, 6)
+                        painter.drawLine(3, 3, 5, 6)
+                        painter.drawLine(11, 11, 8, 9)
+                        painter.drawLine(11, 11, 8, 13)
                         painter.end()
-                        ch.setToolTip(0, ch.toolTip(0) + "\nX 轴数据列（右键组名可改）")
+                        ch.setToolTip(0, ch.toolTip(0) + "\n当前用作 X 轴（右键组名可改）")
                     ch.setIcon(0, QIcon(pm))
                     top.addChild(ch)
                 top.setExpanded(not self._ws_folded)
@@ -7257,6 +7285,17 @@ class MainWindow(QMainWindow):
                     sp.refresh()
             a.rescale_ab()          # 换了横轴单位，A/B 要按新轴重设
         self._rebuild_tree()
+
+    def _on_group_fold_changed(self, item: QTreeWidgetItem) -> None:
+        """展开/折叠后更新组名前的三角形（用文字，不占缩进）。"""
+        data = item.data(0, Qt.UserRole)
+        if not data or data[0] != "group":
+            return
+        g = self._group_by_uid(data[1])
+        if g is None:
+            return
+        arrow = "▾" if item.isExpanded() else "▸"
+        item.setText(0, f"{arrow} {g.tag}  ({len(g.series)} 列)")
 
     def _toggle_fold_all(self) -> None:
         """一键折叠 / 展开工作区里所有文件分组。"""

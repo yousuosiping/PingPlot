@@ -306,7 +306,7 @@ check("切子图后树同步", tree_on(win) == 0, f"{tree_on(win)}")
 check("组下不再有单独的 X 轴提示行",
       top0.childCount() == len(win._groups[0].series), str(top0.childCount()))
 _mark = [j for j in range(top0.childCount())
-         if "X 轴数据列" in top0.child(j).toolTip(0)]
+         if "当前用作 X 轴" in top0.child(j).toolTip(0)]
 _xidx = win._groups[0].x_idx
 check("X 轴那一列用图标上的 X 标记",
       (_xidx is None and not _mark)
@@ -3455,6 +3455,43 @@ try:
 finally:
     w45.close()
     w45.deleteLater()
+    app.processEvents()
+
+print("\n=== 46. v41：X 轴图标 / 组名三角 / 折叠贴顶 ===")
+w46 = cv.MainWindow()
+w46.resize(1050, 760)
+w46.show()
+app.processEvents()
+try:
+    w46.load_paths([NUM])
+    app.processEvents()
+    QTest.qWait(200)
+    top46 = w46.tree.topLevelItem(0)
+    check("组名前的三角随展开状态变化",
+          top46.text(0).startswith("▾"), top46.text(0))
+    top46.setExpanded(False)
+    app.processEvents()
+    check("折叠后显示右三角", top46.text(0).startswith("▸"), top46.text(0))
+    top46.setExpanded(True)
+    app.processEvents()
+    check("展开后恢复下三角", top46.text(0).startswith("▾"), top46.text(0))
+
+    w46.btn_files.setChecked(False)
+    w46.btn_ws.setChecked(False)
+    app.processEvents()
+    QTest.qWait(250)
+    y46 = w46._side_vsplit.mapTo(w46.side_panel, QPoint(0, 0)).y()
+    check("文件/工作区都折叠时贴顶紧凑排列",
+          y46 < 40 and w46._side_vsplit.height() <= 120,
+          f"y={y46} h={w46._side_vsplit.height()}")
+    w46.btn_files.setChecked(True)
+    app.processEvents()
+    QTest.qWait(250)
+    check("展开文件区恢复高度", w46._side_vsplit.height() > 200,
+          str(w46._side_vsplit.height()))
+finally:
+    w46.close()
+    w46.deleteLater()
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
