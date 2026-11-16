@@ -750,7 +750,7 @@ class Group:
     # 工作区里给这组数据选的"统一横轴"（列名；X_AUTO=跟随自动时间列）。
     # 改它等于把整组数据的 X 换掉：所有"没自定义横轴"的子图跟着变。
     x_col: str = X_AUTO
-    # 用户新增的派生通道：(列名, 表达式)，工程文件里按这个顺序重算
+    # 用户新增的自定义数据：(列名, 表达式)，工程文件里按这个顺序重算
     exprs: list[tuple[str, str]] = field(default_factory=list)
     _xcache: dict = field(default_factory=dict, repr=False)
 
@@ -1756,6 +1756,7 @@ class PlotCanvas(pg.PlotWidget):
         self._style = PlotStyle()
         self._curves: dict[str, pg.PlotDataItem] = {}
         self._data: dict[str, tuple[np.ndarray, np.ndarray]] = {}   # 原始数组（裁剪前）
+        self._disp: dict[str, np.ndarray] = {}   # 显示用 y（归一化/堆叠后）
         self._meta: dict[str, tuple[str, str]] = {}     # key -> (列名, 组显示名)
         self._color: dict[str, str] = {}
         self._lstyle: dict[str, str] = {}               # key -> 线型
@@ -2376,6 +2377,7 @@ class PlotCanvas(pg.PlotWidget):
         self, key: str, x: np.ndarray, y: np.ndarray, color: str,
         name: str, tag: str = "", sig: tuple | None = None,
         lstyle: str = "solid", breaks: np.ndarray | None = None,
+        disp: np.ndarray | None = None,
     ) -> None:
         """喂一条曲线（有就更新、没有就新建）。"""
         if y.size == 0:
@@ -2398,13 +2400,14 @@ class PlotCanvas(pg.PlotWidget):
             if self._busy:
                 # 正在缩放时新建的曲线也要走快速路径，否则一帧就回到 200ms
                 self._set_curves_antialias(False)
+        yd_src = np.asarray(y if disp is None else disp, dtype=float)
         if breaks is not None and len(breaks) and x.size:
             # 断点处插 NaN：pyqtgraph 在非有限点上断开折线，不会把被筛掉的
             # 那段连成一条假直线。插入的是副本，_data 仍存紧凑数组。
             xd = np.insert(np.asarray(x, dtype=float), breaks, np.nan)
-            yd = np.insert(np.asarray(y, dtype=float), breaks, np.nan)
+            yd = np.insert(yd_src, breaks, np.nan)
         else:
-            xd, yd = x, y
+            xd, yd = x, yd_src
         item.setData(xd, yd, pen=self._pen(key))
         item.setVisible(True)
         if self._busy:
@@ -2417,10 +2420,29 @@ class PlotCanvas(pg.PlotWidget):
         # 记原始数组：clipToView 打开时 item.getData() 只给可视窗口内的片段，
         # 拿它算读数会在窗口边缘取错点。
         self._data[key] = (x, y)
-        self._yrange[key] = (float(np.min(y)), float(np.max(y)))
+        self._disp[key] = yd_src
+        finite = yd_src[np.isfinite(yd_src)]
+        if finite.size:
+            self._yrange[key] = (float(finite.min()), float(finite.max()))
+        else:
+            self._yrange[key] = (0.0, 1.0)
         self._xrange[key] = (float(np.min(x)), float(np.max(x)))
         self._xsorted[key] = bool(x.size < 3 or np.all(np.diff(x) >= 0))
         self._drawn[key] = sig
+
+    def disp_y(self, key: str, x: float, raw: float) -> float:
+        """取某条曲线在 x 附近的显示 y（归一化/堆叠后）；查不到就回原始值。"""
+        pair = self._data.get(key)
+        arr = self._disp.get(key)
+        if pair is None or arr is None or pair[0].size == 0 or arr.size != pair[0].size:
+            return raw
+        xs = pair[0]
+        i = int(np.searchsorted(xs, x))
+        i = min(max(i, 0), xs.size - 1)
+        if i > 0 and abs(xs[i - 1] - x) < abs(xs[i] - x):
+            i -= 1
+        v = float(arr[i])
+        return v if np.isfinite(v) else raw
 
     def has_curve(self, key: str, sig: tuple) -> bool:
         """这条曲线是否已经按同一份数据喂过了。"""
@@ -2449,6 +2471,7 @@ class PlotCanvas(pg.PlotWidget):
             self._color.pop(k, None)
             self._lstyle.pop(k, None)
             self._data.pop(k, None)
+            self._disp.pop(k, None)
             self._yrange.pop(k, None)
             self._xrange.pop(k, None)
             self._drawn.pop(k, None)
@@ -2529,7 +2552,8 @@ class PlotCanvas(pg.PlotWidget):
             pair = self._data.get(key)
             if pair is None:
                 continue
-            xs, ys = pair
+            xs, _raw_y = pair
+            ys = self._disp.get(key, _raw_y)
             i0, i1 = self._span_in(key, xs, x0, x1)
             if i1 <= i0:
                 continue
@@ -2584,7 +2608,7 @@ class PlotCanvas(pg.PlotWidget):
                 j -= 1
             row = int(idx[j])
             xs.append(float(pair[0][row]))
-            ys.append(float(pair[1][row]))
+            ys.append(self.disp_y(key, pair[0][row], float(pair[1][row])))
             brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
         self._markdot.setData(x=xs, y=ys, brush=brushes,
                               pen=pg.mkPen(PLOT_BG, width=1.2))
@@ -2831,15 +2855,16 @@ class PlotCanvas(pg.PlotWidget):
             for x, side in pairs:
                 for key, px, py in self.ab_points_at(x):
                     color = self._color.get(key, PALETTE[0])
-                    dots.append((px, py, color))
-                    fy = (py - y0) / vspan
+                    dy = self.disp_y(key, px, py)
+                    dots.append((px, dy, color))
+                    fy = (dy - y0) / vspan
                     ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.16 else 0.5)
                     r = self._ab_text_item(
                         _fmt_label(py), color, anchor=(side, ax_y),
                         fill=pg.mkBrush(255, 255, 255, 235),
                         border=pg.mkPen(color, width=1.0), z=27)
                     off = -span * 0.006 if side else span * 0.006
-                    r.setPos(px + off, py + (vspan * 0.05 if fy < 0.16 else 0.0))
+                    r.setPos(px + off, dy + (vspan * 0.05 if fy < 0.16 else 0.0))
             if dots:
                 self._ab_dots.setData(
                     x=[d[0] for d in dots], y=[d[1] for d in dots],
@@ -2913,7 +2938,7 @@ class PlotCanvas(pg.PlotWidget):
             name, tag = self._meta.get(key, (key, ""))
             values[f"{tag}/{name}" if tag else name] = yd
             xs.append(float(xd_arr[i]))
-            ys.append(yd)
+            ys.append(self.disp_y(key, xd_arr[i], yd))
             brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
 
         self._vline.setPos(xd)
@@ -2940,7 +2965,8 @@ class PlotCanvas(pg.PlotWidget):
             i = min(max(i, 0), xs_arr.size - 1)
             if i > 0 and abs(xs_arr[i - 1] - xd) < abs(xs_arr[i] - xd):
                 i -= 1
-            px, py = float(xs_arr[i]), float(ys_arr[i])
+            px, raw_py = float(xs_arr[i]), float(ys_arr[i])
+            py = self.disp_y(key, px, raw_py)
             color = self._color.get(key, PALETTE[0])
             lab = self._hover_labels.get(key)
             if lab is None:
@@ -2952,7 +2978,7 @@ class PlotCanvas(pg.PlotWidget):
                 self._hover_labels[key] = lab
             size = max(7, self.eff_font_pt() - 1)
             lab.setHtml(f"<span style='font-size:{size}pt; color:{color}'>"
-                        f"{_fmt_label(py)}</span>")
+                        f"{_fmt_label(raw_py)}</span>")
             fy = (py - y0) / vspan
             fx = (px - x0) / span
             ax_x = 1.0 if fx > 0.9 else 0.0
@@ -4251,6 +4277,9 @@ class SubPlot(QFrame):
         # 后面 st = self.style() 就变成"调用一个 PlotStyle"，直接 TypeError。
         self.pstyle = PlotStyle()
         self.x_sel: str = X_AUTO
+        # 纵轴显示方式：raw 原始 / norm 0-1 / z z-score；stack 叠加偏移
+        self.view_mode: str = "raw"
+        self.stack: bool = False
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -4354,6 +4383,18 @@ class SubPlot(QFrame):
                     continue
                 sub.addAction(other.display_name(),
                               lambda _c=False, o=other: area.swap_subplots(self, o))
+        disp = m.addMenu("显示方式")
+        for text, mode in (("原始值", "raw"), ("归一化 0-1", "norm"),
+                           ("归一化 z-score", "z")):
+            act = disp.addAction(text)
+            act.setCheckable(True)
+            act.setChecked(self.view_mode == mode)
+            act.triggered.connect(lambda _c=False, m=mode: self.set_view_mode(m))
+        disp.addSeparator()
+        act_st = disp.addAction("堆叠显示（各曲线错开）")
+        act_st.setCheckable(True)
+        act_st.setChecked(self.stack)
+        act_st.triggered.connect(lambda c=False: self.set_stack(c))
         m.addSeparator()
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
@@ -4643,6 +4684,7 @@ class SubPlot(QFrame):
         alive: set[str] = set()
         # 这份数据的统一横轴动过：所有"跟随自动"的曲线必须重切（签名里带上它）
         xgen = {id(g): getattr(g, "x_col", X_AUTO) for g in self._groups}
+        feeds: list[tuple] = []
         for g in self._groups:
             xi = resolve_x(g, self.x_sel)
             tag = (g.tag or g.short) if multi else ""
@@ -4652,14 +4694,17 @@ class SubPlot(QFrame):
                     self.canvas.hide_curve(s.key)
                     continue
                 sig = (xi, s.color, s.lstyle, s.name, tag, self._filter_ver,
-                       xgen[id(g)])
+                       xgen[id(g)], self.view_mode, self.stack)
                 if self.canvas.has_curve(s.key, sig):
                     self.canvas.show_curve(s.key)
                     continue
                 mask = self._fmask.get(g.uid)
                 x, y = g.xy(s.idx, xi, mask)
-                self.canvas.set_curve(s.key, x, y, s.color, s.name, tag, sig,
-                                      s.lstyle, g.gap_positions(s.idx, xi, mask))
+                feeds.append((s, x, y, g.gap_positions(s.idx, xi, mask), tag, sig))
+        for i, (s, x, y, gaps, tag, sig) in enumerate(feeds):
+            disp = self._display_y(y, i)
+            self.canvas.set_curve(s.key, x, y, s.color, s.name, tag, sig,
+                                  s.lstyle, gaps, disp)
         self.canvas.drop_curves(set(self.canvas._curves) - alive)
         # 每条曲线"这一行是什么时刻"：自定义横轴/兄弟子图要靠它打移动点
         self.canvas.mark_time_series(self._time_arrays_for(alive))
@@ -4680,6 +4725,42 @@ class SubPlot(QFrame):
                 self.view3d.set_data(*self._3d_cols, cur)
                 self.set_ab3d(self._ab3d, self._ab3d_b)
         self.axes_dirty.emit()      # 刻度位数变了，同列子图要重新取齐
+
+    def _display_y(self, y: np.ndarray, index: int) -> np.ndarray:
+        """按显示方式把原始 y 变成画布 y；读数/AB 仍用原始值。"""
+        mode = self.view_mode if self.view_mode in ("raw", "norm", "z") else "raw"
+        if mode == "raw" and not self.stack:
+            return y
+        ys = np.asarray(y, dtype=float)
+        finite = np.isfinite(ys)
+        if mode == "z":
+            mu = float(np.nanmean(ys)) if finite.any() else 0.0
+            sd = float(np.nanstd(ys)) if finite.any() else 0.0
+            base = (ys - mu) / sd if sd > 1e-12 else np.zeros_like(ys)
+            gap = 4.0
+        else:
+            lo = float(np.nanmin(ys)) if finite.any() else 0.0
+            hi = float(np.nanmax(ys)) if finite.any() else 1.0
+            base = (ys - lo) / (hi - lo) if hi - lo > 1e-12 else np.zeros_like(ys)
+            gap = 1.15
+        return base + (index * gap if self.stack else 0.0)
+
+    def set_view_mode(self, mode: str) -> None:
+        if mode not in ("raw", "norm", "z") or mode == self.view_mode:
+            return
+        self.view_mode = mode
+        self.refresh()
+        self.changed.emit()
+        self.axes_dirty.emit()
+
+    def set_stack(self, on: bool) -> None:
+        on = bool(on)
+        if on == self.stack:
+            return
+        self.stack = on
+        self.refresh()
+        self.changed.emit()
+        self.axes_dirty.emit()
 
     def _time_arrays_for(self, keys: set[str]) -> dict[str, np.ndarray]:
         """可见曲线的"时间列"数组（和画布里的 _data 逐行对齐）。"""
@@ -6121,12 +6202,12 @@ class ExportDataDialog(QDialog):
 
 
 class DerivedDialog(QDialog):
-    """新建派生通道：选数据组、起名、写表达式、验证。"""
+    """新建自定义数据：选数据组、起名、写表达式、验证。"""
 
     def __init__(self, groups: list[Group], index: int = 0, parent=None) -> None:
         super().__init__(parent)
         self.groups = groups
-        self.setWindowTitle("派生通道（表达式）")
+        self.setWindowTitle("自定义数据（表达式）")
         self.setMinimumWidth(460)
         form = QFormLayout(self)
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -6761,7 +6842,7 @@ class MainWindow(QMainWindow):
         self.addAction(act_pload)
 
         m_file.addSeparator()
-        act_der = QAction("派生通道…", self)
+        act_der = QAction("自定义数据…", self)
         act_der.setShortcut(QKeySequence("Ctrl+Shift+D"))
         act_der.setToolTip("用表达式从现有列生成新曲线（如 Alt*3.28084）")
         act_der.triggered.connect(lambda: self.open_derived_dialog())
@@ -7709,7 +7790,7 @@ class MainWindow(QMainWindow):
             return menu
         if data and data[0] == "group":
             g = self._group_by_uid(data[1])
-            menu.addAction("派生通道…", lambda: self.open_derived_dialog(g))
+            menu.addAction("自定义数据…", lambda: self.open_derived_dialog(g))
             menu.addAction("设置 X 轴数据列…", lambda: self._ask_group_x(data[1]))
             menu.addAction("从工作区移除该文件", lambda: self.remove_group(data[1]))
             act = menu.addAction("恢复为自动时间列",
@@ -7797,6 +7878,8 @@ class MainWindow(QMainWindow):
             "xrange": [float(x0), float(x1)],
             "yrange": [float(y0), float(y1)],
             "style": asdict(sp.pstyle),
+            "view": sp.view_mode,
+            "stack": bool(sp.stack),
             "3d": list(sp._3d_cols) if (sp._in_3d and sp._3d_cols) else None,
         }
 
@@ -8085,7 +8168,7 @@ class MainWindow(QMainWindow):
 
     def add_derived_column(self, g: Group | None, name: str, expr: str,
                            activate: bool = True) -> str:
-        """从 UI 新建派生通道：重算工作区/树，并默认画到当前子图。"""
+        """从 UI 新建自定义数据：重算工作区/树，并默认画到当前子图。"""
         if g is None:
             raise ValueError("没有可用的数据组")
         col = self._append_derived(g, name, expr)
@@ -8099,12 +8182,12 @@ class MainWindow(QMainWindow):
             sp.visible.add(key)
             sp.refresh()
         self._mark_dirty()
-        self._flash(f"已添加派生通道：{col}", 6000)
+        self._flash(f"已添加自定义数据：{col}", 6000)
         return key
 
     def open_derived_dialog(self, group: Group | None = None) -> None:
         if not self._groups:
-            self._flash("先载入数据再建派生通道", 5000)
+            self._flash("先载入数据再建自定义数据", 5000)
             return
         if group is None:
             a = self.area()
@@ -8118,7 +8201,7 @@ class MainWindow(QMainWindow):
             self.add_derived_column(dlg.group(), dlg.name_edit.text(),
                                     dlg.expr_edit.text())
         except ValueError as exc:
-            QMessageBox.warning(self, "派生通道", str(exc))
+            QMessageBox.warning(self, "自定义数据", str(exc))
 
     def _apply_derived_exprs(self, data: dict) -> None:
         recs = data.get("derived_exprs") or []
@@ -8183,6 +8266,8 @@ class MainWindow(QMainWindow):
         x_sel = sd.get("x")
         if x_sel is not None:
             sp.set_x(x_sel)
+        sp.view_mode = sd.get("view") if sd.get("view") in ("raw", "norm", "z") else "raw"
+        sp.stack = bool(sd.get("stack"))
         keys = {self._key_for_ref(r) for r in sd.get("visible", [])}
         sp.visible = {k for k in keys if k}
         sp.refresh()

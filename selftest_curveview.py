@@ -3661,7 +3661,7 @@ finally:
     shutil.rmtree(_root49, ignore_errors=True)
     app.processEvents()
 
-print("\n=== 50. v43：派生通道 / 表达式 ===")
+print("\n=== 50. v43：自定义数据 / 表达式 ===")
 _root50 = tempfile.mkdtemp()
 w50 = cv.MainWindow()
 w50.resize(1100, 760)
@@ -3720,7 +3720,7 @@ try:
     w50b.show()
     app.processEvents()
     try:
-        check("载入带派生通道的工程", w50b.load_project(proj50), "")
+        check("载入带自定义数据的工程", w50b.load_project(proj50), "")
         g50b = w50b._groups[0]
         check("派生列在载入后重算出来",
               "Alt_ft" in g50b.header and "Alt_x2" in g50b.header,
@@ -3736,6 +3736,83 @@ finally:
     w50.close()
     w50.deleteLater()
     shutil.rmtree(_root50, ignore_errors=True)
+    app.processEvents()
+
+print("\n=== 51. v44：归一化 / 堆叠显示 ===")
+w51 = cv.MainWindow()
+w51.resize(1050, 760)
+w51.show()
+app.processEvents()
+try:
+    w51.load_paths([NUM])
+    app.processEvents()
+    a51 = w51.area()
+    sp51 = a51.subplots[0]
+    g51 = w51._groups[0]
+    sp51.visible = {s.key for s in g51.series if s.name in ("Alt", "Roll")}
+    sp51.refresh()
+    app.processEvents()
+    sp51.set_view_mode("norm")
+    app.processEvents()
+    disp51 = {k: v[np.isfinite(v)] for k, v in sp51.canvas._disp.items()}
+    check("归一化 0-1：显示值都在 0~1",
+          bool(disp51) and all(v.size and v.min() >= -1e-9 and v.max() <= 1 + 1e-9
+                               for v in disp51.values()),
+          str({k: (round(v.min(), 3), round(v.max(), 3)) for k, v in disp51.items()}))
+    check("归一化不改变原始读数",
+          all(np.allclose(sp51.canvas._data[k][1],
+                          g51.xy(next(s.idx for s in g51.series if s.key == k), 0, None)[1],
+                          equal_nan=True) for k in disp51), "")
+
+    sp51.set_view_mode("z")
+    app.processEvents()
+    means = [float(np.nanmean(v)) for v in sp51.canvas._disp.values()]
+    check("z-score：每条曲线均值约 0", all(abs(v) < 1e-6 for v in means), str(means))
+
+    sp51.set_view_mode("norm")
+    sp51.set_stack(True)
+    app.processEvents()
+    keys51 = list(sp51.canvas._disp)
+    ranges51 = [(float(np.nanmin(sp51.canvas._disp[k])),
+                 float(np.nanmax(sp51.canvas._disp[k]))) for k in keys51]
+    check("堆叠：第二条曲线整体上移",
+          len(ranges51) >= 2 and ranges51[1][0] > ranges51[0][1],
+          str([(round(a, 2), round(b, 2)) for a, b in ranges51]))
+    check("堆叠也保存到工程状态",
+          w51._subplot_dict(sp51)["view"] == "norm"
+          and w51._subplot_dict(sp51)["stack"] is True, "")
+
+    # 原始值 + 堆叠：自动按 0-1 归一化再错开
+    sp51.set_stack(False)
+    sp51.set_view_mode("raw")
+    sp51.set_stack(True)
+    app.processEvents()
+    check("原始值+堆叠时自动归一化",
+          all(float(np.nanmin(v)) >= -1e-9 and float(np.nanmax(v)) <= 2.5
+              for v in sp51.canvas._disp.values()),
+          "")
+
+    proj51 = os.path.join(tempfile.mkdtemp(), "p51.json")
+    sp51.set_stack(False)
+    sp51.set_view_mode("z")
+    w51.save_project(proj51)
+    w51b = cv.MainWindow()
+    w51b.show()
+    app.processEvents()
+    try:
+        w51b.load_project(proj51)
+        sp51b = w51b.area().subplots[0]
+        check("显示方式随工程恢复",
+              sp51b.view_mode == "z" and sp51b.stack is False,
+              f"{sp51b.view_mode}/{sp51b.stack}")
+    finally:
+        w51b.close()
+        w51b.deleteLater()
+        shutil.rmtree(os.path.dirname(proj51), ignore_errors=True)
+        app.processEvents()
+finally:
+    w51.close()
+    w51.deleteLater()
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
