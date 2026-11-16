@@ -2152,6 +2152,7 @@ class PlotCanvas(pg.PlotWidget):
         if log_now:
             self._plot.enableAutoRange(axis="y")
         self._apply_pens()
+        self._color_right_axis()
 
     def _size_key(self) -> tuple[int, int]:
         return (self.width(), self.height())
@@ -2344,29 +2345,20 @@ class PlotCanvas(pg.PlotWidget):
         if not items:
             self._legend.setVisible(False)
             return
-        right_keys = getattr(self, "_right_keys", set())
         for k, item in items:
             name, tag = self._meta.get(k, (k, ""))
-            text = f"{tag}/{name}" if (tag_on and tag) else name
-            if k in right_keys:
-                text += "  →右"
-            self._legend.addItem(item, text)
+            self._legend.addItem(item, f"{tag}/{name}" if (tag_on and tag) else name)
         # 图例文字的字体/字形/字号。注意 LabelItem.setText 只认
         # family / size / bold / italic 这四个键（"font-family" 那种
         # CSS 键名放进去永远不渲染）；且 opts 改完必须重新 setText
         # 才会重建 HTML——只 setAttr 不 setText 是改不动显示的。
         fam = st.font_family or QApplication.font().family()
         size_css = f"{max(7, self.eff_font_pt())}pt"
-        for (key, _item), label in zip(items, [it[1] for it in self._legend.items]):
+        for _sample, label in self._legend.items:
             label.setAttr("family", fam)
             label.setAttr("size", size_css)
             label.setAttr("bold", bool(st.font_bold))
             label.setAttr("italic", bool(st.font_italic))
-            # 右轴曲线：名字用曲线自己的颜色 + “→右”，和左轴曲线区分
-            if key in right_keys:
-                label.setAttr("color", self._color.get(key, PLOT_FG))
-            else:
-                label.setAttr("color", PLOT_FG)
             label.setText(label.text)
         self._legend.setVisible(True)
 
@@ -2486,6 +2478,18 @@ class PlotCanvas(pg.PlotWidget):
         v = float(arr[i])
         return v if np.isfinite(v) else raw
 
+    def _color_right_axis(self) -> None:
+        """右轴本身用对应曲线的颜色：单条右曲线时取它，多条时取第一条。"""
+        rights = [k for k in self._curves
+                  if k in self._right_keys and self._curves[k].isVisible()]
+        if not rights:
+            self._right_axis.setPen(pg.mkPen(GRID, width=1))
+            self._right_axis.setTextPen(pg.mkPen(PLOT_FG))
+            return
+        color = self._color.get(rights[0], PLOT_FG)
+        self._right_axis.setPen(pg.mkPen(color, width=max(1.0, self._rel_lw())))
+        self._right_axis.setTextPen(pg.mkPen(color))
+
     def set_right_keys(self, keys) -> None:
         """指定哪些曲线走右 Y 轴；空集合就隐藏右轴。"""
         keys = set(keys or ())
@@ -2496,6 +2500,7 @@ class PlotCanvas(pg.PlotWidget):
             self._plot.showAxis("right", False)
             self._right_map = None
             self._right_axis.inv = None
+            self._color_right_axis()
         self._refresh_labels()
 
     def _right_span(self, key: str, fit: bool) -> tuple[float, float] | None:
@@ -2570,6 +2575,7 @@ class PlotCanvas(pg.PlotWidget):
             self._right_axis.inv = None
             return False
         self._plot.showAxis("right", True)
+        self._color_right_axis()
         lefts = [k for k in visible if k not in self._right_keys]
         spans = [(k, self._right_span(k, fit_window)) for k in rights]
         spans = [(k, r) for k, r in spans if r is not None]

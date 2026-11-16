@@ -3851,8 +3851,12 @@ try:
                       equal_nan=True), "")
     check("右轴不再显示“右 Y 轴”标题",
           not getattr(sp52.canvas._plot.getAxis("right"), "labelText", ""), "")
-    check("图例用颜色+箭头标出右轴曲线",
-          any("→右" in it[1].text for it in sp52.canvas._legend.items), "")
+    check("右轴本身用对应曲线的颜色",
+          sp52.canvas._plot.getAxis("right").textPen().color().name()
+          == roll52.color.lower(),
+          sp52.canvas._plot.getAxis("right").textPen().color().name())
+    check("图例不再加箭头/改文字颜色",
+          all("→右" not in it[1].text for it in sp52.canvas._legend.items), "")
     _menu52 = sp52._build_menu()
     check("子图右键不再有“交换位置”",
           all("交换" not in a.text() for a in _menu52.actions()), "")
