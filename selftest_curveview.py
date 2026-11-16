@@ -3859,13 +3859,31 @@ try:
           all("交换" not in a.text() for a in _menu52.actions()), "")
     check("独立轴绘制不崩", not sp52.canvas.grab().isNull(), "")
 
+    check("独立轴刻度间隔为整数",
+          all(abs(float(v) - round(float(v))) < 1e-9
+              for v in sp52.canvas._indep_ticks(-35.0, 35.0)[0]), "")
+    check("独立轴名称与图例同一套前缀",
+          sp52.canvas._indep_label(roll52.key) == "Roll", "")
+
     sp52.set_indep_keys(set())
+    app.processEvents()
+    sp52.refresh()
     app.processEvents()
     check("取消独立轴后不占左侧竖带",
           sp52.canvas.left_axis_need() == sp52.canvas._base_left_need()
           and not sp52.canvas._indep_maps, "")
+    check("取消独立轴后曲线恢复原始显示",
+          np.allclose(sp52.canvas._disp[roll52.key], roll52.y.astype(float),
+                      equal_nan=True), "")
 
     sp52.set_indep_keys({roll52.key})
+    area_copy52 = w52.copy_subplot_to_new_area(sp52)
+    sp_copy52 = area_copy52.subplots[0]
+    check("复制到新绘图区保留独立轴",
+          roll52.key in sp_copy52.indep_keys
+          and roll52.key in sp_copy52.canvas._indep_maps, "")
+    w52._close_area(w52.tabs.indexOf(area_copy52))
+    app.processEvents()
     proj52 = os.path.join(_root52, "p52.json")
     w52.save_project(proj52)
     w52b = cv.MainWindow()

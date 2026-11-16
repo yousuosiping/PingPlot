@@ -2079,6 +2079,23 @@ class PlotCanvas(pg.PlotWidget):
         super().paintEvent(ev)
         self._paint_indep_strips()
 
+    def _indep_ticks(self, rlo: float, rhi: float) -> tuple[np.ndarray, str]:
+        """独立轴刻度：优先整数间隔（跨度 >=5），小跨度才用两位小数。"""
+        span = rhi - rlo
+        if span >= 5:
+            step = max(1.0, float(round(span / 5.0)))
+            fmt = "{:.0f}"
+        else:
+            step = 0.1
+            fmt = "{:.2f}"
+        start = np.ceil(rlo / step) * step
+        return np.arange(start, rhi + step * 0.5, step), fmt
+
+    def _indep_label(self, key: str) -> str:
+        """独立轴名称：和图例完全同一套前缀规则。"""
+        name, tag = self._meta.get(key, (key, ""))
+        return f"{tag}/{name}" if (self._style.legend_tag and tag) else name
+
     def _paint_indep_strips(self) -> None:
         """在主左轴左侧画多条独立 Y 轴：曲线颜色 + 曲线名。"""
         if not hasattr(self, "_plot") or not hasattr(self, "_curves"):
@@ -2095,11 +2112,11 @@ class PlotCanvas(pg.PlotWidget):
         base = max(24, self._base_left_need())
         strip = 56
         fam = self._style.font_family or QApplication.font().family()
-        name_font = QFont(fam)
-        name_font.setPointSize(max(7, int(round(self.eff_font_pt() - 1))))
-        name_font.setBold(True)
         tick_font = QFont(fam)
-        tick_font.setPointSize(max(6, int(round(self.eff_font_pt() - 2))))
+        tick_font.setPointSize(self.eff_font_pt())
+        tick_font.setBold(self._style.font_bold)
+        tick_font.setItalic(self._style.font_italic)
+        name_font = QFont(tick_font)
         fm = QFontMetrics(tick_font)
         nfm = QFontMetrics(name_font)
         (lo, hi) = self._plot.vb.viewRange()[1]
@@ -2121,19 +2138,19 @@ class PlotCanvas(pg.PlotWidget):
                     continue
                 p.setFont(tick_font)
                 p.setPen(QPen(color, 1))
-                for v in np.linspace(rlo, rhi, 5):
+                ticks, fmt = self._indep_ticks(rlo, rhi)
+                for v in ticks:
                     disp = lo + (float(v) - rlo) * (hi - lo) / (rhi - rlo)
                     yy = top + (hi - disp) / (hi - lo) * (bottom - top)
                     if yy < top + 1 or yy > bottom - 1:
                         continue
                     p.drawLine(int(x) - 3, int(yy), int(x), int(yy))
-                    text = f"{float(v):.5g}"
+                    vv = 0.0 if abs(float(v)) < 1e-6 else float(v)
+                    text = fmt.format(vv)
                     p.drawText(int(x) - 6 - fm.horizontalAdvance(text),
                                int(yy + fm.ascent() * 0.35), text)
                 # 曲线名贴在轴顶部
-                name, tag = self._meta.get(key, (key, ""))
-                label = f"{tag}/{name}" if tag else name
-                label = nfm.elidedText(label, Qt.ElideRight, strip - 10)
+                label = nfm.elidedText(self._indep_label(key), Qt.ElideRight, strip - 10)
                 p.setFont(name_font)
                 p.setPen(QPen(color, 1))
                 p.drawText(int(x) - strip + 4, int(top + nfm.ascent() + 2), label)
@@ -2544,6 +2561,10 @@ class PlotCanvas(pg.PlotWidget):
         if keys == self._indep_keys:
             return
         self._indep_keys = keys
+        # 不再独立的曲线恢复原始/归一化显示，否则会停在旧映射上
+        for k, base in list(self._base_disp.items()):
+            if k not in keys:
+                self._set_display(k, base)
         self._indep_raw.clear()
         self._indep_maps.clear()
         self.left_axis().setWidth(self.left_axis_need())
@@ -7473,6 +7494,9 @@ class MainWindow(QMainWindow):
         if sp.x_sel:
             new_sp.set_x(sp.x_sel)
         new_sp.visible = set(sp.canvas.visible_keys())
+        new_sp.view_mode = sp.view_mode
+        new_sp.stack = sp.stack
+        new_sp.indep_keys = set(sp.indep_keys)
         new_sp.refresh()
         # 纵向范围照搬，放大后一眼就是同一段数据
         (_x0, _x1), (y0, y1) = sp.canvas.getPlotItem().vb.viewRange()
