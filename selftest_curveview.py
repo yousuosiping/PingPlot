@@ -2925,6 +2925,253 @@ finally:
     w32.deleteLater()
     app.processEvents()
 
+def _make_xlsx42(path, sheets, date_cols=(), shared_strings=False):
+    """极简 xlsx 生成器（不依赖 openpyxl）：sheets=[(名字, 行列表)]。"""
+    import zipfile
+
+    strings: list[str] = []
+    index: dict[str, int] = {}
+
+    def esc(s):
+        return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace('"', "&quot;"))
+
+    def cell(ref, val, style=0):
+        nonlocal strings
+        if isinstance(val, (int, float)):
+            s = f' s="{style}"' if style else ""
+            return f'<c r="{ref}"{s}><v>{val}</v></c>'
+        if val is None or val == "":
+            return ""
+        if shared_strings:
+            idx = index.get(val)
+            if idx is None:
+                idx = len(strings)
+                index[val] = idx
+                strings.append(val)
+            return f'<c r="{ref}" t="s"><v>{idx}</v></c>'
+        return (f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">'
+                f'{esc(val)}</t></is></c>')
+
+    def sheet_xml(rows):
+        out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+               '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>']
+        for r, row in enumerate(rows, start=1):
+            cells = []
+            for c, val in enumerate(row):
+                n, ref = c + 1, ""
+                while n:
+                    n, rem = divmod(n - 1, 26)
+                    ref = chr(65 + rem) + ref
+                cells.append(cell(f"{ref}{r}", val, 1 if c in date_cols else 0))
+            out.append(f'<row r="{r}">' + "".join(cells) + "</row>")
+        out.append("</sheetData></worksheet>")
+        return "".join(out)
+
+    ct = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+          '<Default Extension="xml" ContentType="application/xml"/>',
+          '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+          '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>']
+    for i in range(len(sheets)):
+        ct.append(f'<Override PartName="/xl/worksheets/sheet{i + 1}.xml" '
+                  'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
+    if shared_strings:
+        ct.append('<Override PartName="/xl/sharedStrings.xml" '
+                  'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>')
+    ct.append("</Types>")
+
+    wb = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+          '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>']
+    for i, (name, _rows) in enumerate(sheets):
+        wb.append(f'<sheet name="{esc(name)}" sheetId="{i + 1}" r:id="rId{i + 1}"/>')
+    wb.append("</sheets></workbook>")
+
+    rels = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">']
+    for i in range(len(sheets)):
+        rels.append(f'<Relationship Id="rId{i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i + 1}.xml"/>')
+    rels.append(f'<Relationship Id="rId{len(sheets) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>')
+    if shared_strings:
+        rels.append(f'<Relationship Id="rId{len(sheets) + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>')
+    rels.append("</Relationships>")
+
+    styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+              '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+              '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm:ss"/></numFmts>'
+              '<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs>'
+              '</styleSheet>')
+
+    parts = [(f"xl/worksheets/sheet{i + 1}.xml", sheet_xml(rows))
+             for i, (_n, rows) in enumerate(sheets)]
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "".join(ct))
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+                   '</Relationships>')
+        z.writestr("xl/workbook.xml", "".join(wb))
+        z.writestr("xl/_rels/workbook.xml.rels", "".join(rels))
+        z.writestr("xl/styles.xml", styles)
+        for name, xml in parts:
+            z.writestr(name, xml)
+        if shared_strings:
+            items = "".join(f'<si><t xml:space="preserve">{esc(s)}</t></si>' for s in strings)
+            z.writestr("xl/sharedStrings.xml",
+                       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                       f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                       f'count="{len(strings)}" uniqueCount="{len(strings)}">{items}</sst>')
+
+
+def _xl_serial42(dt):
+    return (dt - cv.datetime(1899, 12, 30)).total_seconds() / 86400.0
+
+
+print("\n=== 42. v34：脏数据导入（txt/dat/csv/tsv/xlsx，无表头/脏表头/脏列/脏分隔符）===")
+root42 = tempfile.mkdtemp()
+try:
+    # 1) txt：Tab 分隔 + 前置杂行 + 重名/空/带空格表头 + 千分位/空值标记/全角数字
+    p_txt = os.path.join(root42, "dirty.txt")
+    lines = ["# 设备: XYZ", "# 导出时间: 2026-08-05", "",
+             " Time (s)\tAlt\tAlt\t\tMach"]
+    for i in range(32):
+        alt = f"{1000 + i}"
+        mach = f"{0.3 + 0.01 * i:.3f}"
+        if i == 5:
+            alt = "1,234.5"
+        elif i == 6:
+            alt = "--"
+        elif i == 7:
+            alt = "N/A"
+        if i == 8:
+            mach = "１．５"
+        lines.append(f"{i}\t{alt}\t{1001 + i}\t\t{mach}")
+    with open(p_txt, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines))
+    g_txt = cv.load_group(p_txt, "u_txt")
+    check("TXT 脏表头清洗（空格/重名/空列）",
+          g_txt.header == ["Time (s)", "Alt", "Alt_2", "列4", "Mach"], str(g_txt.header))
+    check("TXT 表头杂行已跳过", g_txt.rows == 32, str(g_txt.rows))
+    alt_i = g_txt.header.index("Alt")
+    mach_i = g_txt.header.index("Mach")
+    check("TXT 千分位/空值/全角数字",
+          abs(g_txt.num[alt_i][5] - 1234.5) < 1e-9
+          and np.isnan(g_txt.num[alt_i][6]) and np.isnan(g_txt.num[alt_i][7])
+          and abs(g_txt.num[mach_i][8] - 1.5) < 1e-9,
+          f"{g_txt.num[alt_i][5:9]} / {g_txt.num[mach_i][8]}")
+    check("TXT 默认横轴取时间列", g_txt.x_idx == 0 and g_txt.x_kind == "value",
+          f"{g_txt.x_idx}/{g_txt.x_kind}")
+    check("TXT 可用列 = 清洗后的表头",
+          cv.available_columns(p_txt) == g_txt.header, str(cv.available_columns(p_txt)))
+
+    # 2) dat：多空格对齐、无表头、千分位、空值标记
+    p_dat = os.path.join(root42, "noheader.dat")
+    rows = []
+    for i in range(32):
+        v3 = f"{1200 + i:,}" if i < 10 else f"{1200 + i}"
+        v4 = "--" if i % 7 == 0 else f"{3.5 + i * 0.1:.2f}"
+        rows.append(f"{i}   {1000 + i}   {v3}   {v4}")
+    with open(p_dat, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(rows))
+    g_dat = cv.load_group(p_dat, "u_dat")
+    check("DAT 无表头自动命名", g_dat.header == ["列1", "列2", "列3", "列4"],
+          str(g_dat.header))
+    check("DAT 多空格分隔 + 千分位",
+          abs(g_dat.num[2][0] - 1200.0) < 1e-9 and abs(g_dat.num[2][12] - 1212.0) < 1e-9,
+          str(g_dat.num[2][:3]))
+    check("DAT 空值标记变 NaN", np.isnan(g_dat.num[3][0]) and g_dat.num[3][1] > 0, "")
+
+    # 3) csv：分号分隔 + 小数逗号 + "sep=;" 说明行 + 无表头
+    p_semi = os.path.join(root42, "semi.csv")
+    rows = ["sep=;"]
+    for i in range(32):
+        rows.append(f"{i},0;{1.5 + i * 0.1:.1f};{2.5 + i * 0.1:.1f}".replace(".", ","))
+    with open(p_semi, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(rows))
+    g_semi = cv.load_group(p_semi, "u_semi")
+    check("分号分隔 + 小数逗号", g_semi.header == ["列1", "列2", "列3"]
+          and abs(g_semi.num[0][1] - 1.0) < 1e-9
+          and abs(g_semi.num[1][1] - 1.6) < 1e-9,
+          f"{g_semi.header} / {g_semi.num[1][:2]}")
+    check("sep=; 说明行被跳过", g_semi.rows == 32, str(g_semi.rows))
+
+    # 4) utf-16 tsv + gbk csv
+    p_u16 = os.path.join(root42, "u16.tsv")
+    txt = "时间\t高度\t温度\n" + "".join(
+        f"{i}\t{100 + i}\t{20 + i * 0.1:.1f}\n" for i in range(32))
+    with open(p_u16, "wb") as fh:
+        fh.write(txt.encode("utf-16"))
+    g_u16 = cv.load_group(p_u16, "u_u16")
+    check("UTF-16 解码", g_u16.header == ["时间", "高度", "温度"], str(g_u16.header))
+
+    p_gbk = os.path.join(root42, "gbk.csv")
+    with open(p_gbk, "wb") as fh:
+        fh.write(("时间,高度\n" + "".join(
+            f"{i},{100 + i}\n" for i in range(32))).encode("gbk"))
+    g_gbk = cv.load_group(p_gbk, "u_gbk")
+    check("GBK 解码", g_gbk.header == ["时间", "高度"], str(g_gbk.header))
+
+    # 5) xlsx：多工作表、脏表头、日期单元格（数字格式）、内联字符串
+    p_xlsx = os.path.join(root42, "dirty.xlsx")
+    base_t = cv.datetime(2026, 8, 5, 5, 52, 46)
+    rows = [[" Time ", "Alt", "Alt", None, "Mach"]]
+    for i in range(40):
+        rows.append([_xl_serial42(base_t + cv.timedelta(seconds=i)),
+                     1000 + i, 1001 + i, None, round(0.3 + 0.01 * i, 3)])
+    _make_xlsx42(p_xlsx, [("数据", rows), ("备用", [["x", "y"], [1, 2], [2, 3]])],
+                 date_cols=(0,))
+    g_x = cv.load_group(p_xlsx, "u_xlsx")
+    check("XLSX 表头/空列清洗", g_x.header == ["Time", "Alt", "Alt_2", "列4", "Mach"],
+          str(g_x.header))
+    check("XLSX 选数据最多的工作表", g_x.short.endswith("[数据]"), g_x.short)
+    check("XLSX 日期单元格识别成时间轴",
+          g_x.x_idx == 0 and g_x.x_kind == "time"
+          and abs(float(g_x.times[0][0])
+                  - base_t.replace(tzinfo=cv.timezone.utc).timestamp()) < 1.0,
+          f"{g_x.x_kind}/{float(g_x.times[0][0]) if 0 in g_x.times else None}")
+
+    # 6) xlsx：共享字符串（真实 Excel 最常见的存法）
+    p_shared = os.path.join(root42, "shared.xlsx")
+    _make_xlsx42(p_shared, [("Sheet1", [["时间", "值"], *[[i, 100 + i] for i in range(20)]])],
+                 shared_strings=True)
+    g_shared = cv.load_group(p_shared, "u_shared")
+    check("XLSX 共享字符串", g_shared.header == ["时间", "值"] and g_shared.rows == 20,
+          f"{g_shared.header}/{g_shared.rows}")
+
+    # 7) .xls 给明确提示；DATA_EXTS 覆盖新格式
+    p_xls = os.path.join(root42, "old.xls")
+    with open(p_xls, "wb") as fh:
+        fh.write(b"not really excel")
+    try:
+        cv.load_group(p_xls, "u_xls")
+        err = ""
+    except ValueError as exc:
+        err = str(exc)
+    check(".xls 给出明确提示", "xlsx" in err.lower(), err)
+    check("文件类型包含 xlsx/xlsm",
+          ".xlsx" in cv.DATA_EXTS and ".xlsm" in cv.DATA_EXTS, str(cv.DATA_EXTS))
+
+    # 8) 走 MainWindow 的实际载入路径（txt + xlsx 一起）
+    w42 = cv.MainWindow()
+    w42.show()
+    app.processEvents()
+    try:
+        w42.load_paths([p_txt, p_xlsx])
+        app.processEvents()
+        check("主窗口可同时载入 txt 与 xlsx", len(w42._groups) == 2,
+              str(len(w42._groups)))
+        check("主窗口工作区有曲线", sum(len(g.series) for g in w42._groups) >= 6,
+              str(sum(len(g.series) for g in w42._groups)))
+    finally:
+        w42.close()
+        w42.deleteLater()
+        app.processEvents()
+finally:
+    shutil.rmtree(root42, ignore_errors=True)
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

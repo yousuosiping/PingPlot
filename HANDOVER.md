@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v33**（`curveview.py` 7494 行，自测 552 条全通过）
+> 当前版本：**v34**（`curveview.py` 7823 行，自测 572 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -51,8 +51,9 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 文件 | 作用 |
 |---|---|
 | `curveview.py` | **主程序**，单文件（含 UI、绘图、统计、工程存取） |
-| `selftest_curveview.py` | **自测**，41 节 / 552 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，42 节 / 572 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v32.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
+| `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
 | `curveview.cvproj.json` | 一份示例工程（早期版本存的，字段不全，仅作参考） |
@@ -69,14 +70,30 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 | 符号 | 行 | 说明 |
 |---|---|---|
-| `_read_table` | 776 | 读 CSV，自动识别编码/分隔符，返回 header + 列数组 |
-| `load_group` / `build_series` | 878 / 854 | 读成 `Group`；`build_series` 会**跳过常量列**（`CONST_UNIQUE_MAX`） |
-| `Group` | 628 | `uid / path / short / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")` |
-| `Series` | 601 | `key="uid/idx"`、`idx`、`name`、`y`、`color`、`lstyle`、`lo/hi` |
-| `PlotStyle` | 984 | 字号(相对%)、线宽(相对%)、网格、边框、轴标题、logY、`legend_tag`、`y_label` |
+| `_read_table` | 1150 | 统一入口：按扩展名分流到文本 / xlsx，返回 header + 行 + 工作表备注 |
+| `_split_text_rows` | 892 | 编码、分隔符识别（逗号/分号/Tab/竖线/空白），跳过 `#` `//` 注释行 |
+| `_finalize_table` | 954 | 跳表头前杂行、判无表头、清洗/去重表头、补列裁空列 |
+| `_read_xlsx` | 1072 | 纯标准库解析 xlsx（zip+xml，含共享字符串/日期序列号/多工作表选数据最多的一张） |
+| `load_group` / `build_series` | 1274 / 1250 | 读成 `Group`；`build_series` 会**跳过常量列**（`CONST_UNIQUE_MAX`） |
+| `Group` | 684 | `uid / path / short / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")` |
+| `Series` | 663 | `key="uid/idx"`、`idx`、`name`、`y`、`color`、`lstyle`、`lo/hi` |
+| `PlotStyle` | 1397 | 字号(相对%)、线宽(相对%)、网格、边框、轴标题、logY、`legend_tag`、`y_label` |
 
 **列解析规则**：数值列进 `num`；能解析成时间的进 `times`（同时在 `x_any` 里带「（日期）」后缀）；
 `x_kind ∈ index/value/time`。横轴选择用**列名**（`x_sel`）而不是下标，跨文件通用。
+
+**导入容错**（v34，`samples/import/` 有可直接打开的脏样例）：
+
+| 情况 | 处理 |
+|---|---|
+| 格式 | `.csv/.txt/.tsv/.tab/.dat` 文本；`.xlsx/.xlsm`（标准库解析，不依赖 openpyxl）；`.xls` 明确提示另存 |
+| 编码 | BOM → utf-8 → gbk/cp936 → latin-1；无 BOM 的 utf-16 按空字节探测 |
+| 分隔符 | 逗号/分号/Tab/竖线/空白（多空格优先），按"列数一致性 + 错分隔符残留"打分 |
+| 无表头 | 首行过半能解析成数字/时间 → 自动命名 `列1..列N` |
+| 脏表头 | 去引号/BOM/全角，空名补 `列N`，重名加 `_2`，前置 "设备/导出时间/sep=;" 杂行自动跳过 |
+| 脏数据 | 千分位、小数逗号（整列回退识别）、全角数字、`--`/`N/A`/`NaN`/`NULL` 等 → NaN，括号负数、百分号也认 |
+| 宽窄不一 | 短行补空、多余列补表头、整列为空的尾列自动裁掉 |
+| XLSX | 共享字符串/内联字符串/日期格式（1899-12-30 序列）→ 日期文本；多工作表选数据最多的一张，`short` 里带 `[表名]` |
 
 ### 4.2 画布 `PlotCanvas(pg.PlotWidget)` —— 1128
 
@@ -232,7 +249,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 552 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 572 条 PASS
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
 python shot_v32.py
@@ -242,7 +259,7 @@ python shot_v32.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 552）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 572）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -340,6 +357,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v30 顶栏改真菜单栏（去掉 curveview 标题、加矢量图标）、图例可拖+半透明白底、网格/刻度各三档（含次网格）、线宽默认 100%、游标 A/A-B 开关、3D 轴选择改可搜索列表
 → v31 网格改成自己铺（修刻度线消失/斜线/线宽不随尺寸）、刻度线关掉时不再留零长度小方块、图例真能拖（autoAnchor）、菜单直点、3D 转二维保留 X/Y、清空回 2D
 → v32 刻度间距自己算（缩放不再偶尔丢刻度）、联动缩放时兄弟子图纵轴跟着重算、面板间去掉灰色分隔线、头部按钮等距+透明底
-→ **v33 清理重构：删死代码、docstring 收敛成单行、对话框按钮/头部按钮/样式开关去重、刻度与网格热路径减负（总计 -10.6% 行数）**。
+→ v33 清理重构：删死代码、docstring 收敛成单行、对话框按钮/头部按钮/样式开关去重、刻度与网格热路径减负（总计 -10.6% 行数）
+→ **v34 导入容错：txt/dat/tsv/xlsx 通吃，自动识别编码/分隔符，容忍无表头、脏表头、脏数据列与脏分隔符（xlsx 用标准库解析，不依赖 openpyxl）**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

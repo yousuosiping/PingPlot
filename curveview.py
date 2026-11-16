@@ -1,6 +1,6 @@
 """curveview — 基于 pyqtgraph 的飞行试验曲线查看器。
 
-单文件应用：读 CSV/文本 → 左栏勾列 → 多子图对比；支持 A/B 游标区间统计、
+单文件应用：读 CSV/文本/Excel → 左栏勾列 → 多子图对比；支持 A/B 游标区间统计、
 频谱、3D 折线（自绘正交投影，不依赖 OpenGL）、筛选/真值、工程保存与图片导出。
 
 时间列有三种：日期列、epoch 秒/毫秒、以及"时分秒+毫秒"打包整数（如
@@ -19,7 +19,9 @@ import json
 import difflib
 import math
 import os
+import re
 import sys
+import unicodedata
 import zlib
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timedelta, timezone
@@ -295,7 +297,7 @@ LINK_MODE_X = 1
 
 # 文件列表里"能载入"的扩展名。其余文件照样列出来，只是灰着、双击不载入——
 # 目录里一半是说明文档和 log，藏起来反而让人以为文件没了。
-DATA_EXTS = (".csv", ".txt", ".tsv", ".dat")
+DATA_EXTS = (".csv", ".txt", ".tsv", ".dat", ".tab", ".xlsx", ".xlsm")
 
 # 曲线线型（显示名, 内部名）与 Qt 画笔的映射
 LINE_STYLES = (
@@ -764,19 +766,72 @@ def _parse_time(text: str) -> float | None:
         return None
 
 
-def _as_float(text: str) -> float | None:
-    t = text.strip().replace(",", "")
-    if not t:
+_NULL_TOKENS = {
+    "", "-", "--", "---", "na", "n/a", "#n/a", "nan", "null", "none", "nil",
+    "...", "—", "－", "inf", "-inf", "∞",
+}
+# Excel 内置的日期/时间格式编号（14~22、27~36、45~47、50~58）
+_DATE_FMT_IDS = {14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32,
+                 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58}
+
+
+def _clean_cell(raw: object) -> str:
+    """清一个单元格：去 BOM/零宽/引号，全角转半角，空白压成一个空格。"""
+    if raw is None:
+        return ""
+    s = str(raw)
+    if s.startswith("\ufeff"):
+        s = s[1:]
+    s = unicodedata.normalize("NFKC", s)
+    s = s.replace("\u200b", "").replace("\xa0", " ").replace("\u3000", " ")
+    s = s.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
+        s = s[1:-1].strip()
+    return re.sub(r"\s+", " ", s)
+
+
+def _as_float(text: object, comma_decimal: bool = False) -> float | None:
+    """宽松转数字：千分位、全角数字、括号负数、百分号、多种空值标记。"""
+    if text is None:
         return None
+    raw = str(text).strip()
+    if not raw:
+        return None
+    if not comma_decimal:
+        # 快路径：干净数字直接交给 float（几十万单元格时差一倍以上）
+        try:
+            v = float(raw)
+            return v if math.isfinite(v) else None
+        except ValueError:
+            pass
+    s = _clean_cell(raw)
+    if not s or s.casefold() in _NULL_TOKENS:
+        return None
+    neg = False
+    if s.startswith("(") and s.endswith(")"):
+        neg, s = True, s[1:-1].strip()
+    s = s.replace("_", "").replace(" ", "")
+    if comma_decimal:
+        s = s.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"[+-]?\d{1,3}(,\d{3})+(\.\d+)?", s):
+        s = s.replace(",", "")
+    if s.endswith("%"):
+        s = s[:-1]
     try:
-        return float(t)
+        v = float(s)
     except ValueError:
         return None
+    if not math.isfinite(v):
+        return None
+    return -v if neg else v
 
 
 def _numeric_column(cells: list[str]) -> np.ndarray | None:
-    """整列转 float，坏值置 NaN。全列无有效数字则返回 None。"""
-    out = np.empty(len(cells), dtype=np.float64)
+    """整列转 float，坏值置 NaN；有效值太少返回 None。"""
+    n = len(cells)
+    if not n:
+        return None
+    out = np.empty(n, dtype=np.float64)
     ok = 0
     for i, c in enumerate(cells):
         v = _as_float(c)
@@ -785,7 +840,286 @@ def _numeric_column(cells: list[str]) -> np.ndarray | None:
         else:
             out[i] = v
             ok += 1
+    if ok < max(1, int(n * 0.1)):
+        # 欧洲式小数逗号（1.234,56）整列再试一遍
+        alt = np.empty(n, dtype=np.float64)
+        ok2 = 0
+        for i, c in enumerate(cells):
+            v = _as_float(c, comma_decimal=True)
+            if v is None:
+                alt[i] = np.nan
+            else:
+                alt[i] = v
+                ok2 += 1
+        if ok2 > ok:
+            return alt if ok2 else None
     return out if ok else None
+
+
+def _decode_bytes(raw: bytes) -> str:
+    """文本解码：BOM 优先，其次 utf-8 / gbk；最后 latin-1 兜底。"""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw.decode("utf-8-sig")
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16")
+    for enc in ("utf-8", "gbk", "cp936"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    if b"\x00" in raw[:400]:
+        try:
+            return raw.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("latin-1")
+
+
+def _split_line(line: str, delim: str | None) -> list[str]:
+    """按分隔符切一行；delim=None 表示按空白切（优先 2 个以上空格）。"""
+    if delim is None:
+        parts = re.split(r"\s{2,}", line.strip())
+        if len(parts) == 1:
+            parts = re.split(r"\s+", line.strip())
+        return [p for p in parts if p != ""]
+    try:
+        return next(csvmod.reader([line], delimiter=delim,
+                                  quotechar='"', skipinitialspace=True))
+    except (csvmod.Error, StopIteration):
+        return line.split(delim)
+
+
+def _split_text_rows(text: str) -> list[list[str]]:
+    """把文本切成二维表：认分隔符、跳过注释行、容忍脏行。"""
+    lines = [ln for ln in text.splitlines()
+             if ln.strip() and not ln.lstrip().startswith(("#", "//"))]
+    if not lines:
+        return []
+    def score(rows: list[list[str]], delim: str | None) -> tuple[float, int, int]:
+        widths = [len(r) for r in rows if r]
+        if not widths:
+            return (0.0, 0, 0)
+        w = max(widths)
+        frac = sum(1 for x in widths if x == w) / len(widths)
+        # 用了错的分隔符时，单元格里会剩下别的分隔符（"0;1"）；扣分。
+        # 逗号例外：分号/制表符分隔的欧洲数字里，逗号是小数点。
+        bad = set(";|\t") - ({delim} if delim else set())
+        dirty = sum(1 for r in rows for c in r if any(ch in c for ch in bad))
+        return (-dirty, round(frac, 3), w)
+
+    cands: list[tuple[tuple[float, int, int], str | None, list[list[str]]]] = []
+    sample = lines[:120]
+    for delim in (",", ";", "\t", "|"):
+        rows = [_split_line(ln, delim) for ln in sample]
+        cands.append((score(rows, delim), delim, rows))
+    white = [_split_line(ln, None) for ln in sample]
+    cands.append((score(white, None), None, white))
+    wide = [c for c in cands if c[0][2] >= 2]
+    if not wide:                        # 一列文本：整行当一列，仍有意义
+        return [[ln.strip()] for ln in lines]
+    best_score, best_delim, _rows = max(wide, key=lambda c: c[0])
+    return [_split_line(ln, best_delim) for ln in lines]
+
+
+def _row_is_data(row: list[str]) -> bool:
+    """这一行像数据（过半能解析成数字/时间），而不是表头文字。"""
+    cells = [c for c in row if c]
+    if not cells:
+        return False
+    hit = sum(1 for c in cells
+              if _as_float(c) is not None or _as_float(c, True) is not None
+              or _parse_time(c) is not None)
+    return hit / len(cells) >= 0.6
+
+
+def _unique_header(names: list[str], width: int) -> list[str]:
+    """表头清洗：去空、补列名、重名加 _2；顺便把多余的列补上名字。"""
+    out: list[str] = []
+    seen: dict[str, int] = {}
+    for i in range(width):
+        s = _clean_cell(names[i]) if i < len(names) else ""
+        s = s.strip("\"'").strip()
+        if not s or s.casefold() in _NULL_TOKENS:
+            s = f"列{i + 1}"
+        key = s.casefold()
+        if key in seen:
+            seen[key] += 1
+            s = f"{s}_{seen[key]}"
+        else:
+            seen[key] = 1
+        out.append(s)
+    return out
+
+
+def _finalize_table(rows: list[list[str]]) -> tuple[list[str], list[list[str]]]:
+    """原始二维表 → (干净表头, 数据行)：跳前置杂行、判无表头、补列、裁空列。"""
+    rows = [[(c or "").strip() for c in r] for r in rows]
+    rows = [r for r in rows if any(r)]
+    # 表头前常见的单格杂行（"sep=;"、"设备: XYZ"）：先削掉
+    while len(rows) > 1 and sum(1 for c in rows[0] if c) <= 1:
+        rows.pop(0)
+    if not rows:
+        raise ValueError("文件里没有可用的表格数据")
+    widths = [len(r) for r in rows]
+    maxw = max(widths)
+    # 表头前的"设备/导出时间"这类杂行通常只有一列：从第一行够宽的地方开始
+    start = next((i for i, w in enumerate(widths) if w >= max(2, int(maxw * 0.6))), 0)
+    rows = rows[start:]
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    # 末尾整列为空（多余的分隔符）就裁掉
+    while width > 1 and all(not r[width - 1] for r in rows):
+        width -= 1
+        rows = [r[:width] for r in rows]
+
+    if _row_is_data(rows[0]):
+        header = [f"列{i + 1}" for i in range(width)]
+        body = rows
+    else:
+        header = _unique_header(rows[0], width)
+        body = rows[1:]
+    if not body:
+        raise ValueError("只有表头，没有数据行")
+    return header, body
+
+
+def _excel_date_text(serial: str) -> str:
+    """Excel 日期序列号 → 'YYYY-MM-DD HH:MM:SS'（纯时间则只留时分秒）。"""
+    try:
+        val = float(serial)
+    except (TypeError, ValueError):
+        return serial
+    try:
+        dt = datetime(1899, 12, 30) + timedelta(days=val)
+    except (OverflowError, ValueError):
+        return serial
+    if 0 <= val < 1:
+        return dt.strftime("%H:%M:%S")
+    if dt.hour or dt.minute or dt.second:
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+    return dt.strftime("%Y-%m-%d")
+
+
+def _is_date_code(code: str) -> bool:
+    """numFmt 的格式串是不是日期/时间（排除把 y/m/d 当普通字符的写法）。"""
+    code = re.sub(r'"[^"]*"', "", code)
+    code = re.sub(r"\[[^\]]*\]", "", code)
+    code = code.replace("\\", "")
+    return bool(re.search(r"[yYmMdDhHsS]", code)) and "%" not in code
+
+
+def _col_index(ref: str) -> int:
+    """'AB12' → 27（0 基列号）；没有列字母时返回 -1。"""
+    n = 0
+    for ch in ref:
+        if ch.isalpha():
+            n = n * 26 + (ord(ch.upper()) - 64)
+        elif n:
+            break
+    return n - 1
+
+
+def _xlsx_sheet_rows(xml_root, shared: list[str], date_styles: set[int]) -> list[list[str]]:
+    """解析一张 worksheet 的 XML → 行列表（空格补空串，保留列位置）。"""
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    rows: list[list[str]] = []
+    for row in xml_root.iter():
+        if local(row.tag) != "row":
+            continue
+        cells: dict[int, str] = {}
+        for c in row:
+            if local(c.tag) != "c":
+                continue
+            idx = _col_index(c.get("r", ""))
+            if idx < 0:
+                idx = len(cells)
+            typ = c.get("t", "n")
+            text = ""
+            if typ == "inlineStr":
+                text = "".join(t.text or "" for t in c.iter() if local(t.tag) == "t")
+            else:
+                v = next((x for x in c if local(x.tag) == "v"), None)
+                raw = (v.text if v is not None else "") or ""
+                if typ == "s":
+                    try:
+                        text = shared[int(raw)]
+                    except (ValueError, IndexError):
+                        text = ""
+                elif typ == "b":
+                    text = "1" if raw == "1" else "0"
+                elif typ == "str":
+                    text = raw
+                elif typ == "e":
+                    text = raw
+                else:
+                    text = raw
+                    try:
+                        style = int(c.get("s", "0"))
+                    except ValueError:
+                        style = 0
+                    if style in date_styles and raw:
+                        text = _excel_date_text(raw)
+            if text:
+                cells[idx] = text
+        if cells:
+            width = max(cells) + 1
+            rows.append([cells.get(i, "") for i in range(width)])
+    return rows
+
+
+def _read_xlsx(path: str) -> tuple[list[list[str]], str, int]:
+    """读 .xlsx：返回 (行, 选中工作表名, 有数据的工作表数)。"""
+    import zipfile
+    from xml.etree import ElementTree as ET
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        if "xl/workbook.xml" not in names:
+            raise ValueError(f"{os.path.basename(path)}：不是有效的 xlsx")
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels: dict[str, str] = {}
+        rel_path = "xl/_rels/workbook.xml.rels"
+        if rel_path in names:
+            for r in ET.fromstring(z.read(rel_path)):
+                rels[r.get("Id", "")] = r.get("Target", "")
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            for si in ET.fromstring(z.read("xl/sharedStrings.xml")):
+                shared.append("".join(t.text or "" for t in si.iter()
+                                      if local(t.tag) == "t"))
+        date_styles: set[int] = set()
+        if "xl/styles.xml" in names:
+            st = ET.fromstring(z.read("xl/styles.xml"))
+            custom = {nf.get("numFmtId", ""): nf.get("formatCode", "")
+                      for nf in st.iter() if local(nf.tag) == "numFmt"}
+            cellxfs = next((e for e in st.iter() if local(e.tag) == "cellXfs"), None)
+            xfs = list(cellxfs) if cellxfs is not None else []
+            for idx, xf in enumerate(xfs):
+                fid = xf.get("numFmtId", "0")
+                if fid in {str(i) for i in _DATE_FMT_IDS} or _is_date_code(custom.get(fid, "")):
+                    date_styles.add(idx)
+        sheets: list[tuple[str, list[list[str]]]] = []
+        for sh in wb.iter():
+            if local(sh.tag) != "sheet":
+                continue
+            rid = sh.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id", "")
+            target = rels.get(rid, "").lstrip("/")
+            if target and not target.startswith("xl/"):
+                target = "xl/" + target
+            if target not in names:
+                continue
+            rows = _xlsx_sheet_rows(ET.fromstring(z.read(target)), shared, date_styles)
+            if any(any(c for c in r) for r in rows):
+                sheets.append((sh.get("name", ""), rows))
+        if not sheets:
+            raise ValueError(f"{os.path.basename(path)}：工作簿里没有数据")
+        name, rows = max(sheets, key=lambda s: len(s[1]))
+        return rows, name, len(sheets)
 
 
 def _time_column(cells: list[str]) -> np.ndarray | None:
@@ -810,37 +1144,28 @@ def _looks_monotonic(a: np.ndarray | None) -> bool:
     d = np.diff(a)
     if not (np.all(d > 0) or np.all(d < 0)):
         return False
-    # 大量重复值的单调列（比如阶梯状状态码）不适合当轴
     return np.unique(a).size >= a.size * 0.9
 
 
-def _read_table(path: str) -> tuple[list[str], list[list[str]]]:
-    """读 CSV，自动尝试常见编码。"""
-    rows = None
-    last_exc: Exception | None = None
-    for enc in ("utf-8-sig", "gbk", "cp936", "latin-1"):
-        try:
-            with open(path, newline="", encoding=enc) as fh:
-                rows = [r for r in csvmod.reader(fh)]
-            break
-        except UnicodeDecodeError as exc:
-            last_exc = exc
-    if rows is None:
-        raise ValueError(f"{path}: 无法解码（试过 utf-8/gbk/cp936/latin-1）：{last_exc}")
-
-    rows = [r for r in rows if r and any(c.strip() for c in r)]
-    if len(rows) < 2:
-        raise ValueError(f"{path}: 至少需要表头和一行数据")
-    header, body = rows[0], rows[1:]
-    ncol = max(len(r) for r in body)
-    header = [h.strip() or f"col{i}" for i, h in enumerate(header)]
-    header += [f"col{i}" for i in range(len(header), ncol)]
-    body = [r + [""] * (ncol - len(r)) for r in body]
-    return header, body
+def _read_table(path: str) -> tuple[list[str], list[list[str]], str]:
+    """读任意支持的数据文件 → (表头, 数据行, 备注)；备注是 xlsx 的工作表名。"""
+    ext = os.path.splitext(path)[1].lower()
+    note = ""
+    if ext in (".xlsx", ".xlsm"):
+        rows, name, count = _read_xlsx(path)
+        note = name if count > 1 else ""
+    elif ext == ".xls":
+        raise ValueError(f"{os.path.basename(path)}：旧版 .xls 不支持，"
+                         "请另存为 .xlsx 或 CSV")
+    else:
+        with open(path, "rb") as fh:
+            rows = _split_text_rows(_decode_bytes(fh.read()))
+    header, body = _finalize_table(rows)
+    return header, body, note
 
 
 def available_columns(path: str) -> list[str]:
-    header, _ = _read_table(path)
+    header, _body, _note = _read_table(path)
     return header
 
 
@@ -947,15 +1272,18 @@ def build_series(g: Group) -> None:
 
 
 def load_group(path: str, uid: str) -> Group:
-    """读一个 CSV 成一个组；X 轴先按默认规则选。"""
-    header, body = _read_table(path)
+    """读一个数据文件成一个组；X 轴先按默认规则选。"""
+    header, body, note = _read_table(path)
     ncol = len(header)
     cols = [[row[i] for row in body] for i in range(ncol)]
     num = [_numeric_column(c) for c in cols]
 
     base = os.path.basename(path)
+    short = os.path.splitext(base)[0]
+    if note:
+        short = f"{short} [{note}]"
     g = Group(
-        uid=uid, path=path, short=os.path.splitext(base)[0], rows=len(body),
+        uid=uid, path=path, short=short, rows=len(body),
         header=header, num=num,
     )
 
@@ -5689,7 +6017,7 @@ class MainWindow(QMainWindow):
         self.file_tree.customContextMenuRequested.connect(self._on_file_menu)
         self.file_tree.setToolTip(
             "文件夹：双击进入\n"
-            "数据文件（csv/txt/tsv/dat）：双击载入，选中多个后按 Enter 一起载入\n"
+            "数据文件（csv/txt/tsv/dat/xlsx）：双击载入，选中多个后按 Enter 一起载入\n"
             "灰色文件不能载入，只是列出来便于对照\n"
             "右键可在资源管理器中打开"
         )
@@ -7048,7 +7376,8 @@ class MainWindow(QMainWindow):
 
     def open_csv(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "打开 CSV（可多选）", self._workdir, "CSV 文件 (*.csv *.txt);;所有文件 (*)"
+            self, "打开数据文件（可多选）", self._workdir,
+            "数据文件 (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm);;所有文件 (*)"
         )
         if not paths:
             return
@@ -7392,7 +7721,7 @@ class MainWindow(QMainWindow):
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="curveview — pyqtgraph 曲线查看器")
     ap.add_argument("--csv", action="append", metavar="文件",
-                    help="载入 CSV，可重复给出多个文件")
+                    help="载入数据文件（csv/txt/tsv/dat/xlsx），可重复给出多个")
     ap.add_argument("--x", dest="x_col", help="指定 X 轴列名；none 表示用序号")
     ap.add_argument("--columns", help="只画这些列，逗号分隔（列名）")
     ap.add_argument("--select", help="载入后自动勾选这些列（逗号分隔）")
