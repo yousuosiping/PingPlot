@@ -2158,15 +2158,17 @@ class PlotCanvas(pg.PlotWidget):
                     text = fmt.format(vv)
                     p.drawText(int(x) - 6 - fm.horizontalAdvance(text),
                                int(yy + fm.ascent() * 0.35), text)
-                # 曲线名贴在轴顶部
-                tx = max(6, int(x) - strip + 4)
-                avail = min(strip - 8, int(x) - tx - 3)
-                if avail <= 6:
-                    continue
+                # 曲线名竖排在轴带左侧中央：名字再长也不会横向越界
+                avail = max(20, int(bottom - top - 16))
                 label = nfm.elidedText(self._indep_label(key), Qt.ElideRight, avail)
+                p.save()
+                p.translate(x - strip + 12, (top + bottom) / 2.0)
+                p.rotate(-90)
                 p.setFont(name_font)
                 p.setPen(QPen(color, 1))
-                p.drawText(tx, int(top + nfm.ascent() + 2), label)
+                p.drawText(int(-nfm.horizontalAdvance(label) / 2.0),
+                           int(nfm.ascent() * 0.35), label)
+                p.restore()
         finally:
             p.end()
 
