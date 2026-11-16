@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v29**（`curveview.py` 8051 行，自测 514 条全通过）
+> 当前版本：**v30**（`curveview.py` 8260 行，自测 532 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -51,8 +51,8 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 | 文件 | 作用 |
 |---|---|
 | `curveview.py` | **主程序**，单文件（含 UI、绘图、统计、工程存取） |
-| `selftest_curveview.py` | **自测**，40 节 / 514 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v28.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
+| `selftest_curveview.py` | **自测**，40 节 / 532 条断言，offscreen 跑 |
+| `shot_v10.py` … `shot_v30.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
 | `curveview.cvproj.json` | 一份示例工程（早期版本存的，字段不全，仅作参考） |
@@ -169,8 +169,11 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 | 项 | 约定 | 实现 |
 |---|---|---|
 | 数字格式 | 默认 **2 位小数**；`|v| < 0.01` 或 `≥ 1e5` 用**科学计数**；整数部分**万分隔**（每 4 位一个窄空格 U+2009） | `_fmt_value()` / `_group4()` |
-| 图例 | 默认**不带数据名**（只写列名） | `PlotStyle.legend_tag = False` |
-| 线宽 | 默认是基准的 **3 倍** | `PlotStyle.line_width = 300.0` 相对百分比 |
+| 网格 | 三档：不显示 / 主网格 / 主次网格（次网格是自己铺的浅色线） | `PlotStyle.grid` + `_update_minor_grid()` |
+| 刻度线 | 三档：不显示 / 主刻度 / 主次刻度 | `PlotStyle.ticks` + `_sync_ticks()`（pyqtgraph levels） |
+| 图例 | 默认只写列名（`legend_tag=False`）；半透明白底、可拖动 | `PlotStyle.legend_tag` + `LegendItem` brush/pen + ItemIsMovable |
+| 顶栏 | 真 QMenuBar（文件/绘图样式/导出图片/视图）贴在窗口最顶，标题不再带 curveview；应用有矢量图标 | `_build_menubar()` / `_app_icon()` |
+| 线宽 | 默认 **100%**（基准本身已含原来的 3 倍粗细） | `PlotStyle.line_width = 100.0`；旧工程按 /3 换算 |
 | AB 读数 | **只写数字**；A 的读数在竖线**左侧**、B 的在**右侧**（锚点固定，不自动翻边） | `_refresh_ab_marks()` |
 | AB 时间块 | 与横轴刻度**同一行**、深灰底白字、**2 位小数**；三块允许重叠；中间块只写区间数字 | 场景项 `_ab_axis_texts` + `_place_ab_axis_texts()` |
 | AB 时间口径 | 底栏「开始/结束/间隔」= **游标位置**；「开始值/结束值/最大最小」= **最近采样点** | `_ab_rows()` |
@@ -227,17 +230,17 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 514 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 532 条 PASS
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
-python shot_v28.py
+python shot_v30.py
 ```
 
 - 断言写法：`check("描述", 条件, "失败时打印的值")`，按 `=== N. 标题 ===` 分节（1~39）。
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 514）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 532）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -294,7 +297,7 @@ python -m py_compile curveview.py selftest_curveview.py
 python selftest_curveview.py        # 记下 PASS 条数与"全部通过"，退出码应为 0
 
 # 2) 看一眼现状
-python shot_v28.py                  # 出 3 张图：头部图标条 / 北京时间 AB / 单线 A
+python shot_v30.py                  # 出 4 张图：窗口/头部/样式/3D 选列
 ```
 
 改动时请遵守：
@@ -319,6 +322,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 筛选按数据源各一套、筛选/真值选列改可搜索滚动列表、主频积分 2 位小数
 → v28 北京时间轴 AB 修复（换轴重设 A/B、刻度忽略 SI 比例）、头部收窄：
 图标按钮（筛选/频谱/复制/清空/缩放）+ 游标三档并排 + 窄数字框
-→ **v29 北京时间按「时分秒+毫秒」打包整数解析（BJTimeInt=55246050 → 05:52:46.050），轴刻度间距≥1s 不带毫秒**。
+→ v29 北京时间按「时分秒+毫秒」打包整数解析（BJTimeInt=55246050 → 05:52:46.050），轴刻度间距≥1s 不带毫秒
+→ **v30 顶栏改真菜单栏（去掉 curveview 标题、加矢量图标）、图例可拖+半透明白底、网格/刻度各三档（含次网格）、线宽默认 100%、游标 A/A-B 开关、3D 轴选择改可搜索列表**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

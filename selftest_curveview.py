@@ -146,22 +146,19 @@ texts = [b.text() for b in panel.findChildren(QPushButton)]
 check("侧栏无全选类按钮", not any(t in ("全选", "全不选", "反选", "清空") for t in texts), str(texts))
 check("文件区无「载入所选」按钮", "载入所选" not in texts, str(texts))
 check("工作区有一键折叠按钮", win.btn_fold.text() in ("全部折叠", "全部展开"), win.btn_fold.text())
-tb_texts = [a.text() for tb in win.findChildren(cv.QToolBar) for a in tb.actions()]
-check("顶级工具栏无对数Y", not any("对数" in t for t in tb_texts), str(tb_texts))
-check("顶级工具栏无新建绘图区", "新建绘图区" not in tb_texts, str(tb_texts))
-check("顶级工具栏无自动缩放", "自动缩放" not in tb_texts, str(tb_texts))
-check("顶级工具栏：文件菜单 + 样式 + 导出 + 视图",
-      [t for t in tb_texts if t] == ["绘图样式…", "导出图片"]
-      and any(b.text() == "文件" and b.menu() is not None
-              for b in win.findChildren(cv.QToolButton)), str(tb_texts))
-_view_btn = next((b for b in win.findChildren(cv.QToolButton)
-                  if b.text() == "视图" and b.menu() is not None), None)
+mb = win.menuBar()
+menu_titles = [a.text() for a in mb.actions()]
+check("菜单栏在窗口最顶部：文件 / 绘图样式 / 导出图片 / 视图",
+      menu_titles == ["文件", "绘图样式", "导出图片", "视图"], str(menu_titles))
+check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
+      not any(k in "".join(menu_titles) for k in ("对数", "新建绘图区", "自动缩放")),
+      str(menu_titles))
+_view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 check("视图菜单含左栏与底栏两项",
-      _view_btn is not None
-      and [a.text() for a in _view_btn.menu().actions()]
+      [a.text() for a in _view_menu.actions()]
       == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）"],
-      str([a.text() for a in _view_btn.menu().actions()]) if _view_btn else "没有视图菜单")
-check("顶级工具栏无 X 轴下拉", not hasattr(win, "x_combo"))
+      str([a.text() for a in _view_menu.actions()]))
+check("菜单栏无 X 轴下拉", not hasattr(win, "x_combo"))
 area_btns = [b.text() for b in win.area().header.findChildren(QPushButton)]
 check("绘图区无 全选/全不选/反选/清空",
       not any(t in ("全选", "全不选", "反选", "清空") for t in area_btns), str(area_btns))
@@ -1044,16 +1041,21 @@ check("双向网格：横纵都上了 alpha", gb12 not in (False, None) and gl12
 c12.set_x_axis("time", "SysTime")          # 换轴会换掉底部 AxisItem
 check("换过横轴类型后纵向网格仍在", c12._plot.getAxis("bottom").grid not in (False, None),
       f"bottom={c12._plot.getAxis('bottom').grid}")
-a12.apply_style(cv.PlotStyle(grid="y"), targets=[sp12])
-check("仅横向网格：纵向关掉",
+a12.apply_style(cv.PlotStyle(grid="none"), targets=[sp12])
+check("网格选「不显示」时横纵都关",
       c12._plot.getAxis("bottom").grid is False
-      and c12._plot.getAxis("left").grid not in (False, None))
-a12.apply_style(cv.PlotStyle(grid="both"), targets=[sp12])
+      and c12._plot.getAxis("left").grid is False)
+snap = c12._plot.getAxis("left").tickSpacing(0.0, 100.0, 400.0)
+a12.apply_style(cv.PlotStyle(grid="both", ticks="both"), targets=[sp12])
+check("网格选「主次」时次网格项可见", c12._minor_grid_item.isVisible(), "")
+check("主次刻度：轴至少两级刻度", len(snap) >= 1, str(snap))
 
-check("图例底色全透明", c12._legend.opts["brush"].color().alpha() == 0,
+check("图例半透明白底", 180 <= c12._legend.opts["brush"].color().alpha() < 255,
       str(c12._legend.opts["brush"].color().getRgb()))
-check("图例无边框", c12._legend.opts["pen"].style() == Qt.NoPen,
+check("图例有描边", c12._legend.opts["pen"].style() != Qt.NoPen,
       str(c12._legend.opts["pen"].style()))
+check("图例可拖动",
+      bool(c12._legend.flags() & cv.QGraphicsItem.ItemIsMovable), "")
 
 a12.set_active(a12.subplots[1])
 app.processEvents()
@@ -1424,8 +1426,8 @@ check("粗体/斜体落进样式", rs_bi.font_bold and rs_bi.font_italic, "")
 check("字号是相对百分比（100=自动）",
       dlg16.size_spin.suffix() == " %" and dlg16.size_spin.value() == 100,
       f"{dlg16.size_spin.suffix()}/{dlg16.size_spin.value()}")
-check("线宽是相对百分比，默认 300%（基准的 3 倍）",
-      dlg16.lw_spin.suffix() == " %" and dlg16.lw_spin.value() == 300,
+check("线宽是相对百分比，默认 100%（基准已含 3 倍粗细）",
+      dlg16.lw_spin.suffix() == " %" and dlg16.lw_spin.value() == 100,
       f"{dlg16.lw_spin.suffix()}/{dlg16.lw_spin.value()}")
 dlg16.font_combo.setCurrentIndex(min(2, dlg16.font_combo.count() - 1))
 dlg16.size_spin.setValue(150)
@@ -1711,8 +1713,8 @@ try:
           cv.FilterRule("Band", "between", 1, 2).describe())
     check("绘图区头部有筛选 / 游标三档 / 频谱按钮",
           a18.btn_filter is not None and a18.btn_spec is not None
-          and [a18._ab_btns[k].text() for k in ("off", "one", "two")]
-          == ["无", "A", "A-B"], "")
+          and [a18._ab_btns[k].text() for k in ("one", "two")]
+          == ["A", "A-B"], "")
 
     # 3) AB 区间分析（先扩成两格，验证竖线跨子图同步）
     sp18.visible = {s_alt.key, s_roll.key}
@@ -1995,14 +1997,15 @@ try:
           and "Hz" in w18.ab_table.item(0, fcol).text(),
           w18.ab_table.item(0, fcol).text() if w18.ab_table.item(0, fcol) else "")
 
-    # 默认样式：图例不带数据名、线宽是基准的 3 倍
+    # 默认样式：图例不带数据名；线宽 100%（基准已含原来的 3 倍粗细）
     check("默认图例不带数据名", cv.PlotStyle().legend_tag is False, "")
-    check("默认线宽是基准的 3 倍", abs(cv.PlotStyle().line_width - 300.0) < 1e-9,
+    check("默认线宽 100%（基准本身已是原来的 3 倍粗细）",
+          abs(cv.PlotStyle().line_width - 100.0) < 1e-9,
           str(cv.PlotStyle().line_width))
     can_lw = a18.subplots[0].canvas
-    check("实际线宽 ≈ 3× 基准",
-          abs(can_lw.eff_line_width() - 3 * can_lw._base_lw()) < 0.05,
-          f"{can_lw.eff_line_width()} vs {3 * can_lw._base_lw():.2f}")
+    check("实际线宽 ≈ 基准（默认 100%）",
+          abs(can_lw.eff_line_width() - can_lw._base_lw()) < 0.05,
+          f"{can_lw.eff_line_width()} vs {can_lw._base_lw():.2f}")
 
     # 3D 曲线：右键菜单里的"指定 X / Z"切换
     sp3d = a18.subplots[0]
@@ -2555,6 +2558,19 @@ try:
           f"dot={sp_custom.canvas._markdot.isVisible()} guide={sp_custom.canvas._guide.isVisible()}")
     check("3D 子图也标出移动点", bool(sp_3d.view3d._hover_pts),
           str(len(sp_3d.view3d._hover_pts)))
+    # 北京时间轴上换一个鼠标位置，3D 的移动点必须跟着换（v30 修：
+    # 3D 折线的时间数组原来取的是文件默认 SysTime，和 BJ epoch 对不上，
+    # 点永远停在最后一行）
+    before_pts = list(sp_3d.view3d._hover_pts)
+    x2 = float(can_hover._data[sorted(can_hover._data)[0]][0][-5])
+    can_hover._on_mouse_moved(
+        can_hover._plot.vb.mapViewToScene(cv.QPointF(x2, 1000.0)))
+    app.processEvents()
+    pts2 = list(sp_3d.view3d._hover_pts)
+    check("北京时间轴上移动鼠标，3D 移动点跟着变",
+          bool(before_pts) and bool(pts2)
+          and pts2[0][:3] != before_pts[0][:3],
+          f"{before_pts[:1]} -> {pts2[:1]}")
     can_hover.hovered.emit(can_hover, float("nan"), {})
     app.processEvents()
     w27.close()
@@ -2687,8 +2703,8 @@ try:
     check("筛选按钮只留图标（文字为空、说明在 tooltip）",
           a28.btn_filter.text() == "" and "筛选" in a28.btn_filter.toolTip(),
           a28.btn_filter.text())
-    check("游标三档并排（无/A/A-B），当前档点亮",
-          [a28._ab_btns[k].text() for k in ("off", "one", "two")] == ["无", "A", "A-B"]
+    check("游标两档（A/A-B）并排，当前档点亮，可再点关闭",
+          [a28._ab_btns[k].text() for k in ("one", "two")] == ["A", "A-B"]
           and a28._ab_btns["one"].isChecked(),
           str({k: b.isChecked() for k, b in a28._ab_btns.items()}))
     check("复制/清空/缩放改图标按钮（有图标、文字为空）",
@@ -2696,6 +2712,59 @@ try:
               for b in (a28.btn_copy, a28.btn_clear, a28.btn_scale)), "")
     check("图标按钮有悬停说明",
           all(b.toolTip() for b in (a28.btn_copy, a28.btn_clear, a28.btn_scale)), "")
+
+    # --- v30：游标开关 / 底栏只在 A-B / 3D 选列 / 线宽口径 / 菜单栏与图标 ---
+    a28.set_ab_mode("two")
+    app.processEvents()
+    check("A-B 生效时底栏出现", not w28.bottom_panel.isHidden(), "")
+    a28._toggle_ab_mode("two")          # 再点一次当前档 → 关闭
+    app.processEvents()
+    check("再点 A-B 关闭游标", a28.ab_mode == "off"
+          and not a28._ab_btns["two"].isChecked(), a28.ab_mode)
+    check("无游标时底栏收起", w28.bottom_panel.isHidden(), "")
+    a28._toggle_ab_mode("one")
+    app.processEvents()
+    check("A 档开启后再点关闭", a28.ab_mode == "one"
+          and a28._ab_btns["one"].isChecked(), a28.ab_mode)
+    check("单线 A 时底栏也收起", w28.bottom_panel.isHidden(), "")
+    a28._toggle_ab_mode("one")
+    app.processEvents()
+    check("A 档再点一次回到无游标", a28.ab_mode == "off", a28.ab_mode)
+
+    dlg3d = cv.Plot3DDialog(["Alt", "Mach", "SysTime"], ("SysTime", "Alt", "Mach"))
+    check("3D 轴选择也是按钮+搜索窗口（不是下拉）",
+          len(dlg3d.pickers) == 3
+          and all(isinstance(p, cv.ColumnPickerButton) for p in dlg3d.pickers),
+          str([type(p).__name__ for p in dlg3d.pickers]))
+    check("3D 选列读回当前值", dlg3d.result_cols() == ("SysTime", "Alt", "Mach"),
+          str(dlg3d.result_cols()))
+
+    sd30 = cv.StyleDialog(cv.PlotStyle())
+    check("绘图样式有「刻度线」三选项",
+          sd30.ticks.count() == 3
+          and [sd30.ticks.itemText(i) for i in range(3)]
+          == ["不显示", "显示主刻度线", "显示主次刻度线"],
+          str([sd30.ticks.itemText(i) for i in range(3)]))
+    check("绘图样式线宽默认 100%", sd30.lw_spin.value() == 100, str(sd30.lw_spin.value()))
+    check("绘图样式网格三选项",
+          [sd30.grid.itemText(i) for i in range(sd30.grid.count())]
+          == ["不显示", "显示主网格线", "显示主次网格线"], "")
+
+    check("窗口标题里不再有 curveview", "curveview" not in w28.windowTitle().lower(),
+          w28.windowTitle())
+    check("应用图标已设置（矢量绘制，非空）", not w28.windowIcon().isNull(), "")
+    check("菜单栏在最顶部", [m.text() for m in w28.menuBar().actions()]
+          == ["文件", "绘图样式", "导出图片", "视图"],
+          str([m.text() for m in w28.menuBar().actions()]))
+
+    # 旧工程线宽迁移：version 1 的 300% 换成新口径 100%
+    w28._proj_version = 1
+    check("旧工程线宽 300% 迁移成 100%",
+          abs(float(w28._style_kw({"line_width": 300.0})["line_width"]) - 100.0) < 1e-9,
+          str(w28._style_kw({"line_width": 300.0})))
+    w28._proj_version = 2
+    check("新工程线宽不再换算",
+          abs(float(w28._style_kw({"line_width": 100.0})["line_width"]) - 100.0) < 1e-9, "")
     w28.close()
     w28.deleteLater()
 finally:

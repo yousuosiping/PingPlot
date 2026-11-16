@@ -322,12 +322,25 @@ QFrame#subFrame[active="true"] {{
 }}
 QToolBar {{
     background: {PANEL_BG}; border: none; border-bottom: 1px solid {BORDER};
-    spacing: 3px; padding: 4px 8px;
+    spacing: 3px; padding: 0px 8px;
 }}
 QToolButton {{ color: {FG}; padding: 4px 9px; border-radius: 6px; border: none; }}
 QToolButton:hover {{ background: #eef1f6; }}
 QToolButton:checked {{ background: #dfe9f7; color: #17539b; }}
 QToolButton:pressed {{ background: #e4e8ef; }}
+QMenuBar {{
+    background: {PANEL_BG}; color: {FG};
+    border-bottom: 1px solid {BORDER}; padding: 1px 4px;
+}}
+QMenuBar::item {{ padding: 4px 10px; border-radius: 5px; background: transparent; }}
+QMenuBar::item:selected {{ background: #eef1f6; }}
+QMenuBar::item:pressed {{ background: #e4e8ef; }}
+QMenu {{
+    background: {PANEL_BG}; border: 1px solid {BORDER};
+    border-radius: 8px; padding: 4px;
+}}
+QMenu::item {{ padding: 4px 18px; border-radius: 4px; color: {FG}; }}
+QMenu::item:selected {{ background: #dfe9f7; }}
 QStatusBar {{ background: {UI_BG}; border-top: 1px solid {BORDER}; }}
 QStatusBar QLabel {{ color: {FG}; }}
 QTreeWidget {{
@@ -667,6 +680,28 @@ def _bj_time_array(vals: np.ndarray) -> np.ndarray:
     return a / div
 
 
+def group_time_arr(g: Group) -> tuple[np.ndarray, str]:
+    """该数据源的"时间轴"数组与标签：所有跨子图的时间对齐都走它。
+
+    优先级：本组统一横轴（若是时间）→ 自动时间列 → 第一个日期列 → 行号。
+    3D 子图、悬停移动点、非时间轴的 AB 选行都靠它——大家的 t 必须是同一个
+    时间基准，否则北京时间轴上取到的 1.78e9 会去 SysTime(秒) 数组里查，
+    永远落在最后一行，点看着就不动。
+    """
+    idx = resolve_x(g, getattr(g, "x_col", X_AUTO))
+    arr, kind, label = g.x_arr(idx)
+    if kind == "time" or (kind == "value" and _timeish(label)):
+        return arr, label
+    if g.x_idx is not None:
+        arr2, kind2, label2 = g.x_arr(g.x_idx)
+        if kind2 == "time" or (kind2 == "value" and _timeish(label2)):
+            return arr2, label2
+    for i in list(g.times)[:1]:
+        arr3, _k, label3 = g.x_arr(i)
+        return arr3, label3
+    return np.arange(g.rows, dtype=np.float64), "序号"
+
+
 def _x_sel_meta(g: Group, sel: str) -> tuple[int | None, str]:
     """把子图的横轴选择解析成 (列下标, kind)，不取数组。
 
@@ -785,6 +820,47 @@ def _draw_glyph(p: QPainter, kind: str) -> None:
         p.drawRoundedRect(QRectF(3.4, 2.4, 9.2, 11.2), 1.5, 1.5)
         for y in (5.9, 8.0, 10.1):
             p.drawLine(QPointF(5.6, y), QPointF(10.4, y))
+
+
+def _app_icon() -> QIcon:
+    """应用图标：深蓝圆角底 + 白色坐标轴 + 一条青蓝曲线（矢量绘制，多尺寸）。"""
+    icon = QIcon()
+    for px in (16, 32, 48, 64, 128):
+        pm = QPixmap(px, px)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        try:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.scale(px / 64.0, px / 64.0)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#1f4e79"))
+            p.drawRoundedRect(QRectF(2, 2, 60, 60), 14, 14)
+            pen = QPen(QColor("#ffffff"), 3.2)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            # 坐标轴
+            p.drawLine(QPointF(15, 46), QPointF(49, 46))
+            p.drawLine(QPointF(15, 46), QPointF(15, 16))
+            # 曲线
+            curve = QPen(QColor("#7fd4ff"), 3.6)
+            curve.setCapStyle(Qt.RoundCap)
+            p.setPen(curve)
+            pts = []
+            for i in range(25):
+                t = i / 24.0
+                x = 15 + 34 * t
+                y = 40 - 16 * t - 7 * math.sin(t * 6.28)
+                pts.append(QPointF(x, y))
+            for a, b in zip(pts, pts[1:]):
+                p.drawLine(a, b)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#7fd4ff"))
+            p.drawEllipse(pts[-1], 2.6, 2.6)
+        finally:
+            p.end()
+        icon.addPixmap(pm)
+    return icon
 
 
 def _glyph_icon(kind: str, size: int = 16, color: str = FG_MUTED) -> QIcon:
@@ -1306,12 +1382,17 @@ class PlotStyle:
     font_size: int = 100           # 相对字号（%）
     font_bold: bool = False        # 刻度/标题加粗
     font_italic: bool = False      # 刻度/标题斜体
-    grid: str = "both"             # none | x | y | both
+    # 网格：none 不显示 / major 只主网格 / both 主+次网格
+    grid: str = "major"
     grid_alpha: float = 0.25
+    # 刻度线：none 不显示 / major 只主刻度 / both 主+次刻度
+    ticks: str = "major"
     box: bool = True               # 画不画 ViewBox 的四边框
     axis_labels: bool = True       # 显示 X/Y 轴标题
     log_y: bool = False
-    line_width: float = 300.0      # 相对线宽（%）；v20 起默认是基准的 3 倍
+    # 相对线宽（%）：100 = 基准（v30 起基准本身就把线加粗到原来 300% 的观感）。
+    # 旧工程里的百分比（20~300）在载入时按 /3 换算，保证外观不变。
+    line_width: float = 100.0
     # 图例里是否带上数据名（"文件名/列名"）。多组数据叠在一格时，同名曲线
     # 分不清出自哪个文件；名字太长或只想看列名时可以关掉。
     legend_tag: bool = False       # v20 起默认图例只写列名（不带文件名前缀）
@@ -1320,14 +1401,20 @@ class PlotStyle:
     y_label: str = ""
 
     def with_grid_lines(self) -> tuple[bool, bool]:
-        return (self.grid in ("x", "both"), self.grid in ("y", "both"))
+        on = self.grid != "none"
+        return (on, on)
 
 
 GRID_CHOICES = (
-    ("不显示网格", "none"),
-    ("仅横向网格", "y"),
-    ("仅纵向网格", "x"),
-    ("双向网格", "both"),
+    ("不显示", "none"),
+    ("显示主网格线", "major"),
+    ("显示主次网格线", "both"),
+)
+
+TICK_CHOICES = (
+    ("不显示", "none"),
+    ("显示主刻度线", "major"),
+    ("显示主次刻度线", "both"),
 )
 
 
@@ -1545,13 +1632,25 @@ class PlotCanvas(pg.PlotWidget):
 
         # 图例（画在图内，不进 UI 控件）。一条也显示——名字统一放这里，
         # 纵轴标题就不再随变量名长短变宽（那会让并排的子图宽度参差不齐）。
-        # 底色透明、不描边：原来那层 80% 白底压住了底下的网格和曲线。
+        # 半透明白底 + 可拖动：图例挡曲线时直接拖走，比去改布局快。
         self._legend = self._plot.addLegend(
             offset=(10, 6), labelTextColor=QColor(PLOT_FG), labelTextSize="9pt",
-            brush=pg.mkBrush(0, 0, 0, 0), pen=pg.mkPen(None),
+            brush=pg.mkBrush(255, 255, 255, 218),
+            pen=pg.mkPen("#c9ced8", width=1),
         )
         self._legend.setZValue(18)
+        self._legend.setFlag(QGraphicsItem.ItemIsMovable, True)
+        self._legend.setFlag(QGraphicsItem.ItemSendsGeometryChanges, True)
         self._legend.setVisible(False)
+
+        # 次网格线（"显示主次网格线"才画）：主网格由 AxisItem 自己画，
+        # 次网格只能自己铺——用一条 NaN 断开的折线，跟着视野重算
+        self._minor_grid_item = pg.PlotDataItem(pen=pg.mkPen(None), connect="finite")
+        self._minor_grid_item.setZValue(-5)
+        self._minor_grid_item.setVisible(False)
+        self.addItem(self._minor_grid_item, ignoreBounds=True)
+        self._tick_len = 5
+        self._tick_sig: dict[str, tuple] = {}
 
         self.scene().sigMouseMoved.connect(self._on_mouse_moved)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -1590,9 +1689,13 @@ class PlotCanvas(pg.PlotWidget):
     # -- 交互态（缩放/拖动） -------------------------------------------
     def _on_x_range(self, _vb, rng) -> None:
         self.range_changed.emit(self, "x", float(rng[0]), float(rng[1]))
+        self._sync_ticks()
+        self._update_minor_grid()
 
     def _on_y_range(self, _vb, rng) -> None:
         self.range_changed.emit(self, "y", float(rng[0]), float(rng[1]))
+        self._sync_ticks()
+        self._update_minor_grid()
 
     def _mark_busy(self) -> None:
         """进入"正在缩放"状态：关抗锯齿（渲染快 3~4 倍），停掉参考线广播。
@@ -1756,9 +1859,13 @@ class PlotCanvas(pg.PlotWidget):
         return max(7.0, min(15.0, 1.15 * d ** 0.34))
 
     def _base_lw(self) -> float:
-        """相对线宽的基准（px）：同样随子图尺寸走，粗细观感一致。"""
+        """相对线宽的基准（px）：随子图尺寸走，粗细观感一致。
+
+        v30：默认线宽改成 100%，所以把原来"基准 × 300%"的粗细并入基准
+        （×3），默认外观与之前完全一致。
+        """
         d = max(120, min(self.width(), self.height()))
-        return max(0.8, min(2.6, 1.2 * (d / 500.0) ** 0.34))
+        return max(2.4, min(7.8, 3.6 * (d / 500.0) ** 0.34))
 
     def eff_font_pt(self) -> int:
         return max(6, round(self._base_font_pt() * self._style.font_size / 100.0))
@@ -1784,6 +1891,8 @@ class PlotCanvas(pg.PlotWidget):
 
         gx, gy = style.with_grid_lines()
         self._apply_grid(gx, gy, style.grid_alpha)
+        self._sync_ticks()
+        self._update_minor_grid()
         self._apply_box_pen()
 
         # 轴标题的字号/字形跟随样式；不显示时传空串。
@@ -1824,6 +1933,101 @@ class PlotCanvas(pg.PlotWidget):
         a = max(0, min(255, int(round(alpha * 255))))
         self._plot.getAxis("bottom").setGrid(a if gx else False)
         self._plot.getAxis("left").setGrid(a if gy else False)
+
+    def _axis_span(self, side: str):
+        """该轴当前的 (lo, hi, 像素长度)：算刻度密度用。"""
+        lo, hi = self._plot.vb.viewRange()[0 if side == "bottom" else 1]
+        ax = self._plot.getAxis(side)
+        geo = ax.geometry()
+        length = geo.width() if side == "bottom" else geo.height()
+        return float(lo), float(hi), max(40.0, float(length))
+
+    def _sync_ticks(self) -> None:
+        """按样式设置刻度线级别：无 / 主 / 主+次。
+
+        pyqtgraph 0.14 默认就带两级次刻度，所以"只显示主刻度"必须显式
+        设成 levels=[(major, 0)]；次刻度的间距取主刻度的 1/5。
+        主刻度间距随缩放变化，这里按当前视野重算，变了才重设（否则每帧
+        清一次 picture 会拖慢拖动）。
+        """
+        mode = getattr(self._style, "ticks", "major")
+        for side in ("bottom", "left"):
+            ax = self._plot.getAxis(side)
+            lo, hi, length = self._axis_span(side)
+            # DateAxisItem 自己按日期算刻度，且在第一次 paint 前没有
+            # fontMetrics，调 tickSpacing 会 AttributeError——它不参与
+            # "主/次刻度"开关，只按下面的 tickLength 处理
+            if isinstance(ax, pg.DateAxisItem) and not isinstance(ax, _ClockAxisItem):
+                if mode == "none":
+                    ax.setStyle(tickLength=0)
+                else:
+                    ax.setStyle(tickLength=self._tick_len)
+                continue
+            try:
+                ax.setTickSpacing()         # 先回自动，才能读到"自动主间距"
+                levels = ax.tickSpacing(lo, hi, length)
+            except (ValueError, TypeError, AttributeError):
+                levels = []
+            major = float(levels[0][0]) if levels else 0.0
+            sig = (mode, round(major, 9), int(length // 8))
+            if self._tick_sig.get(side) == sig:
+                continue
+            self._tick_sig[side] = sig
+            if mode == "none":
+                ax.setStyle(tickLength=0)
+                ax.setTickSpacing()
+                continue
+            ax.setStyle(tickLength=self._tick_len)
+            if major <= 0 or not np.isfinite(major):
+                ax.setTickSpacing()
+            elif mode == "both":
+                ax.setTickSpacing(levels=[(major, 0.0), (major / 5.0, 0.0)])
+            else:
+                ax.setTickSpacing(levels=[(major, 0.0)])
+
+    def _update_minor_grid(self) -> None:
+        """"主次网格线"：主网格 AxisItem 已画，这里补次网格。"""
+        item = getattr(self, "_minor_grid_item", None)
+        if item is None:
+            return
+        if getattr(self._style, "grid", "major") != "both":
+            item.setVisible(False)
+            return
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        xs: list[float] = []
+        ys: list[float] = []
+        for side, vals, horizontal in (("bottom", xs, False), ("left", ys, True)):
+            ax = self._plot.getAxis(side)
+            lo, hi, length = self._axis_span(side)
+            try:
+                levels = ax.tickValues(lo, hi, length)
+            except (ValueError, TypeError, AttributeError):
+                levels = []
+            if len(levels) >= 2:
+                minors = list(levels[1][1])
+            elif levels:
+                major = float(levels[0][0])
+                step = major / 5.0
+                first = np.ceil(lo / step) * step
+                minors = list(np.arange(first, hi + step * 0.5, step))
+            else:
+                minors = []
+            vals.extend(float(v) for v in minors if lo <= v <= hi)
+        # 竖线（x=const）+ 横线（y=const），NaN 断开
+        px: list[float] = []
+        py: list[float] = []
+        for x in xs:
+            px += [x, x, np.nan]
+            py += [y0, y1, np.nan]
+        for y in ys:
+            px += [x0, x1, np.nan]
+            py += [y0, y1, np.nan]
+        col = QColor(GRID)
+        col.setAlphaF(max(0.08, min(0.85, self._style.grid_alpha * 0.8)))
+        item.setPen(pg.mkPen(col, width=0.8))
+        if px:
+            item.setData(px, py)
+        item.setVisible(bool(px))
 
     def _apply_box_pen(self) -> None:
         """坐标框线：这条线就是子图的边界，灰色即可。
@@ -3364,21 +3568,15 @@ class Plot3DDialog(QDialog):
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         form.setSpacing(8)
 
-        self.combos: list[QComboBox] = []
+        # 三个轴都走"按钮 + 可搜索滚动列表"（和筛选/真值选列同一个窗口），
+        # 列多的时候不用在长下拉里翻
+        self.pickers: list[ColumnPickerButton] = []
         for i, title in enumerate(("X 轴列", "Y 轴列", "Z 轴列")):
-            # 列多时下拉会排到屏幕外：末尾放「搜索列名…」，走同一个选列窗口
-            cb = QComboBox()
-            cb.addItems(columns)
-            if cur[i] in columns:
-                cb.setCurrentText(cur[i])
-            elif columns:
-                cb.setCurrentIndex(min(i, len(columns) - 1))
-            cb.addItem("搜索列名…")
-            marker = cb.count() - 1
-            cb.activated.connect(
-                lambda idx, c=cb, m=marker, t=title: _pick_into_combo(c, m, t))
-            form.addRow(title, cb)
-            self.combos.append(cb)
+            cur_col = cur[i] if cur[i] in columns else (
+                columns[min(i, len(columns) - 1)] if columns else "")
+            btn = ColumnPickerButton(columns, cur_col, self, f"选择{title}")
+            form.addRow(title, btn)
+            self.pickers.append(btn)
         lay.addLayout(form)
 
         tip = QLabel("一条三维折线：X/Y/Z 各取一列，按当前筛选后的行画。"
@@ -3395,7 +3593,7 @@ class Plot3DDialog(QDialog):
         lay.addWidget(box)
 
     def result_cols(self) -> tuple[str, str, str]:
-        return tuple(cb.currentText() for cb in self.combos)  # type: ignore[return-value]
+        return tuple(p.currentText() for p in self.pickers)  # type: ignore[return-value]
 
 
 class Curve3DView(pg.PlotWidget):
@@ -4139,7 +4337,7 @@ class SubPlot(QFrame):
                 m &= mask
             if int(m.sum()) < 2:
                 continue
-            tarr = g.x_arr(g.x_idx)[0][m] if g.x_idx is not None else None
+            tarr = group_time_arr(g)[0][m]
             out.append((y_name, xv[m], yv[m], zv[m], _color_for(y_name), tarr))
         return out
 
@@ -4383,8 +4581,7 @@ class SubPlot(QFrame):
                 if s.key not in keys:
                     continue
                 if tarr is None:
-                    tarr = (np.arange(g.rows, dtype=float) if g.x_idx is None
-                            else g.x_arr(g.x_idx)[0])
+                    tarr = group_time_arr(g)[0]
                 mask = self._fmask.get(g.uid)
                 # 与 g.xy() 完全同一套过滤：y 非有限 / x 非有限 / 被筛选的行
                 xi = resolve_x(g, self.x_sel)
@@ -4650,12 +4847,11 @@ class PlotArea(QWidget):
         self.btn_spec.clicked.connect(self.make_spectrum)
         h.addWidget(self.btn_spec)
 
-        # 游标三种模式直接摊在外面：无 / A / A-B（不再点开下拉）
+        # 游标两档直接摊在外面：A / A-B。点一下开启，再点一下关闭（= 无游标）
         self._ab_btns: dict[str, QToolButton] = {}
         for key, text, tip in (
-            ("off", "无", "不显示游标"),
-            ("one", "A", "单线 A：只读 A 处的时刻与各曲线读数"),
-            ("two", "A-B", "双线 A-B：区间统计（拖动竖线，其它子图跟着走）"),
+            ("one", "A", "单线 A：点一下开启，再点一下关闭\n只读 A 处的时刻与各曲线读数"),
+            ("two", "A-B", "双线 A-B：点一下开启，再点一下关闭\n区间统计（拖动竖线，其它子图跟着走）"),
         ):
             b = QToolButton()
             b.setText(text)
@@ -4664,7 +4860,7 @@ class PlotArea(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setFixedHeight(24)
             b.setToolTip(tip)
-            b.clicked.connect(lambda _c=False, k=key: self.set_ab_mode(k))
+            b.clicked.connect(lambda _c=False, k=key: self._toggle_ab_mode(k))
             b.setStyleSheet(
                 f"QToolButton {{ border: none; border-radius: 5px; padding: 0 7px;"
                 f" color: {FG}; background: transparent; }}"
@@ -5166,15 +5362,19 @@ class PlotArea(QWidget):
             for sp in self.subplots:
                 sp.canvas.hide_ab()
                 sp.set_ab3d(None, None)
-            self.ab_stats.emit([])
+            self.ab_stats.emit(None)
             self._notify("已关闭游标")
 
     def set_ab_enabled(self, on: bool) -> None:
         """兼容旧调用：开=双线模式，关=无游标。"""
         self.set_ab_mode("two" if on else "off")
 
+    def _toggle_ab_mode(self, key: str) -> None:
+        """A / A-B 都是开关：再点一次当前档就回到"无游标"。"""
+        self.set_ab_mode("off" if self.ab_mode == key else key)
+
     def _sync_ab_button(self) -> None:
-        """三种游标模式是三个并排按钮：只把当前模式那个点亮。"""
+        """两档按钮：只点亮当前模式；无游标时两个都不亮。"""
         for key, btn in getattr(self, "_ab_btns", {}).items():
             btn.setChecked(key == self.ab_mode)
 
@@ -5229,8 +5429,7 @@ class PlotArea(QWidget):
             s = next((x for x in g.series if x.key == key), None)
             if s is None:
                 continue
-            tarr = (np.arange(g.rows, dtype=float) if g.x_idx is None
-                    else g.x_arr(g.x_idx)[0])
+            tarr = group_time_arr(g)[0]
             xi = resolve_x(g, sp.x_sel)
             xarr = g.x_arr(xi)[0]
             # 只认"真的会画出来"的行：筛选掉的和 NaN 行不标点
@@ -5304,8 +5503,7 @@ class PlotArea(QWidget):
                 if time_axis:
                     tsel = x_all
                 else:
-                    ti = g.x_idx
-                    tsel = g.x_arr(ti)[0] if ti is not None else x_all
+                    tsel = group_time_arr(g)[0]
                 m = np.isfinite(col) & np.isfinite(tsel)
                 if time_axis:
                     m &= np.isfinite(x_all)
@@ -5431,7 +5629,8 @@ class PlotArea(QWidget):
         双线 A-B 模式下出现。所以单线模式发 None——和"没有统计"（空列表）
         区分开，主窗口据此**收起**底栏（而不是显示一张空表）。
         """
-        if self.ab_mode == "one":
+        if self.ab_mode != "two":
+            # 只有 A-B 有区间统计：单线 A / 无游标都收起底栏
             self.ab_stats.emit(None)
             return
         self.ab_stats.emit(self._ab_rows() if self.ab_on else [])
@@ -5700,7 +5899,7 @@ class PlotArea(QWidget):
             xarr, xkind, _ = g.x_arr(xi)
             if xkind == "time":
                 return float(x)
-            tarr = np.arange(g.rows, dtype=float) if g.x_idx is None else g.x_arr(g.x_idx)[0]
+            tarr = group_time_arr(g)[0]
             if tarr.size == 0 or xarr.size != tarr.size:
                 return None
             m = np.isfinite(xarr)
@@ -5846,9 +6045,17 @@ class StyleDialog(QDialog):
         for text, key in GRID_CHOICES:
             self.grid.addItem(text, key)
         gi = self.grid.findData(style.grid)
-        self.grid.setCurrentIndex(gi if gi >= 0 else 3)
+        self.grid.setCurrentIndex(gi if gi >= 0 else 1)
         self.grid.setMaximumWidth(180)
         form.addRow("网格线", self.grid)
+
+        self.ticks = QComboBox()
+        for text, key in TICK_CHOICES:
+            self.ticks.addItem(text, key)
+        ti = self.ticks.findData(style.ticks)
+        self.ticks.setCurrentIndex(ti if ti >= 0 else 1)
+        self.ticks.setMaximumWidth(180)
+        form.addRow("刻度线", self.ticks)
 
         self.alpha = QSpinBox()
         self.alpha.setRange(5, 100)
@@ -5917,6 +6124,7 @@ class StyleDialog(QDialog):
             font_bold=self.bold_chk.isChecked(),
             font_italic=self.italic_chk.isChecked(),
             grid=self.grid.currentData(),
+            ticks=self.ticks.currentData(),
             grid_alpha=self.alpha.value() / 100.0,
             box=self.box.isChecked(),
             axis_labels=self.axis_labels.isChecked(),
@@ -5935,7 +6143,8 @@ class StyleDialog(QDialog):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("curveview")
+        self.setWindowTitle("曲线查看器")
+        self.setWindowIcon(_app_icon())
         self._fit_screen()
 
         self._groups: list[Group] = []
@@ -5990,7 +6199,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._vsplit, 1)
         self.setCentralWidget(central)
 
-        self._build_toolbar()
+        self._build_menubar()
 
         bar = QStatusBar()
         self._readout = QLabel("—")
@@ -6234,37 +6443,22 @@ class MainWindow(QMainWindow):
         lay.addWidget(vsplit, 1)
         return panel
 
-    # -- 工具栏（只留全局动作）-----------------------------------------
-    def _build_toolbar(self) -> None:
-        tb = QToolBar("主工具栏")
-        tb.setMovable(False)
-        self.addToolBar(tb)
+    # -- 顶部菜单栏（文件 / 绘图样式 / 导出图片 / 视图）------------------
+    def _build_menubar(self) -> None:
+        """真正的菜单栏放在窗口最顶部（不再用工具栏占一行）。
 
-        def add(text: str, shortcut: str | None, slot, tip: str = "") -> QAction:
-            act = QAction(text, self)
-            if shortcut:
-                act.setShortcut(QKeySequence(shortcut))
-            if tip:
-                act.setToolTip(tip)
-            act.triggered.connect(slot)
-            tb.addAction(act)
-            return act
+        v30 前是一行 QToolBar：文件、绘图样式、导出图片、视图四个按钮，
+        上面还有一条工具栏留白，看着像"标题下面又多一行"。现在直接进
+        QMenuBar，菜单就贴在最上面。
+        """
+        mb = self.menuBar()
+        mb.setNativeMenuBar(False)      # 自绘，样式和各平台一致
 
-        # 只留三件事：载入、样式、导出。
-        # 「新建绘图区」去 tab 栏右上角的 +，「自动缩放」在绘图区自己的工具条上，
-        # 全局菜单里不再重复一份。
-        # 「文件」下拉：导入 / 保存绘图设置 / 载入绘图设置
-        file_btn = QToolButton()
-        file_btn.setText("文件")
-        file_btn.setCursor(Qt.PointingHandCursor)
-        file_btn.setPopupMode(QToolButton.InstantPopup)
-        file_btn.setToolTip("导入数据、保存/载入绘图设置")
-        fmenu = QMenu(file_btn)
-
+        m_file = mb.addMenu("文件")
         act_import = QAction("导入数据…", self)
         act_import.setShortcut(QKeySequence("Ctrl+O"))
         act_import.triggered.connect(self.open_csv)
-        fmenu.addAction(act_import)
+        m_file.addAction(act_import)
         self.addAction(act_import)
 
         act_psave = QAction("保存绘图设置…", self)
@@ -6272,43 +6466,46 @@ class MainWindow(QMainWindow):
         act_psave.setToolTip("把当前的文件列表、子图布局、数据范围、AB 区间、"
                              "颜色线型等存成一个工程文件")
         act_psave.triggered.connect(lambda: self.save_project())
-        fmenu.addAction(act_psave)
+        m_file.addAction(act_psave)
         self.addAction(act_psave)
 
         act_pload = QAction("载入绘图设置…", self)
         act_pload.setShortcut(QKeySequence("Ctrl+Shift+O"))
         act_pload.setToolTip("打开工程文件：自动载入数据并还原绘图")
         act_pload.triggered.connect(lambda: self.load_project())
-        fmenu.addAction(act_pload)
+        m_file.addAction(act_pload)
         self.addAction(act_pload)
 
-        fmenu.addSeparator()
+        m_file.addSeparator()
         act_quit = QAction("退出", self)
         act_quit.triggered.connect(self.close)
-        fmenu.addAction(act_quit)
+        m_file.addAction(act_quit)
+        self.addAction(act_quit)
 
-        file_btn.setMenu(fmenu)
-        tb.addWidget(file_btn)
+        m_style = mb.addMenu("绘图样式")
+        act_style = QAction("绘图样式…", self)
+        act_style.setShortcut(QKeySequence("Ctrl+E"))
+        act_style.setToolTip("字体、字号、网格线、刻度线、边框、轴标题、对数 Y、线宽")
+        act_style.triggered.connect(lambda: self.open_style_dialog())
+        m_style.addAction(act_style)
+        self.addAction(act_style)
 
-        add("绘图样式…", "Ctrl+E", lambda: self.open_style_dialog(),
-            "字体、字号、网格线、边框、轴标题、对数 Y、线宽")
-        add("导出图片", "Ctrl+S", self.export_image, "导出当前绘图区为图片")
+        m_export = mb.addMenu("导出图片")
+        act_export = QAction("导出当前绘图区…", self)
+        act_export.setShortcut(QKeySequence("Ctrl+S"))
+        act_export.setToolTip("导出当前绘图区为图片")
+        act_export.triggered.connect(self.export_image)
+        m_export.addAction(act_export)
+        self.addAction(act_export)
 
-        # 「视图」下拉：面板显隐集中在这里（原来只有一个"左栏"按钮）
-        view_btn = QToolButton()
-        view_btn.setText("视图")
-        view_btn.setCursor(Qt.PointingHandCursor)
-        view_btn.setPopupMode(QToolButton.InstantPopup)
-        view_btn.setToolTip("显示 / 隐藏左栏与底栏")
-        menu = QMenu(view_btn)
-
+        m_view = mb.addMenu("视图")
         self.act_side = QAction("左栏（文件 / 工作区）", self)
         self.act_side.setCheckable(True)
         self.act_side.setChecked(True)
         self.act_side.setShortcut(QKeySequence("F9"))
         self.act_side.setToolTip("显示/隐藏左侧面板，快捷键 F9")
         self.act_side.toggled.connect(self._toggle_side_panel)
-        menu.addAction(self.act_side)
+        m_view.addAction(self.act_side)
         self.addAction(self.act_side)       # 让 F9 在窗口范围内生效
 
         self.act_bottom = QAction("底栏（AB 区间统计）", self)
@@ -6317,11 +6514,8 @@ class MainWindow(QMainWindow):
         self.act_bottom.setShortcut(QKeySequence("F10"))
         self.act_bottom.setToolTip("显示/隐藏底部统计面板，快捷键 F10")
         self.act_bottom.toggled.connect(self._toggle_bottom_panel)
-        menu.addAction(self.act_bottom)
+        m_view.addAction(self.act_bottom)
         self.addAction(self.act_bottom)
-
-        view_btn.setMenu(menu)
-        tb.addWidget(view_btn)
 
     def _toggle_side_panel(self, on: bool) -> None:
         self.side_panel.setVisible(on)
@@ -6951,7 +7145,7 @@ class MainWindow(QMainWindow):
         if failed:
             self._flash("载入失败：" + "；".join(failed[:2]), 12000)
         if not self._groups:
-            self.setWindowTitle("curveview")
+            self.setWindowTitle("曲线查看器")
 
     def _alive(self, key: str) -> bool:
         return any(s.key == key for g in self._groups for s in g.series)
@@ -7040,7 +7234,7 @@ class MainWindow(QMainWindow):
         self.tree.clear()
         self.btn_fold.setEnabled(False)
         self._readout.setText("—")
-        self.setWindowTitle("curveview")
+        self.setWindowTitle("曲线查看器")
         self._refresh_files()
         self._flash("工作区已清空", 4000)
 
@@ -7329,11 +7523,20 @@ class MainWindow(QMainWindow):
                     return s.key
         return None
 
-    @staticmethod
-    def _style_kw(d) -> dict:
-        """工程文件里的样式字典 → PlotStyle 关键字（忽略未知字段，向前兼容）。"""
+    def _style_kw(self, d) -> dict:
+        """工程文件里的样式字典 → PlotStyle 关键字（忽略未知字段，向前兼容）。
+
+        v30 起默认线宽从 300% 改成 100%（基准加粗 3 倍）。旧工程（version 1）
+        存的百分比按 /3 换算，外观保持不变。
+        """
         names = {f.name for f in fields(PlotStyle)}
-        return {k: v for k, v in (d or {}).items() if k in names}
+        kw = {k: v for k, v in (d or {}).items() if k in names}
+        if getattr(self, "_proj_version", 2) < 2 and "line_width" in kw:
+            try:
+                kw["line_width"] = float(kw["line_width"]) / 3.0
+            except (TypeError, ValueError):
+                kw.pop("line_width", None)
+        return kw
 
     def _subplot_dict(self, sp) -> dict:
         (_x0, _x1), (y0, y1) = sp.canvas.getPlotItem().vb.viewRange()
@@ -7377,7 +7580,7 @@ class MainWindow(QMainWindow):
                    "color": s.color, "lstyle": s.lstyle}
                   for g in self._groups for s in g.series]
         return {
-            "app": "curveview", "version": 1,
+            "app": "curveview", "version": 2,
             "files": [os.path.abspath(g.path) for g in self._groups],
             "series": series,
             "current": self.tabs.currentIndex(),
@@ -7575,6 +7778,11 @@ class MainWindow(QMainWindow):
             return False
         self._last_export_dir = os.path.dirname(path)
         self._project_path = path
+        # 旧工程（version 1）的线宽是"300=默认"，载入时按 /3 换算成新口径
+        try:
+            self._proj_version = int(data.get("version", 1))
+        except (TypeError, ValueError):
+            self._proj_version = 1
         self._reset_for_project()
         self.load_paths(files)
         self._apply_series_styles(data)
@@ -7593,7 +7801,7 @@ class MainWindow(QMainWindow):
         if os.path.normpath(d) != self._workdir:
             self.set_workdir(d)
         self._select_file_in_tree(paths[-1])
-        self.setWindowTitle(f"curveview — {len(self._groups)} 组数据")
+        self.setWindowTitle(f"曲线查看器 — {len(self._groups)} 组数据")
 
     def _render_widget(self, target: QWidget, scale: float = 2.0,
                        margin: int = 14) -> QImage | None:
@@ -7972,6 +8180,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
+    app.setWindowIcon(_app_icon())
 
     win = MainWindow()
     if args.workdir:
@@ -8036,7 +8245,7 @@ def main(argv: list[str] | None = None) -> int:
         win._rebuild_tree()
         win.set_workdir(os.path.dirname(os.path.abspath(args.csv[0])))
         win._select_file_in_tree(args.csv[0])
-        win.setWindowTitle(f"curveview — {os.path.basename(args.csv[0])}")
+        win.setWindowTitle(os.path.basename(args.csv[0]))
         if args.select:
             names = {c.strip().lower() for c in args.select.split(",") if c.strip()}
             if names and win.select_columns(names) == 0:
