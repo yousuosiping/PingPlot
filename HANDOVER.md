@@ -219,7 +219,9 @@ python shot_v25.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 460）与"全部通过"。
+- 跑完请核对 PASS 条数（当前 460）与"全部通过"，**且退出码为 0**。
+- 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
+  PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
 ---
 
@@ -262,9 +264,13 @@ python shot_v25.py
 ```bash
 cd <项目目录>
 
+# 0) 仓库已就绪（main 分支，基线 tag = v25-handover）；先确认工作区干净
+git status --short                  # 应无输出
+git log --oneline -3
+
 # 1) 基线：编译 + 自测
 python -m py_compile curveview.py selftest_curveview.py
-python selftest_curveview.py        # 记下 PASS 条数与"全部通过"
+python selftest_curveview.py        # 记下 PASS 条数与"全部通过"，退出码应为 0
 
 # 2) 看一眼现状
 python shot_v25.py                  # 出 3 张图：悬停读数 / 3D / 复制放大区

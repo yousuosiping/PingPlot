@@ -2363,4 +2363,9 @@ for p in (NUM, BIG, GBK, DATE, DUP):
         os.remove(p)
 
 print("\n" + ("全部通过" if not fails else f"失败 {len(fails)} 项: {fails}"))
-sys.exit(1 if fails else 0)
+# 收尾必须用 os._exit：几十个 MainWindow/QGraphicsScene 在解释器 finalize
+# 阶段按任意顺序析构，PySide 偶尔会在此时访问已释放的对象（0xC0000005），
+# 全绿的运行也会报失败退出码。先把输出刷出去，再直接给码，不跑 atexit。
+sys.stdout.flush()
+sys.stderr.flush()
+os._exit(1 if fails else 0)
