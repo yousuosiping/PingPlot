@@ -9,5 +9,6 @@
 | `semicolon_decimal.csv` | 第一行是 Excel 的 `sep=;`；分号分隔；**小数用逗号**（`1,5`）；没有表头 | 跳过 `sep=;`；按分号切；`1,5` → 1.5；自动命名 `列1..列3` |
 | `utf16_chinese.tsv` | UTF-16 LE（带 BOM）编码；中文表头；Tab 分隔 | 正确解码，表头 `时间 / 高度 / 温度` |
 | `workbook_multi.xlsx` | 两个工作表（`数据` 行多、`备用` 行少）；表头有空格/重名/空列；第一列是 Excel 日期序列号（带日期格式） | 选 `数据` 表（标题栏显示 `workbook_multi [数据]`）；日期认成时间轴；表头 `Time / Alt / Alt_2 / 列4 / Mach` |
+| `date_only.csv` | 时间列是纯日期 `YYYY/MM/DD`（120 天） | 横轴自动换成日期轴：按月/日显示；A-B 面板与状态栏显示 `2026-08-05` 这种日期，不再显示 `00:00:00` |
 
 支持的后缀：`.csv .txt .tsv .tab .dat .xlsx .xlsm`。旧版 `.xls` 会提示另存为 `.xlsx` 或 CSV。

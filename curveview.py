@@ -323,12 +323,20 @@ AB_COLUMNS = (
 )
 
 
+def _fmt_axis_time(v: float) -> str:
+    """日期轴的 A/B 文本：零点值只写日期，其它写时分秒（带 2 位小数）。"""
+    dt = datetime.fromtimestamp(float(v), tz=timezone.utc)
+    if (dt.hour, dt.minute, dt.second, dt.microsecond) == (0, 0, 0, 0):
+        return dt.strftime("%Y-%m-%d")
+    return dt.strftime("%H:%M:%S.%f")[:-4]
+
+
 def _fmt_ab_x(v: float, kind: str, bj: bool = False) -> str:
     """AB 面板里的"时间"格，和图上刻度行的时间块**同格式**（2 位小数）。"""
     if kind == "time":
         if bj:
             return _fmt_clock(v)
-        return datetime.fromtimestamp(v, tz=timezone.utc).strftime("%H:%M:%S.%f")[:-4]
+        return _fmt_axis_time(v)
     if kind == "value":
         return _fmt_value(v, 2)
     return f"#{int(round(v))}"
@@ -1905,7 +1913,12 @@ class PlotCanvas(pg.PlotWidget):
         axis_lw = max(1.0, self._rel_lw())
         for side in ("left", "bottom"):
             ax = self._plot.getAxis(side)
-            ax.setStyle(tickFont=tick_font, tickTextOffset=3, maxTextLevel=0)
+            # 日期轴的月/日/时是多级文字（maxTextLevel 掐成 0 会一个都不显示）；
+            # 数值轴和北京时间轴只有一级，保持 0 免得次刻度也标数字。
+            date_axis = (isinstance(ax, pg.DateAxisItem)
+                         and not isinstance(ax, _ClockAxisItem))
+            ax.setStyle(tickFont=tick_font, tickTextOffset=3,
+                        maxTextLevel=2 if date_axis else 0)
             ax.setPen(pg.mkPen(GRID, width=axis_lw))
             ax.setTextPen(pg.mkPen(PLOT_FG))
             ax.enableAutoSIPrefix(False)
@@ -2532,7 +2545,7 @@ class PlotCanvas(pg.PlotWidget):
         if self._xkind == "time":
             if _is_bj_time_col(self._xlabel):
                 return _fmt_clock(x)
-            return datetime.fromtimestamp(x, tz=timezone.utc).strftime("%H:%M:%S.%f")[:-4]
+            return _fmt_axis_time(x)
         if self._xkind == "value":
             return _fmt_value(x, 2)
         return f"#{int(round(x))}"
@@ -7680,7 +7693,10 @@ class MainWindow(QMainWindow):
                 # 写出来只会误导，所以状态栏只给时刻
                 stamp = _fmt_clock(xd)
             else:
-                stamp = datetime.fromtimestamp(xd, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                dt = datetime.fromtimestamp(xd, tz=timezone.utc)
+                stamp = dt.strftime("%Y-%m-%d") if (
+                    dt.hour, dt.minute, dt.second, dt.microsecond) == (0, 0, 0, 0) \
+                    else dt.strftime("%Y-%m-%d %H:%M:%S")
         elif kind == "value":
             stamp = f"{label}={xd:,.4g}"
         else:

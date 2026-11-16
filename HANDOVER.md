@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v34**（`curveview.py` 7823 行，自测 572 条全通过）
+> 当前版本：**v35**（`curveview.py` 7839 行，自测 580 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -51,9 +51,9 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 文件 | 作用 |
 |---|---|
 | `curveview.py` | **主程序**，单文件（含 UI、绘图、统计、工程存取） |
-| `selftest_curveview.py` | **自测**，42 节 / 572 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，43 节 / 580 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v32.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
-| `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx），可直接打开对照 |
+| `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
 | `curveview.cvproj.json` | 一份示例工程（早期版本存的，字段不全，仅作参考） |
@@ -199,6 +199,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 单线模式 | 只画 A、只写一个时间块；**底栏整块收起**（没有区间统计） | `ab_mode == "one"` → `_emit_ab_stats()` 发 None |
 | 筛选 | **按数据源各一套**：只作用同数据源的子图；删行后折线在断口处断开（NaN），分析数组保持紧凑 | `_rules_by_src` + `Group.gap_positions()` + `set_curve(breaks=)` |
 | 横轴 | 子图 `x_sel=""` = 跟随该数据源的「X 轴数据列」；显式选过列 = 自定义，不跟着变；3D 的 X/Y/Z 独立 | `Group.x_col` / `resolve_x()` |
+| 日期列 | 形如 `2026/08/05`、`2026-08-05` 的列解析成 UTC 零点，横轴用 pyqtgraph 日期轴：跨度大显示月/日，缩小后显示 `周几 日` 与小时；**多级文字要保留（maxTextLevel=2）**，否则日期轴一个字都不显示。A/B、状态栏对零点值写 `YYYY-MM-DD`，非零点仍写时分秒。| `_DateAxisItem` + `_fmt_axis_time()` |
 | 北京时间 | 列名含 BJ/北京/localtime 的列做横轴时按 **hh:mm:ss** 显示。认得三种写法：打包时刻 `55246050`=5:52:46.050（遥测 BJTimeInt 实际写法）、打包日期 `20260805054937123`、epoch 秒/毫秒；状态栏与 AB 表也用北京时间 | `_is_bj_time_col()` / `_packed_sod()` / `_bj_time_array()` / `_ClockAxisItem` |
 | 主频/积分 | 底栏至少 **2 位小数**，不用科学计数（0.001234 → 0.0012） | `_fmt_small_at_least()` |
 | 频谱 | 单边幅值谱；**先去线性趋势**；每条曲线单独成组；Y 轴写「幅值」；X 轴「频率 (Hz)」；频谱区禁止再做频谱 | `make_spectrum()` / `_single_sided_amp()` |
@@ -249,7 +250,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 572 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 580 条 PASS
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
 python shot_v32.py
@@ -259,7 +260,7 @@ python shot_v32.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 572）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 580）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -358,6 +359,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v31 网格改成自己铺（修刻度线消失/斜线/线宽不随尺寸）、刻度线关掉时不再留零长度小方块、图例真能拖（autoAnchor）、菜单直点、3D 转二维保留 X/Y、清空回 2D
 → v32 刻度间距自己算（缩放不再偶尔丢刻度）、联动缩放时兄弟子图纵轴跟着重算、面板间去掉灰色分隔线、头部按钮等距+透明底
 → v33 清理重构：删死代码、docstring 收敛成单行、对话框按钮/头部按钮/样式开关去重、刻度与网格热路径减负（总计 -10.6% 行数）
-→ **v34 导入容错：txt/dat/tsv/xlsx 通吃，自动识别编码/分隔符，容忍无表头、脏表头、脏数据列与脏分隔符（xlsx 用标准库解析，不依赖 openpyxl）**。
+→ v34 导入容错：txt/dat/tsv/xlsx 通吃，自动识别编码/分隔符，容忍无表头、脏表头、脏数据列与脏分隔符（xlsx 用标准库解析，不依赖 openpyxl）
+→ **v35 纯日期列：横轴用日期轴并按月/日/时多级显示；A-B 与状态栏对零点值只写日期**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

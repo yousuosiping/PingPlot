@@ -17,7 +17,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import QColor, QMouseEvent, QWheelEvent, QTextDocument
+from PySide6.QtGui import (QColor, QMouseEvent, QPainter, QPicture,
+                           QWheelEvent, QTextDocument)
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QPushButton
 
 import curveview as cv
@@ -3171,6 +3172,77 @@ try:
         app.processEvents()
 finally:
     shutil.rmtree(root42, ignore_errors=True)
+
+print("\n=== 43. v35：纯日期列（YYYY/MM/DD）的横轴 ===")
+root43 = tempfile.mkdtemp()
+try:
+    p_date = os.path.join(root43, "date_only.csv")
+    with open(p_date, "w", encoding="utf-8") as fh:
+        fh.write("日期,高度\n")
+        for i in range(90):
+            fh.write(f"2026/08/{(i % 28) + 1:02d},{1000 + i}\n")
+    g_date = cv.load_group(p_date, "u_date")
+    check("YYYY/MM/DD 识别成日期列", g_date.x_kind == "time" and g_date.x_idx == 0,
+          f"{g_date.x_kind}/{g_date.x_idx}")
+
+    w43 = cv.MainWindow()
+    w43.resize(1000, 700)
+    w43.show()
+    app.processEvents()
+    try:
+        w43.load_paths([p_date])
+        app.processEvents()
+        gg = w43._groups[0]
+        sp43 = w43.area().subplots[0]
+        sp43.visible = {s.key for s in gg.series if s.name == "高度"}
+        sp43.refresh()
+        sp43.autoscale()
+        app.processEvents()
+        time.sleep(0.15)
+        app.processEvents()
+        can43 = sp43.canvas
+        ax43 = can43._plot.getAxis("bottom")
+        check("日期列换的是 DateAxisItem", isinstance(ax43, cv._DateAxisItem),
+              type(ax43).__name__)
+        check("日期轴保留多级刻度文字", ax43.style.get("maxTextLevel", 0) >= 1,
+              str(ax43.style.get("maxTextLevel")))
+        pic = QPicture()
+        pt = QPainter(pic)
+        specs = ax43.generateDrawSpecs(pt)
+        pt.end()
+        texts = [t[2] for t in specs[2]] if specs else []
+        check("日期轴真的画出刻度文字（不是空白轴）", bool(texts), str(texts[:4]))
+
+        ts = cv.datetime(2026, 8, 5, tzinfo=cv.timezone.utc).timestamp()
+        check("纯日期 A/B 显示 YYYY-MM-DD",
+              cv._fmt_ab_x(ts, "time") == "2026-08-05", cv._fmt_ab_x(ts, "time"))
+        check("带时刻的仍显示时分秒",
+              cv._fmt_ab_x(ts + 5 * 3600 + 52 * 60 + 46.05, "time") == "05:52:46.05",
+              cv._fmt_ab_x(ts + 5 * 3600 + 52 * 60 + 46.05, "time"))
+
+        a43 = w43.area()
+        a43.set_ab_mode("two")
+        app.processEvents()
+        xs43 = can43._data[sorted(can43._data)[0]][0]
+        can43.set_ab_pos(float(xs43[2]), float(xs43[10]))
+        app.processEvents()
+        blocks = [t.textItem.toPlainText() for t in can43._ab_axis_texts
+                  if getattr(t, "textItem", None)]
+        check("AB 轴块也显示日期", len(blocks) >= 2
+              and blocks[0].startswith("2026-") and blocks[1].startswith("2026-"),
+              str(blocks))
+        can43._on_mouse_moved(can43._plot.vb.mapViewToScene(
+            QPointF(float(xs43[3]), 1000.0)))
+        app.processEvents()
+        check("状态栏日期列只写日期",
+              "2026-08" in w43._readout.text() and "00:00:00" not in w43._readout.text(),
+              w43._readout.text())
+    finally:
+        w43.close()
+        w43.deleteLater()
+        app.processEvents()
+finally:
+    shutil.rmtree(root43, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
