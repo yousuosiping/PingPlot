@@ -3862,6 +3862,12 @@ try:
     check("独立轴刻度间隔为整数",
           all(abs(float(v) - round(float(v))) < 1e-9
               for v in sp52.canvas._indep_ticks(-35.0, 35.0)[0]), "")
+    _tick52 = sp52.canvas._indep_ticks(1626.0, 8130.0)[0]
+    check("独立轴刻度按 1/2/5 规整（不是均分）",
+          len(_tick52) >= 3
+          and np.allclose(np.diff(_tick52), np.diff(_tick52)[0])
+          and abs(float(np.diff(_tick52)[0]) - 2000.0) < 1e-6,
+          str(_tick52))
     check("独立轴名称与图例同一套前缀",
           sp52.canvas._indep_label(roll52.key) == "Roll", "")
 
@@ -3879,6 +3885,13 @@ try:
     sp52.set_indep_keys({roll52.key})
     area_copy52 = w52.copy_subplot_to_new_area(sp52)
     sp_copy52 = area_copy52.subplots[0]
+    _dlg52 = cv.IndepAxisDialog([(roll52.key, "Roll"), (alt52.key, "Alt")],
+                                 set(), w52)
+    check("独立轴对话框每行高度统一",
+          len({_dlg52.listw.item(i).sizeHint().height()
+               for i in range(_dlg52.listw.count())}) == 1, "")
+    _dlg52.deleteLater()
+    app.processEvents()
     check("复制到新绘图区保留独立轴",
           roll52.key in sp_copy52.indep_keys
           and roll52.key in sp_copy52.canvas._indep_maps, "")

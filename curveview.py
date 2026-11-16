@@ -2080,16 +2080,25 @@ class PlotCanvas(pg.PlotWidget):
         self._paint_indep_strips()
 
     def _indep_ticks(self, rlo: float, rhi: float) -> tuple[np.ndarray, str]:
-        """独立轴刻度：优先整数间隔（跨度 >=5），小跨度才用两位小数。"""
-        span = rhi - rlo
-        if span >= 5:
-            step = max(1.0, float(round(span / 5.0)))
+        """1/2/5×10^k 的规整刻度（和原纵轴同一套审美），整数优先。"""
+        span = float(rhi) - float(rlo)
+        if not np.isfinite(span) or span <= 0:
+            return np.array([]), "{:.0f}"
+        raw = span / 5.0
+        mag = 10.0 ** np.floor(np.log10(raw))
+        norm = raw / mag
+        nice = 1.0 if norm <= 1.0 else (2.0 if norm <= 2.0 else
+                                        (5.0 if norm <= 5.0 else 10.0))
+        step = nice * mag
+        start_v = np.ceil(rlo / step) * step
+        ticks = np.arange(start_v, rhi + step * 0.5, step)
+        ticks = ticks[(ticks >= rlo - 1e-9) & (ticks <= rhi + 1e-9)]
+        if step >= 1.0:
             fmt = "{:.0f}"
         else:
-            step = 0.1
-            fmt = "{:.2f}"
-        start = np.ceil(rlo / step) * step
-        return np.arange(start, rhi + step * 0.5, step), fmt
+            dec = max(1, int(np.ceil(-np.log10(step))))
+            fmt = "{:." + str(min(4, dec)) + "f}"
+        return ticks, fmt
 
     def _indep_label(self, key: str) -> str:
         """独立轴名称：和图例完全同一套前缀规则。"""
@@ -2150,10 +2159,14 @@ class PlotCanvas(pg.PlotWidget):
                     p.drawText(int(x) - 6 - fm.horizontalAdvance(text),
                                int(yy + fm.ascent() * 0.35), text)
                 # 曲线名贴在轴顶部
-                label = nfm.elidedText(self._indep_label(key), Qt.ElideRight, strip - 10)
+                tx = max(6, int(x) - strip + 4)
+                avail = min(strip - 8, int(x) - tx - 3)
+                if avail <= 6:
+                    continue
+                label = nfm.elidedText(self._indep_label(key), Qt.ElideRight, avail)
                 p.setFont(name_font)
                 p.setPen(QPen(color, 1))
-                p.drawText(int(x) - strip + 4, int(top + nfm.ascent() + 2), label)
+                p.drawText(tx, int(top + nfm.ascent() + 2), label)
         finally:
             p.end()
 
@@ -6478,18 +6491,21 @@ class IndepAxisDialog(QDialog):
         self.setMinimumWidth(300)
         self._entries = list(entries)
         lay = QVBoxLayout(self)
-        tip = QLabel("勾选的曲线用右侧独立量程，其余用左轴；\n"
+        tip = QLabel("勾选的曲线各用一条左侧独立轴，其余用主左轴；\n"
                      "读数仍显示原始值。")
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         tip.setWordWrap(True)
         lay.addWidget(tip)
         self.listw = QListWidget()
+        self.listw.setSpacing(0)
+        self.listw.setUniformItemSizes(True)
         checked = set(checked or ())
         for key, label in self._entries:
             it = QListWidgetItem(label)
             it.setData(Qt.UserRole, key)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Checked if key in checked else Qt.Unchecked)
+            it.setSizeHint(QSize(0, 24))
             self.listw.addItem(it)
         lay.addWidget(self.listw, 1)
         box = _ok_cancel(self)
