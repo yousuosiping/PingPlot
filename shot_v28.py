@@ -24,12 +24,19 @@ app.setStyleSheet(cv.QSS)
 cv.pg.setConfigOptions(antialias=True)
 
 root = tempfile.mkdtemp(prefix="cv28shot_")
-t0 = cv.datetime(2026, 8, 5, 5, 49, 37, tzinfo=cv.BJ_TZ).timestamp()
+# 真实遥测里 BJTimeInt 是"时分秒+毫秒"的打包十进制：54937000 = 5:49:37.000。
+# 它不是线性毫秒数（进位是十进制的），要用 datetime 算每一行的值。
+_base = cv.datetime(2026, 8, 5, 5, 49, 37)
+
+
+def packed_tod(i):
+    dt = _base + cv.timedelta(milliseconds=i * 100)
+    return int(dt.strftime("%H%M%S") + f"{dt.microsecond // 1000:03d}")
 bj = os.path.join(root, "StatusFrameEx.csv")
 with open(bj, "w", encoding="utf-8") as f:
     f.write("SysTime,BJTimeInt,Alt,Mach\n")
     for i in range(600):
-        f.write(f"{195.4 + i * 0.1:.3f},{int((t0 + i * 0.1) * 1000)},"
+        f.write(f"{195.4 + i * 0.1:.3f},{packed_tod(i)},"
                 f"{1000 + i * 12 + 180 * ((i // 40) % 3):.1f},"
                 f"{0.3 + 0.4 * i / 600:.4f}\n")
 

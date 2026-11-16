@@ -516,10 +516,14 @@ def _is_bj_time_col(name: str) -> bool:
     return any(k in s for k in ("localtime", "loc_time", "local_time"))
 
 
-def _fmt_clock(v: float) -> str:
+def _fmt_clock(v: float, with_ms: bool | None = None) -> str:
     """北京时间 → hh:mm:ss（时分秒之间加冒号：缺省正是"hhmmss"的要求，
     加冒号只为跟左侧工作区的列名（BJTimeInt）区分——光看 054937 会以为是
-    一个编号）。带日期部分时自动带上毫秒，保证相邻采样点不显示成同一时刻。"""
+    一个编号）。
+
+    with_ms=True/False 强制带/不带毫秒；None（默认）按"有毫秒就带"处理。
+    坐标轴刻度会传 False（刻度间距 ≥1 秒时毫秒没有意义，一排 ".050" 只是噪音）。
+    """
     if v is None or not np.isfinite(float(v)):
         return "—"
     try:
@@ -527,7 +531,7 @@ def _fmt_clock(v: float) -> str:
     except (OverflowError, OSError, ValueError):
         return "—"
     text = dt.strftime("%H:%M:%S")
-    if dt.microsecond:
+    if dt.microsecond and (with_ms is None or with_ms):
         text += f".{dt.microsecond // 1000:03d}"
     return text
 
@@ -540,12 +544,80 @@ def _asia_shanghai() -> tzinfo | None:
         return BJ_TZ
 
 
+def _packed_sod(v: float) -> float | None:
+    """把一个"打包时刻"整数解析成当日秒数（含毫秒）；不是合法时刻返回 None。
+
+    遥测里 BJTimeInt 实际是**时分秒+毫秒**的十进制，例如
+    55246050 = 5:52:46.050、055246050 = 05:52:46.050（前导 0 存成整数就丢了）、
+    235959 = 23:59:59、5524605 = 5:52:46.05（百分秒）。
+    按位数从宽到窄试：9 位 HHMMSSmmm、8 位先试 HHMMSScc 再试 HMMSSmmm、
+    7 位 HMMSScc、6 位 HHMMSS、5 位 HMMSS。
+    """
+    n = int(round(v))
+    if n <= 0:
+        return None
+    digits = str(n)
+
+    def mk(h, mi, s, ms):
+        if 0 <= h < 24 and 0 <= mi < 60 and 0 <= s < 60 and 0 <= ms < 1000:
+            return h * 3600 + mi * 60 + s + ms / 1000.0
+        return None
+
+    L = len(digits)
+    cands = []
+    if L <= 4:
+        # 零点过后不到 10 秒：前导 0 全丢了（000000050 → 50，000000001000 → 1000），
+        # 这个量级只可能是"当日毫秒数"
+        cands.append(mk(0, 0, n // 1000, n % 1000))
+    if L >= 9:                                  # HHMMSSmmm
+        cands.append(mk(n // 10_000_000, (n // 100_000) % 100,
+                        (n // 1_000) % 100, n % 1000))
+    if L == 8:                                  # HHMMSScc 或 HMMSSmmm
+        cands.append(mk(n // 1_000_000, (n // 10_000) % 100,
+                        (n // 100) % 100, (n % 100) * 10))
+        cands.append(mk(n // 10_000_000, (n // 100_000) % 100,
+                        (n // 1_000) % 100, n % 1000))
+    if L == 7:                                  # HMMSScc
+        cands.append(mk(n // 1_000_000, (n // 10_000) % 100,
+                        (n // 100) % 100, (n % 100) * 10))
+    if L == 6:                                  # HHMMSS
+        cands.append(mk(n // 10_000, (n // 100) % 100, n % 100, 0))
+    if L == 5:                                  # HMMSS
+        cands.append(mk(n // 10_000, (n // 100) % 100, n % 100, 0))
+    for c in cands:
+        if c is not None:
+            return c
+    return None
+
+
+def _tod_to_epoch(sod: np.ndarray) -> np.ndarray:
+    """当日秒数 → epoch 秒（锚在固定日期 2000-01-01 的北京零点）。
+
+    只用于"只有时分秒、没有日期"的列：显示时刻正确即可；跨零点按"回绕"
+    补一天，保证相邻采样点单调（否则 AB 区间会算出负数跨度）。
+    日期本身不进界面，只当坐标系用。
+    """
+    base = datetime(2000, 1, 1, tzinfo=BJ_TZ).timestamp()
+    out = np.full(sod.shape, np.nan)
+    day = 0.0
+    prev = None
+    for i, v in enumerate(sod):
+        if not np.isfinite(v):
+            continue
+        if prev is not None and v - prev < -43200.0:
+            day += 86400.0
+        prev = v
+        out[i] = base + day + v
+    return out
+
+
 def _bj_time_array(vals: np.ndarray) -> np.ndarray:
     """把"北京时间"列换成 epoch 秒（含时区，可直接按 hh:mm:ss 显示）。
 
-    遥测里两种写法都见过：
-    - **打包十进制** 20260805054937123（YYYYMMDDhhmmss + 毫秒，17 位）或
+    遥测里三种写法都见过：
+    - **打包日期时间** 20260805054937123（YYYYMMDDhhmmss + 毫秒，17 位）或
       14 位的 YYYYMMDDhhmmss——按位拆成年月日时分秒，挂 +08 时区；
+    - **打包时刻** 55246050（5:52:46.050）、235959——只有时分秒，见 `_packed_sod`；
     - **epoch 数字**（秒/毫秒/微秒，1.7e9~1.7e15）——按数量级换算，
       epoch 本身就是绝对时刻，不再加 8 小时。
     """
@@ -578,6 +650,14 @@ def _bj_time_array(vals: np.ndarray) -> np.ndarray:
             except ValueError:
                 continue
         return out
+
+    # 只有时分秒的打包时刻（BJTimeInt 的常见写法）：按位数解析
+    if 0 < med < 1e9 and len(txt) <= 9:
+        sod = np.array([_packed_sod(v) if np.isfinite(v) else np.nan for v in a],
+                       dtype=float)
+        if np.isfinite(sod).any():
+            return _tod_to_epoch(sod)
+
     if med >= 1e14:
         div = 1e6                  # 微秒
     elif med >= 1e11:
@@ -991,7 +1071,9 @@ def x_values(g: Group, idx: int | None) -> tuple[np.ndarray, str, str]:
     if a is None:
         return np.arange(g.rows, dtype=np.float64), "index", "序号"
     name = g.header[idx] if idx < len(g.header) else ""
-    if _is_bj_time_col(name) and _looks_monotonic(a):
+    if _is_bj_time_col(name):
+        # 北京时间列不要求单调：打包时刻跨零点会从 235959 跳回 000001，
+        # 单调性判断会把它当成"不能当时轴"；_tod_to_epoch 自己会补一天。
         t = _bj_time_array(a)
         if np.isfinite(t).any():
             return t, "time", name
@@ -1311,7 +1393,9 @@ class _ClockAxisItem(pg.AxisItem):
     """
 
     def tickStrings(self, values, scale, spacing):      # noqa: N802 (pyqtgraph 接口)
-        return [_fmt_clock(v) if np.isfinite(v) else "" for v in values]
+        # 刻度间距 ≥ 1 秒时不写毫秒：整排 ".050" 只是噪音
+        return [_fmt_clock(v, with_ms=(spacing < 1.0)) if np.isfinite(v) else ""
+                for v in values]
 
 
 class RubberViewBox(pg.ViewBox):
@@ -7821,7 +7905,9 @@ class MainWindow(QMainWindow):
         label = canvas._xlabel
         if kind == "time":
             if _is_bj_time_col(label):
-                stamp = datetime.fromtimestamp(xd, tz=BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+                # 北京时间列可能只有时分秒（BJTimeInt），日期是补出来的坐标，
+                # 写出来只会误导，所以状态栏只给时刻
+                stamp = _fmt_clock(xd)
             else:
                 stamp = datetime.fromtimestamp(xd, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         elif kind == "value":

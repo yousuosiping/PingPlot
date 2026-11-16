@@ -2468,6 +2468,31 @@ try:
     check("北京时间是 UTC+8（比 UTC 晚 8 小时）",
           cv.datetime.fromtimestamp(float(arr_bj[0][0]), tz=cv.BJ_TZ).hour == 5, clock)
     check("只读刻度文字就是时刻（不是毫秒大数）", not clock.startswith("17"), clock)
+    # 真实遥测的 BJTimeInt 是"时分秒+毫秒"的打包整数（55246050 = 5:52:46.050），
+    # 不是 epoch——按秒当 epoch 会跑到 1971 年，这是 v29 修的 bug
+    tod = np.array([55246050.0, 55246250.0, 55246450.0])
+    tod_t = cv._bj_time_array(tod)
+    check("打包时刻 55246050 → 05:52:46.050",
+          cv._fmt_clock(float(tod_t[0])) == "05:52:46.050",
+          cv._fmt_clock(float(tod_t[0])))
+    check("前导 0 丢失（055246050 存成整数）也能解析",
+          abs(float(cv._bj_time_array(np.array([55246050.0]))[0]) - float(tod_t[0])) < 1e-6, "")
+    check("235959 → 23:59:59",
+          cv._fmt_clock(float(cv._bj_time_array(np.array([235959.0]))[0])) == "23:59:59",
+          cv._fmt_clock(float(cv._bj_time_array(np.array([235959.0]))[0])))
+    cross = cv._bj_time_array(np.array([235959.0, 1000.0]))   # 23:59:59 → 00:00:01
+    check("跨零点补一天（不会算出负间隔）", abs((cross[1] - cross[0]) - 2.0) < 1e-6,
+          f"{cross[1] - cross[0]}")
+    check("零点后前导 0 丢光的时刻也能解析",
+          cv._fmt_clock(float(cv._bj_time_array(np.array([1000.0]))[0])) == "00:00:01",
+          cv._fmt_clock(float(cv._bj_time_array(np.array([1000.0]))[0])))
+    ax_clk = cv._ClockAxisItem("bottom")
+    check("轴刻度间距≥1s 时不带毫秒",
+          ax_clk.tickStrings([float(tod_t[0])], 1.0, 10.0) == ["05:52:46"],
+          str(ax_clk.tickStrings([float(tod_t[0])], 1.0, 10.0)))
+    check("轴刻度间距<1s 时带毫秒",
+          ax_clk.tickStrings([float(tod_t[0])], 1.0, 0.2) == ["05:52:46.050"],
+          str(ax_clk.tickStrings([float(tod_t[0])], 1.0, 0.2)))
 
     # --- 组级换轴：同源「自动」子图跟着变，自定义横轴与 3D 不动 ---
     w27 = cv.MainWindow()
