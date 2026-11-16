@@ -187,7 +187,7 @@ QTreeWidget {{
     background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 8px;
     alternate-background-color: #fafbfc; outline: none;
 }}
-QTreeWidget::item {{ padding: 2px 4px; color: {FG}; border-radius: 4px; }}
+QTreeWidget::item {{ padding: 1px 2px; color: {FG}; border-radius: 4px; }}
 QTreeWidget::item:selected {{ background: #dfe9f7; color: {FG}; }}
 /* 分支/缩进那一格也要跟着选中色，否则选中行最左侧会多出一块"系统高亮"
    的小矩形（和行底不同色，看着像多画了个框） */
@@ -1504,6 +1504,32 @@ class FrameItem(QGraphicsItem):
     def set_frame_pen(self, pen: QPen) -> None:
         self._pen = pen
         self.update()
+
+
+class _OneStepSpinBox(QSpinBox):
+    """按一次箭头只走一格：长按/布局卡顿时不让自动重复多跳。"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._mouse_down = False
+        self._stepped = False
+
+    def mousePressEvent(self, ev) -> None:      # noqa: N802
+        if ev.button() == Qt.LeftButton:
+            self._mouse_down = True
+            self._stepped = False
+        super().mousePressEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:    # noqa: N802
+        super().mouseReleaseEvent(ev)
+        self._mouse_down = False
+
+    def stepBy(self, steps: int) -> None:
+        if self._mouse_down and self._stepped:
+            return
+        super().stepBy(steps)
+        if self._mouse_down:
+            self._stepped = True
 
 
 class _NoZeroTicksMixin:
@@ -4739,7 +4765,7 @@ class PlotArea(QWidget):
 
         h.addWidget(cap("布局"))
         def layout_spin(value: int, limit: int, tip: str) -> QSpinBox:
-            sp = QSpinBox()
+            sp = _OneStepSpinBox()
             sp.setRange(1, limit)
             sp.setValue(value)
             sp.setFixedSize(46, 24)
@@ -6306,7 +6332,9 @@ class MainWindow(QMainWindow):
         self.file_tree.setUniformRowHeights(True)
         self.file_tree.setAlternatingRowColors(True)
         self.file_tree.setSelectionMode(QTreeWidget.ExtendedSelection)
-        self.file_tree.setColumnWidth(0, 200)
+        self.file_tree.setIndentation(0)
+        self.file_tree.setIconSize(QSize(14, 14))
+        self.file_tree.setColumnWidth(0, 170)
         self.file_tree.setColumnWidth(1, 62)
         self.file_tree.itemDoubleClicked.connect(self._open_file_item)
         self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -6358,6 +6386,8 @@ class MainWindow(QMainWindow):
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(12)
+        self.tree.setIconSize(QSize(14, 14))
         self.tree.setAlternatingRowColors(True)
         self.tree.itemChanged.connect(self._on_tree_changed)
         self.tree.itemDoubleClicked.connect(self._on_tree_double_clicked)
@@ -7145,7 +7175,7 @@ class MainWindow(QMainWindow):
         try:
             self.tree.clear()
             for g in self._groups:
-                top = QTreeWidgetItem([f"{g.tag}    ({len(g.series)} 列)"])
+                top = QTreeWidgetItem([f"{g.tag}  ({len(g.series)} 列)"])
                 top.setFlags(top.flags() | Qt.ItemIsUserCheckable)
                 top.setData(0, Qt.UserRole, ("group", g.uid))
                 top.setToolTip(0, g.path)

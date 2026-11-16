@@ -3397,6 +3397,44 @@ finally:
     w44.close()
     w44.deleteLater()
     app.processEvents()
+print("\n=== 45. v37：布局箭头一次一格 / 左侧树靠左 ===")
+w45 = cv.MainWindow()
+w45.resize(1100, 760)
+w45.show()
+app.processEvents()
+try:
+    w45.load_paths([NUM])
+    app.processEvents()
+    a45 = w45.area()
+    a45.set_layout(1, 1, confirm=False)
+    app.processEvents()
+    QTest.qWait(200)
+    spin45 = a45.spin_rows
+    QTest.mousePress(spin45, Qt.LeftButton, Qt.NoModifier,
+                     QPoint(spin45.width() - 6, 6))
+    QTest.qWait(900)          # 按住不放：普通 QSpinBox 会自动重复跳好几格
+    QTest.mouseRelease(spin45, Qt.LeftButton, Qt.NoModifier,
+                       QPoint(spin45.width() - 6, 6))
+    app.processEvents()
+    QTest.qWait(300)
+    check("按住布局箭头只前进一格（不再跳 2）",
+          spin45.value() == 2 and a45.rows == 2,
+          f"{spin45.value()}/{a45.rows}")
+
+    check("左侧文件树靠左（无缩进、列宽收紧）",
+          w45.file_tree.indentation() == 0
+          and w45.file_tree.columnWidth(0) == 170, 
+          f"{w45.file_tree.indentation()}/{w45.file_tree.columnWidth(0)}")
+    check("工作区树缩进收紧、文件名与列数间距变小",
+          w45.tree.indentation() <= 12
+          and all("    (" not in w45.tree.topLevelItem(i).text(0)
+                  for i in range(w45.tree.topLevelItemCount())),
+          str(w45.tree.topLevelItem(0).text(0)) if w45.tree.topLevelItemCount() else "")
+finally:
+    w45.close()
+    w45.deleteLater()
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
