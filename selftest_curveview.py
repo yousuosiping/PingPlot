@@ -3425,11 +3425,16 @@ try:
           w45.file_tree.indentation() == 0
           and w45.file_tree.columnWidth(0) == 170, 
           f"{w45.file_tree.indentation()}/{w45.file_tree.columnWidth(0)}")
-    check("工作区树缩进收紧、文件名与列数间距变小",
-          w45.tree.indentation() <= 12
+    check("工作区组名/列名完全靠左（缩进 0、组名无 4 空格）",
+          w45.tree.indentation() == 0
           and all("    (" not in w45.tree.topLevelItem(i).text(0)
                   for i in range(w45.tree.topLevelItemCount())),
           str(w45.tree.topLevelItem(0).text(0)) if w45.tree.topLevelItemCount() else "")
+    top45 = w45.tree.topLevelItem(0)
+    expanded45 = top45.isExpanded()
+    w45._on_tree_double_clicked(top45, 0)
+    check("缩进 0 后双击组名仍能展开/收起",
+          top45.isExpanded() != expanded45, str(top45.isExpanded()))
 finally:
     w45.close()
     w45.deleteLater()

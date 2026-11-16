@@ -187,7 +187,7 @@ QTreeWidget {{
     background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 8px;
     alternate-background-color: #fafbfc; outline: none;
 }}
-QTreeWidget::item {{ padding: 1px 2px; color: {FG}; border-radius: 4px; }}
+QTreeWidget::item {{ padding: 1px 0px; color: {FG}; border-radius: 4px; }}
 QTreeWidget::item:selected {{ background: #dfe9f7; color: {FG}; }}
 /* 分支/缩进那一格也要跟着选中色，否则选中行最左侧会多出一块"系统高亮"
    的小矩形（和行底不同色，看着像多画了个框） */
@@ -6386,7 +6386,8 @@ class MainWindow(QMainWindow):
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
-        self.tree.setIndentation(12)
+        self.tree.setIndentation(0)
+        self.tree.setRootIsDecorated(False)
         self.tree.setIconSize(QSize(14, 14))
         self.tree.setAlternatingRowColors(True)
         self.tree.itemChanged.connect(self._on_tree_changed)
@@ -7340,6 +7341,10 @@ class MainWindow(QMainWindow):
 
     def _on_tree_double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         data = item.data(0, Qt.UserRole)
+        if data and data[0] == "group":
+            # 缩进设 0 后没有展开箭头了：双击组名展开/收起，保住这个操作
+            item.setExpanded(not item.isExpanded())
+            return
         if data and data[0] == "group_x":
             self._ask_group_x(data[1])
             return
