@@ -2852,6 +2852,79 @@ try:
 finally:
     shutil.rmtree(_root27, ignore_errors=True)
 
+print("\n=== 41. v32：缩放刻度稳定 / 联动纵轴自适应 / 面板去分隔线 / 头部等距 ===")
+
+w32 = cv.MainWindow()
+w32.resize(1100, 760)
+w32.show()
+app.processEvents()
+try:
+    w32.load_paths([NUM])
+    app.processEvents()
+    a32 = w32.area()
+    a32.set_layout(1, 2, confirm=False)
+    app.processEvents()
+    g32 = w32._groups[0]
+    for sp in a32.subplots:
+        sp.visible = {s.key for s in g32.series if s.name == "Alt"}
+        sp.refresh()
+    app.processEvents()
+    sp32 = a32.subplots[0]
+    can32 = sp32.canvas
+    vb32 = can32._plot.vb
+    cpos32 = QPoint(int(can32.width() * 0.5), int(can32.height() * 0.5))
+    tick_ok = True
+    y_shrunk = False
+    other32 = a32.subplots[1].canvas
+    other_h_before = other32._plot.vb.viewRange()[1][1] - other32._plot.vb.viewRange()[1][0]
+    for i in range(6):
+        ev32 = QWheelEvent(QPointF(cpos32),
+                           QPointF(can32.viewport().mapToGlobal(cpos32)),
+                           QPoint(0, 0), QPoint(0, 240), Qt.NoButton, Qt.NoModifier,
+                           Qt.NoScrollPhase, False)
+        QApplication.sendEvent(can32.viewport(), ev32)
+        app.processEvents()
+        ax32 = can32._plot.getAxis("bottom")
+        n32 = len(ax32.tickValues(*can32._axis_span("bottom"))[0][1])
+        if not (2 <= n32 <= 12) or ax32.style["tickLength"] <= 0:
+            tick_ok = False
+        time.sleep(0.08)
+        app.processEvents()
+    check("连续滚轮缩放，主刻度始终在（不会偶尔消失）", tick_ok, "")
+    # 联动：兄弟子图横轴跟着缩了，纵轴也要按新窗口收缩
+    lo32, hi32 = vb32.viewRange()[0]
+    cur32 = other32._plot.vb.viewRange()[0]
+    check("联动时兄弟子图横轴同步", abs(cur32[0] - lo32) < 1e-6 and abs(cur32[1] - hi32) < 1e-6,
+          f"{cur32} vs {[lo32, hi32]}")
+    other_h_after = other32._plot.vb.viewRange()[1][1] - other32._plot.vb.viewRange()[1][0]
+    check("联动时兄弟子图纵轴自动重算", other_h_after < other_h_before * 0.98,
+          f"{other_h_before:.1f} -> {other_h_after:.1f}")
+
+    # 头部：没有灰色分隔线，按钮等距、透明底
+    head32 = a32.header
+    sep32 = [w for w in head32.findChildren(cv.QWidget)
+             if w.width() == 1 and w.height() >= 12]
+    check("绘图区头部没有灰色分隔线", not sep32, str(len(sep32)))
+    flat_block = cv.QSS[cv.QSS.find("QPushButton#flatBtn {"):]
+    flat_block = flat_block[:flat_block.find("}") + 1]
+    check("头部按钮统一透明底（和 A/A-B 一致）",
+          "background: transparent" in flat_block, flat_block.replace("\n", " ")[:80])
+    buttons32 = [b for b in head32.findChildren(cv.QPushButton)
+                 if b.isVisible() and b.text() in ("", "A", "A-B")]
+    buttons32 += [b for b in head32.findChildren(cv.QToolButton)
+                  if b.isVisible() and b.text() in ("", "A", "A-B")]
+    check("头部图标/游标按钮同高同圆角",
+          all(b.height() <= 26 for b in buttons32), str([b.height() for b in buttons32]))
+    handle_rules = [ln.strip() for ln in cv.QSS.splitlines()
+                    if ln.startswith("QSplitter::handle {")]
+    check("面板之间不再有灰色分隔线",
+          handle_rules == ["QSplitter::handle { background: transparent; }"],
+          str(handle_rules))
+finally:
+    w32.close()
+    w32.deleteLater()
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

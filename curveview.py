@@ -393,15 +393,15 @@ QPushButton {{
 }}
 QPushButton:hover {{ background: #f1f3f7; border-color: #d3d8e0; }}
 QPushButton:pressed {{ background: #e6e9ef; }}
-/* 绘图区头部的按钮：淡底、无描边。有描边的圆角按钮贴着分隔线，总显得
-   "差半个像素"，淡底填充则完全没有这个边界问题。 */
+/* 绘图区头部的按钮：默认完全透明（和 A / A-B 一致），只在悬停/按下时浮一层
+   浅底；不再用灰底方块，几个按钮看起来才是等距的一排。 */
 QPushButton#flatBtn {{
-    background: #f2f4f8; border: none; border-radius: 7px;
-    padding: 4px 11px; color: {FG};
+    background: transparent; border: none; border-radius: 7px;
+    padding: 4px 7px; color: {FG};
 }}
-QPushButton#flatBtn:hover {{ background: #e8ecf3; }}
-QPushButton#flatBtn:pressed {{ background: #dde3ec; }}
-/* 开关型头部按钮（AB 分析）：开启时用强调色底 */
+QPushButton#flatBtn:hover {{ background: #eef1f6; }}
+QPushButton#flatBtn:pressed {{ background: #e4e8ef; }}
+/* 开关型头部按钮：开启时用强调色底 */
 QPushButton#flatBtn:checked {{ background: #dfe9f7; color: #17539b; }}
 /* 不给 tab 部件的 pane 子控件写规则：只要写了（哪怕 border: none），Qt 就会在
    tab 栏最顶上多画一条 1px 的白线——页面本身有自己的白底，这条线纯属多余。 */
@@ -413,9 +413,6 @@ QTabBar::tab {{
 QTabBar::tab:selected {{ background: {PANEL_BG}; color: {FG}; }}
 QTabBar::tab:hover {{ background: #eceff4; color: {FG}; }}
 QTabBar::tab:selected:hover {{ background: {PANEL_BG}; }}
-QSplitter::handle {{ background: {BORDER}; }}
-QSplitter::handle:horizontal {{ width: 3px; }}
-QSplitter::handle:vertical {{ height: 3px; }}
 QHeaderView::section {{
     background: #f2f4f7; border: none; border-right: 1px solid #e8ebf0;
     padding: 4px 5px; color: {FG_MUTED};
@@ -2011,34 +2008,43 @@ class PlotCanvas(pg.PlotWidget):
         length = geo.width() if side == "bottom" else geo.height()
         return float(lo), float(hi), max(40.0, float(length))
 
+    @staticmethod
+    def _nice_major(span: float, length_px: float) -> float:
+        """按视野跨度与像素长度挑一个"好看"的主刻度间距（1/2/2.5/5 ×10^k）。"""
+        if not np.isfinite(span) or span <= 0 or length_px <= 0:
+            return 0.0
+        target = max(2.0, length_px / 80.0)      # 大约每 80px 一个主刻度
+        raw = span / target
+        mag = 10.0 ** math.floor(math.log10(raw))
+        step = mag
+        for m in (1.0, 2.0, 2.5, 5.0, 10.0):
+            step = m * mag
+            if span / step <= target:
+                break
+        return step
+
     def _sync_ticks(self) -> None:
         """按样式设置刻度线级别：无 / 主 / 主+次。
 
-        pyqtgraph 0.14 默认就带两级次刻度，所以"只显示主刻度"必须显式
-        设成 levels=[(major, 0)]；次刻度的间距取主刻度的 1/5。
-        主刻度间距随缩放变化，这里按当前视野重算，变了才重设（否则每帧
-        清一次 picture 会拖慢拖动）。
+        间距用 `_nice_major()` 自己算（约每 80px 一个主刻度），不再"先
+        setTickSpacing() 回自动、读到间距后又因签名没变而 continue"——那种
+        写法会把轴丢在自动的三级刻度上，主/次开关时灵时不灵，缩放时还会
+        因为 picture 反复失效看着像"刻度线偶尔消失"。
         """
         mode = getattr(self._style, "ticks", "major")
+        tick_len = self._tick_len_px()
         for side in ("bottom", "left"):
             ax = self._plot.getAxis(side)
             lo, hi, length = self._axis_span(side)
-            # DateAxisItem 自己按日期算刻度，且在第一次 paint 前没有
-            # fontMetrics，调 tickSpacing 会 AttributeError——它不参与
-            # "主/次刻度"开关，只按下面的 tickLength 处理
             if isinstance(ax, pg.DateAxisItem) and not isinstance(ax, _ClockAxisItem):
-                if mode == "none":
-                    ax.setStyle(tickLength=0)
-                else:
-                    ax.setStyle(tickLength=self._tick_len_px())
+                # 日期轴自己算刻度（且首帧前没有 fontMetrics），只控制长度
+                sig = (mode, "date", tick_len)
+                if self._tick_sig.get(side) == sig:
+                    continue
+                self._tick_sig[side] = sig
+                ax.setStyle(tickLength=0 if mode == "none" else tick_len)
                 continue
-            try:
-                ax.setTickSpacing()         # 先回自动，才能读到"自动主间距"
-                levels = ax.tickSpacing(lo, hi, length)
-            except (ValueError, TypeError, AttributeError):
-                levels = []
-            major = float(levels[0][0]) if levels else 0.0
-            tick_len = self._tick_len_px()
+            major = self._nice_major(abs(float(hi) - float(lo)), length)
             sig = (mode, round(major, 9), int(length // 8), tick_len)
             if self._tick_sig.get(side) == sig:
                 continue
@@ -4905,7 +4911,6 @@ class PlotArea(QWidget):
         )
         h.addWidget(self.btn_close_area)
 
-        h.addWidget(self._header_sep())
 
         h.addWidget(cap("布局"))
         self.spin_rows = QSpinBox()
@@ -4939,7 +4944,6 @@ class PlotArea(QWidget):
         # 纵向量程上，从来没人想看；不同横轴的格子也不会互相拉扯
         # （见 _apply_link 里按横轴标签过滤）。
 
-        h.addWidget(self._header_sep())
 
         # —— 数据分析：筛选 / 频谱 / 游标（v28 起都改成小图标按钮，
         #    悬停看说明；空间全留给布局和画图）——
@@ -5010,7 +5014,7 @@ class PlotArea(QWidget):
         b.setObjectName("flatBtn")
         b.setIcon(_glyph_icon(kind, 16, FG))
         b.setIconSize(QSize(16, 16))
-        b.setFixedSize(28, 24)
+        b.setFixedSize(26, 24)
         b.setCursor(Qt.PointingHandCursor)
         b.setToolTip(tip)
         return b
@@ -5219,6 +5223,9 @@ class PlotArea(QWidget):
                 # 一帧一帧地画，联动反而比单格更卡。
                 if self._link_user:
                     sp.canvas._mark_busy()
+                    # 横轴一起缩放了，纵轴也得按新窗口重新取范围：
+                    # 否则兄弟子图里峰值的尖顶会跑出画面（只剩一段平线）
+                    sp.canvas._arm_yfit()
         finally:
             self._link_guard = False
 
@@ -8207,7 +8214,13 @@ class MainWindow(QMainWindow):
     def _flash(self, text: str, ms: int = 6000) -> None:
         """状态栏右侧临时提示。不能用 showMessage——那会盖掉左侧读数。"""
         self._hint.setText(text)
-        QTimer.singleShot(ms, lambda: self._hint.setText(""))
+        def _clear_hint():
+            # 窗口可能已经销毁（自测/关窗后定时器才到点），别让回调炸掉
+            try:
+                self._hint.setText("")
+            except RuntimeError:
+                pass
+        QTimer.singleShot(ms, _clear_hint)
 
     def _on_cursor(self, canvas: PlotCanvas, xd: float, values: dict[str, float]) -> None:
         """状态栏读数：横轴是北京时间列时，时刻也按北京时间写。

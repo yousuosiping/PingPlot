@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v31**（`curveview.py` 8369 行，自测 545 条全通过）
+> 当前版本：**v32**（`curveview.py` 8382 行，自测 552 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -51,8 +51,8 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 | 文件 | 作用 |
 |---|---|
 | `curveview.py` | **主程序**，单文件（含 UI、绘图、统计、工程存取） |
-| `selftest_curveview.py` | **自测**，40 节 / 545 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v31.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
+| `selftest_curveview.py` | **自测**，41 节 / 552 条断言，offscreen 跑 |
+| `shot_v10.py` … `shot_v32.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
 | `curveview.cvproj.json` | 一份示例工程（早期版本存的，字段不全，仅作参考） |
@@ -170,8 +170,10 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 |---|---|---|
 | 数字格式 | 默认 **2 位小数**；`|v| < 0.01` 或 `≥ 1e5` 用**科学计数**；整数部分**万分隔**（每 4 位一个窄空格 U+2009） | `_fmt_value()` / `_group4()` |
 | 网格 | 三档：不显示 / 主网格 / 主次网格；主次网格都由自己铺（线宽随子图缩放） | `PlotStyle.grid` + `_update_grids()` |
-| 刻度线 | 三档：不显示 / 主刻度 / 主次刻度；长度与线宽随子图缩放，关掉时不画零长度小方块 | `PlotStyle.ticks` + `_sync_ticks()` + `_NoZeroTicksMixin` |
+| 刻度线 | 三档：不显示 / 主刻度 / 主次刻度；间距按「每 80px 一个主刻度」自己算，缩放不丢；长度与线宽随子图缩放 | `PlotStyle.ticks` + `_sync_ticks()` + `_nice_major()` + `_NoZeroTicksMixin` |
 | 图例 | 默认只写列名（`legend_tag=False`）；半透明白底、可拖动（事件过滤里用 autoAnchor） | `PlotStyle.legend_tag` + `LegendItem` brush/pen + `PlotCanvas.eventFilter` |
+| 联动 | 横轴相同才联动；联动时兄弟子图纵轴也按新窗口重算（`_arm_yfit`） | `PlotArea._apply_link()` |
+| 面板 | 分栏把手透明、悬停才显色，不再画灰色分隔线 | `QSplitter::handle` QSS |
 | 顶栏 | 真 QMenuBar（文件/绘图样式/导出图片/视图）贴在窗口最顶，标题不再带 curveview；应用有矢量图标 | `_build_menubar()` / `_app_icon()` |
 | 线宽 | 默认 **100%**（基准本身已含原来的 3 倍粗细） | `PlotStyle.line_width = 100.0`；旧工程按 /3 换算 |
 | AB 读数 | **只写数字**；A 的读数在竖线**左侧**、B 的在**右侧**（锚点固定，不自动翻边） | `_refresh_ab_marks()` |
@@ -230,17 +232,17 @@ CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 545 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 552 条 PASS
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
-python shot_v31.py
+python shot_v32.py
 ```
 
 - 断言写法：`check("描述", 条件, "失败时打印的值")`，按 `=== N. 标题 ===` 分节（1~39）。
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 545）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 552）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -297,7 +299,7 @@ python -m py_compile curveview.py selftest_curveview.py
 python selftest_curveview.py        # 记下 PASS 条数与"全部通过"，退出码应为 0
 
 # 2) 看一眼现状
-python shot_v31.py                  # 出 3 张图：窗口/头部/菜单栏
+python shot_v32.py                  # 出 3 张图：窗口/头部/缩放刻度
 ```
 
 改动时请遵守：
@@ -324,6 +326,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 图标按钮（筛选/频谱/复制/清空/缩放）+ 游标三档并排 + 窄数字框
 → v29 北京时间按「时分秒+毫秒」打包整数解析（BJTimeInt=55246050 → 05:52:46.050），轴刻度间距≥1s 不带毫秒
 → v30 顶栏改真菜单栏（去掉 curveview 标题、加矢量图标）、图例可拖+半透明白底、网格/刻度各三档（含次网格）、线宽默认 100%、游标 A/A-B 开关、3D 轴选择改可搜索列表
-→ **v31 网格改成自己铺（修刻度线消失/斜线/线宽不随尺寸）、刻度线关掉时不再留零长度小方块、图例真能拖（autoAnchor）、菜单直点、3D 转二维保留 X/Y、清空回 2D**。
+→ v31 网格改成自己铺（修刻度线消失/斜线/线宽不随尺寸）、刻度线关掉时不再留零长度小方块、图例真能拖（autoAnchor）、菜单直点、3D 转二维保留 X/Y、清空回 2D
+→ **v32 刻度间距自己算（缩放不再偶尔丢刻度）、联动缩放时兄弟子图纵轴跟着重算、面板间去掉灰色分隔线、头部按钮等距+透明底**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
