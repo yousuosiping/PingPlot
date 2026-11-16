@@ -2320,8 +2320,6 @@ class PlotCanvas(pg.PlotWidget):
             left = self._style.y_label if show else ""
         self._plot.setLabel("left", left, **kw)
         self._plot.setLabel("bottom", self._xlabel if show else "", **kw)
-        if self._right_keys:
-            self._plot.setLabel("right", "右 Y 轴" if show else "", **kw)
         axis = self._plot.getAxis("left")
         if axis is not None:
             axis.setStyle(showValues=not self._stacked)
@@ -2346,20 +2344,29 @@ class PlotCanvas(pg.PlotWidget):
         if not items:
             self._legend.setVisible(False)
             return
+        right_keys = getattr(self, "_right_keys", set())
         for k, item in items:
             name, tag = self._meta.get(k, (k, ""))
-            self._legend.addItem(item, f"{tag}/{name}" if (tag_on and tag) else name)
+            text = f"{tag}/{name}" if (tag_on and tag) else name
+            if k in right_keys:
+                text += "  →右"
+            self._legend.addItem(item, text)
         # 图例文字的字体/字形/字号。注意 LabelItem.setText 只认
         # family / size / bold / italic 这四个键（"font-family" 那种
         # CSS 键名放进去永远不渲染）；且 opts 改完必须重新 setText
         # 才会重建 HTML——只 setAttr 不 setText 是改不动显示的。
         fam = st.font_family or QApplication.font().family()
         size_css = f"{max(7, self.eff_font_pt())}pt"
-        for _sample, label in self._legend.items:
+        for (key, _item), label in zip(items, [it[1] for it in self._legend.items]):
             label.setAttr("family", fam)
             label.setAttr("size", size_css)
             label.setAttr("bold", bool(st.font_bold))
             label.setAttr("italic", bool(st.font_italic))
+            # 右轴曲线：名字用曲线自己的颜色 + “→右”，和左轴曲线区分
+            if key in right_keys:
+                label.setAttr("color", self._color.get(key, PLOT_FG))
+            else:
+                label.setAttr("color", PLOT_FG)
             label.setText(label.text)
         self._legend.setVisible(True)
 
@@ -4583,14 +4590,6 @@ class SubPlot(QFrame):
             m.addAction("转为二维曲线（保留 X/Y 轴）", self._back_to_2d_keep_xy)
         else:
             m.addAction("3D 曲线（指定 X / Y / Z 列）…", self._ask_3d)
-        area = getattr(self, "owner_area", None)
-        if area is not None and len(area.subplots) > 1:
-            sub = m.addMenu("与其它子图交换位置")
-            for other in area.subplots:
-                if other is self:
-                    continue
-                sub.addAction(other.display_name(),
-                              lambda _c=False, o=other: area.swap_subplots(self, o))
         disp = m.addMenu("显示方式")
         for text, mode in (("原始值", "raw"), ("归一化 0-1", "norm")):
             act = disp.addAction(text)

@@ -3849,6 +3849,13 @@ try:
     check("右轴不改原始读数",
           np.allclose(sp52.canvas._data[roll52.key][1], roll52.y.astype(float),
                       equal_nan=True), "")
+    check("右轴不再显示“右 Y 轴”标题",
+          not getattr(sp52.canvas._plot.getAxis("right"), "labelText", ""), "")
+    check("图例用颜色+箭头标出右轴曲线",
+          any("→右" in it[1].text for it in sp52.canvas._legend.items), "")
+    _menu52 = sp52._build_menu()
+    check("子图右键不再有“交换位置”",
+          all("交换" not in a.text() for a in _menu52.actions()), "")
 
     sp52.set_right_keys(set())
     app.processEvents()
