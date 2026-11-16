@@ -2869,8 +2869,11 @@ try:
           not sp31._in_3d and sp31._stack.currentIndex() == 0, "")
     # 菜单里的样式/导出是直接动作，不再套一层
     acts31 = {a.text(): a for a in w28.menuBar().actions()}
-    check("菜单栏的绘图样式/导出图片是直接动作",
-          acts31["绘图样式"].menu() is None and acts31["导出图片"].menu() is None, "")
+    check("绘图样式是直接动作，导出图片是两项菜单",
+          acts31["绘图样式"].menu() is None
+          and acts31["导出图片"].menu() is not None
+          and [a.text() for a in acts31["导出图片"].menu().actions()]
+          == ["导出当前绘图区…", "批量导出图片…"], "")
     check("选列按钮没有下三角",
           "▾" not in sp31._build_menu().actions()[0].text(), "")
 
@@ -3594,7 +3597,7 @@ try:
     app.processEvents()
 
     p_wide = os.path.join(_root48, "wide.csv")
-    check("宽表导出成功", w48.export_data(p_wide, scope="area", wide=True) == p_wide, "")
+    check("宽表导出成功", w48.export_data(p_wide, scope="area") == p_wide, "")
     import csv as _csv
     with open(p_wide, encoding="utf-8-sig", newline="") as fh:
         rows48 = list(_csv.reader(fh))
@@ -3607,7 +3610,7 @@ try:
     check("宽表有数据行", len(rows48) > 5, str(len(rows48)))
 
     p_ab = os.path.join(_root48, "ab.csv")
-    w48.export_data(p_ab, scope="area", wide=True, ab_only=True)
+    w48.export_data(p_ab, scope="area", ab_only=True)
     with open(p_ab, encoding="utf-8-sig", newline="") as fh:
         rows_ab = list(_csv.reader(fh))[1:]
     times = []
@@ -3618,15 +3621,6 @@ try:
           bool(times) and min(times) >= 210.0 - 1e-6 and max(times) <= 230.0 + 1e-6,
           f"{min(times) if times else None}..{max(times) if times else None}")
 
-    p_long = os.path.join(_root48, "long.csv")
-    check("长表导出成功", w48.export_data(p_long, scope="sub", wide=False) == p_long, "")
-    with open(p_long, encoding="utf-8-sig", newline="") as fh:
-        rows_long = list(_csv.reader(fh))
-    check("长表表头正确", rows_long[0] == ["数据源", "曲线", "时间", "值"],
-          str(rows_long[0]))
-    check("长表只含当前子图两条曲线",
-          {r[1] for r in rows_long[1:]} == {"Alt", "Roll"},
-          str({r[1] for r in rows_long[1:]}))
 finally:
     w48.close()
     w48.deleteLater()
@@ -3665,6 +3659,83 @@ finally:
     w49.close()
     w49.deleteLater()
     shutil.rmtree(_root49, ignore_errors=True)
+    app.processEvents()
+
+print("\n=== 50. v43：派生通道 / 表达式 ===")
+_root50 = tempfile.mkdtemp()
+w50 = cv.MainWindow()
+w50.resize(1100, 760)
+w50.show()
+app.processEvents()
+try:
+    w50.load_paths([NUM])
+    app.processEvents()
+    g50 = w50._groups[0]
+    n50 = len(g50.header)
+    key_ft = w50.add_derived_column(g50, "Alt_ft", "Alt*3.28084")
+    app.processEvents()
+    check("派生列进入表头/数据", len(g50.header) == n50 + 1
+          and g50.header[-1] == "Alt_ft", str(g50.header[-1:]))
+    idx_alt = g50.header.index("Alt")
+    idx_ft = g50.header.index("Alt_ft")
+    check("表达式按列计算",
+          np.allclose(g50.num[idx_ft], g50.num[idx_alt] * 3.28084, equal_nan=True),
+          "")
+    check("派生列在曲线列表里",
+          any(s.name == "Alt_ft" for s in g50.series), "")
+    check("派生列默认画到当前子图",
+          key_ft in w50.subplot().visible, str(len(w50.subplot().visible)))
+    check("工作区树出现派生列",
+          any(w50.tree.topLevelItem(0).child(j).text(0) == "Alt_ft"
+              for j in range(w50.tree.topLevelItem(0).childCount())), "")
+
+    w50.add_derived_column(g50, "Alt_s", "smooth(Alt, 5)")
+    idx_s = g50.header.index("Alt_s")
+    check("smooth 结果长度/范围合理",
+          g50.num[idx_s].size == g50.rows
+          and np.nanmin(g50.num[idx_s]) >= np.nanmin(g50.num[idx_alt])
+          and np.nanmax(g50.num[idx_s]) <= np.nanmax(g50.num[idx_alt]),
+          "")
+    w50.add_derived_column(g50, "Alt_col", 'col("Alt") + 1')
+    check("col(\"列名\") 可用",
+          np.allclose(g50.num[g50.header.index("Alt_col")],
+                      g50.num[idx_alt] + 1, equal_nan=True), "")
+    w50.add_derived_column(g50, "Alt_x2", "Alt_ft * 2")
+    check("派生列能引用之前的派生列",
+          np.allclose(g50.num[g50.header.index("Alt_x2")],
+                      g50.num[idx_ft] * 2, equal_nan=True), "")
+
+    before50 = list(g50.header)
+    try:
+        w50.add_derived_column(g50, "bad", '__import__("os").system("x")')
+        bad_ok = False
+    except ValueError:
+        bad_ok = True
+    check("危险表达式被拒绝且不留下半截列",
+          bad_ok and g50.header == before50, str(g50.header[-2:]))
+
+    proj50 = os.path.join(_root50, "p50.json")
+    w50.save_project(proj50)
+    w50b = cv.MainWindow()
+    w50b.show()
+    app.processEvents()
+    try:
+        check("载入带派生通道的工程", w50b.load_project(proj50), "")
+        g50b = w50b._groups[0]
+        check("派生列在载入后重算出来",
+              "Alt_ft" in g50b.header and "Alt_x2" in g50b.header,
+              str(g50b.header[-4:]))
+        check("派生列数值与保存前一致",
+              np.allclose(g50b.num[g50b.header.index("Alt_ft")],
+                          g50.num[idx_ft], equal_nan=True), "")
+    finally:
+        w50b.close()
+        w50b.deleteLater()
+        app.processEvents()
+finally:
+    w50.close()
+    w50.deleteLater()
+    shutil.rmtree(_root50, ignore_errors=True)
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

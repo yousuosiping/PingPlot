@@ -14,9 +14,11 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import csv as csvmod
 import json
 import difflib
+import keyword
 import math
 import os
 import re
@@ -748,6 +750,8 @@ class Group:
     # 工作区里给这组数据选的"统一横轴"（列名；X_AUTO=跟随自动时间列）。
     # 改它等于把整组数据的 X 换掉：所有"没自定义横轴"的子图跟着变。
     x_col: str = X_AUTO
+    # 用户新增的派生通道：(列名, 表达式)，工程文件里按这个顺序重算
+    exprs: list[tuple[str, str]] = field(default_factory=list)
     _xcache: dict = field(default_factory=dict, repr=False)
 
     # -- 横轴 ----------------------------------------------------------
@@ -1322,6 +1326,103 @@ def build_series(g: Group) -> None:
                 lo=float(vals.min()), hi=float(vals.max()),
             )
         )
+
+
+_EXPR_NODES = (
+    ast.Expression, ast.BinOp, ast.UnaryOp, ast.Call, ast.Name, ast.Constant,
+    ast.Compare, ast.BoolOp, ast.IfExp, ast.Load,
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod,
+    ast.USub, ast.UAdd, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
+    ast.And, ast.Or, ast.Not,
+)
+
+
+def _eval_derived(g: Group, expr: str) -> np.ndarray:
+    """把用户表达式算成与 g.rows 等长的数组（受限 AST，不执行任意代码）。"""
+    expr = (expr or "").strip()
+    if not expr:
+        raise ValueError("表达式为空")
+    ns: dict[str, object] = {}
+    for i, name in enumerate(g.header):
+        arr = g.num[i] if i < len(g.num) else None
+        if arr is not None and name.isidentifier() and not keyword.iskeyword(name):
+            ns[name] = arr
+
+    def col(name: str):
+        i = next((i for i, h in enumerate(g.header) if h == name), None)
+        if i is None or g.num[i] is None:
+            raise ValueError(f"没有数值列：{name}")
+        return g.num[i]
+
+    def xbase() -> np.ndarray:
+        try:
+            arr = np.asarray(g.x_arr(g.x_idx)[0], dtype=float)
+            if arr.size == g.rows:
+                return arr
+        except Exception:
+            pass
+        return np.arange(g.rows, dtype=float)
+
+    def deriv(v, x=None):
+        y = np.asarray(v, dtype=float)
+        xx = np.asarray(x if x is not None else xbase(), dtype=float)
+        if y.size < 2 or xx.size != y.size:
+            return np.full(g.rows, np.nan)
+        try:
+            return np.gradient(y, xx, edge_order=1)
+        except (TypeError, ValueError):
+            return np.full(g.rows, np.nan)
+
+    def integ(v, x=None):
+        y = np.asarray(v, dtype=float)
+        xx = np.asarray(x if x is not None else xbase(), dtype=float)
+        if y.size < 2 or xx.size != y.size:
+            return np.full(g.rows, np.nan)
+        dx = np.diff(xx)
+        return np.concatenate(([0.0], np.cumsum(dx * (y[1:] + y[:-1]) / 2.0)))
+
+    def smooth(v, n=5):
+        y = np.asarray(v, dtype=float)
+        k = int(n)
+        if k < 3:
+            return y.copy()
+        k = min(k, 101)
+        k += 1 if k % 2 == 0 else 0
+        pad = k // 2
+        if y.size < 2:
+            return y.copy()
+        padded = np.pad(y, pad, mode="edge")
+        return np.convolve(padded, np.ones(k) / k, mode="valid")
+
+    funcs = {
+        "col": col, "deriv": deriv, "integ": integ, "smooth": smooth,
+        "sin": np.sin, "cos": np.cos, "tan": np.tan,
+        "asin": np.arcsin, "acos": np.arccos, "atan": np.arctan,
+        "sqrt": np.sqrt, "abs": np.abs, "exp": np.exp,
+        "log": np.log, "log10": np.log10, "where": np.where,
+        "clip": np.clip, "minimum": np.minimum, "maximum": np.maximum,
+        "pi": np.pi, "e": np.e,
+    }
+    tree = ast.parse(expr, mode="eval")
+    for node in ast.walk(tree):
+        if not isinstance(node, _EXPR_NODES):
+            raise ValueError(f"表达式里不允许：{type(node).__name__}")
+        if isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name) or node.func.id not in funcs:
+                raise ValueError("只能调用 sin/cos/col/deriv/smooth 等内置函数")
+    try:
+        val = eval(compile(tree, "<表达式>", "eval"),
+                   {"__builtins__": {}}, {**ns, **funcs})
+    except ValueError:
+        raise
+    except Exception as exc:            # noqa: BLE001
+        raise ValueError(f"表达式算不了：{exc}") from exc
+    arr = np.asarray(val, dtype=float)
+    if arr.ndim == 0:
+        arr = np.full(g.rows, float(arr))
+    if arr.shape != (g.rows,):
+        raise ValueError(f"结果长度 {arr.shape} 与数据行数 {g.rows} 不一致")
+    return arr
 
 
 def load_group(path: str, uid: str) -> Group:
@@ -5988,7 +6089,7 @@ def _font_families_for_dialog() -> list[str]:
 
 
 class ExportDataDialog(QDialog):
-    """导出数据：范围 / 宽表或长表 / 是否只导 A-B 区间。"""
+    """导出数据：范围 / 是否只导 A-B 区间（固定宽表）。"""
 
     def __init__(self, has_ab: bool, parent=None) -> None:
         super().__init__(parent)
@@ -6003,10 +6104,6 @@ class ExportDataDialog(QDialog):
             self.scope.addItem(text, key)
         self.scope.setCurrentIndex(1)
         form.addRow("范围", self.scope)
-        self.mode = QComboBox()
-        self.mode.addItem("宽表（按第一条曲线的时间对齐，线性插值）", True)
-        self.mode.addItem("长表（每条曲线的原始采样点）", False)
-        form.addRow("格式", self.mode)
         self.range = QComboBox()
         self.range.addItem("全部数据", False)
         self.range.addItem("只导 A-B 区间", True)
@@ -6019,10 +6116,88 @@ class ExportDataDialog(QDialog):
         box.rejected.connect(self.reject)
         form.addRow(box)
 
-    def options(self) -> tuple[str, bool, bool]:
-        return (self.scope.currentData(), bool(self.mode.currentData()),
-                bool(self.range.currentData()))
+    def options(self) -> tuple[str, bool]:
+        return (self.scope.currentData(), bool(self.range.currentData()))
 
+
+class DerivedDialog(QDialog):
+    """新建派生通道：选数据组、起名、写表达式、验证。"""
+
+    def __init__(self, groups: list[Group], index: int = 0, parent=None) -> None:
+        super().__init__(parent)
+        self.groups = groups
+        self.setWindowTitle("派生通道（表达式）")
+        self.setMinimumWidth(460)
+        form = QFormLayout(self)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+        self.group_combo = QComboBox()
+        for g in groups:
+            self.group_combo.addItem(g.tag, g.uid)
+        self.group_combo.setCurrentIndex(max(0, min(index, len(groups) - 1)))
+        form.addRow("数据组", self.group_combo)
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("新列名，如 Alt_ft")
+        form.addRow("列名", self.name_edit)
+        self.expr_edit = QLineEdit()
+        self.expr_edit.setPlaceholderText("如 Alt*3.28084 或 deriv(Alt)")
+        self.expr_edit.textChanged.connect(lambda _t: self.info.setText(""))
+        form.addRow("表达式", self.expr_edit)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        self.info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        form.addRow("", self.info)
+        tip = QLabel("可用：列名直接写；col(\"列名\") 取带空格/中文的列；"
+                     "sin/cos/sqrt/abs/exp/log/where/clip；"
+                     "deriv(y)/integ(y)/smooth(y,n) 默认用该组横轴。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        form.addRow("", tip)
+        row = QHBoxLayout()
+        self.btn_test = QPushButton("验证")
+        self.btn_test.clicked.connect(self._validate)
+        row.addWidget(self.btn_test)
+        row.addStretch(1)
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        row.addWidget(box)
+        form.addRow("", row)
+        self.group_combo.currentIndexChanged.connect(self._sync_columns)
+        self._sync_columns()
+
+    def group(self) -> Group | None:
+        uid = self.group_combo.currentData()
+        return next((g for g in self.groups if g.uid == uid), None)
+
+    def _sync_columns(self) -> None:
+        g = self.group()
+        if g is None:
+            return
+        names = [h for h, a in zip(g.header, g.num) if a is not None]
+        self.info.setText("可用列：" + "、".join(names[:12])
+                          + ("…" if len(names) > 12 else ""))
+        self.info.setToolTip("、".join(names))
+
+    def _validate(self) -> bool:
+        g = self.group()
+        if g is None:
+            self.info.setText("✗ 没有数据组")
+            return False
+        try:
+            arr = _eval_derived(g, self.expr_edit.text())
+        except ValueError as exc:
+            self.info.setText(f"✗ {exc}")
+            return False
+        finite = arr[np.isfinite(arr)]
+        lo = f"{finite.min():.6g}" if finite.size else "—"
+        hi = f"{finite.max():.6g}" if finite.size else "—"
+        self.info.setText(f"✓ {arr.size} 点，范围 {lo} ~ {hi}")
+        return True
+
+    def accept(self) -> None:
+        if self._validate():
+            super().accept()
 
 class StyleDialog(QDialog):
     """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽。"""
@@ -6586,18 +6761,19 @@ class MainWindow(QMainWindow):
         self.addAction(act_pload)
 
         m_file.addSeparator()
+        act_der = QAction("派生通道…", self)
+        act_der.setShortcut(QKeySequence("Ctrl+Shift+D"))
+        act_der.setToolTip("用表达式从现有列生成新曲线（如 Alt*3.28084）")
+        act_der.triggered.connect(lambda: self.open_derived_dialog())
+        m_file.addAction(act_der)
+        self.addAction(act_der)
+
         act_data = QAction("导出数据…", self)
         act_data.setShortcut(QKeySequence("Ctrl+Shift+E"))
         act_data.setToolTip("导出勾选的曲线数据为 CSV（可选 A-B 区间）")
         act_data.triggered.connect(lambda: self.export_data())
         m_file.addAction(act_data)
         self.addAction(act_data)
-
-        act_batch = QAction("批量导出图片…", self)
-        act_batch.setToolTip("把每个绘图区的每个子图导出成一个图片文件")
-        act_batch.triggered.connect(lambda: self.batch_export_images())
-        m_file.addAction(act_batch)
-        self.addAction(act_batch)
 
         m_file.addSeparator()
         act_quit = QAction("退出", self)
@@ -6613,12 +6789,18 @@ class MainWindow(QMainWindow):
         mb.addAction(act_style)
         self.addAction(act_style)
 
-        act_export = QAction("导出图片", self)
+        m_export = mb.addMenu("导出图片")
+        act_export = QAction("导出当前绘图区…", self)
         act_export.setShortcut(QKeySequence("Ctrl+S"))
         act_export.setToolTip("导出当前绘图区为图片")
         act_export.triggered.connect(self.export_image)
-        mb.addAction(act_export)
+        m_export.addAction(act_export)
         self.addAction(act_export)
+        act_batch = QAction("批量导出图片…", self)
+        act_batch.setToolTip("每个绘图区的每个子图各导出一张图片")
+        act_batch.triggered.connect(lambda: self.batch_export_images())
+        m_export.addAction(act_batch)
+        self.addAction(act_batch)
 
         m_view = mb.addMenu("视图")
         self.act_side = QAction("左栏（文件 / 工作区）", self)
@@ -7212,11 +7394,18 @@ class MainWindow(QMainWindow):
     def load_paths(self, paths: list[str]) -> None:
         """载入若干文件，追加到工作区（同名同路径的会替换，不产生重复）。"""
         ok, failed = 0, []
+        old_exprs = {os.path.abspath(g.path): list(g.exprs)
+                     for g in self._groups if g.exprs}
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             for p in paths:
                 try:
                     g = load_group(p, self._next_uid())
+                    for dname, dexpr in old_exprs.get(os.path.abspath(p), []):
+                        try:
+                            self._append_derived(g, dname, dexpr)
+                        except ValueError:
+                            pass
                 except (ValueError, OSError) as exc:
                     failed.append(str(exc))
                     continue
@@ -7520,6 +7709,7 @@ class MainWindow(QMainWindow):
             return menu
         if data and data[0] == "group":
             g = self._group_by_uid(data[1])
+            menu.addAction("派生通道…", lambda: self.open_derived_dialog(g))
             menu.addAction("设置 X 轴数据列…", lambda: self._ask_group_x(data[1]))
             menu.addAction("从工作区移除该文件", lambda: self.remove_group(data[1]))
             act = menu.addAction("恢复为自动时间列",
@@ -7649,6 +7839,9 @@ class MainWindow(QMainWindow):
             "app": "curveview", "version": 3,
             "files": [os.path.abspath(g.path) for g in self._groups],
             "series": series,
+            "derived_exprs": [
+                {"group": os.path.abspath(g.path), "name": name, "expr": expr}
+                for g in self._groups for name, expr in g.exprs],
             "current": self.tabs.currentIndex(),
             "window": self._window_state(),
             "areas": [self._area_dict(a) for a in self.areas()],
@@ -7753,8 +7946,8 @@ class MainWindow(QMainWindow):
             return dt.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
         return f"{float(v):.10g}"
 
-    def write_data_csv(self, path: str, series: list[dict], wide: bool = True) -> None:
-        """写 CSV：宽表按第一条曲线的时间对齐；长表保留各自采样点。"""
+    def write_data_csv(self, path: str, series: list[dict]) -> None:
+        """写 CSV：按第一条曲线的时间对齐，其余曲线线性插值。"""
         def clip(s: dict) -> tuple[np.ndarray, np.ndarray]:
             x = np.asarray(s["x"], dtype=float)
             y = np.asarray(s["y"], dtype=float)
@@ -7773,14 +7966,6 @@ class MainWindow(QMainWindow):
             raise ValueError("没有可导出的数据点")
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             w = csvmod.writer(f)
-            if not wide:
-                w.writerow(["数据源", "曲线", "时间", "值"])
-                for s, x, y in data:
-                    for xv, yv in zip(x, y):
-                        w.writerow([s["group"], s["name"],
-                                    self._fmt_export_x(xv, s["kind"]),
-                                    f"{float(yv):.10g}"])
-                return
             base_s, base_x, _base_y = data[0]
             w.writerow([base_s["xlabel"] or "时间"]
                        + [s["label"] for s, _x, _y in data])
@@ -7797,7 +7982,7 @@ class MainWindow(QMainWindow):
                               for v in (col[i] for col in interp)])
 
     def export_data(self, path: str | None = None, scope: str | None = None,
-                    wide: bool = True, ab_only: bool = False) -> str | None:
+                    ab_only: bool = False) -> str | None:
         """导出选中曲线数据：默认弹选项框，再选保存路径。"""
         if scope is None:
             a = self.area()
@@ -7805,7 +7990,7 @@ class MainWindow(QMainWindow):
             dlg = ExportDataDialog(has_ab, self)
             if dlg.exec() != QDialog.Accepted:
                 return None
-            scope, wide, ab_only = dlg.options()
+            scope, ab_only = dlg.options()
         if path is None:
             base = os.path.join(self._last_export_dir, "曲线数据.csv")
             path, _ = QFileDialog.getSaveFileName(
@@ -7819,7 +8004,7 @@ class MainWindow(QMainWindow):
             self._flash("没有可导出的曲线（先勾选曲线）", 6000)
             return None
         try:
-            self.write_data_csv(path, series, wide)
+            self.write_data_csv(path, series)
         except (OSError, ValueError) as e:
             self._flash(f"导出失败：{e}", 8000)
             return None
@@ -7882,6 +8067,76 @@ class MainWindow(QMainWindow):
         self._last_export_dir = folder
         self._flash(f"批量导出完成：{len(made)} 张图 → {folder}", 9000)
         return made
+
+    def _append_derived(self, g: Group, name: str, expr: str) -> str:
+        """算表达式并追加成新列（不刷新 UI，供载入工程/重载文件用）。"""
+        arr = _eval_derived(g, expr)
+        base = (name or "").strip() or f"派生{len(g.header) + 1}"
+        base = re.sub(r"\s+", " ", base)
+        uniq, k = base, 2
+        while uniq in g.header:
+            uniq = f"{base}_{k}"
+            k += 1
+        g.header.append(uniq)
+        g.num.append(arr)
+        g.exprs.append((uniq, expr))
+        build_series(g)
+        return uniq
+
+    def add_derived_column(self, g: Group | None, name: str, expr: str,
+                           activate: bool = True) -> str:
+        """从 UI 新建派生通道：重算工作区/树，并默认画到当前子图。"""
+        if g is None:
+            raise ValueError("没有可用的数据组")
+        col = self._append_derived(g, name, expr)
+        for a in self.areas():
+            a.set_groups(self._groups)
+        self._assign_colors()
+        self._rebuild_tree()
+        key = f"{g.uid}/{len(g.num) - 1}"
+        sp = self.subplot()
+        if activate and sp is not None:
+            sp.visible.add(key)
+            sp.refresh()
+        self._mark_dirty()
+        self._flash(f"已添加派生通道：{col}", 6000)
+        return key
+
+    def open_derived_dialog(self, group: Group | None = None) -> None:
+        if not self._groups:
+            self._flash("先载入数据再建派生通道", 5000)
+            return
+        if group is None:
+            a = self.area()
+            group = a.data_source_of(a.active) if a is not None else None
+        if group is None:
+            group = self._groups[0]
+        dlg = DerivedDialog(self._groups, self._groups.index(group), self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        try:
+            self.add_derived_column(dlg.group(), dlg.name_edit.text(),
+                                    dlg.expr_edit.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "派生通道", str(exc))
+
+    def _apply_derived_exprs(self, data: dict) -> None:
+        recs = data.get("derived_exprs") or []
+        if not recs:
+            return
+        for rec in recs:
+            ap = os.path.abspath(str(rec.get("group", "")))
+            g = next((g for g in self._groups
+                      if os.path.abspath(g.path) == ap), None)
+            if g is None:
+                continue
+            try:
+                self._append_derived(g, str(rec.get("name", "")),
+                                     str(rec.get("expr", "")))
+            except ValueError:
+                continue
+        for a in self.areas():
+            a.set_groups(self._groups)
 
     def save_project(self, path: str | None = None) -> str | None:
         """把文件列表 + 布局 + 数据范围 + AB 区间 + 颜色线型存成工程文件。"""
@@ -8100,6 +8355,7 @@ class MainWindow(QMainWindow):
         try:
             self._reset_for_project()
             self.load_paths(files)
+            self._apply_derived_exprs(data)
             self._apply_series_styles(data)
             self._apply_project(data)
         finally:
