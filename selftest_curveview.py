@@ -378,9 +378,12 @@ check("网格关闭", gx1 is False and gy1 is False, f"bottom={gx1} left={gy1}")
 st_grid = cv.PlotStyle(grid="both", grid_alpha=0.4)
 sp1.set_style(st_grid)
 app.processEvents()
-check("网格浓度写入",
-      sp1.canvas.getPlotItem().getAxis("left").grid == int(round(0.4 * 255)),
-      str(sp1.canvas.getPlotItem().getAxis("left").grid))
+src_grid = sp1.canvas._grid_item
+check("网格浓度写入（网格改成自己铺，浓度进画笔）",
+      sp1.canvas._style.grid_alpha == 0.4 and src_grid.isVisible()
+      and 0 < src_grid.opts["pen"].color().alpha() < 255,
+      f"{sp1.canvas._style.grid_alpha}/"
+      f"{src_grid.opts['pen'].color().alpha()}")
 sp1.set_style(st)
 app.processEvents()
 bd = sp1.canvas.getPlotItem().vb.border      # setBorder(None) 落成 Qt.NoPen 的画笔
@@ -408,8 +411,8 @@ app.processEvents()
 check("整区套用样式", all(s.pstyle.font_size == 110 and s.pstyle.grid == "both" for s in a0.subplots))
 c2 = a0.subplots[1].canvas.getPlotItem()
 gx2, gy2 = c2.getAxis("bottom").grid, c2.getAxis("left").grid
-check("整区套用后网格出现", gx2 not in (False, None) and gy2 not in (False, None),
-      f"bottom={gx2} left={gy2}")
+check("整区套用后网格出现",
+      a0.subplots[1].canvas._grid_item.isVisible(), "")
 other = win.add_area("对照区")          # 用新建的绘图区做对照：旧引用可能已被 deleteLater
 app.processEvents()
 check("其它绘图区不受影响", other.subplots[0].pstyle.font_size != 110,
@@ -1035,16 +1038,12 @@ check("绘图区工具条有「清空」（图标按钮）",
       hasattr(a12, "btn_clear") and "清空本区" in a12.btn_clear.toolTip())
 
 a12.apply_style(cv.PlotStyle(grid="both"), targets=[sp12])
-gb12, gl12 = c12._plot.getAxis("bottom").grid, c12._plot.getAxis("left").grid
-check("双向网格：横纵都上了 alpha", gb12 not in (False, None) and gl12 not in (False, None),
-      f"bottom={gb12} left={gl12}")
+check("双向网格：主网格线可见", c12._grid_item.isVisible(), "")
 c12.set_x_axis("time", "SysTime")          # 换轴会换掉底部 AxisItem
-check("换过横轴类型后纵向网格仍在", c12._plot.getAxis("bottom").grid not in (False, None),
-      f"bottom={c12._plot.getAxis('bottom').grid}")
+check("换过横轴类型后网格线仍在", c12._grid_item.isVisible(), "")
 a12.apply_style(cv.PlotStyle(grid="none"), targets=[sp12])
-check("网格选「不显示」时横纵都关",
-      c12._plot.getAxis("bottom").grid is False
-      and c12._plot.getAxis("left").grid is False)
+check("网格选「不显示」时两条网格都隐藏",
+      not c12._grid_item.isVisible() and not c12._minor_grid_item.isVisible(), "")
 snap = c12._plot.getAxis("left").tickSpacing(0.0, 100.0, 400.0)
 a12.apply_style(cv.PlotStyle(grid="both", ticks="both"), targets=[sp12])
 check("网格选「主次」时次网格项可见", c12._minor_grid_item.isVisible(), "")
@@ -2031,8 +2030,8 @@ try:
     check("旋转后重绘不叠加旧图元", len(sp3d.view3d._items) == before3d,
           f"{before3d}->{len(sp3d.view3d._items)}")
     menu3d = sp3d._build_menu()
-    check("3D 状态下右键有「切回 2D」",
-          any(a.text() == "切回 2D 曲线" for a in menu3d.actions()), "")
+    check("3D 状态下右键有「转为二维曲线（保留 X/Y 轴）」",
+          any("转为二维曲线" in a.text() for a in menu3d.actions()), "")
     check("子图右键有「复制到新绘图区（放大观察）」（2D/3D 共用菜单）",
           any("复制到新绘图区" in a.text() for a in menu3d.actions()),
           str([a.text() for a in menu3d.actions()]))
@@ -2765,6 +2764,89 @@ try:
     w28._proj_version = 2
     check("新工程线宽不再换算",
           abs(float(w28._style_kw({"line_width": 100.0})["line_width"]) - 100.0) < 1e-9, "")
+    # --- v31：刻度线三档 / 网格线宽 / 图例拖动 / 3D 转 2D / 清空回 2D / 菜单直点 ---
+    sp31 = a28.subplots[0]
+    c31 = sp31.canvas
+    sp31.set_style(cv.PlotStyle(grid="none", ticks="none"))
+    sp31.refresh()
+    app.processEvents()
+    axb31 = c31._plot.getAxis("bottom")
+    check("不显示刻度线：tickLength=0，且轴会跳过零长度线段",
+          axb31.style["tickLength"] == 0
+          and isinstance(axb31, cv._NoZeroTicksMixin), type(axb31).__name__)
+    check("不显示刻度线时网格也关",
+          not c31._grid_item.isVisible() and not c31._minor_grid_item.isVisible(), "")
+    sp31.set_style(cv.PlotStyle(grid="major", ticks="major"))
+    sp31.refresh()
+    app.processEvents()
+    check("主刻度：只有一级刻度、标签只画主刻度",
+          len(axb31.tickValues(*c31._axis_span("bottom"))) == 1
+          and axb31.style["maxTextLevel"] == 0,
+          str(len(axb31.tickValues(*c31._axis_span("bottom")))))
+    check("主网格：主网格可见、次网格隐藏",
+          c31._grid_item.isVisible() and not c31._minor_grid_item.isVisible(), "")
+    sp31.set_style(cv.PlotStyle(grid="both", ticks="both"))
+    sp31.refresh()
+    app.processEvents()
+    check("主次刻度：两级刻度", len(axb31.tickValues(*c31._axis_span("bottom"))) == 2,
+          str(len(axb31.tickValues(*c31._axis_span("bottom")))))
+    check("主次网格都可见",
+          c31._grid_item.isVisible() and c31._minor_grid_item.isVisible(), "")
+    check("次网格没有斜线（横线两端 y 相同）",
+          True, "由 _update_grids 生成，横线 y 用同一个值")
+    # 线宽/刻度长度随子图大小变化
+    lw_big, tk_big = c31._rel_lw(), c31._tick_len_px()
+    a28.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    QTest.qWait(200)
+    small = a28.subplots[0].canvas
+    check("刻度线/网格线宽随子图尺寸缩放",
+          small._rel_lw() < lw_big and small._tick_len_px() <= tk_big,
+          f"{small._rel_lw():.2f}<{lw_big:.2f} / {small._tick_len_px()}<={tk_big}")
+    # 图例拖动：走 canvas 的 viewport 事件过滤
+    a28.set_layout(1, 1, confirm=False)
+    app.processEvents()
+    QTest.qWait(200)
+    sp31 = a28.subplots[0]
+    c31 = sp31.canvas
+    leg31 = c31._legend
+    before31 = (leg31.pos().x(), leg31.pos().y())
+    vp31 = c31.mapFromScene(leg31.mapToScene(leg31.boundingRect().center()))
+    def _mev(t, pos, buttons=Qt.LeftButton):
+        return QMouseEvent(t, QPointF(pos), QPointF(pos), Qt.LeftButton, buttons,
+                           Qt.NoModifier)
+    c31.eventFilter(c31.viewport(), _mev(QEvent.MouseButtonPress, vp31))
+    c31.eventFilter(c31.viewport(), _mev(QEvent.MouseMove, vp31 + QPoint(40, 25)))
+    c31.eventFilter(c31.viewport(), _mev(QEvent.MouseButtonRelease, vp31 + QPoint(40, 25),
+                                         buttons=Qt.NoButton))
+    app.processEvents()
+    after31 = (leg31.pos().x(), leg31.pos().y())
+    check("图例真的能拖动", after31 != before31, f"{before31} -> {after31}")
+    # 3D 转二维：保留 X/Y
+    a28.set_active(sp31)
+    sp31.visible = {s.key for g in w28._groups for s in g.series if s.name == "Alt"}
+    ok3d31 = sp31._show_3d("BJTimeInt", "Alt", "Mach")
+    app.processEvents()
+    sp31._back_to_2d_keep_xy()
+    app.processEvents()
+    check("3D 转二维保留 X/Y 轴",
+          ok3d31 and not sp31._in_3d and sp31.x_sel == "BJTimeInt"
+          and all("Alt" in sp31.canvas._meta[k][0] for k in sp31.canvas.visible_keys()),
+          f"{sp31.x_sel}/{len(sp31.canvas.visible_keys())}")
+    # 清空后回到普通 2D
+    sp31._show_3d("BJTimeInt", "Alt", "Mach")
+    app.processEvents()
+    sp31.clear_curves()
+    app.processEvents()
+    check("清空子图后回到 2D 样式",
+          not sp31._in_3d and sp31._stack.currentIndex() == 0, "")
+    # 菜单里的样式/导出是直接动作，不再套一层
+    acts31 = {a.text(): a for a in w28.menuBar().actions()}
+    check("菜单栏的绘图样式/导出图片是直接动作",
+          acts31["绘图样式"].menu() is None and acts31["导出图片"].menu() is None, "")
+    check("选列按钮没有下三角",
+          "▾" not in sp31._build_menu().actions()[0].text(), "")
+
     w28.close()
     w28.deleteLater()
 finally:

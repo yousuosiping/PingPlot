@@ -1468,7 +1468,24 @@ class FrameItem(QGraphicsItem):
         self.update()
 
 
-class _ClockAxisItem(pg.AxisItem):
+class _NoZeroTicksMixin:
+    """tickLength=0 时 pyqtgraph 仍会 drawLine 一组零长度线段。
+
+    这些 0 长度线段在粗笔/抗锯齿下会渲染成贴着轴的小方块——就是用户看到的
+    "明明关掉刻度线，内侧还有一排小刻度"。这里把零长度项直接过滤掉，
+    刻度值文字（textSpecs）照旧画。
+    """
+
+    def drawPicture(self, p, axisSpec, tickSpecs, textSpecs):      # noqa: N802
+        ticks = [t for t in tickSpecs if t[1] != t[2]]
+        super().drawPicture(p, axisSpec, ticks, textSpecs)
+
+
+class _ValueAxisItem(_NoZeroTicksMixin, pg.AxisItem):
+    """普通数值轴：同样跳过零长度刻度线。"""
+
+
+class _ClockAxisItem(_NoZeroTicksMixin, pg.AxisItem):
     """北京时间的横轴：刻度画成 hh:mm:ss（数值是 epoch 秒，由 _bj_time_array 换好）。
 
     不用 DateAxisItem：它按机器本地时区出刻度，换台电脑就换了时刻。
@@ -1483,6 +1500,10 @@ class _ClockAxisItem(pg.AxisItem):
         # 刻度间距 ≥ 1 秒时不写毫秒：整排 ".050" 只是噪音
         return [_fmt_clock(v, with_ms=(spacing < 1.0)) if np.isfinite(v) else ""
                 for v in values]
+
+
+class _DateAxisItem(_NoZeroTicksMixin, pg.DateAxisItem):
+    """日期轴：只多一件事——关掉刻度线时不要留零长度的小方块。"""
 
 
 class RubberViewBox(pg.ViewBox):
@@ -1605,6 +1626,14 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_view_timer.setInterval(120)
         self._ab_view_timer.timeout.connect(self._refresh_ab_marks)
 
+        # 左轴也要用我们自己的 AxisItem：PlotWidget 默认那条在 tickLength=0 时
+        # 仍会画出零长度刻度（渲染成贴着轴的小方块），而且线宽改不了
+        axis_l = _ValueAxisItem("left")
+        axis_l.setPen(pg.mkPen(GRID, width=1))
+        axis_l.setTextPen(pg.mkPen(PLOT_FG))
+        axis_l.enableAutoSIPrefix(False)
+        self._plot.setAxisItems({"left": axis_l})
+
         axis = self._new_axis("bottom", "index")
         self._plot.setAxisItems({"bottom": axis})
         self._xkind = "index"
@@ -1643,14 +1672,20 @@ class PlotCanvas(pg.PlotWidget):
         self._legend.setFlag(QGraphicsItem.ItemSendsGeometryChanges, True)
         self._legend.setVisible(False)
 
-        # 次网格线（"显示主次网格线"才画）：主网格由 AxisItem 自己画，
-        # 次网格只能自己铺——用一条 NaN 断开的折线，跟着视野重算
+        # 主/次网格都自己铺（NaN 断开的折线，跟着视野重算）。
+        # 不用 AxisItem.setGrid：它会把刻度线延长成网格，刻度线被换成网格
+        # 那种淡色，于是"一开网格刻度线就看不见了"；而且线宽无法随子图缩放。
+        self._grid_item = pg.PlotDataItem(pen=pg.mkPen(None), connect="finite")
+        self._grid_item.setZValue(-6)
+        self._grid_item.setVisible(False)
+        self.addItem(self._grid_item, ignoreBounds=True)
         self._minor_grid_item = pg.PlotDataItem(pen=pg.mkPen(None), connect="finite")
         self._minor_grid_item.setZValue(-5)
         self._minor_grid_item.setVisible(False)
         self.addItem(self._minor_grid_item, ignoreBounds=True)
-        self._tick_len = 5
         self._tick_sig: dict[str, tuple] = {}
+        self._legend_dragging = False
+        self._legend_last = None
 
         self.scene().sigMouseMoved.connect(self._on_mouse_moved)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -1690,12 +1725,12 @@ class PlotCanvas(pg.PlotWidget):
     def _on_x_range(self, _vb, rng) -> None:
         self.range_changed.emit(self, "x", float(rng[0]), float(rng[1]))
         self._sync_ticks()
-        self._update_minor_grid()
+        self._update_grids()
 
     def _on_y_range(self, _vb, rng) -> None:
         self.range_changed.emit(self, "y", float(rng[0]), float(rng[1]))
         self._sync_ticks()
-        self._update_minor_grid()
+        self._update_grids()
 
     def _mark_busy(self) -> None:
         """进入"正在缩放"状态：关抗锯齿（渲染快 3~4 倍），停掉参考线广播。
@@ -1729,6 +1764,13 @@ class PlotCanvas(pg.PlotWidget):
             t = ev.type()
             if t == QEvent.MouseButtonPress:
                 if ev.button() == Qt.LeftButton:
+                    # 图例可拖动：按在图上时自己接管，别让 ViewBox 开始框选
+                    if self._legend.isVisible() and \
+                            self._legend.sceneBoundingRect().contains(
+                                self.mapToScene(ev.position().toPoint())):
+                        self._legend_dragging = True
+                        self._legend_last = self.mapToScene(ev.position().toPoint())
+                        return True
                     self.activated.emit(self)
                 else:
                     # 新的右键动作：先当"没拖过"，否则上一次平移会把
@@ -1740,6 +1782,17 @@ class PlotCanvas(pg.PlotWidget):
                 self._mark_busy()
                 self._busy_timer.start()
             elif t == QEvent.MouseMove:
+                if self._legend_dragging and (ev.buttons() & Qt.LeftButton):
+                    now = self.mapToScene(ev.position().toPoint())
+                    parent = self._legend.parentItem()
+                    if parent is not None and self._legend_last is not None:
+                        d = parent.mapFromScene(now) - parent.mapFromScene(self._legend_last)
+                        # 不能直接 setPos：图例挂在 GraphicsWidgetAnchor 上，
+                        # 每次几何变化都会按锚点重置位置（setPos 当场就被盖掉）。
+                        # 走 autoAnchor：它会把"最近的角"重新锚到新位置。
+                        self._legend.autoAnchor(self._legend.pos() + d)
+                    self._legend_last = now
+                    return True
                 if ev.buttons() & (Qt.LeftButton | Qt.RightButton):
                     self._busy_timer.start()
                     # 拖动中不刷视图：帧率掉一半，像素细节反而看不清
@@ -1751,6 +1804,10 @@ class PlotCanvas(pg.PlotWidget):
                     # 单独处理按下/松开，移动根本没进来）
                     self._on_mouse_moved(ev.position())
             elif t == QEvent.MouseButtonRelease:
+                if self._legend_dragging:
+                    self._legend_dragging = False
+                    self._legend_last = None
+                    return True
                 self._busy_timer.start()
             elif t == QEvent.Leave:
                 self.unsetCursor()
@@ -1798,9 +1855,9 @@ class PlotCanvas(pg.PlotWidget):
         if kind == "time" and _is_bj_time_col(getattr(self, "_xlabel", "")):
             axis = _ClockAxisItem(side)
         elif kind == "time":
-            axis = pg.DateAxisItem(orientation=side)
+            axis = _DateAxisItem(orientation=side)
         else:
-            axis = pg.AxisItem(side)
+            axis = _ValueAxisItem(side)
         axis.setPen(pg.mkPen(GRID, width=1))
         axis.setTextPen(pg.mkPen(PLOT_FG))
         # 关掉 SI 前缀：轴标题里没有单位，光一个 (×0.001) 只会让人看不懂；
@@ -1882,17 +1939,18 @@ class PlotCanvas(pg.PlotWidget):
         tick_font.setBold(style.font_bold)
         tick_font.setItalic(style.font_italic)
 
+        axis_lw = max(1.0, self._rel_lw())
         for side in ("left", "bottom"):
             ax = self._plot.getAxis(side)
-            ax.setStyle(tickFont=tick_font, tickTextOffset=3)
-            ax.setPen(pg.mkPen(GRID, width=1))
+            ax.setStyle(tickFont=tick_font, tickTextOffset=3, maxTextLevel=0)
+            ax.setPen(pg.mkPen(GRID, width=axis_lw))
             ax.setTextPen(pg.mkPen(PLOT_FG))
             ax.enableAutoSIPrefix(False)
 
         gx, gy = style.with_grid_lines()
         self._apply_grid(gx, gy, style.grid_alpha)
         self._sync_ticks()
-        self._update_minor_grid()
+        self._update_grids()
         self._apply_box_pen()
 
         # 轴标题的字号/字形跟随样式；不显示时传空串。
@@ -1921,18 +1979,29 @@ class PlotCanvas(pg.PlotWidget):
             self._plot.enableAutoRange(axis="y")
         self._apply_pens()
 
-    def _apply_grid(self, gx: bool, gy: bool, alpha: float) -> None:
-        """横/纵网格直接设在轴上，不走 PlotItem.showGrid()。
+    def _rel_lw(self) -> float:
+        """线宽基准（px）：随子图尺寸走，和字号用同一个指数。
 
-        showGrid() 只是去点右下角菜单里的两个复选框，再由复选框的信号回来
-        调 updateGrid()；复选框本来就是勾上的（默认双向网格），再勾一次不
-        发信号，于是新换上的 AxisItem 永远拿不到 grid —— 症状是"换了横轴
-        之后纵向网格线就没了"。这里直接给可见的两条轴设 alpha（网格就是
-        把轴上的刻度线延长，轴隐藏了也就不会画）。
+        刻度线/网格线原来写死 1px：单格时细得几乎看不见，2×2 又显得糊。
         """
-        a = max(0, min(255, int(round(alpha * 255))))
-        self._plot.getAxis("bottom").setGrid(a if gx else False)
-        self._plot.getAxis("left").setGrid(a if gy else False)
+        d = max(120.0, float(min(self.width(), self.height())))
+        return max(1.0, min(2.6, 1.5 * (d / 500.0) ** 0.34))
+
+    def _tick_len_px(self) -> int:
+        """刻度线长度（px）：小格子短一点，单格长一点。"""
+        d = max(120.0, float(min(self.width(), self.height())))
+        return int(round(max(4.0, min(9.0, 7.0 * (d / 500.0) ** 0.34))))
+
+    def _apply_grid(self, gx: bool, gy: bool, alpha: float) -> None:
+        """网格自己画（见 _update_grids）；这里只关掉 AxisItem 自带的网格。
+
+        早先用 `AxisItem.setGrid()`：它把刻度线延长成网格、刻度线本身也跟着
+        变成网格那种淡色，于是"选显示网格线之后刻度线就没了"。自己铺线之后
+        刻度线保持原样，线宽也能随子图自适应。
+        """
+        for side in ("bottom", "left"):
+            self._plot.getAxis(side).setGrid(False)
+        self._update_grids()
 
     def _axis_span(self, side: str):
         """该轴当前的 (lo, hi, 像素长度)：算刻度密度用。"""
@@ -1961,7 +2030,7 @@ class PlotCanvas(pg.PlotWidget):
                 if mode == "none":
                     ax.setStyle(tickLength=0)
                 else:
-                    ax.setStyle(tickLength=self._tick_len)
+                    ax.setStyle(tickLength=self._tick_len_px())
                 continue
             try:
                 ax.setTickSpacing()         # 先回自动，才能读到"自动主间距"
@@ -1969,7 +2038,8 @@ class PlotCanvas(pg.PlotWidget):
             except (ValueError, TypeError, AttributeError):
                 levels = []
             major = float(levels[0][0]) if levels else 0.0
-            sig = (mode, round(major, 9), int(length // 8))
+            tick_len = self._tick_len_px()
+            sig = (mode, round(major, 9), int(length // 8), tick_len)
             if self._tick_sig.get(side) == sig:
                 continue
             self._tick_sig[side] = sig
@@ -1977,7 +2047,7 @@ class PlotCanvas(pg.PlotWidget):
                 ax.setStyle(tickLength=0)
                 ax.setTickSpacing()
                 continue
-            ax.setStyle(tickLength=self._tick_len)
+            ax.setStyle(tickLength=tick_len)
             if major <= 0 or not np.isfinite(major):
                 ax.setTickSpacing()
             elif mode == "both":
@@ -1985,49 +2055,74 @@ class PlotCanvas(pg.PlotWidget):
             else:
                 ax.setTickSpacing(levels=[(major, 0.0)])
 
-    def _update_minor_grid(self) -> None:
-        """"主次网格线"：主网格 AxisItem 已画，这里补次网格。"""
-        item = getattr(self, "_minor_grid_item", None)
-        if item is None:
+    def _tick_levels(self, side: str):
+        """该轴当前的 (主刻度值表, 次刻度值表)；取不到就给空表。"""
+        ax = self._plot.getAxis(side)
+        lo, hi, length = self._axis_span(side)
+        try:
+            levels = ax.tickValues(lo, hi, length)
+        except (ValueError, TypeError, AttributeError):
+            levels = []
+        major = [float(v) for v in levels[0][1]] if levels else []
+        if len(levels) >= 2:
+            minor = [float(v) for v in levels[1][1]]
+        elif levels:
+            step = float(levels[0][0]) / 5.0
+            first = np.ceil(lo / step) * step
+            minor = [float(v) for v in np.arange(first, hi + step * 0.5, step)]
+        else:
+            minor = []
+        return major, minor
+
+    def _update_grids(self) -> None:
+        """自己铺主/次网格线。
+
+        为什么不用 AxisItem.setGrid：它是"把刻度线延长到 ViewBox 里"，刻度线
+        与网格共用同一支笔，一开网格刻度线就被换成网格的淡色，看着像消失了；
+        而且线宽写死在轴笔上，不能随子图缩放。自己铺线就能分别控制颜色/线宽，
+        刻度线保持原样。
+        """
+        if not hasattr(self, "_grid_item"):
             return
-        if getattr(self._style, "grid", "major") != "both":
-            item.setVisible(False)
-            return
+        mode = getattr(self._style, "grid", "major")
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
-        xs: list[float] = []
-        ys: list[float] = []
-        for side, vals, horizontal in (("bottom", xs, False), ("left", ys, True)):
-            ax = self._plot.getAxis(side)
-            lo, hi, length = self._axis_span(side)
-            try:
-                levels = ax.tickValues(lo, hi, length)
-            except (ValueError, TypeError, AttributeError):
-                levels = []
-            if len(levels) >= 2:
-                minors = list(levels[1][1])
-            elif levels:
-                major = float(levels[0][0])
-                step = major / 5.0
-                first = np.ceil(lo / step) * step
-                minors = list(np.arange(first, hi + step * 0.5, step))
-            else:
-                minors = []
-            vals.extend(float(v) for v in minors if lo <= v <= hi)
-        # 竖线（x=const）+ 横线（y=const），NaN 断开
-        px: list[float] = []
-        py: list[float] = []
-        for x in xs:
-            px += [x, x, np.nan]
-            py += [y0, y1, np.nan]
-        for y in ys:
-            px += [x0, x1, np.nan]
-            py += [y0, y1, np.nan]
-        col = QColor(GRID)
-        col.setAlphaF(max(0.08, min(0.85, self._style.grid_alpha * 0.8)))
-        item.setPen(pg.mkPen(col, width=0.8))
-        if px:
-            item.setData(px, py)
-        item.setVisible(bool(px))
+        if mode == "none":
+            for it in (self._grid_item, self._minor_grid_item):
+                it.setVisible(False)
+            return
+
+        bx, mx = self._tick_levels("bottom")
+        by, my = self._tick_levels("left")
+        lw = self._rel_lw()
+        alpha = float(getattr(self._style, "grid_alpha", 0.25))
+
+        def segments(xs, ys):
+            px: list[float] = []
+            py: list[float] = []
+            for x in xs:
+                if x0 <= x <= x1:
+                    px += [x, x, np.nan]
+                    py += [y0, y1, np.nan]
+            for y in ys:
+                if y0 <= y <= y1:
+                    px += [x0, x1, np.nan]
+                    py += [y, y, np.nan]
+            return px, py
+
+        def paint(item, xs, ys, a, width):
+            px, py = segments(xs, ys)
+            col = QColor(GRID)
+            col.setAlphaF(max(0.04, min(0.9, a)))
+            item.setPen(pg.mkPen(col, width=max(0.6, width)))
+            if px:
+                item.setData(px, py)
+            item.setVisible(bool(px))
+
+        paint(self._grid_item, bx, by, alpha, lw * 0.9)
+        if mode == "both":
+            paint(self._minor_grid_item, mx, my, alpha * 0.55, lw * 0.6)
+        else:
+            self._minor_grid_item.setVisible(False)
 
     def _apply_box_pen(self) -> None:
         """坐标框线：这条线就是子图的边界，灰色即可。
@@ -3219,7 +3314,7 @@ class ColumnPickerButton(QPushButton):
         self._sync_text()
 
     def _sync_text(self) -> None:
-        self.setText((self.value or "（选择列…）") + "   ▾")
+        self.setText(self.value or "（选择列…）")
         self.setToolTip("点击选择列（可输入关键字筛选）：" + (self.value or "未选"))
 
     def _open(self) -> None:
@@ -4252,7 +4347,7 @@ class SubPlot(QFrame):
         m = QMenu(self)
         m.addAction(f"设置横轴…（当前：{self.x_label()}）", self._ask_x)
         if self._in_3d:
-            m.addAction("切回 2D 曲线", self._back_to_2d)
+            m.addAction("转为二维曲线（保留 X/Y 轴）", self._back_to_2d_keep_xy)
         else:
             m.addAction("3D 曲线（指定 X / Y / Z 列）…", self._ask_3d)
         m.addSeparator()
@@ -4430,6 +4525,18 @@ class SubPlot(QFrame):
         self._in_3d = False
         self._stack.setCurrentWidget(self.canvas)
 
+    def _back_to_2d_keep_xy(self) -> None:
+        """3D 转回二维时，把 3D 的 X / Y 列直接当成二维图的横轴与曲线。"""
+        if self._3d_cols:
+            x_name, y_name, _z = self._3d_cols
+            keys = {s.key for g in self._groups for s in g.series if s.name == y_name}
+            if keys:
+                self.visible = keys
+            self.x_sel = x_name
+            self.refresh()
+            self.canvas.auto_range()
+        self._back_to_2d()
+
     def _ask_x(self) -> None:
         """挑横轴变量。列多的时候菜单会撑满整屏，所以改成"可筛选的列表"。"""
         dlg = AxisDialog(self.x_candidates(), self.x_sel, self)
@@ -4603,6 +4710,7 @@ class SubPlot(QFrame):
         if self.view3d is not None:
             self.view3d.clear_data()
         self.refresh()          # 里面会重算量程
+        self._back_to_2d()      # 清空后回到普通 2D 样式（不再停在空的 3D 页）
         self.changed.emit()
 
     def autoscale(self) -> None:
@@ -5822,6 +5930,8 @@ class PlotArea(QWidget):
         for sp in self.subplots:
             sp.visible.clear()
             sp.refresh()
+            if sp._in_3d:
+                sp._back_to_2d()      # 清空后不再停在空的 3D 页
         self.changed.emit()
         self._notify(f"已清空本区 {hit} 条曲线")
 
@@ -6482,20 +6592,19 @@ class MainWindow(QMainWindow):
         m_file.addAction(act_quit)
         self.addAction(act_quit)
 
-        m_style = mb.addMenu("绘图样式")
-        act_style = QAction("绘图样式…", self)
+        # 这两项只有一件事要做：直接放在菜单栏上点一下就执行，不再套一层菜单
+        act_style = QAction("绘图样式", self)
         act_style.setShortcut(QKeySequence("Ctrl+E"))
         act_style.setToolTip("字体、字号、网格线、刻度线、边框、轴标题、对数 Y、线宽")
         act_style.triggered.connect(lambda: self.open_style_dialog())
-        m_style.addAction(act_style)
+        mb.addAction(act_style)
         self.addAction(act_style)
 
-        m_export = mb.addMenu("导出图片")
-        act_export = QAction("导出当前绘图区…", self)
+        act_export = QAction("导出图片", self)
         act_export.setShortcut(QKeySequence("Ctrl+S"))
         act_export.setToolTip("导出当前绘图区为图片")
         act_export.triggered.connect(self.export_image)
-        m_export.addAction(act_export)
+        mb.addAction(act_export)
         self.addAction(act_export)
 
         m_view = mb.addMenu("视图")
