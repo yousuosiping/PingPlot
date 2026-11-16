@@ -1767,6 +1767,7 @@ class PlotCanvas(pg.PlotWidget):
         self._legend_sig: tuple = ()
         self._highlight: str | None = None
         self._log_on = False
+        self._stacked = False
         self._title = ""
         self._xkind, self._xlabel = None, ""
         # A/B 区间分析的标记（懒建：不开分析就不占内存/不出现在图里）
@@ -2290,8 +2291,15 @@ class PlotCanvas(pg.PlotWidget):
         """轴标题：纵轴一律留空，横轴按样式显示。"""
         kw = getattr(self, "_label_kw", {})
         show = self._style.axis_labels
-        self._plot.setLabel("left", self._style.y_label if show else "", **kw)
+        if self._stacked:
+            left = "归一化（堆叠）" if show else ""
+        else:
+            left = self._style.y_label if show else ""
+        self._plot.setLabel("left", left, **kw)
         self._plot.setLabel("bottom", self._xlabel if show else "", **kw)
+        axis = self._plot.getAxis("left")
+        if axis is not None:
+            axis.setStyle(showValues=not self._stacked)
         self._refresh_legend()
 
     def _refresh_legend(self) -> None:
@@ -2580,6 +2588,14 @@ class PlotCanvas(pg.PlotWidget):
         self._auto_y()
 
     # -- 高亮 ----------------------------------------------------------
+    def set_stacked(self, on: bool) -> None:
+        """堆叠时纵轴刻度数字会变成叠加坐标，没有意义：藏掉并改写轴名。"""
+        on = bool(on)
+        if on == self._stacked:
+            return
+        self._stacked = on
+        self._refresh_labels()
+
     def set_highlight(self, key: str | None) -> None:
         """提亮一条、压暗其余。几十条曲线同图时靠这个看清单条。"""
         self._highlight = key
@@ -4277,7 +4293,7 @@ class SubPlot(QFrame):
         # 后面 st = self.style() 就变成"调用一个 PlotStyle"，直接 TypeError。
         self.pstyle = PlotStyle()
         self.x_sel: str = X_AUTO
-        # 纵轴显示方式：raw 原始 / norm 0-1 / z z-score；stack 叠加偏移
+        # 纵轴显示方式：raw 原始 / norm 0-1；stack 叠加偏移
         self.view_mode: str = "raw"
         self.stack: bool = False
 
@@ -4384,8 +4400,7 @@ class SubPlot(QFrame):
                 sub.addAction(other.display_name(),
                               lambda _c=False, o=other: area.swap_subplots(self, o))
         disp = m.addMenu("显示方式")
-        for text, mode in (("原始值", "raw"), ("归一化 0-1", "norm"),
-                           ("归一化 z-score", "z")):
+        for text, mode in (("原始值", "raw"), ("归一化 0-1", "norm")):
             act = disp.addAction(text)
             act.setCheckable(True)
             act.setChecked(self.view_mode == mode)
@@ -4675,6 +4690,7 @@ class SubPlot(QFrame):
             self.canvas.set_x_axis("index", "序号")
             return
 
+        self.canvas.set_stacked(self.stack)
         was_empty = not self.canvas.visible_keys()
         old_axis = (self.canvas._xkind, self.canvas._xlabel)
         kind, label = self.x_axis_meta()
@@ -4728,25 +4744,18 @@ class SubPlot(QFrame):
 
     def _display_y(self, y: np.ndarray, index: int) -> np.ndarray:
         """按显示方式把原始 y 变成画布 y；读数/AB 仍用原始值。"""
-        mode = self.view_mode if self.view_mode in ("raw", "norm", "z") else "raw"
+        mode = self.view_mode if self.view_mode in ("raw", "norm") else "raw"
         if mode == "raw" and not self.stack:
             return y
         ys = np.asarray(y, dtype=float)
         finite = np.isfinite(ys)
-        if mode == "z":
-            mu = float(np.nanmean(ys)) if finite.any() else 0.0
-            sd = float(np.nanstd(ys)) if finite.any() else 0.0
-            base = (ys - mu) / sd if sd > 1e-12 else np.zeros_like(ys)
-            gap = 4.0
-        else:
-            lo = float(np.nanmin(ys)) if finite.any() else 0.0
-            hi = float(np.nanmax(ys)) if finite.any() else 1.0
-            base = (ys - lo) / (hi - lo) if hi - lo > 1e-12 else np.zeros_like(ys)
-            gap = 1.15
-        return base + (index * gap if self.stack else 0.0)
+        lo = float(np.nanmin(ys)) if finite.any() else 0.0
+        hi = float(np.nanmax(ys)) if finite.any() else 1.0
+        base = (ys - lo) / (hi - lo) if hi - lo > 1e-12 else np.zeros_like(ys)
+        return base + (index * 1.15 if self.stack else 0.0)
 
     def set_view_mode(self, mode: str) -> None:
-        if mode not in ("raw", "norm", "z") or mode == self.view_mode:
+        if mode not in ("raw", "norm") or mode == self.view_mode:
             return
         self.view_mode = mode
         self.refresh()
@@ -4758,6 +4767,7 @@ class SubPlot(QFrame):
         if on == self.stack:
             return
         self.stack = on
+        self.canvas.set_stacked(on)
         self.refresh()
         self.changed.emit()
         self.axes_dirty.emit()
@@ -8266,7 +8276,7 @@ class MainWindow(QMainWindow):
         x_sel = sd.get("x")
         if x_sel is not None:
             sp.set_x(x_sel)
-        sp.view_mode = sd.get("view") if sd.get("view") in ("raw", "norm", "z") else "raw"
+        sp.view_mode = sd.get("view") if sd.get("view") in ("raw", "norm") else "raw"
         sp.stack = bool(sd.get("stack"))
         keys = {self._key_for_ref(r) for r in sd.get("visible", [])}
         sp.visible = {k for k in keys if k}

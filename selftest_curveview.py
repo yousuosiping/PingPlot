@@ -3764,11 +3764,6 @@ try:
                           g51.xy(next(s.idx for s in g51.series if s.key == k), 0, None)[1],
                           equal_nan=True) for k in disp51), "")
 
-    sp51.set_view_mode("z")
-    app.processEvents()
-    means = [float(np.nanmean(v)) for v in sp51.canvas._disp.values()]
-    check("z-score：每条曲线均值约 0", all(abs(v) < 1e-6 for v in means), str(means))
-
     sp51.set_view_mode("norm")
     sp51.set_stack(True)
     app.processEvents()
@@ -3778,6 +3773,9 @@ try:
     check("堆叠：第二条曲线整体上移",
           len(ranges51) >= 2 and ranges51[1][0] > ranges51[0][1],
           str([(round(a, 2), round(b, 2)) for a, b in ranges51]))
+    check("堆叠时纵轴不再显示叠加坐标数字",
+          sp51.canvas._plot.getAxis("left").style.get("showValues") is False,
+          str(sp51.canvas._plot.getAxis("left").style))
     check("堆叠也保存到工程状态",
           w51._subplot_dict(sp51)["view"] == "norm"
           and w51._subplot_dict(sp51)["stack"] is True, "")
@@ -3794,7 +3792,7 @@ try:
 
     proj51 = os.path.join(tempfile.mkdtemp(), "p51.json")
     sp51.set_stack(False)
-    sp51.set_view_mode("z")
+    sp51.set_view_mode("norm")
     w51.save_project(proj51)
     w51b = cv.MainWindow()
     w51b.show()
@@ -3803,7 +3801,7 @@ try:
         w51b.load_project(proj51)
         sp51b = w51b.area().subplots[0]
         check("显示方式随工程恢复",
-              sp51b.view_mode == "z" and sp51b.stack is False,
+              sp51b.view_mode == "norm" and sp51b.stack is False,
               f"{sp51b.view_mode}/{sp51b.stack}")
     finally:
         w51b.close()
