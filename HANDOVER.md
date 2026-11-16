@@ -1,0 +1,291 @@
+# curveview 交接文档
+
+> 交接对象：接手本项目的下一位 Agent
+> 当前版本：**v25**（`curveview.py` 6796 行，自测 460 条全通过）
+> 最后更新：2026-11-16
+
+---
+
+## 1. 这是什么
+
+一个用 **PySide6 + pyqtgraph** 手写的桌面曲线查看器，面向**试飞 / 遥测 CSV**：
+
+- 多文件载入、多绘图区、可拖拽的 N×M 子图布局；
+- 每格独立横轴、曲线勾选、颜色/线型、筛选、十字光标、框选缩放；
+- **AB 游标**三种模式（无 / 单线 A / 双线 A-B），图上带 MATLAB 风格的读数方框，
+  底部给出区间统计（含 RMSE、主频、积分）并可导出 CSV；
+- **单边频谱**（派生绘图区）；
+- **3D 曲线**（纯 Qt 正交投影，不依赖 OpenGL）；
+- **工程存取**（保存绘图设置，下次载入自动重建数据与视图）。
+
+用户是航空航天领域的工程师，改动以「一轮一条清单」的方式提出，全部是 UI/交互细节。
+接手时请**保持既有行为**，只改被点名的地方。
+
+---
+
+## 2. 环境与运行
+
+```bash
+# 解释器（唯一在用的）
+C:\Users\zhouping\.workbuddy\binaries\python\versions\3.13.12\python.exe
+
+# 依赖：PySide6、pyqtgraph、numpy（均已安装）
+# 注意：没有 PyOpenGL，pyqtgraph.opengl 不可用 —— 3D 是自己画的，别去 import gl
+```
+
+运行：
+
+```bash
+python curveview.py                       # 打开空窗
+python curveview.py --csv demo_flight.csv --select Alt,AirSpeed --rows 2 --cols 2
+```
+
+CLI 参数（`main()`，约 6695 行）：`--csv`（可重复）、`--x`、`--columns`、`--select`、
+`--rows`、`--cols`、`--keep-constant`、`--list-columns`、`--workdir`。
+`run_curveview.bat` 是双击启动器（支持把 CSV 拖上去）。
+
+---
+
+## 3. 文件清单
+
+| 文件 | 作用 |
+|---|---|
+| `curveview.py` | **主程序**，单文件（含 UI、绘图、统计、工程存取） |
+| `selftest_curveview.py` | **自测**，39 节 / 460 条断言，offscreen 跑 |
+| `shot_v10.py` … `shot_v25.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
+| `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
+| `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
+| `curveview.cvproj.json` | 一份示例工程（早期版本存的，字段不全，仅作参考） |
+| `curveview_v1_backup.py`、`plot_demo.py`、`bench_backends.py`、`out_*.png`、`crop_*.png` | **历史产物，可忽略**（v1 备份 / 早期后端对比 / 局部裁图） |
+| `.workbuddy/memory/2026-11-15.md`、`2026-11-16.md` | **按版本记录的实现要点与踩坑**，改动前建议先读 11-16 那份 |
+
+---
+
+## 4. 代码结构地图
+
+行号以 v25 为准（仅供定位，改动会漂移）。
+
+### 4.1 数据层
+
+| 符号 | 行 | 说明 |
+|---|---|---|
+| `_read_table` | 776 | 读 CSV，自动识别编码/分隔符，返回 header + 列数组 |
+| `load_group` / `build_series` | 878 / 854 | 读成 `Group`；`build_series` 会**跳过常量列**（`CONST_UNIQUE_MAX`） |
+| `Group` | 628 | `uid / path / short / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")` |
+| `Series` | 601 | `key="uid/idx"`、`idx`、`name`、`y`、`color`、`lstyle`、`lo/hi` |
+| `PlotStyle` | 984 | 字号(相对%)、线宽(相对%)、网格、边框、轴标题、logY、`legend_tag`、`y_label` |
+
+**列解析规则**：数值列进 `num`；能解析成时间的进 `times`（同时在 `x_any` 里带「（日期）」后缀）；
+`x_kind ∈ index/value/time`。横轴选择用**列名**（`x_sel`）而不是下标，跨文件通用。
+
+### 4.2 画布 `PlotCanvas(pg.PlotWidget)` —— 1128
+
+职责：单张图。核心成员：
+
+- `set_curve(key, x, y, color, name, tag, sig, lstyle, breaks)`：喂数据；`breaks` 是筛选断口，
+  在**绘制副本**里插 `NaN` 让折线断开，`_data` 仍存紧凑数组（分析用）。
+- `_data[key] = (x, y)`、`_meta[key]=(name, tag)`、`_color/_lstyle`、`_curves[key]=PlotDataItem`。
+- 横轴：`set_x_axis(kind, label)`，`_xkind/_xlabel`；`range_changed` 信号用于联动。
+- AB 游标：`_ensure_ab()`（懒建两条 `InfiniteLine` + `_ab_dots` + `_ab_marks`）、
+  `set_ab_pos(a, b, mode)`、`_refresh_ab_marks()`（2045）、`ab_points_at()`、
+  `_update_ab_cursor()`（靠近变双箭头）、`_ab_axis_texts`（轴刻度行的场景项）、
+  `_ab_drag_timer`（拖动时屏蔽悬停）。
+- 悬停：`_on_mouse_moved()`（2128）、`_sync_hover_labels()`（2170）、`_hide_cursor()`、
+  `_hover_labels`（按曲线复用的白底彩框）。
+- 纵轴自适应：`fit_y_to_view()` / `_span_in()`；`left_axis_need()` 算轴宽（含轴标题）。
+- 脚本/交互：`RubberViewBox` 框选、右键平移、`_mark_busy` 缩放降画质。
+
+### 4.3 子图 `SubPlot(QFrame)` —— 3129
+
+一张子图 = `QStackedWidget`（第 0 页 2D `PlotCanvas`，第 1 页 3D `Curve3DView`）+ 标题条。
+
+- 状态：`visible`(key 集合)、`x_sel`、`pstyle`、`_fmask`（筛选行掩码）、`_filter_ver`、
+  `_in_3d`、`_3d_cols`、`owner_area`（由 `PlotArea` 设置）。
+- `refresh()`：按 `visible` 切片数据 → `canvas.set_curve`；同时重算纵轴、图例、AB 标记、
+  3D 数据（若在 3D 页）。
+- 交互：`_build_menu()`（右键菜单：设置横轴 / 3D 曲线 / 清空 / 复制子图 / 导出）、
+  `_ask_3d()`、`_show_3d(x,y,z)`（3317）、`_back_to_2d()`、`set_ab3d(a,b)`、
+  `_copy_to_new_area()`。
+
+### 4.4 绘图区 `PlotArea(QWidget)` —— 3543
+
+一个标签页 = 头部工具条（绘图区下拉、行列、筛选/AB/频谱、复制图/清空/自动缩放）+ 子图网格。
+
+- 状态：`_groups`、`subplots`、`rows/cols`、`default_style`、`filter_rules`/`_masks`、
+  `ab_mode("off"/"one"/"two")`/`ab_a`/`ab_b`、`truth_modes`、`derived`（频谱来源）。
+- 关键方法：`set_layout()`、`apply_filter_rules()`、`apply_style()`、
+  `set_ab_mode()`（4140）、`_sync_ab_all()`（4192）、`_ab_point_marks()`、
+  `_ab_rows()`（4269）、`_emit_ab_stats()`、`make_spectrum()`（4434）。
+- 通知链：子图 `changed` → `_on_sub_changed()` → `changed`（窗口重建树）+ `_ab_update()`。
+
+### 4.5 3D `Curve3DView(pg.PlotWidget)` —— 2782
+
+纯 Qt 正交投影（**不用 OpenGL**）：
+
+- `self._yaw=-37.5, _pitch=30, _zoom`；`_project(P)` 返回 (屏幕x, 屏幕y, 深度)。
+- `set_data(x_name, y_name, z_name, curves)`：curves 是 **6 元组**
+  `(label, x, y, z, color, time_array)`；记录 `_real_ranges` 用于刻度还原。
+- `_redraw()`：网格(40 条：地面 + 四面墙各双向) → 刻度短线(18) → 立方体(3 条轴边加深)
+  → 曲线(按深度排序) → A/B 点 → 刻度数字(10 个，沿轴旋转) → 轴名(轴中段外侧)。
+- 交互：左键拖动旋转、滚轮缩放；**右键按下**（`eventFilter`）→ `owner_sub._build_menu()`。
+- `_grid_segments()`（3068）、`_tick_labels()`（3036）、`_axis_labels()`（2984）、
+  `_axis_angle()`、`_push_out()`、`clear_data()`。
+
+### 4.6 窗口 `MainWindow(QMainWindow)` —— 4822
+
+- 顶部：工作目录栏；工具条（**文件**下拉 / 绘图样式 / 导出图片 / **视图**下拉）。
+- 左栏：文件树 + 工作区树（两节都可折叠，整栏 F9 收起）。
+- 中间：`QTabWidget`（tab 头隐藏，切换走每个绘图区头部的下拉）。
+- 底部：AB 统计面板（真值按钮 / 导出统计 / 表格），与主区放在**竖向 QSplitter** 里可拖高。
+- 重要方法：`load_paths`、`select_columns`、`_on_tree_changed`、`_rebuild_tree`、
+  `add_area`、`_close_area`、`copy_subplot_to_new_area`（5471）、
+  `_on_ab_stats` / `_fill_ab_table` / `export_ab_stats`（5322）、
+  `save_project`（6171）/ `load_project`（6315）/ `_apply_project`。
+
+### 4.7 对话框
+
+`AxisDialog`（挑横轴，可过滤）· `FilterDialog`（筛选条件表，带勾选列）·
+`TruthDialog`（逐曲线真值）· `CurveStyleDialog`（预设色板+线型）·
+`Plot3DDialog`（X/Y/Z 三列）· `StyleDialog`（全局绘图样式）。
+
+---
+
+## 5. 必须遵守的口径（改之前先看这一节）
+
+| 项 | 约定 | 实现 |
+|---|---|---|
+| 数字格式 | 默认 **2 位小数**；`|v| < 0.01` 或 `≥ 1e5` 用**科学计数**；整数部分**万分隔**（每 4 位一个窄空格 U+2009） | `_fmt_value()` / `_group4()` |
+| 图例 | 默认**不带数据名**（只写列名） | `PlotStyle.legend_tag = False` |
+| 线宽 | 默认是基准的 **3 倍** | `PlotStyle.line_width = 300.0` 相对百分比 |
+| AB 读数 | **只写数字**；A 的读数在竖线**左侧**、B 的在**右侧**（锚点固定，不自动翻边） | `_refresh_ab_marks()` |
+| AB 时间块 | 与横轴刻度**同一行**、深灰底白字、**2 位小数**；三块允许重叠；中间块只写区间数字 | 场景项 `_ab_axis_texts` + `_place_ab_axis_texts()` |
+| AB 时间口径 | 底栏「开始/结束/间隔」= **游标位置**；「开始值/结束值/最大最小」= **最近采样点** | `_ab_rows()` |
+| 单线模式 | 只画 A、只写一个时间块；底栏只填「开始时间/开始值」，其余**留空** | `ab_mode == "one"` |
+| 筛选 | 删行后折线在断口处**断开**（NaN），分析数组保持紧凑 | `Group.gap_positions()` + `set_curve(breaks=)` |
+| 频谱 | 单边幅值谱；**先去线性趋势**；每条曲线单独成组；Y 轴写「幅值」；X 轴「频率 (Hz)」；频谱区禁止再做频谱 | `make_spectrum()` / `_single_sided_amp()` |
+| 3D | 一条 X/Y/Z 折线；AB 在 3D 里是**点**（单线只标 A） | `_show_3d` / `set_ab3d` |
+
+---
+
+## 6. 工程文件格式（`*.json`）
+
+```jsonc
+{
+  "app": "curveview",
+  "version": 1,
+  "files": ["C:/data/flight.csv"],          // 绝对路径，载入时要求文件仍在
+  "series": [                               // 逐条曲线的颜色/线型（键会变，只能按"路径+列名"记）
+    {"group": "C:/data/flight.csv", "name": "Alt", "color": "#2f9e44", "lstyle": "solid"}
+  ],
+  "current": 0,                             // 当前标签页
+  "areas": [
+    {
+      "name": "绘图区 1", "rows": 2, "cols": 2,
+      "style": { /* PlotStyle 全字段 */ },
+      "filter": [{"col": "Mach", "op": "gt", "v1": 0.3, "v2": 0.0}],
+      "ab": {"on": true, "mode": "two", "a": 800.0, "b": 1600.0},
+      "truth": [[["C:/data/flight.csv", "Alt"], ["col", "Roll"]]],  // 逐曲线真值
+      "derived": null,                       // 频谱区：{"kind":"spectrum","source":0,"sub":0,"x":"","ab":[a,b]}
+      "subplots": [
+        {
+          "x": "",                           // "" = 自动（时间列）
+          "visible": [["C:/data/flight.csv", "Alt"]],
+          "yrange": [0.0, 9500.0],
+          "style": { /* 该格 PlotStyle */ },
+          "3d": ["SysTime", "Alt", "Mach"]   // null 表示 2D
+        }
+      ]
+    }
+  ]
+}
+```
+
+载入流程：清场 → `load_paths(files)` → 套逐曲线样式 → 逐区恢复（布局/筛选/子图/AB/真值）
+→ 最后按 `derived` **重建频谱区**并插回原 tab 位置。
+
+---
+
+## 7. 自测与截图
+
+```bash
+# 自测（offscreen，约 20~40 秒）
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 460 条 PASS
+
+# 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
+python shot_v25.py
+```
+
+- 断言写法：`check("描述", 条件, "失败时打印的值")`，按 `=== N. 标题 ===` 分节（1~39）。
+- 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
+- **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
+  单独重跑一次即可确认；不要为它改产品逻辑。
+- 跑完请核对 PASS 条数（当前 460）与"全部通过"。
+
+---
+
+## 8. 踩过的坑（省你半天）
+
+1. **`TextItem(html=...)` 时 `color=` 失效**：颜色必须写进 `<span style='color:#...'>`。
+   （v20 出现过"灰底黑字"就是这个。）
+2. **组件被 reparent 后 `parent()` 变味**：子图 canvas / 3D 视图都被塞进了 `QStackedWidget`，
+   `parent()` 拿到的是 stack。已用 `canvas.owner_sub`、`view3d.owner_sub`、`sp.owner_area` 记录真宿主。
+3. **ViewBox 会裁剪子项**：要画到坐标区**外面**（轴下方的时间块）必须用场景项
+   `scene().addItem()` + `vb.mapViewToScene()` 定位，并跟随 `sigXRangeChanged/sigYRangeChanged/sigResized` 重排。
+4. **`QGraphicsView` 吞右键**：3D 页不会生成 `QContextMenuEvent`，只能在 viewport 的
+   `MouseButtonPress(RightButton)` 里直接弹菜单。
+5. **固定轴宽时 pyqtgraph 不给轴标题留位**：`left_axis_need()` 必须自己加上
+   `label.boundingRect().height()*0.8`，否则「幅值」压在刻度上。
+6. **筛选删行后折线跨接**：绘制时在断口插 `NaN`；`_data` 保持紧凑，读数/统计/频谱都不受影响。
+7. **合成数据（频谱）没有文件列**：工程里不能存 series key，只能存"来源参数"并在载入时重建。
+8. **模块名**：文件里是 `import csv as csvmod`，别写 `csv.writer`；`json` 是后来补的 import。
+9. **布局 1px 取整**：网格按比例分配，列宽可能差 1px；断言请比"边框占宽"而不是绝对宽度。
+10. **切换绘图区时当前页未必是源**：`copy_subplot_to_new_area` 必须用 `sp.owner_area` 找源区。
+
+---
+
+## 9. 已知限制 / 可继续做的方向
+
+- **3D 无 OpenGL**：现在是正交投影自绘（旋转/缩放/网格/刻度都有），但没有光照、深度遮挡、
+  大数据量性能；若要 GL，建议做成「装了 PyOpenGL 才启用」的可选后端，别硬依赖。
+- **3D 无鼠标拾取**：悬停读数只在 2D 里有；3D 的 A/B 点能标，但不能拖。
+- **窄子图里 AB 三块会重叠**：按用户要求"允许重叠、不自动隐藏"，没有再压缩。
+- **3D 小尺寸时刻度/轴名偏挤**：目前 X/Y 跳过原点那格；若还嫌挤可减少到 3 格。
+- **工程文件不含窗口几何、列宽、缩放历史**；也不嵌入数据（依赖原 CSV 路径）。
+- **无 CI**：测试都靠本机 offscreen；建议接手后先跑一遍基线。
+- **性能**：10 万行以上未专门优化；`_read_table` 是逐行解析。
+- **无 undo/redo**，清空/删除类操作直接生效（有确认框的只有布局缩小）。
+
+---
+
+## 10. 接手后的第一件事（建议流程）
+
+```bash
+cd <项目目录>
+
+# 1) 基线：编译 + 自测
+python -m py_compile curveview.py selftest_curveview.py
+python selftest_curveview.py        # 记下 PASS 条数与"全部通过"
+
+# 2) 看一眼现状
+python shot_v25.py                  # 出 3 张图：悬停读数 / 3D / 复制放大区
+```
+
+改动时请遵守：
+
+1. **最小改动**：只碰被点名的行为，别顺手重构（用户会逐条验收）。
+2. **改完必跑自测**，并核对 PASS 条数只增不减（新功能请补 `check(...)`）。
+3. **涉及视觉的改动出截图**（`shot_vNN.py`，新建一个，别覆盖旧脚本），用 `present_files` 展示。
+4. **写日志**：每次改动追加到 `.workbuddy/memory/YYYY-MM-DD.md`（改了哪些方法、踩了什么坑、验证结果）。
+5. 界面文案、注释、回复一律**中文**；注释里保留"为什么这么做"的理由（现有代码风格如此）。
+
+---
+
+## 11. 版本脉络（一句话版）
+
+v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）→ v14~v17 顶栏/文件区/相对字号/矢量导出/折叠
+→ v18 曲线样式 + 数据筛选 + AB 区间 + 频谱 → v19 AB 视觉与非时间轴 → v20 MATLAB 式读数方框 + 逐曲线真值 + 主频
+→ v21 双箭头/轴刻度行时间块/3D 子图首版 → v22 预设样式/文件菜单与工程存取/底栏拖拽与导出
+→ v23 3D 三列与右键修复、AB 三种游标 → v24 3D 版式对齐 MATLAB、悬停读数、时间一致
+→ **v25 读数统一 2 位、拖拽让位、3D 四面墙双向网格、复制到新绘图区**。
+
+细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

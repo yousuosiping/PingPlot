@@ -1,0 +1,2366 @@
+"""curveview v7 的离屏自检：不需要显示器。
+
+覆盖：数据解析、多文件分组、绘图区 tab、子图布局、每子图独立 X 轴
+（候选放开到全部列 + 可筛选的选轴对话框）、纵轴标题与图例、工作区一键折叠、
+绘图样式、光标跨子图联动、导出绘图区/导出子图、外观（底色/分隔线/贴边）、
+布局边界。
+运行：python selftest_curveview.py
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import time
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import QColor, QMouseEvent, QWheelEvent, QTextDocument
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QPushButton
+
+import curveview as cv
+
+app = QApplication.instance() or QApplication([])
+# 真实入口会装 Fusion + QSS；不装的话凡是要走样式表的断言（子图 2px 外框、
+# 内边距）都测不到东西，看上去"通过"其实什么都没验。
+app.setStyle("Fusion")
+app.setStyleSheet(cv.QSS)
+fails = []
+
+
+def check(name, cond, detail=""):
+    print(("  PASS  " if cond else "  FAIL  ") + name + (f"  {detail}" if detail else ""))
+    if not cond:
+        fails.append(name)
+
+
+def tree_on(win):
+    return sum(
+        1
+        for i in range(win.tree.topLevelItemCount())
+        for j in range(win.tree.topLevelItem(i).childCount())
+        if win.tree.topLevelItem(i).child(j).checkState(0) == Qt.Checked
+    )
+
+
+def area_sp(win):
+    a = win.area()
+    return a, a.active
+
+
+# ---------------------------------------------------------------- 造数据
+NUM = "_t_num.csv"
+BIG = "_t_big.csv"
+GBK = "_t_gbk.csv"
+DATE = "_t_date.csv"
+
+with open(NUM, "w", encoding="utf-8") as f:
+    f.write("SysTime,Id,Roll,Pitch,Alt,ZeroCol,TextCol\n")
+    for i in range(500):
+        f.write(
+            f"{195.4 + i * 0.2:.3f},{i + 1},"
+            f"{np.sin(i / 20) * 30:.3f},{np.cos(i / 30) * 10:.3f},"
+            f"{1401 + i * 3:.1f},0,abc\n"
+        )
+
+with open(BIG, "w", encoding="utf-8") as f:
+    f.write("time,AAA,BBB\n")
+    rng = np.random.default_rng(3)
+    nav = np.cumprod(1 + rng.normal(0, 0.001, 200_000))
+    for i in range(200_000):
+        f.write(f"{i * 0.05:.3f},{nav[i]:.6f},{2 - nav[i] * 0.2:.6f}\n")
+
+with open(GBK, "w", encoding="gbk") as f:
+    f.write("时间,高度,备注\n")
+    for i in range(50):
+        f.write(f"{i * 0.2:.1f},{1000 + i * 5:.0f},正常\n")
+
+with open(DATE, "w", encoding="utf-8") as f:
+    f.write("date,AAA,BBB\n")
+    for i in range(300):
+        f.write(f"2024-{(i % 12) + 1:02d}-{(i % 28) + 1:02d},{100 + i * 0.5:.2f},{200 - i * 0.3:.2f}\n")
+
+# ---------------------------------------------------------------- 1. 解析
+print("=== 1. 单文件解析（数值 X 轴）===")
+g = cv.load_group(NUM, "g1")
+check("X 轴取 SysTime", g.x_label == "SysTime" and g.x_kind == "value", f"{g.x_kind}/{g.x_label}")
+check("常量列被跳过", g.skipped == 1, f"skipped={g.skipped}")
+check("文本列不建曲线", "TextCol" not in [s.name for s in g.series], str([s.name for s in g.series])[:60])
+check("曲线数含时间列", len(g.series) == 5, str([s.name for s in g.series]))
+x0, y0 = g.xy(2, g.x_idx)
+check("X 为真实秒值", abs(float(x0[1]) - 195.6) < 1e-6, f"x[1]={x0[1]}")
+x1, _ = g.xy(2, None)
+check("序号轴从 0 起", abs(float(x1[0])) < 1e-9 and abs(float(x1[1]) - 1.0) < 1e-9, f"{x1[:2]}")
+check("候选 X 含 SysTime 与 Id",
+      ("SysTime" in [n for _, n in g.candidates] and "Id" in [n for _, n in g.candidates]),
+      str([n for _, n in g.candidates]))
+check("横轴候选含全部数值列（不限单调列）",
+      {"SysTime", "Id", "Roll", "Pitch", "Alt"} <= {n for _, n in g.x_any},
+      str([n for _, n in g.x_any]))
+
+print("\n=== 2. 日期列识别 ===")
+gd = cv.load_group(DATE, "gd")
+check("日期列作 X 轴", gd.x_kind == "time", f"{gd.x_kind}/{gd.x_label}")
+check("曲线 2 条（日期列只当轴，不进曲线）", len(gd.series) == 2, str([s.name for s in gd.series]))
+
+print("\n=== 3. GBK 编码 ===")
+gb = cv.load_group(GBK, "gb")
+check("GBK 可读", len(gb.series) == 2, str([s.name for s in gb.series]))
+check("中文列名正确", "高度" in [s.name for s in gb.series], str([s.name for s in gb.series]))
+check("数值时间列自动作 X 轴", gb.x_kind == "value" and gb.x_label == "时间", f"{gb.x_kind}/{gb.x_label}")
+
+# ---------------------------------------------------------------- 建窗
+print("\n=== 4. 建窗与多文件载入 ===")
+win = cv.MainWindow()
+win.show()
+app.processEvents()
+check("初始无数据", len(win._groups) == 0 and win.tree.topLevelItemCount() == 0)
+check("初始 1 个绘图区 / 1 个子图",
+      win.tabs.count() == 1 and len(win.area().subplots) == 1,
+      f"tabs={win.tabs.count()} subs={len(win.area().subplots)}")
+check("无示例数据入口", not hasattr(cv, "sample_data"))
+
+win.set_workdir(os.path.dirname(os.path.abspath(NUM)))
+win.load_paths([NUM, DATE])
+app.processEvents()
+check("工作区两组", len(win._groups) == 2, str([g.tag for g in win._groups]))
+check("树两层节点", win.tree.topLevelItemCount() == 2, f"{win.tree.topLevelItemCount()}")
+check("载入后默认全不选", tree_on(win) == 0, f"{tree_on(win)} 条被勾")
+check("无可见曲线时 Y 轴不为 6e+07",
+      abs(win.area().subplots[0].canvas.getPlotItem().vb.viewRange()[1][1]) <= 10,
+      str(win.area().subplots[0].canvas.getPlotItem().vb.viewRange()[1]))
+
+print("\n=== 5. 界面删减：不该有的控件都得没 ===")
+panel = win.tree.parent()
+while panel is not None and panel is not win:
+    if panel.objectName() == "sidePanel":
+        break
+    panel = panel.parent()
+texts = [b.text() for b in panel.findChildren(QPushButton)]
+check("侧栏无全选类按钮", not any(t in ("全选", "全不选", "反选", "清空") for t in texts), str(texts))
+check("文件区无「载入所选」按钮", "载入所选" not in texts, str(texts))
+check("工作区有一键折叠按钮", win.btn_fold.text() in ("全部折叠", "全部展开"), win.btn_fold.text())
+tb_texts = [a.text() for tb in win.findChildren(cv.QToolBar) for a in tb.actions()]
+check("顶级工具栏无对数Y", not any("对数" in t for t in tb_texts), str(tb_texts))
+check("顶级工具栏无新建绘图区", "新建绘图区" not in tb_texts, str(tb_texts))
+check("顶级工具栏无自动缩放", "自动缩放" not in tb_texts, str(tb_texts))
+check("顶级工具栏：文件菜单 + 样式 + 导出 + 视图",
+      [t for t in tb_texts if t] == ["绘图样式…", "导出图片"]
+      and any(b.text() == "文件" and b.menu() is not None
+              for b in win.findChildren(cv.QToolButton)), str(tb_texts))
+_view_btn = next((b for b in win.findChildren(cv.QToolButton)
+                  if b.text() == "视图" and b.menu() is not None), None)
+check("视图菜单含左栏与底栏两项",
+      _view_btn is not None
+      and [a.text() for a in _view_btn.menu().actions()]
+      == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）"],
+      str([a.text() for a in _view_btn.menu().actions()]) if _view_btn else "没有视图菜单")
+check("顶级工具栏无 X 轴下拉", not hasattr(win, "x_combo"))
+area_btns = [b.text() for b in win.area().header.findChildren(QPushButton)]
+check("绘图区无 全选/全不选/反选/清空",
+      not any(t in ("全选", "全不选", "反选", "清空") for t in area_btns), str(area_btns))
+check("绘图区无「作用于」下拉", not hasattr(win.area(), "scope"))
+check("绘图区无绘图样式按钮", "绘图样式…" not in area_btns, str(area_btns))
+check("绘图区保留自动缩放", "自动缩放" in area_btns, str(area_btns))
+spx = win.area().subplots[0]
+check("子图无常驻下拉框/菜单按钮",
+      not hasattr(spx, "x_combo") and not hasattr(spx, "btn_menu"))
+ttl = spx.canvas._plot.titleLabel
+check("子图不显示「子图 N」占位标题",
+      spx.name == "" and (ttl is None or ttl.text == ""),
+      f"name={spx.name!r} title={None if ttl is None else ttl.text!r}")
+
+print("\n=== 6. 子图布局 ===")
+a0 = win.area()
+a0.set_layout(2, 2, confirm=False)
+app.processEvents()
+check("2×2 → 4 子图", len(a0.subplots) == 4, str([s.display_name() for s in a0.subplots]))
+pos = [a0.grid.getItemPosition(a0.grid.indexOf(sp))[:2] for sp in a0.subplots]
+check("格子按行列排布", pos == [(0, 0), (0, 1), (1, 0), (1, 1)], str(pos))
+check("行列伸缩已设", a0.grid.columnStretch(1) == 1 and a0.grid.rowStretch(1) == 1)
+a0.subplots[2].set_name("自定义标题")
+a0.set_layout(1, 3, confirm=False)
+app.processEvents()
+check("1×3 → 3 子图", len(a0.subplots) == 3, str([s.display_name() for s in a0.subplots]))
+check("内部编号按位置重排",
+      [s.display_name() for s in a0.subplots] == ["子图 1", "子图 2", "自定义标题"],
+      str([s.display_name() for s in a0.subplots]))
+check("重排布局不冲掉人工标题", a0.subplots[2].name == "自定义标题", a0.subplots[2].name)
+a0.subplots[2].set_name("")
+a0.set_layout(1, 1, confirm=False)
+app.processEvents()
+check("1×1 → 1 子图", len(a0.subplots) == 1)
+check("spin 与布局同步", a0.spin_rows.value() == 1 and a0.spin_cols.value() == 1)
+
+print("\n=== 7. 多绘图区 tab ===")
+a1 = win.add_area("绘图区 2", 1, 3)
+app.processEvents()
+check("两个绘图区", win.tabs.count() == 2, f"{win.tabs.count()}")
+check("新绘图区独立布局", len(a1.subplots) == 3 and len(win.areas()[0].subplots) == 1,
+      f"{len(a1.subplots)} vs {len(win.areas()[0].subplots)}")
+win.tabs.setCurrentIndex(0)
+app.processEvents()
+check("切回绘图区 1", win.area() is win.areas()[0])
+check("工作区标题不再写作用对象（v17 起是可折叠按钮）",
+      win.btn_ws.text() == "工作区", win.btn_ws.text())
+
+print("\n=== 7b. 关闭绘图区 ===")
+tmp = win.add_area("临时区")
+app.processEvents()
+n_before = win.tabs.count()
+win._close_area(win.tabs.currentIndex())
+app.processEvents()
+check("关闭 tab 生效", win.tabs.count() == n_before - 1, f"{win.tabs.count()}")
+while win.tabs.count() > 1:
+    win._close_area(win.tabs.count() - 1)
+    app.processEvents()
+win._close_area(0)                     # 最后一个不许关
+app.processEvents()
+check("最后一个绘图区保留", win.tabs.count() == 1, f"{win.tabs.count()}")
+check("拒绝关闭时有提示", "至少" in win._hint.text(), win._hint.text())
+if win.area() is not a0:
+    win.tabs.setCurrentWidget(a0)
+app.processEvents()
+
+print("\n=== 8. 每子图独立 X 轴（候选=全部列）===")
+a0.set_layout(1, 2, confirm=False)
+app.processEvents()
+sp1, sp2 = a0.subplots
+top0 = win.tree.topLevelItem(0)
+top0.child(2).setCheckState(0, Qt.Checked)      # 只勾一条，便于看轴
+app.processEvents()
+check("默认轴 = 时间列", sp1.canvas._xkind == "value" and sp1.canvas._xlabel == "SysTime",
+      f"{sp1.canvas._xkind}/{sp1.canvas._xlabel}")
+
+cands = sp2.x_candidates()          # 候选 = 自动 + 序号 + 全部列
+vals = [v for _, v in cands]
+check("横轴候选有自动时间列与序号", cv.X_AUTO in vals and cv.X_INDEX in vals, str(vals[:4]))
+check("横轴候选列出所有列",
+      {"SysTime", "Id", "Roll", "Pitch", "Alt"} <= set(vals), str(vals))
+check("横轴候选无重复", len(vals) == len(set(vals)), f"{len(vals)} / {len(set(vals))}")
+
+# 选轴对话框：列再多也只是同一块固定大小的窗口 + 筛选框
+dlg = cv.AxisDialog(cands, cv.X_AUTO, win)
+dlg.show()
+app.processEvents()
+check("对话框行数 = 候选数", dlg.listw.count() == len(cands), f"{dlg.listw.count()}")
+check("当前项打勾", dlg.listw.item(0).text().startswith("✓"), dlg.listw.item(0).text())
+dlg.edit.setText("pit")
+app.processEvents()
+shown = [dlg.listw.item(i).text() for i in range(dlg.listw.count())]
+check("关键字即时筛选", shown == ["   Pitch"], str(shown))
+check("候选计数同步", "1" in dlg.count_label.text(), dlg.count_label.text())
+check("筛选无结果时不崩", (dlg.edit.setText("zzzz"), app.processEvents(),
+                          dlg.listw.count() == 0)[2], f"{dlg.listw.count()}")
+dlg.edit.clear()
+app.processEvents()
+check("清空筛选恢复全部", dlg.listw.count() == len(cands), f"{dlg.listw.count()}")
+dlg.listw.setCurrentRow(2)                   # 第一条真正的列
+dlg._accept()
+check("对话框回传选中值", dlg.selected == cands[2][1], f"{dlg.selected} vs {cands[2][1]}")
+dlg.deleteLater()
+
+a0.set_active(sp2)
+app.processEvents()
+top0 = win.tree.topLevelItem(0)
+sp2.set_x(cv.X_INDEX)
+app.processEvents()
+check("子图 2 切到序号轴", sp2.canvas._xkind == "index" and sp2.canvas._xlabel == "序号",
+      f"{sp2.canvas._xkind}/{sp2.canvas._xlabel}")
+check("子图 1 不受影响", sp1.canvas._xkind == "value" and sp1.x_sel == cv.X_AUTO,
+      f"{sp1.canvas._xkind}/{sp1.x_sel!r}")
+sp2.visible.add(top0.child(2).data(0, Qt.UserRole)[1])
+sp2.refresh()
+app.processEvents()
+k = top0.child(2).data(0, Qt.UserRole)[1]
+xs_idx, _ = sp2.canvas._data[k]
+check("序号轴数据从 0 起", abs(float(xs_idx[0])) < 1e-9, f"{xs_idx[0]}")
+check("时间轴数据仍为秒值", abs(float(sp1.canvas._data[k][0][0]) - 195.4) < 1e-6,
+      f"{sp1.canvas._data[k][0][0]}")
+
+sp2.set_x("Roll")                    # 任意列（非单调）也能当横轴
+app.processEvents()
+check("任意列作横轴生效", sp2.canvas._xlabel == "Roll", sp2.canvas._xlabel)
+xr, _y = sp2.canvas._data[k]
+check("横轴取的是该列的值", abs(float(np.max(xr)) - 30.0) < 1e-6 and abs(float(np.min(xr)) + 30.0) < 1e-6,
+      f"{float(np.min(xr)):.3f}..{float(np.max(xr)):.3f}")
+sp2.set_x(cv.X_AUTO)
+app.processEvents()
+check("切回自动时间列", sp2.canvas._xlabel == "SysTime", sp2.canvas._xlabel)
+
+print("\n=== 9. 勾选联动（作用于当前子图）===")
+a0.set_active(sp1)
+app.processEvents()
+top0 = win.tree.topLevelItem(0)
+check("切子图后树同步", tree_on(win) == 1, f"{tree_on(win)}")
+top0.setCheckState(0, Qt.Checked)
+app.processEvents()
+check("勾整组全选", tree_on(win) == top0.childCount(), f"{tree_on(win)}/{top0.childCount()}")
+check("父项全选", top0.checkState(0) == Qt.Checked)
+top0.child(1).setCheckState(0, Qt.Unchecked)
+app.processEvents()
+check("取消一条后父项半选", top0.checkState(0) == Qt.PartiallyChecked)
+check("子图 2 不受影响", len(sp2.visible) == 1, f"{len(sp2.visible)}")
+check("子图 1 可见曲线数", len(sp1.canvas.visible_keys()) == top0.childCount() - 1,
+      f"{len(sp1.canvas.visible_keys())}")
+
+print("\n=== 10. 工作区一键折叠 ===")
+check("初始是展开的", win.tree.topLevelItem(0).isExpanded())
+win._toggle_fold_all()
+app.processEvents()
+check("全部折叠", all(not win.tree.topLevelItem(i).isExpanded()
+                    for i in range(win.tree.topLevelItemCount())))
+check("按钮文字切换", win.btn_fold.text() == "全部展开", win.btn_fold.text())
+win._rebuild_tree()                      # 重建树后折叠状态要保住
+app.processEvents()
+check("重建树后仍折叠", all(not win.tree.topLevelItem(i).isExpanded()
+                        for i in range(win.tree.topLevelItemCount())))
+win._toggle_fold_all()
+app.processEvents()
+check("可再展开", all(win.tree.topLevelItem(i).isExpanded()
+                    for i in range(win.tree.topLevelItemCount())))
+check("按钮文字复原", win.btn_fold.text() == "全部折叠", win.btn_fold.text())
+
+print("\n=== 10b. 纵轴标题与图内图例 ===")
+a0.set_active(sp2)
+app.processEvents()
+top0 = win.tree.topLevelItem(0)
+top0.setCheckState(0, Qt.Unchecked)
+app.processEvents()
+top0.child(2).setCheckState(0, Qt.Checked)       # 单条
+app.processEvents()
+left = sp2.canvas.getPlotItem().getAxis("left")
+check("单条：纵轴标题留空（名字进图例）", left.labelText == "", repr(left.labelText))
+check("单条：图例也显示", sp2.canvas._legend.isVisible())
+check("单条：图例条目就是变量名",
+      len(sp2.canvas._legend.items) == 1
+      and sp2.canvas._legend.items[0][1].text.endswith(top0.child(2).text(0)),
+      str([i[1].text for i in sp2.canvas._legend.items]))
+top0.child(3).setCheckState(0, Qt.Checked)       # 两条
+app.processEvents()
+check("多条：纵轴仍为空", left.labelText == "", repr(left.labelText))
+check("多条：图例出现在图内", sp2.canvas._legend.isVisible())
+check("图例条目数 = 可见曲线数",
+      len(sp2.canvas._legend.items) == len(sp2.canvas.visible_keys()),
+      f"{len(sp2.canvas._legend.items)} vs {len(sp2.canvas.visible_keys())}")
+top0.child(3).setCheckState(0, Qt.Unchecked)
+app.processEvents()
+check("回到单条：图例留一条", len(sp2.canvas._legend.items) == 1,
+      str(len(sp2.canvas._legend.items)))
+
+print("\n=== 11. 绘图样式 ===")
+st = cv.PlotStyle(font_size=130, grid="none", box=False, axis_labels=False,
+                  log_y=False, line_width=200.0, grid_alpha=0.4)
+sp1.set_style(st)
+app.processEvents()
+check("字号写入", sp1.pstyle.font_size == 130 and sp1.canvas._style.font_size == 130)
+# v12 起网格直接设在 AxisItem 上（不再走 ctrl 里的复选框：换过横轴之后
+# 那个开关不会重发信号，新轴拿不到 grid）
+gx1 = sp1.canvas.getPlotItem().getAxis("bottom").grid
+gy1 = sp1.canvas.getPlotItem().getAxis("left").grid
+check("网格关闭", gx1 is False and gy1 is False, f"bottom={gx1} left={gy1}")
+st_grid = cv.PlotStyle(grid="both", grid_alpha=0.4)
+sp1.set_style(st_grid)
+app.processEvents()
+check("网格浓度写入",
+      sp1.canvas.getPlotItem().getAxis("left").grid == int(round(0.4 * 255)),
+      str(sp1.canvas.getPlotItem().getAxis("left").grid))
+sp1.set_style(st)
+app.processEvents()
+bd = sp1.canvas.getPlotItem().vb.border      # setBorder(None) 落成 Qt.NoPen 的画笔
+check("边框关闭", bd is None or bd.style() == Qt.NoPen, str(bd.style() if bd else None))
+check("轴标题隐藏", sp1.canvas.getPlotItem().getAxis("bottom").label.isVisible() is False,
+      str(sp1.canvas.getPlotItem().getAxis("bottom").label.isVisible()))
+check("刻度字体已应用（相对字号 130% ≈ 基准×1.3）",
+      sp1.canvas.getPlotItem().getAxis("left").style.get("tickFont") is not None
+      and abs(sp1.canvas.getPlotItem().getAxis("left").style["tickFont"].pointSize()
+              - sp1.canvas.eff_font_pt()) <= 1
+      and sp1.canvas.eff_font_pt() >= round(sp1.canvas._base_font_pt() * 1.3) - 1,
+      f"{sp1.canvas.getPlotItem().getAxis('left').style['tickFont'].pointSize()}"
+      f"/{sp1.canvas.eff_font_pt()}")
+
+st_log = cv.PlotStyle(log_y=True)
+sp1.set_style(st_log)
+app.processEvents()
+check("对数 Y 打开", sp1.canvas._log_on is True)
+sp1.set_style(cv.PlotStyle(log_y=False))
+app.processEvents()
+check("对数 Y 关闭", sp1.canvas._log_on is False)
+
+a0.apply_style(cv.PlotStyle(font_size=110, grid="both", box=True))
+app.processEvents()
+check("整区套用样式", all(s.pstyle.font_size == 110 and s.pstyle.grid == "both" for s in a0.subplots))
+c2 = a0.subplots[1].canvas.getPlotItem()
+gx2, gy2 = c2.getAxis("bottom").grid, c2.getAxis("left").grid
+check("整区套用后网格出现", gx2 not in (False, None) and gy2 not in (False, None),
+      f"bottom={gx2} left={gy2}")
+other = win.add_area("对照区")          # 用新建的绘图区做对照：旧引用可能已被 deleteLater
+app.processEvents()
+check("其它绘图区不受影响", other.subplots[0].pstyle.font_size != 110,
+      str(other.subplots[0].pstyle.font_size))
+win._close_area(win.tabs.indexOf(other))
+app.processEvents()
+win.tabs.setCurrentWidget(a0)
+app.processEvents()
+
+print("\n=== 12. 光标跨子图联动 ===")
+a0.set_active(sp1)
+app.processEvents()
+for i in range(win.tree.topLevelItemCount()):     # 只留一个文件：秒轴与日期轴混画量程会爆
+    it = win.tree.topLevelItem(i)
+    it.setCheckState(0, Qt.Checked if i == 0 else Qt.Unchecked)
+app.processEvents()
+top0 = win.tree.topLevelItem(0)
+app.processEvents()
+key = top0.child(2).data(0, Qt.UserRole)[1]
+xv, yv = sp1.canvas._data[key]
+vb = sp1.canvas.getPlotItem().vb
+pt = vb.mapViewToScene(QPointF(float(xv[100]), float(yv[100])))
+sp1.canvas._on_mouse_moved(pt)
+app.processEvents()
+check("读数非空", win._readout.text() != "—", win._readout.text()[:70])
+check("读数带子图名", "子图 1" in win._readout.text(), win._readout.text()[:40])
+check("多组时读数带文件名", "/" in win._readout.text(), win._readout.text()[:70])
+check("本子图光标已显示", sp1.canvas._vline.isVisible())
+check("兄弟子图参考线联动", sp2.canvas._guide.isVisible(), str(sp2.canvas._guide.isVisible()))
+sp1.canvas._on_mouse_moved(QPointF(-10000, -10000))
+app.processEvents()
+check("移出后参考线隐藏", not sp2.canvas._guide.isVisible())
+
+print("\n=== 13. 高亮 ===")
+sp1.canvas.set_highlight(key)
+w_hl = sp1.canvas._curves[key].opts["pen"].width()
+others = [it.opts["pen"].width() for k, it in sp1.canvas._curves.items() if k != key]
+check("高亮加粗", w_hl > min(others), f"{w_hl} vs {min(others)}")
+sp1.canvas.set_highlight(None)
+check("取消高亮恢复线宽", sp1.canvas._curves[key].opts["pen"].width() < w_hl)
+
+print("\n=== 14. 导出图片 ===")
+orig = QFileDialog.getSaveFileName
+PNG_F = "PNG 图片 (*.png)"
+BMP_F = "BMP 图片 (*.bmp)"
+JPG_F = "JPEG 图片 (*.jpg *.jpeg)"
+try:
+    cases = [
+        ("_exp.png", PNG_F, "_exp.png"),
+        ("_exp_x.jpg", JPG_F, "_exp_x.jpg"),
+        ("_exp_noext", BMP_F, "_exp_noext.bmp"),
+        ("_exp_wrong.png", BMP_F, "_exp_wrong.png"),
+    ]
+    for path_in, filt, expect in cases:
+        QFileDialog.getSaveFileName = staticmethod(lambda *a, p=path_in, f=filt: (p, f))
+        win.export_image()
+        check(f"导出 {expect}", os.path.exists(expect) and os.path.getsize(expect) > 1000,
+              f"{os.path.getsize(expect) if os.path.exists(expect) else 0} B")
+    for p in ("_exp.png", "_exp_x.jpg", "_exp_noext.bmp", "_exp_wrong.png"):
+        if os.path.exists(p):
+            os.remove(p)
+finally:
+    QFileDialog.getSaveFileName = orig
+check("导出目录已记录", os.path.isdir(win._last_export_dir), win._last_export_dir)
+img = win._render_plot()
+check("导出按 2 倍渲染", img.width() >= win.area().body.width() * 2,
+      f"{img.width()} vs body {win.area().body.width()}")
+check("导出含白边", img.pixelColor(2, 2) == cv.QColor(cv.PLOT_BG), img.pixelColor(2, 2).name())
+check("导出后活动子图蓝边恢复", bool(sp1.property("active")) is True,
+      str(sp1.property("active")))
+
+print("\n=== 14b. 导出单个子图 ===")
+orig = QFileDialog.getSaveFileName
+try:
+    QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: ("_sub.png", PNG_F))
+    win.export_subplot(sp1)
+    check("导出子图成图", os.path.exists("_sub.png") and os.path.getsize("_sub.png") > 1000,
+          f"{os.path.getsize('_sub.png') if os.path.exists('_sub.png') else 0} B")
+    simg = cv.QImage("_sub.png")
+    check("子图图只含一格（比整区窄）", simg.width() < img.width(),
+          f"{simg.width()} vs 整区 {img.width()}")
+    check("子图导出不改布局", win.tabs.count() >= 1 and len(win.area().subplots) == 2,
+          str(len(win.area().subplots)))
+    if os.path.exists("_sub.png"):
+        os.remove("_sub.png")
+finally:
+    QFileDialog.getSaveFileName = orig
+
+print("\n=== 15. 布局不越界 ===")
+win.resize(1100, 700)
+app.processEvents()
+app.processEvents()
+br = win.area().body.mapTo(win, win.area().body.rect().bottomRight())
+check("绘图区右下在窗口内", br.x() <= win.width() and br.y() <= win.height(),
+      f"{br} vs {win.width()}x{win.height()}")
+check("路径栏横贯窗口", win._path_bar.width() >= win.width() - 4,
+      f"{win._path_bar.width()}/{win.width()}")
+check("路径框足够宽", win.path_edit.width() > win.width() * 0.5, f"{win.path_edit.width()}")
+best = max(win.areas()[0].subplots, key=lambda s: s.canvas.width())
+check("子图宽度合理", best.canvas.width() > 200, f"{best.canvas.width()}")
+
+fresh = cv.MainWindow()
+av = app.primaryScreen().availableGeometry()
+check("初始窗口不超屏", fresh.width() <= av.width() and fresh.height() <= av.height(),
+      f"{fresh.width()}x{fresh.height()} vs {av.width()}x{av.height()}")
+fresh.deleteLater()
+
+print("\n=== 16. 公共前缀剥离 ===")
+check("长前缀被剥掉", win._groups[0].tag in ("_t_num", "_t_date"), str([g.tag for g in win._groups]))
+check("短前缀不裁", cv.MainWindow._common_prefix(["a.csv", "b.csv"]) == "")
+check("单文件不裁", cv.MainWindow._common_prefix(["only.csv"]) == "")
+
+print("\n=== 17. 移除单组 / 清空工作区 ===")
+uid = win._groups[0].uid
+win.remove_group(uid)
+app.processEvents()
+check("移除后剩 1 组", len(win._groups) == 1, str([g.tag for g in win._groups]))
+check("移除后树同步", win.tree.topLevelItemCount() == 1)
+alive = {s.key for g in win._groups for s in g.series}
+check("移除后子图只剩存活曲线",
+      all(set(sp.visible) <= alive for a in win.areas() for sp in a.subplots),
+      str([len(sp.visible) for a in win.areas() for sp in a.subplots]))
+win.clear_all()
+app.processEvents()
+check("清空后无组", len(win._groups) == 0)
+check("清空后树为空", win.tree.topLevelItemCount() == 0)
+check("清空后各子图无曲线",
+      all(not sp.canvas._curves for a in win.areas() for sp in a.subplots))
+
+print("\n=== 18. 大文件性能 ===")
+t0 = time.perf_counter()
+win.load_paths([BIG])
+app.processEvents()
+sp = win.subplot()
+sp.visible = set(sp.canvas and [] or []) or {s.key for g in win._groups for s in g.series}
+sp.refresh()
+app.processEvents()
+win.area().body.grab()
+dt = (time.perf_counter() - t0) * 1000
+print(f"  20 万点 × 3 曲线：解析+渲染 {dt:.0f} ms")
+check("大文件可用", dt < 12000, f"{dt:.0f} ms")
+
+print("\n=== 19. 空图不带任何提示 ===")
+sp.visible.clear()
+sp.refresh()
+app.processEvents()
+check("画布上没有提示文字项", not hasattr(sp.canvas, "_hint"))
+check("全不选时画布无曲线", not sp.canvas.visible_keys())
+win.clear_all()
+app.processEvents()
+check("清空后仍是空画布", not sp.canvas.visible_keys() and not hasattr(sp.canvas, "_hint"))
+
+print("\n=== 20. 颜色分配 ===")
+win.load_paths([NUM, DATE])
+app.processEvents()
+big_group = max(win._groups, key=lambda g: len(g.series))
+colors = [s.color for s in big_group.series]
+adjacent_same = [i for i in range(1, len(colors)) if colors[i] == colors[i - 1]]
+check("相邻列不同色", not adjacent_same, f"重复于 {adjacent_same[:5]}")
+check("色板够宽", len(cv.PALETTE) >= 16, str(len(cv.PALETTE)))
+by_name = {}
+for gg in win._groups:
+    for s in gg.series:
+        by_name.setdefault(s.name.lower(), set()).add(s.color)
+conflict = {k: v for k, v in by_name.items() if len(v) > 1}
+check("同名跨文件同色", not conflict, str(list(conflict)[:3]))
+
+print("\n=== 21. 子图/绘图区重命名 与 新格继承样式 ===")
+a = win.area()
+a.set_layout(1, 2, confirm=False)
+app.processEvents()
+a.subplots[1].set_name("高度 / 空速")
+check("子图可改名", a.subplots[1].name == "高度 / 空速", a.subplots[1].name)
+check("命名后标题画进图里",
+      a.subplots[1].canvas._plot.titleLabel is not None
+      and a.subplots[1].canvas._plot.titleLabel.text == "高度 / 空速",
+      str(a.subplots[1].canvas._plot.titleLabel))
+check("状态栏名字跟着变", a.subplots[1].display_name() == "高度 / 空速")
+
+orig_input = cv.QInputDialog.getText
+try:
+    cv.QInputDialog.getText = staticmethod(lambda *a, **k: ("惯导对比", True))
+    a.set_active(a.subplots[1])
+    a.subplots[1]._ask_rename()
+    check("菜单改名生效", a.subplots[1].name == "惯导对比", a.subplots[1].name)
+    win._rename_area(0)
+    check("绘图区可改名", win.tabs.tabText(0) == "惯导对比", win.tabs.tabText(0))
+    check("改名同步进头部下拉", win.areas()[0].area_combo.currentText() == "惯导对比",
+          win.areas()[0].area_combo.currentText())
+    cv.QInputDialog.getText = staticmethod(lambda *a, **k: ("", True))
+    a.subplots[1]._ask_rename()
+    sp_t = a.subplots[1]
+    check("清空标题后图上不写字",
+          not sp_t.canvas._plot.titleLabel.isVisible()
+          and sp_t.canvas._plot.titleLabel.maximumHeight() == 0
+          and sp_t.display_name() == "子图 2",
+          f"{sp_t.name!r}/{sp_t.display_name()!r}")
+    # 标题行必须真的让位，否则坐标框上边会离格子边差 30px。
+    # 现在上边留 2px（BOX_OUT*2），是给外移 1px 的框线腾地方——
+    # 只留 1px 时框线正压在控件第 0 行，半个像素落在视口外。
+    check("无标题时不占垂直空间",
+          abs(sp_t.canvas.getPlotItem().vb.sceneBoundingRect().top() - cv.BOX_OUT * 2) < 1.01,
+          f"{sp_t.canvas.getPlotItem().vb.sceneBoundingRect().top()}")
+finally:
+    cv.QInputDialog.getText = orig_input
+
+a.subplots[1].set_style(cv.PlotStyle(font_size=150, grid="y", log_y=False))
+a.set_layout(1, 3, confirm=False)
+app.processEvents()
+check("新格子继承当前子图样式", a.subplots[2].pstyle.font_size == 150 and a.subplots[2].pstyle.grid == "y",
+      f"{a.subplots[2].pstyle.font_size}/{a.subplots[2].pstyle.grid}")
+check("新格子继承横轴选择", a.subplots[2].x_sel == a.subplots[1].x_sel,
+      f"{a.subplots[2].x_sel!r} vs {a.subplots[1].x_sel!r}")
+
+print("\n=== 22. 外观：底色统一 / 无分隔线 / 坐标框贴边 ===")
+check("绘图区底色 = 子图底色 = 画布底色",
+      f"QWidget#areaBody {{ background: {cv.PLOT_BG}" in cv.QSS
+      and f"background: {cv.PLOT_BG}; border: 2px solid transparent" in cv.QSS,
+      cv.PLOT_BG)
+check("普通子图不画边框（相邻格子无分隔线）",
+      "QFrame#subFrame[active=\"true\"]" in cv.QSS
+      and f"border: 2px solid {cv.ACCENT}" in cv.QSS)
+check("活动格强调用 2px 边，不是 1px 线",
+      f"1px solid {cv.ACCENT}" not in cv.QSS, f"1px solid {cv.ACCENT}")
+
+a2 = win.area()
+a2.set_layout(2, 2, confirm=False)
+app.processEvents(); app.processEvents()
+spx = a2.subplots[0]
+vb = spx.canvas.getPlotItem().vb.sceneBoundingRect()
+pw, ph = spx.canvas.width(), spx.canvas.height()
+check("坐标框上边贴格子边", abs(vb.top() - cv.BOX_OUT * 2) < 1.01, f"top={vb.top():.2f}")
+check("坐标框右边贴格子边", abs(vb.right() - (pw - cv.BOX_OUT * 2)) < 1.01,
+      f"right={vb.right():.2f} vs {pw}")
+check("坐标框占满剩余高度", vb.bottom() < ph and ph - vb.bottom() < 60,
+      f"bottom={vb.bottom():.2f} h={ph}")
+
+# 方框必须压在轴线上：轴长线画在 ViewBox 外 1px，方框也跟着外移 1px
+# 轴线用的是 ViewBox 的 geometry()（AxisItem 里 mapRectFromParent(self.geometry())）
+boxr = spx.canvas._box.frame_rect()
+g = spx.canvas.getPlotItem().vb.geometry()
+check("方框外移 1px 与轴线重合",
+      abs(boxr.left() - g.left() + 1) < 0.01 and abs(boxr.top() - g.top() + 1) < 0.01
+      and abs(boxr.right() - g.right() - 1) < 0.01
+      and abs(boxr.bottom() - g.bottom() - 1) < 0.01,
+      f"box={boxr} geo={g}")
+check("ViewBox 自带 border 已关掉（否则画成双线）",
+      spx.canvas.getPlotItem().vb.border is None)
+
+check("绘图区头部无『子图内右键…』提示",
+      not any("右键" in w.text() for w in a2.header.findChildren(QLabel)),
+      str([w.text() for w in a2.header.findChildren(QLabel)]))
+check("工作区标题只有『工作区』", win.btn_ws.text() == "工作区", win.btn_ws.text())
+check("侧栏无『作用于』字样",
+      not any("作用于" in w.text() for w in win.findChildren(QLabel)))
+
+print("\n=== 23. 活动子图靠整格 2px 外框区分 ===")
+a2.set_active(a2.subplots[0])
+app.processEvents()
+check("活动格 active 属性为真", a2.subplots[0].property("active") is True)
+check("其余格 active 为假",
+      all(s.property("active") is False for s in a2.subplots[1:]),
+      str([s.property("active") for s in a2.subplots]))
+inset0 = a2.subplots[0].width() - a2.subplots[0].contentsRect().width()
+inset1 = a2.subplots[1].width() - a2.subplots[1].contentsRect().width()
+check("两种态都留 2px 边位（切换时不重排）", inset0 == 4 and inset1 == 4,
+      f"active={inset0} normal={inset1}")
+check("活动格的坐标框线仍是灰色（强调交给外框）",
+      spx.canvas._box._pen.color().name() == cv.GRID.lower(),
+      spx.canvas._box._pen.color().name())
+a2.set_active(a2.subplots[1])
+app.processEvents()
+check("切换后属性跟着翻转",
+      a2.subplots[0].property("active") is False and a2.subplots[1].property("active") is True)
+a2.set_active(a2.subplots[0])
+app.processEvents()
+
+print("\n=== 24. 布局未落地时导出（内容不能叠在左上角）===")
+# 以前 set_layout 之后新子图停在 (0,0,640,480)，几个子图叠在原点；
+# 这时立刻导出，图就是"左上角一小块、其余全白"。
+a3 = win.area()
+a3.set_layout(2, 2, confirm=False)          # 故意不给事件循环
+rects = [sp.geometry().getRect() for sp in a3.subplots]
+check("改完布局子图几何立刻到位",
+      all(r[2] > 0 and r[3] > 0 for r in rects)
+      and len({(r[0], r[1]) for r in rects}) == 4, str(rects))
+check("子图没超出画布", all(r[0] + r[2] <= a3.body.width() + 1
+                          and r[1] + r[3] <= a3.body.height() + 1 for r in rects),
+      f"{rects} vs body {a3.body.width()}x{a3.body.height()}")
+img24 = win._render_plot()
+check("布局未落地也能出图", img24 is not None)
+check("导出图边缘无溢出（内容没被裁）", img24 is not None and cv._edge_is_clean(img24))
+check("导出图尺寸跟画布对得上",
+      img24 is not None
+      and img24.width() == (a3.body.width() + 28) * 2
+      and img24.height() == (a3.body.height() + 28) * 2,
+      f"{img24.width()}x{img24.height()} vs body {a3.body.width()}x{a3.body.height()}")
+
+print("\n=== 24b. 画布被压到极小：拒绝导出而不是给废图 ===")
+a3.body.setMaximumWidth(100)
+app.processEvents()
+check("退化尺寸返回 None", win._render_plot() is None)
+a3.body.setMaximumWidth(16777215)
+a3.set_layout(1, 1, confirm=False)
+app.processEvents()
+
+print("\n=== 25. 子图联动缩放（固定横轴同步）===")
+a4 = win.area()
+a4.set_layout(2, 2, confirm=False)
+app.processEvents(); app.processEvents()
+win.load_paths([NUM]); app.processEvents()
+for i, col in enumerate(["alt", "pitch", "roll"]):
+    a4.set_active(a4.subplots[i]); app.processEvents()
+    win.select_columns({col}); app.processEvents()
+a4.set_active(a4.subplots[0]); app.processEvents()
+
+
+def settle(area, tries=150):
+    """等联动的节流定时器把范围广播完。"""
+    for _ in range(tries):
+        app.processEvents()
+        if not (area._link_pending or area._link_timer.isActive()):
+            return
+        time.sleep(0.004)
+
+
+check("联动固定为横轴同步，不再有可选下拉",
+      a4.link_mode == 1 and not hasattr(a4, "link_combo"), str(a4.link_mode))
+
+src = a4.subplots[0].canvas
+src._plot.setXRange(210.0, 250.0, padding=0)
+settle(a4)
+xr = [sp.canvas.getPlotItem().vb.viewRange()[0] for sp in a4.subplots]
+check("横轴同步到每一格",
+      all(abs(r[0] - 210.0) < 0.5 and abs(r[1] - 250.0) < 0.5 for r in xr),
+      str([(round(r[0], 1), round(r[1], 1)) for r in xr]))
+
+src._plot.setYRange(-7.0, 7.0, padding=0)
+settle(a4)
+yr = [sp.canvas.getPlotItem().vb.viewRange()[1] for sp in a4.subplots]
+check("只同步横轴，纵轴各自为政",
+      abs(yr[1][0] + 7.0) > 0.5 or abs(yr[1][1] - 7.0) > 0.5,
+      str([(round(r[0], 1), round(r[1], 1)) for r in yr]))
+
+# 把第 4 格换成"横轴=Roll"（与其余格的时间轴不是同一个量）
+sp4 = a4.subplots[3]
+sp4.set_x("Roll")
+app.processEvents()
+before4 = sp4.canvas.getPlotItem().vb.viewRange()[0]
+src._plot.setXRange(300.0, 320.0, padding=0)
+settle(a4)
+after4 = sp4.canvas.getPlotItem().vb.viewRange()[0]
+check("横轴不同的子图不跟着同步",
+      abs(after4[0] - before4[0]) < 1e-6 and abs(after4[1] - before4[1]) < 1e-6,
+      f"{before4} -> {after4}")
+check("横轴相同的子图仍然同步",
+      abs(a4.subplots[1].canvas.getPlotItem().vb.viewRange()[0][0] - 300.0) < 1.0,
+      str(a4.subplots[1].canvas.getPlotItem().vb.viewRange()[0]))
+sp4.set_x(cv.X_AUTO)
+app.processEvents()
+settle(a4)
+
+print("\n=== 26. 缩放性能：抗锯齿只在交互时关 ===")
+c4 = a4.subplots[0].canvas
+items4 = list(c4._curves.values())
+base_aa = cv.pg.getConfigOption("antialias")
+check("静止时曲线按全局设置走抗锯齿",
+      all(it.opts["antialias"] == base_aa for it in items4), str(base_aa))
+c4._mark_busy()
+check("缩放中关闭抗锯齿", c4.is_busy() and all(it.opts["antialias"] is False for it in items4))
+# 缩放中刷新曲线：setData 会用 PlotDataItem 的 opts 覆盖 curve.opts，
+# 这里确认补刀有效，否则一刷新画质就回来了
+k0 = list(c4._curves)[0]
+x0_, y0_ = c4._data[k0]
+nm0, tg0 = c4._meta[k0]
+c4.set_curve(k0, x0_, y0_, c4._color[k0], nm0, tg0)
+check("缩放中刷新曲线仍走快速路径",
+      all(it.opts["antialias"] is False and it.curve.opts["antialias"] is False
+          for it in items4))
+c4._end_busy()
+check("松手后恢复画质",
+      (not c4.is_busy()) and all(it.opts["antialias"] == base_aa for it in items4))
+
+print("\n=== 27. 布局行列：连点只重建一次 ===")
+a5 = a4
+# 先清掉曲线，缩小布局时才不会弹"确定删除？"——离屏模态框会一直等下去
+for sp in a5.subplots:
+    sp.visible.clear()
+app.processEvents()
+a5.spin_cols.setValue(1)
+time.sleep(0.25); app.processEvents()
+check("列数先降到 1", a5.cols == 1 and len(a5.subplots) == 2, f"{a5.cols}/{len(a5.subplots)}")
+
+calls27 = {"n": 0}
+orig_set_layout = a5.set_layout
+
+
+def counting_layout(r, c, confirm=True):
+    calls27["n"] += 1
+    return orig_set_layout(r, c, confirm)
+
+
+a5.set_layout = counting_layout
+a5.spin_rows.setValue(3)
+a5.spin_rows.setValue(4)          # 连点：中间值不该触发重建
+app.processEvents()
+check("连点期间不重建", calls27["n"] == 0, f"calls={calls27['n']}")
+time.sleep(0.25); app.processEvents()
+check("手停后只重建一次", calls27["n"] == 1, f"calls={calls27['n']}")
+check("按最终值生效", a5.rows == 4 and len(a5.subplots) == 4,
+      f"{a5.rows}/{len(a5.subplots)}")
+a5.set_layout = orig_set_layout
+
+print("\n=== 28. 方框跟着 ViewBox 重排走 ===")
+sp5 = a5.subplots[0]
+box5 = sp5.canvas._box
+a5.set_active(sp5); app.processEvents()
+win.select_columns({"alt"}); app.processEvents(); app.processEvents()
+r5 = box5.frame_rect()
+g5 = sp5.canvas.getPlotItem().vb.geometry()
+check("方框仍旧压在轴线上",
+      abs(r5.left() - g5.left() + cv.BOX_OUT) < 0.01
+      and abs(r5.top() - g5.top() + cv.BOX_OUT) < 0.01,
+      f"{r5} vs {g5}")
+check("上边框落在它自己的行里（不贴控件第 0 行）", r5.top() >= 1.0, f"top={r5.top():.2f}")
+# 几何变了必须 prepareGeometryChange，否则 scene 索引留着旧矩形，
+# 屏幕上那条边就不刷新——正是"下方子图的上边线消失"的成因
+check("方框新位置在 scene 索引里",
+      any(it is box5 for it in sp5.canvas.scene().items(r5)))
+
+# ---------------------------------------------------------------- 29. 交互
+print("\n=== 29. 框选缩放 / 右键平移 / 缩放后 Y 自适应 ===")
+sp6 = sp5
+can = sp6.canvas
+vp6 = can.viewport()
+vb6 = can.getPlotItem().vb
+W6, H6 = max(80, vp6.width()), max(80, vp6.height())
+
+
+def mouse(t, pos, btn, buttons):
+    """合成鼠标事件直接投给 viewport。
+
+    QTest 的 mouseMove 不带 buttons 位，pyqtgraph 的 GraphicsScene 靠
+    buttons 才发 drag 事件，所以这里自己造事件。
+    """
+    p = QPointF(pos)
+    ev = QMouseEvent(t, p, QPointF(vp6.mapToGlobal(pos)), btn, buttons, Qt.NoModifier)
+    QApplication.sendEvent(vp6, ev)
+    app.processEvents()
+
+
+def xr():
+    (x0, x1), _ = vb6.viewRange()
+    return x0, x1
+
+
+def yr():
+    _, (y0, y1) = vb6.viewRange()
+    return y0, y1
+
+
+check("左键进 RectMode（框选）", vb6.state["mouseMode"] == cv.pg.ViewBox.RectMode,
+      str(vb6.state["mouseMode"]))
+check("ViewBox 是自定义的（右键改平移）", isinstance(vb6, cv.RubberViewBox), type(vb6).__name__)
+
+# 这一格只留 Alt 一条，便于判读 Y 范围
+g7 = next(g for g in win._groups if any(s.name.lower() == "alt" for s in g.series))
+alt7 = next(s for s in g7.series if s.name.lower() == "alt")
+sp6.visible = {alt7.key}
+sp6.refresh()
+can.auto_range()
+app.processEvents()
+x_full, y_full = xr(), yr()
+
+# 框选：别从左上角起手——那里是图例，按下会被图例吃掉
+mouse(QEvent.MouseButtonPress, QPoint(int(W6 * 0.55), int(H6 * 0.25)),
+      Qt.LeftButton, Qt.LeftButton)
+mouse(QEvent.MouseMove, QPoint(int(W6 * 0.7), int(H6 * 0.45)), Qt.NoButton, Qt.LeftButton)
+mouse(QEvent.MouseMove, QPoint(int(W6 * 0.85), int(H6 * 0.6)), Qt.NoButton, Qt.LeftButton)
+mouse(QEvent.MouseButtonRelease, QPoint(int(W6 * 0.85), int(H6 * 0.6)),
+      Qt.LeftButton, Qt.NoButton)
+x_box = xr()
+check("框选把横轴收窄", x_box[1] - x_box[0] < (x_full[1] - x_full[0]) * 0.9,
+      f"{x_full} -> {x_box}")
+time.sleep(0.12); app.processEvents()
+y_fit = yr()
+check("松手后纵轴按窗口内数据重算（比全量窄）",
+      (y_fit[1] - y_fit[0]) < (y_full[1] - y_full[0]) * 0.9,
+      f"{y_full} -> {y_fit}")
+# 对齐结果必须真的框住窗口内的点
+key6 = can.visible_keys()[0]
+pair = can._data[key6]
+i0, i1 = can._span_in(key6, pair[0], *x_box)
+seg = pair[1][i0:i1]
+check("纵轴确实包住窗口内数据",
+      y_fit[0] <= float(seg.min()) and y_fit[1] >= float(seg.max()),
+      f"{y_fit} vs [{seg.min():.1f}, {seg.max():.1f}]")
+
+# 右键拖动平移
+x_before, y_before = xr(), yr()
+mouse(QEvent.MouseButtonPress, QPoint(int(W6 * 0.5), int(H6 * 0.5)),
+      Qt.RightButton, Qt.RightButton)
+mouse(QEvent.MouseMove, QPoint(int(W6 * 0.45), int(H6 * 0.45)), Qt.NoButton, Qt.RightButton)
+mouse(QEvent.MouseMove, QPoint(int(W6 * 0.38), int(H6 * 0.4)), Qt.NoButton, Qt.RightButton)
+mouse(QEvent.MouseButtonRelease, QPoint(int(W6 * 0.38), int(H6 * 0.4)),
+      Qt.RightButton, Qt.NoButton)
+check("右键拖动平移了横轴", abs(xr()[0] - x_before[0]) > 1e-6,
+      f"{x_before} -> {xr()}")
+check("右键拖动也平移了纵轴", abs(yr()[0] - y_before[0]) > 1e-6,
+      f"{y_before} -> {yr()}")
+check("拖过之后菜单被压掉", can.take_panned())
+mouse(QEvent.MouseButtonPress, QPoint(int(W6 * 0.5), int(H6 * 0.5)),
+      Qt.RightButton, Qt.RightButton)
+mouse(QEvent.MouseButtonRelease, QPoint(int(W6 * 0.5), int(H6 * 0.5)),
+      Qt.RightButton, Qt.NoButton)
+check("右键单击（没拖）仍出菜单", not can.take_panned())
+
+# 滚轮缩放后同样自适应
+can.auto_range(); app.processEvents()
+y_before = yr()
+cpos = QPoint(int(W6 * 0.5), int(H6 * 0.5))
+ev_w = QWheelEvent(QPointF(cpos), QPointF(vp6.mapToGlobal(cpos)),
+                   QPoint(0, 0), QPoint(0, 240), Qt.NoButton, Qt.NoModifier,
+                   Qt.NoScrollPhase, False)
+QApplication.sendEvent(vp6, ev_w)
+app.processEvents()
+time.sleep(0.12); app.processEvents()
+check("滚轮放大后纵轴重算", (yr()[1] - yr()[0]) < (y_before[1] - y_before[0]),
+      f"{y_before} -> {yr()}")
+
+# ---------------------------------------------------------------- 30. 增量刷新
+print("\n=== 30. 勾选不再重切所有可见曲线 ===")
+sp7 = sp6
+can7 = sp7.canvas
+orig_xy = cv.Group.xy
+calls30 = {"n": 0}
+
+
+def counting_xy(self, col, x_idx, mask=None):
+    calls30["n"] += 1
+    return orig_xy(self, col, x_idx, mask)
+
+
+cv.Group.xy = counting_xy
+try:
+    sp7.visible = {alt7.key}
+    sp7.refresh()
+    calls30["n"] = 0
+    # 换一条别的列：已画好的那条不该再切一遍
+    other = next((s for s in g7.series if s.key != alt7.key), None)
+    if other is not None:
+        sp7.visible.add(other.key)
+        sp7.refresh()
+        check("只切了新加的那一条", calls30["n"] == 1, f"calls={calls30['n']}")
+        sp7.visible = {alt7.key}
+        sp7.refresh()
+        check("取消勾选不触发切片", calls30["n"] == 1, f"calls={calls30['n']}")
+    else:
+        check("有第二条列可测", False, "没找到")
+finally:
+    cv.Group.xy = orig_xy
+
+# ---------------------------------------------------------------- 31. 树重建
+print("\n=== 31. 点勾选不重建整棵树 ===")
+can7 = sp7.canvas
+calls31 = {"n": 0}
+orig_rebuild = win._rebuild_tree
+
+
+def counting_rebuild():
+    calls31["n"] += 1
+    return orig_rebuild()
+
+
+win._rebuild_tree = counting_rebuild
+try:
+    sp7.visible = {alt7.key}
+    sp7.refresh()
+    app.processEvents()
+    win._rebuild_tree = counting_rebuild
+    calls31["n"] = 0
+    target = None
+    for i in range(win.tree.topLevelItemCount()):
+        top7 = win.tree.topLevelItem(i)
+        for j in range(top7.childCount()):
+            data = top7.child(j).data(0, Qt.UserRole)
+            if data and data[0] == "series" and data[1] == alt7.key:
+                target = top7.child(j)
+                break
+        if target is not None:
+            break
+    if target is not None:
+        target.setCheckState(0, Qt.Unchecked)
+        app.processEvents()
+        check("勾选自己点的：不重建树", calls31["n"] == 0, f"calls={calls31['n']}")
+    else:
+        check("树里能找到该列", False, alt7.key)
+finally:
+    win._rebuild_tree = orig_rebuild
+
+# ---------------------------------------------------------------- 32. v12
+print("\n=== 32. v12：A 按钮 / 活动外框 / 网格双向 / 图例 / 清空本区 ===")
+DUP = "_t_dup.csv"          # 与 NUM 同表头，用来测「图例是否带文件名」
+with open(DUP, "w", encoding="utf-8") as f:
+    f.write("SysTime,Id,Roll,Pitch,Alt,ZeroCol,TextCol\n")
+    for i in range(300):
+        f.write(f"{195.4 + i * 0.4:.3f},{i + 1},{np.sin(i / 15) * 25:.3f},"
+                f"{np.cos(i / 25) * 8:.3f},{1500 + i * 4:.1f},0,abc\n")
+
+win.clear_all()
+app.processEvents()
+win.load_paths([NUM, DUP])
+app.processEvents()
+a12 = win.area()
+a12.set_layout(1, 2, confirm=False)
+app.processEvents()
+sp12 = a12.subplots[0]
+c12 = sp12.canvas
+
+check("子图左下角无自动缩放按钮",
+      bool(c12._plot.buttonsHidden) and not c12._plot.autoBtn.isVisible())
+check("绘图区工具条有「清空本区」", hasattr(a12, "btn_clear") and a12.btn_clear.text() == "清空本区")
+
+a12.apply_style(cv.PlotStyle(grid="both"), targets=[sp12])
+gb12, gl12 = c12._plot.getAxis("bottom").grid, c12._plot.getAxis("left").grid
+check("双向网格：横纵都上了 alpha", gb12 not in (False, None) and gl12 not in (False, None),
+      f"bottom={gb12} left={gl12}")
+c12.set_x_axis("time", "SysTime")          # 换轴会换掉底部 AxisItem
+check("换过横轴类型后纵向网格仍在", c12._plot.getAxis("bottom").grid not in (False, None),
+      f"bottom={c12._plot.getAxis('bottom').grid}")
+a12.apply_style(cv.PlotStyle(grid="y"), targets=[sp12])
+check("仅横向网格：纵向关掉",
+      c12._plot.getAxis("bottom").grid is False
+      and c12._plot.getAxis("left").grid not in (False, None))
+a12.apply_style(cv.PlotStyle(grid="both"), targets=[sp12])
+
+check("图例底色全透明", c12._legend.opts["brush"].color().alpha() == 0,
+      str(c12._legend.opts["brush"].color().getRgb()))
+check("图例无边框", c12._legend.opts["pen"].style() == Qt.NoPen,
+      str(c12._legend.opts["pen"].style()))
+
+a12.set_active(a12.subplots[1])
+app.processEvents()
+a12.align_left_axes()        # 60ms 去抖的取齐可能还没跑：先手动对一次，测的是边框不是轴宽
+app.processEvents()
+check("活动格 active 属性为真", a12.subplots[1].property("active") is True)
+check("非活动格 active 属性为假", a12.subplots[0].property("active") is False)
+# 边框占的宽度必须一样（活动格是强调色 2px、非活动格是透明 2px）。
+# 不比绝对宽度：格子宽度由网格按比例分配，总数除不尽时两列会差 1px，
+# 那是布局取整，不是边框留白。
+_spA, _spB = sp12, a12.subplots[1]
+check("外框不留白：活动/非活动边框一样宽",
+      _spA.frameWidth() == _spB.frameWidth() == 2
+      and (_spA.width() - _spA.contentsRect().width())
+      == (_spB.width() - _spB.contentsRect().width()),
+      f"frame {_spA.frameWidth()}/{_spB.frameWidth()} "
+      f"占宽 {_spA.width() - _spA.contentsRect().width()}/"
+      f"{_spB.width() - _spB.contentsRect().width()}")
+
+sp12 = a12.subplots[1]
+roll12 = {s.key for g in win._groups for s in g.series if s.name.lower() == "roll"}
+sp12.visible = set(roll12)
+sp12.refresh()
+app.processEvents()
+labels_default = [it[1].text for it in sp12.canvas._legend.items]
+check("默认图例只写列名（不带数据名）",
+      labels_default == ["Roll", "Roll"] and sp12.pstyle.legend_tag is False,
+      str(labels_default))
+sp12.set_style(cv.replace(sp12.pstyle, legend_tag=True))
+app.processEvents()
+labels_on = [it[1].text for it in sp12.canvas._legend.items]
+check("打开后图例带文件名",
+      len(labels_on) == 2 and all("/" in t for t in labels_on), str(labels_on))
+sp12.set_style(cv.replace(sp12.pstyle, legend_tag=False))
+app.processEvents()
+labels_off = [it[1].text for it in sp12.canvas._legend.items]
+check("关掉文件名后只剩列名", labels_off == ["Roll", "Roll"], str(labels_off))
+
+a12.subplots[0].visible = {s.key for g in win._groups for s in g.series if s.name.lower() == "alt"}
+a12.subplots[0].refresh()
+app.processEvents()
+a12.clear_all_curves()
+app.processEvents()
+check("清空本区：每格可见集合清空", all(not s.visible for s in a12.subplots))
+check("清空本区：画布上没有可见曲线",
+      all(not s.canvas.visible_keys() for s in a12.subplots))
+check("清空本区：工作区勾选也跟着清", tree_on(win) == 0, str(tree_on(win)))
+
+
+# ---------------------------------------------------------------- 33. v13
+print("\n=== 33. v13：纵轴取齐 / 点击外部收高亮 / 近黑文字 / 头部按钮 ===")
+a13 = win.area()
+a13.set_layout(2, 2, confirm=False)
+app.processEvents()
+# 四格刻意选量级差很大的列：Alt(千) / Id(百) / Roll(±25) / ZeroCol(不变)
+for i, col in enumerate(("alt", "id", "roll", "pitch")):
+    a13.set_active(a13.subplots[i])
+    app.processEvents()
+    sp_i = a13.subplots[i]
+    sp_i.visible = {s.key for g in win._groups for s in g.series if s.name.lower() == col}
+    sp_i.refresh()
+    app.processEvents()
+
+a13._align_timer.stop()
+needs13 = [sp.canvas.left_axis_need() for sp in a13.subplots]
+a13.align_left_axes()
+app.processEvents()
+widths13 = [sp.canvas.left_axis().fixedWidth for sp in a13.subplots]
+lefts13 = [round(sp.canvas._plot.vb.geometry().left(), 1) for sp in a13.subplots]
+check("四格纵轴宽度取齐成同一个值",
+      len(set(widths13)) == 1 and widths13[0] and widths13[0] > 20,
+      f"widths={widths13} needs={needs13}")
+check("四格绘图区左边界落在同一条竖线上", len(set(lefts13)) == 1, str(lefts13))
+check("取齐宽度不小于任何一格原本的需要",
+      widths13[0] >= min(needs13) and widths13[0] <= max(200, max(needs13)),
+      f"fixed={widths13[0]} needs={needs13}")
+
+pen13 = a13.subplots[0].canvas._plot.getAxis("left").textPen()
+check("纵轴刻度文字是近黑", QColor(pen13.color()).lightness() < 60, pen13.color().name())
+check("横轴刻度文字也是近黑",
+      QColor(a13.subplots[0].canvas._plot.getAxis("bottom").textPen().color()).lightness() < 60)
+ltc13 = a13.subplots[0].canvas._legend.opts.get("labelTextColor")
+check("图例文字近黑", ltc13 is None or QColor(ltc13).lightness() < 60,
+      str(ltc13.color().name() if hasattr(ltc13, "color") else ltc13))
+
+
+def press13(w):
+    lp = QPointF(w.width() / 2, w.height() / 2)
+    QApplication.sendEvent(w, QMouseEvent(
+        QEvent.MouseButtonPress, lp, w.mapToGlobal(lp.toPoint()),
+        Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    app.processEvents()
+
+
+a13.set_active(a13.subplots[1])
+app.processEvents()
+check("点进子图：高亮显示", a13._glow and a13.subplots[1].property("active") is True)
+press13(win.tree.viewport())
+check("点左侧工作区：高亮收起",
+      a13._glow is False and all(sp.property("active") is False for sp in a13.subplots))
+check("收起高亮但保留当前子图（勾选仍有落点）",
+      a13.active is a13.subplots[1] and win.subplot() is a13.subplots[1],
+      str(a13.active.display_name() if a13.active else None))
+press13(a13.subplots[1].canvas.viewport())
+check("再点回子图：高亮回来", a13._glow and a13.subplots[1].property("active") is True)
+press13(a13.spin_rows)
+check("点绘图区头部不算「以外」：高亮保留", a13._glow is True)
+
+check("头部按钮是无描边的平铺样式",
+      a13.btn_clear.objectName() == "flatBtn" and a13.btn_scale.objectName() == "flatBtn"
+      and "QPushButton#flatBtn" in cv.QSS)
+flat_rule = cv.QSS.split("QPushButton#flatBtn {")[1].split("}")[0]
+check("平铺按钮没有 border", "border: none" in flat_rule, flat_rule.strip().replace("\n", " "))
+
+check("v15：tab 栏已藏掉，绘图区名并入头部工具条",
+      win.tabs.tabBar().isHidden() and hasattr(a13, "area_combo")
+      and a13.area_combo.parent() is a13.header,
+      f"hidden={win.tabs.tabBar().isHidden()}")
+
+# ---------------------------------------------------------------- 34. v14
+print("\n=== 34. v14：顶部白线 / 图标按钮 / 文件夹与其它文件 ===")
+check("QSS 不再写 QTabWidget::pane（写了就会在 tab 顶上多一条白线）",
+      "QTabWidget::pane" not in cv.QSS)
+check("路径栏两个按钮只有图标、没有字符（省略号会缩成一个黑点）",
+      win.btn_up.text() == "" and win.btn_browse.text() == ""
+      and not win.btn_up.icon().isNull() and not win.btn_browse.icon().isNull(),
+      f"up={win.btn_up.text()!r} browse={win.btn_browse.text()!r}")
+check("图标按钮是固定小方块，不随文字撑宽",
+      win.btn_up.size() == win.btn_browse.size() == QSize(30, 26),
+      f"{win.btn_up.size()} / {win.btn_browse.size()}")
+for _kind in ("up", "folder", "data", "other"):
+    check(f"图标 {_kind} 画得出来（非空）", not cv._glyph_icon(_kind, 15).isNull())
+
+_root14 = tempfile.mkdtemp(prefix="cv14_")
+try:
+    # 两个顶层文件夹（其中一个的名字恰好和数据文件的公共前缀同名，
+    # 用来验证文件夹名不参与剥前缀）；数据文件全部以 "T2026_" 开头。
+    os.makedirs(os.path.join(_root14, "T20260805"))
+    os.makedirs(os.path.join(_root14, "U"))
+    shutil.copy(NUM, os.path.join(_root14, "T20260805_Alt.csv"))
+    shutil.copy(NUM, os.path.join(_root14, "T20260805_Roll.csv"))
+    open(os.path.join(_root14, "说明.md"), "w", encoding="utf-8").write("# 说明\n")
+    open(os.path.join(_root14, "run.log"), "w", encoding="utf-8").write("log\n")
+    open(os.path.join(_root14, "T20260805_空闲.dat"), "w", encoding="utf-8").write("a,b\n1,2\n")
+
+    win.set_workdir(_root14)
+    app.processEvents()
+    ft = win.file_tree
+    rows14 = [(ft.topLevelItem(i).text(0), ft.topLevelItem(i).data(0, Qt.UserRole + 1),
+               ft.topLevelItem(i).foreground(0).color().name())
+              for i in range(ft.topLevelItemCount())]
+    kinds14 = [r[1] for r in rows14]
+    names14 = [r[0] for r in rows14]
+    check("文件夹和文件分开、文件夹排在前面",
+          kinds14[:2] == ["dir", "dir"] and all(k in ("data", "other") for k in kinds14[2:]),
+          str(rows14))
+    check("文件夹名不参与剥公共前缀（文件夹全名、数据文件剥掉 T20260805_）",
+          "U" in names14 and "T20260805" in names14
+          and any(n.endswith("Alt.csv") for n in names14)
+          and any(n.endswith("Roll.csv") for n in names14)
+          and not any("T20260805_Alt" in n for n in names14), str(names14))
+    check("剥了前缀的数据文件名带「…」标记",
+          any(n.startswith("…") and "Alt.csv" in n for n in names14)
+          and not any(n.startswith("…") for n in names14 if n in ("run.log", "说明.md")),
+          str(names14))
+    check("非数据文件照样列出来（.md / .log 都在，且不剥前缀）",
+          "说明.md" in names14 and "run.log" in names14, str(names14))
+    check("非数据文件是淡灰字", all(r[2] == cv.FG_FAINT for r in rows14 if r[1] == "other"),
+          str([(r[0], r[2]) for r in rows14 if r[1] == "other"]))
+    check("数据文件是正常字色、带图标",
+          all(ft.topLevelItem(i).foreground(0).color().name() == cv.FG
+              for i in range(ft.topLevelItemCount())
+              if ft.topLevelItem(i).data(0, Qt.UserRole + 1) == "data"))
+    check("文件夹图标与文件图标不是同一张",
+          not ft.topLevelItem(0).icon(0).isNull()
+          and ft.topLevelItem(0).icon(0).pixmap(15).toImage()
+          != ft.topLevelItem(len(names14) - 1).icon(0).pixmap(15).toImage())
+
+    # 双击文件夹：进入该目录（路径先取出来——进入后会重建树，旧条目被析构）
+    first_dir14 = os.path.normcase(ft.topLevelItem(0).data(0, Qt.UserRole))
+    ft.itemDoubleClicked.emit(ft.topLevelItem(0), 0)
+    app.processEvents()
+    check("双击文件夹进入该目录",
+          os.path.normcase(win._workdir) == first_dir14,
+          win._workdir)
+    check("进入后 ↑ 可用", win.btn_up.isEnabled())
+
+    win.set_workdir(_root14)
+    app.processEvents()
+    ft = win.file_tree
+    # 双击非数据文件：不载入，只提示
+    n_before = len(win._groups)
+    for i in range(ft.topLevelItemCount()):
+        it14 = ft.topLevelItem(i)
+        if it14.data(0, Qt.UserRole + 1) == "other":
+            ft.itemDoubleClicked.emit(it14, 0)
+            break
+    app.processEvents()
+    check("双击非数据文件不载入", len(win._groups) == n_before, str(n_before))
+    check("双击非数据文件给出提示", "不是数据文件" in win._hint.text(), win._hint.text())
+
+    # 双击数据文件：载入 + 列表里加粗强调
+    for i in range(ft.topLevelItemCount()):
+        it14 = ft.topLevelItem(i)
+        if it14.data(0, Qt.UserRole + 1) == "data":
+            ft.itemDoubleClicked.emit(it14, 0)
+            break
+    app.processEvents()
+    win.set_workdir(_root14)
+    app.processEvents()
+    ft = win.file_tree
+    loaded14 = [ft.topLevelItem(i) for i in range(ft.topLevelItemCount())
+                if ft.topLevelItem(i).data(0, Qt.UserRole + 1) == "data"
+                and ft.topLevelItem(i).font(0).bold()]
+    check("已载入的文件加粗 + 强调色（不再用圆点前缀）",
+          len(loaded14) == 1 and "●" not in loaded14[0].text(0)
+          and loaded14[0].foreground(0).color().name() == cv.ACCENT,
+          str([(it.text(0), it.foreground(0).color().name()) for it in loaded14]))
+finally:
+    shutil.rmtree(_root14, ignore_errors=True)
+
+# ---------------------------------------------------------------- 35. v15
+print("\n=== 35. v15：绘图区下拉 / 文件区右键 ===")
+# 先回到单绘图区的干净状态
+while win.tabs.count() > 1:
+    win._close_area(win.tabs.count() - 1)
+    app.processEvents()
+a15 = win.area()
+check("只有一个绘图区时，下拉里也只有一项、关闭键置灰",
+      a15.area_combo.count() == 1 and not a15.btn_close_area.isEnabled(),
+      f"{a15.area_combo.count()}/{a15.btn_close_area.isEnabled()}")
+
+a15.area_combo.activated.emit(0)          # 程序模拟用户在下拉里选第 0 项
+app.processEvents()
+check("下拉 activated 切换绘图区（自选自己也不出事）", win.area() is a15)
+
+# ＋ 新增
+a15.btn_add_area.click()
+app.processEvents()
+check("头部「＋」能新增绘图区", win.tabs.count() == 2 and win.area() is not a15,
+      f"{win.tabs.count()}")
+check("新增后两个下拉都列出全部绘图区、当前项跟着走",
+      all(ar.area_combo.count() == 2 and ar.area_combo.currentIndex() == 1
+          for ar in win.areas()),
+      str([(ar.area_combo.count(), ar.area_combo.currentIndex()) for ar in win.areas()]))
+check("多于一个绘图区时关闭键可用",
+      all(ar.btn_close_area.isEnabled() for ar in win.areas()))
+
+# 下拉切回第 0 项
+win.area().area_combo.activated.emit(0)
+app.processEvents()
+check("下拉能切回旧绘图区", win.area() is a15)
+
+# × 关闭：关掉当前（第 0 个）
+a15.btn_close_area.click()
+app.processEvents()
+check("头部「×」关闭当前绘图区", win.tabs.count() == 1 and win.area() is not a15,
+      f"{win.tabs.count()}")
+
+# 右键菜单（下拉上）：重命名 / 新建 / 关闭
+m15 = win._build_area_menu(win.area())
+acts15 = [ac.text() for ac in m15.actions()]
+check("下拉右键菜单：重命名 / 新建 / 关闭",
+      "重命名本绘图区…" in acts15 and "新建绘图区" in acts15
+      and "关闭本绘图区" in acts15
+      and m15.actions()[-1].isEnabled() is False,   # 只剩一个区：关闭应禁用
+      str(acts15))
+
+# 文件区右键：在资源管理器中打开
+_root15 = tempfile.mkdtemp(prefix="cv15_")
+try:
+    os.makedirs(os.path.join(_root15, "子目录"))
+    open(os.path.join(_root15, "a.csv"), "w", encoding="utf-8").write("t\n1\n")
+    win.set_workdir(_root15)
+    app.processEvents()
+    ft15 = win.file_tree
+    # 空白处（最后一行下方的空白区）：只有"打开工作目录"一条
+    vp15 = ft15.viewport()
+    m_empty = win._build_file_menu(QPoint(3, vp15.height() - 3))
+    check("右键空白处：可在资源管理器中打开工作目录",
+          [ac.text() for ac in m_empty.actions()] == ["在资源管理器中打开工作目录"],
+          str([ac.text() for ac in m_empty.actions()]))
+    # 文件夹条目上：多一条"打开此文件夹"（分隔符在 actions() 里是空文本条目）
+    for i in range(ft15.topLevelItemCount()):
+        if ft15.topLevelItem(i).data(0, Qt.UserRole + 1) == "dir":
+            gp = ft15.visualItemRect(ft15.topLevelItem(i)).center()
+            m_dir = win._build_file_menu(gp)
+            break
+    check("右键文件夹条目：多一条「打开此文件夹」",
+          [ac.text() for ac in m_dir.actions()]
+          == ["打开此文件夹", "", "在资源管理器中打开工作目录"],
+          str([ac.text() for ac in m_dir.actions()]))
+    # 打开动作真的能开（不冒烟测 explorer，只测分派函数存在且路径合法）
+    check("_reveal_path 可用（Windows os.startfile）",
+          hasattr(win, "_reveal_path") and hasattr(os, "startfile"))
+finally:
+    shutil.rmtree(_root15, ignore_errors=True)
+
+# ---------------------------------------------------------------- 36. v16
+print("\n=== 36. v16：同名文件区分 / 箭头切换 / 相对字号 / 矢量导出 ===")
+# 1) 同名文件（不同目录）：tag 必须分得开
+_dirA = tempfile.mkdtemp(prefix="cv16a_")
+_dirB = tempfile.mkdtemp(prefix="cv16b_")
+try:
+    for d in (_dirA, _dirB):
+        shutil.copy(NUM, os.path.join(d, "StatusFrameEx.csv"))
+    n_before16 = len(win._groups)
+    win.load_paths([os.path.join(_dirA, "StatusFrameEx.csv")])
+    win.load_paths([os.path.join(_dirB, "StatusFrameEx.csv")])
+    app.processEvents()
+    check("同名文件两次载入不互相覆盖", len(win._groups) == n_before16 + 2,
+          str(len(win._groups)))
+    tags16 = [g.tag for g in win._groups[-2:]]
+    check("同名文件的 tag 带父目录后缀、彼此不同",
+          len(set(tags16)) == 2 and all("（" in t for t in tags16), str(tags16))
+finally:
+    shutil.rmtree(_dirA, ignore_errors=True)
+    shutil.rmtree(_dirB, ignore_errors=True)
+
+# 2) 子图不再挂操作提示 tooltip
+a16 = win.area()
+check("子图画布不再挂操作提示 tooltip", a16.active.canvas.toolTip() == "",
+      repr(a16.active.canvas.toolTip()))
+
+# 3) ‹/› 箭头单击循环切换绘图区
+while win.tabs.count() > 1:
+    win._close_area(win.tabs.count() - 1)
+    app.processEvents()
+a16.btn_add_area.click()
+app.processEvents()
+win.tabs.setCurrentIndex(0)
+app.processEvents()
+a16.btn_next_area.click()
+app.processEvents()
+check("› 下一个绘图区", win.tabs.currentIndex() == 1, str(win.tabs.currentIndex()))
+a16.btn_next_area.click()
+app.processEvents()
+check("› 到末尾回绕到第一个", win.tabs.currentIndex() == 0, str(win.tabs.currentIndex()))
+a16.btn_prev_area.click()
+app.processEvents()
+check("‹ 回绕到最后一个", win.tabs.currentIndex() == 1, str(win.tabs.currentIndex()))
+win._close_area(1)
+app.processEvents()
+
+# 4) 样式对话框：字体全量清单（去变体）+ 字形开关 + 百分比
+dlg16 = cv.StyleDialog(cv.PlotStyle())
+check("字体是普通下拉（首项=跟随应用默认）",
+      isinstance(dlg16.font_combo, cv.QComboBox)
+      and dlg16.font_combo.count() >= 2
+      and dlg16.font_combo.itemText(0) == "（跟随应用默认）",
+      f"{type(dlg16.font_combo).__name__}/{dlg16.font_combo.count()}")
+fams16 = [dlg16.font_combo.itemData(i) for i in range(1, dlg16.font_combo.count())]
+famset16 = set(f for f in fams16 if f)
+check("字体清单不含变体家族（某家族+粗细后缀）",
+      not any(" ".join(f.split(" ")[:-1]) in famset16
+              and f.split(" ")[-1].lower() in cv._VARIANT_TAILS
+              for f in fams16 if f and " " in f),
+      "有变体混入" if any(" ".join(f.split(" ")[:-1]) in famset16
+                          and f.split(" ")[-1].lower() in cv._VARIANT_TAILS
+                          for f in fams16 if f and " " in f) else "ok")
+check("字形有粗体/斜体复选框（默认都不勾）",
+      isinstance(dlg16.bold_chk, cv.QCheckBox) and isinstance(dlg16.italic_chk, cv.QCheckBox)
+      and not dlg16.bold_chk.isChecked() and not dlg16.italic_chk.isChecked(), "")
+dlg16.bold_chk.setChecked(True)
+dlg16.italic_chk.setChecked(True)
+rs_bi = dlg16.result_style()
+check("粗体/斜体落进样式", rs_bi.font_bold and rs_bi.font_italic, "")
+check("字号是相对百分比（100=自动）",
+      dlg16.size_spin.suffix() == " %" and dlg16.size_spin.value() == 100,
+      f"{dlg16.size_spin.suffix()}/{dlg16.size_spin.value()}")
+check("线宽是相对百分比，默认 300%（基准的 3 倍）",
+      dlg16.lw_spin.suffix() == " %" and dlg16.lw_spin.value() == 300,
+      f"{dlg16.lw_spin.suffix()}/{dlg16.lw_spin.value()}")
+dlg16.font_combo.setCurrentIndex(min(2, dlg16.font_combo.count() - 1))
+dlg16.size_spin.setValue(150)
+rs16 = dlg16.result_style()
+check("字体选择生效（currentData 落进样式）",
+      rs16.font_family == dlg16.font_combo.currentData() and rs16.font_size == 150,
+      f"{rs16.font_family!r}/{rs16.font_size}")
+
+# 5) 相对字号：200% ≈ 2×100%；格子越大基准越大
+a16.set_layout(1, 1, confirm=False)
+app.processEvents()
+sp16 = a16.subplots[0]
+b11 = sp16.canvas._base_font_pt()
+sp16.set_style(cv.PlotStyle(font_size=200))
+p200 = sp16.canvas.eff_font_pt()
+sp16.set_style(cv.PlotStyle(font_size=100))
+p100 = sp16.canvas.eff_font_pt()
+check("相对字号：200% ≈ 2×100%", abs(p200 - 2 * p100) <= 1, f"{p100}/{p200}")
+a16.set_layout(2, 2, confirm=False)
+app.processEvents()
+b22 = min(sp.canvas._base_font_pt() for sp in a16.subplots)
+check("子图越大基准字号越大（相对化的意义）", b11 > b22, f"1x1={b11:.1f} 2x2={b22:.1f}")
+
+# 粗体/斜体真的落到刻度字体与轴标题上
+sp16.set_style(cv.PlotStyle(font_bold=True, font_italic=True))
+app.processEvents()
+tf16 = sp16.canvas.getPlotItem().getAxis("left").style["tickFont"]
+check("刻度字体带上粗体/斜体", tf16.bold() and tf16.italic(),
+      f"{tf16.bold()}/{tf16.italic()}")
+check("轴标题样式带 CSS 键名（AxisItem.labelString 直接拼 span style）",
+      {"font-family", "font-size", "font-weight", "font-style"}
+      <= set(sp16.canvas._label_kw)
+      and "bold" in sp16.canvas._label_kw["font-weight"],
+      str(sp16.canvas._label_kw))
+ls16 = sp16.canvas.getPlotItem().getAxis("bottom").labelString()
+doc16 = QTextDocument()
+doc16.setHtml(ls16)
+lf16 = doc16.firstBlock().begin().fragment().charFormat().font()
+check("轴标题渲染 HTML 真的解析出字号与粗斜体",
+      abs(lf16.pointSize() - max(7, sp16.canvas.eff_font_pt() + 1)) <= 0.5
+      and lf16.bold() and lf16.italic(),
+      f"{lf16.family()}/{lf16.pointSize()}/{lf16.bold()}/{lf16.italic()}")
+# 图例文字的家族/字形/字号也生效（要有一条可见曲线才有图例条目）；
+# 直接验证渲染出的 HTML——opts 字典对了不代表真的画出来了
+if not sp16.visible:
+    for g in win._groups:
+        for s in g.series:
+            sp16.visible.add(s.key)
+        break
+    sp16.refresh()
+    app.processEvents()
+leg16 = sp16.canvas._legend
+if leg16.items:
+    lbl16 = leg16.items[0][1]
+    # toHtml 会把样式规范化（font-weight:700、冒号后无空格），归一化后再比
+    n16 = str(lbl16.item.toHtml()).replace(" ", "")
+    fam16 = sp16.canvas._style.font_family or cv.QApplication.font().family()
+    sz16 = f"{max(7, sp16.canvas.eff_font_pt())}pt"
+    check("图例 HTML 真的应用了 family/bold/size",
+          "font-weight:700" in n16 and f"font-size:{sz16}" in n16
+          and lbl16.opts.get("family") == fam16,   # family=默认字体时 toHtml 会省略，查 opts
+          n16[-160:])
+    # 布局变小：有效字号变小，图例 HTML 必须跟着重建（旧 bug：签名用百分比不重建）
+    a16.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    n22 = str(leg16.items[0][1].item.toHtml()).replace(" ", "")
+    sz22 = f"{max(7, min(sp.canvas.eff_font_pt() for sp in a16.subplots))}pt"
+    check("布局变小后图例 HTML 字号跟随有效字号",
+          f"font-size:{sz22}" in n22, n22[-160:])
+else:
+    check("图例 HTML 真的应用了 family/bold/size", False, "无图例条目")
+sp16.set_style(cv.PlotStyle())
+
+# 样式对话框默认范围 = 所有绘图区
+dlg_scope = cv.StyleDialog(cv.PlotStyle())
+check("应用范围默认为所有绘图区", dlg_scope.scope_value() == "all",
+      dlg_scope.scope_value())
+
+# 6) 矢量导出 SVG / PDF
+_vec = tempfile.mkdtemp(prefix="cv16vec_")
+try:
+    a16.set_layout(1, 1, confirm=False)
+    app.processEvents()
+    svg_p = os.path.join(_vec, "t.svg")
+    okv = win._render_vector(a16.body, svg_p, "svg")
+    check("SVG 矢量导出成功", okv and os.path.getsize(svg_p) > 100,
+          f"{os.path.getsize(svg_p) if os.path.exists(svg_p) else 0} B")
+    with open(svg_p, "rb") as f:
+        head16 = f.read(300)
+    check("SVG 文件头正确", b"<svg" in head16 or b"<?xml" in head16,
+          str(head16[:60]))
+    pdf_p = os.path.join(_vec, "t.pdf")
+    okp = win._render_vector(a16.body, pdf_p, "pdf")
+    check("PDF 矢量导出成功", okp and os.path.getsize(pdf_p) > 500,
+          f"{os.path.getsize(pdf_p) if os.path.exists(pdf_p) else 0} B")
+    with open(pdf_p, "rb") as f:
+        headp16 = f.read(8)
+    check("PDF 文件头正确", headp16.startswith(b"%PDF"), str(headp16))
+finally:
+    shutil.rmtree(_vec, ignore_errors=True)
+
+# ---------------------------------------------------------------- 37. v17
+print("\n=== 37. v17：文件区折叠 / 左栏开关 / 一键复制 ===")
+# 1) 文件区、工作区标题可折叠
+check("文件区标题是可折叠按钮（默认展开）",
+      isinstance(win.btn_files, cv.QToolButton) and win.btn_files.isChecked(),
+      type(win.btn_files).__name__)
+h_ws_before = win.tree.height()
+win.btn_files.setChecked(False)
+app.processEvents()
+check("折叠后文件树隐藏", not win.file_tree.isVisible(), "")
+check("折叠文件区后竖向空间让给工作区",
+      win.tree.height() > h_ws_before + 50, f"{h_ws_before}→{win.tree.height()}")
+win.btn_files.setChecked(True)
+app.processEvents()
+check("再展开文件树恢复", win.file_tree.isVisible(), "")
+check("两节都展开时工作区回落",
+      win.tree.height() <= h_ws_before + 30, f"{h_ws_before}→{win.tree.height()}")
+win.btn_ws.setChecked(False)
+app.processEvents()
+check("折叠工作区：过滤框和树都隐藏",
+      not win.tree.isVisible() and not win.filter.isVisible(), "")
+win.btn_ws.setChecked(True)
+app.processEvents()
+check("再展开工作区恢复", win.tree.isVisible() and win.filter.isVisible(), "")
+
+# 两节都折叠：面板保留，两行标题紧凑排在面板顶部（不整栏消失）
+win.btn_files.setChecked(False)
+win.btn_ws.setChecked(False)
+app.processEvents()
+check("两节都折叠：左栏仍在（不自动消失）",
+      win.side_panel.isVisible() and win.act_side.isChecked(), "")
+check("折叠节高度封顶到一行标题（不再浮在空白里）",
+      win._fsec.maximumHeight() <= 40 and win._wsec.maximumHeight() <= 40,
+      f"{win._fsec.maximumHeight()}/{win._wsec.maximumHeight()}")
+win.btn_files.setChecked(True)
+win.btn_ws.setChecked(True)
+app.processEvents()
+check("重新展开：高度上限解除、树恢复",
+      win._fsec.maximumHeight() > 40 and win.file_tree.isVisible()
+      and win.tree.isVisible(), "")
+
+# 2) 左栏整体开关（F9）
+check("工具栏左栏开关默认开且面板可见",
+      win.act_side.isChecked() and win.side_panel.isVisible(), "")
+win.act_side.setChecked(False)
+app.processEvents()
+check("关掉左栏：面板隐藏", not win.side_panel.isVisible(), "")
+win.act_side.setChecked(True)
+app.processEvents()
+check("打开左栏：面板恢复", win.side_panel.isVisible(), "")
+
+# 3) 一键复制：位图 2 倍 + DPI 不变形 + PNG + SVG
+a17 = win.area()
+a17.set_layout(1, 1, confirm=False)
+app.processEvents()
+w17, h17 = a17.body.width(), a17.body.height()
+win.copy_area_image()
+app.processEvents()
+cb17 = cv.QApplication.clipboard()
+md17 = cb17.mimeData()
+check("复制后剪贴板有位图", md17.hasImage(), str(md17.formats()))
+img17 = cb17.image()
+check("位图是 2 倍分辨率", img17.width() >= (w17 + 20) * 2 - 4,
+      f"{img17.width()} vs body {w17}")
+check("位图带 2 倍 DPI（物理尺寸不变）",
+      abs(img17.dotsPerMeterX() - round(2 * 96 / 0.0254)) <= 2,
+      str(img17.dotsPerMeterX()))
+check("剪贴板带 PNG 格式", md17.hasFormat("PNG"), str(md17.formats()))
+if cv.HAVE_SVG:
+    check("剪贴板带 SVG 矢量格式",
+          md17.hasFormat("image/svg+xml")
+          and b"<svg" in bytes(md17.data("image/svg+xml"))[:400],
+          str(md17.formats()))
+# 子图复制 + 菜单项 + 头部按钮
+sp17 = a17.subplots[0]
+win.copy_subplot_image(sp17)
+app.processEvents()
+check("子图复制后剪贴板仍有图", cb17.mimeData().hasImage(), "")
+m17 = sp17._build_menu()
+check("子图菜单含「复制子图到剪贴板」",
+      any(ac.text() == "复制子图到剪贴板" for ac in m17.actions()), "")
+check("绘图区头部有「复制图」按钮", a17.btn_copy.text() == "复制图",
+      a17.btn_copy.text())
+
+# ---------------------------------------------------------------- 38. v18
+print("\n=== 38. v18：曲线样式 / 数据筛选 / AB 分析 / 频谱 / 视图菜单 ===")
+_root18 = tempfile.mkdtemp(prefix="cv18_")
+try:
+    # 造一份可推算的数据：t 步进 0.1 s，Alt 线性 0.5/s·0.1 = 每行 +0.5，
+    # Roll 是周期 20 个样本的正弦，Band 前后各 200 行为 1 / 2
+    _p18 = os.path.join(_root18, "T20260805_flight.csv")
+    with open(_p18, "w", encoding="utf-8") as f:
+        f.write("SysTime,Alt,Roll,Band\n")
+        for i in range(400):
+            f.write(f"{1000 + i * 0.1:.2f},{100 + i * 0.5:.2f},"
+                    f"{np.sin(i / 10.0) * 20:.4f},{1 if i < 200 else 2}\n")
+
+    w18 = cv.MainWindow()
+    w18.resize(1200, 800)
+    w18.set_workdir(_root18)
+    w18.load_paths([_p18])
+    app.processEvents()
+    a18 = w18.area()
+    sp18 = a18.subplots[0]
+    g18 = w18._groups[0]
+    s_alt = next(s for s in g18.series if s.name == "Alt")
+    s_roll = next(s for s in g18.series if s.name == "Roll")
+
+    # 1) 曲线颜色与线型
+    sp18.visible = {s_alt.key}
+    sp18.refresh()
+    app.processEvents()
+    s_alt.color, s_alt.lstyle = "#123456", "dash"
+    sp18.refresh()
+    app.processEvents()
+    pen18 = sp18.canvas._curves[s_alt.key].opts["pen"]
+    check("曲线自定义颜色生效", pen18.color().name() == "#123456", pen18.color().name())
+    check("曲线自定义线型生效（虚线）", pen18.style() == Qt.DashLine, str(pen18.style()))
+    check("颜色/线型进了刷新签名",
+          sp18.canvas._drawn[s_alt.key][1:3] == ("#123456", "dash"),
+          str(sp18.canvas._drawn[s_alt.key]))
+    dlg18 = cv.CurveStyleDialog("Alt", "#123456", "dash")
+    check("曲线样式对话框读回颜色与线型",
+          dlg18.result_style() == ("#123456", "dash"), str(dlg18.result_style()))
+    check("线型清单含实线/虚线/点线",
+          {"solid", "dash", "dot"} <= {k for _t, k in cv.LINE_STYLES}, "")
+    s_alt.color, s_alt.lstyle = "#d93b3b", "solid"     # 复原，后面统计用原色
+
+    # 2) 数据筛选
+    a18.apply_filter_rules([cv.FilterRule("Band", "eq", 2.0)])
+    app.processEvents()
+    xs18, ys18 = sp18.canvas._data[s_alt.key]
+    check("筛选（等于）后只剩后半段", ys18.size == 200, str(ys18.size))
+    check("筛选后的值来自 Band==2 的行", abs(float(ys18[0]) - 200.0) < 1e-6,
+          str(ys18[0]))
+    check("筛选按钮上带条件数", "1" in a18.btn_filter.text(), a18.btn_filter.text())
+    a18.apply_filter_rules([cv.FilterRule("Band", "between", 1.0, 1.0)])
+    app.processEvents()
+    _, ys18b = sp18.canvas._data[s_alt.key]
+    check("筛选（介于）生效", ys18b.size == 200 and abs(float(ys18b[0]) - 100.0) < 1e-6,
+          f"{ys18b.size}/{ys18b[0]:.2f}")
+    a18.apply_filter_rules([cv.FilterRule("Band", "gt", 0.0),
+                            cv.FilterRule("Alt", "lt", 150.0)])
+    app.processEvents()
+    _, ys18c = sp18.canvas._data[s_alt.key]
+    check("多条件取交集", ys18c.size == 100 and float(ys18c.max()) < 150.0,
+          f"{ys18c.size}/{float(ys18c.max()):.2f}")
+    check("两个条件时按钮显示条件数 2", "2" in a18.btn_filter.text(),
+          a18.btn_filter.text())
+    a18.apply_filter_rules([cv.FilterRule("不存在的列", "gt", 0.0)])
+    app.processEvents()
+    check("文件没有该列时规则跳过、数据不丢",
+          sp18.canvas._data[s_alt.key][1].size == 400,
+          str(sp18.canvas._data[s_alt.key][1].size))
+    # 断口：Alt 不在 [120,180] 的行被筛掉 → 中间挖空一段，图上必须断开
+    a18.apply_filter_rules([cv.FilterRule("Alt", "notbetween", 120.0, 180.0)])
+    app.processEvents()
+    xs_g, ys_g = sp18.canvas._data[s_alt.key]
+    disp_x, disp_y = sp18.canvas._curves[s_alt.key].getData()
+    check("分析用数组保持紧凑（无 NaN）",
+          bool(np.isfinite(xs_g).all()) and bool(np.isfinite(ys_g).all()),
+          f"{xs_g.size}/{ys_g.size}")
+    check("图上在筛选断口处插入 NaN 断开折线",
+          int(np.isnan(np.asarray(disp_x, dtype=float)).sum()) == 1,
+          str(int(np.isnan(np.asarray(disp_x, dtype=float)).sum())))
+    check("断口两侧的数据都在（不是把中间连成直线）",
+          float(ys_g.max()) > 180 and float(ys_g.min()) < 120,
+          f"{ys_g.min():.1f}~{ys_g.max():.1f}")
+    a18.apply_filter_rules([])
+    app.processEvents()
+    check("清除筛选后无断口",
+          not np.isnan(np.asarray(
+              sp18.canvas._curves[s_alt.key].getData()[0], dtype=float)).any(), "")
+    check("清除筛选后恢复全部行",
+          sp18.canvas._data[s_alt.key][1].size == 400,
+          str(sp18.canvas._data[s_alt.key][1].size))
+    fd18 = cv.FilterDialog(["Alt", "Band"], [cv.FilterRule("Band", "between", 1.0, 2.0)])
+    got18 = [(r.col, r.op, r.v1, r.v2) for r in fd18.rules()]
+    check("筛选对话框读回规则", got18 == [("Band", "between", 1.0, 2.0)], str(got18))
+    check("条件描述可读", cv.FilterRule("Band", "between", 1, 2).describe().startswith("Band 介于"),
+          cv.FilterRule("Band", "between", 1, 2).describe())
+    check("绘图区头部有筛选 / AB / 频谱三个按钮",
+          [b.text() for b in (a18.btn_filter, a18.btn_ab, a18.btn_spec)]
+          == ["筛选…", "AB 分析", "频谱"], "")
+
+    # 3) AB 区间分析（先扩成两格，验证竖线跨子图同步）
+    sp18.visible = {s_alt.key, s_roll.key}
+    sp18.refresh()
+    a18.set_layout(1, 2, confirm=False)
+    app.processEvents()
+    a18.set_active(a18.subplots[0])
+    a18.set_ab_enabled(True)
+    app.processEvents()
+    ab18 = a18.subplots[0].canvas.ab_values()
+    check("AB 开启后竖线可见", ab18 is not None, str(ab18))
+    check("A/B 按当前视野自动定位（0 < A < B）",
+          ab18 is not None and np.isfinite(ab18[0]) and ab18[1] > ab18[0], str(ab18))
+    check("竖线铺到同一绘图区的另一格",
+          a18.subplots[1].canvas.ab_values() == ab18,
+          f"{ab18} vs {a18.subplots[1].canvas.ab_values()}")
+
+    a18.set_ab(1010.0, 1020.0)
+    app.processEvents()
+    rows18 = a18._ab_rows()
+    check("AB 统计只给有曲线的格子出行（子图 1 × 2 条）", len(rows18) == 2,
+          str([(r["sub"], r["name"]) for r in rows18]))
+    check("没画曲线的子图不出统计行",
+          all(r["sub"] == a18.subplots[0].display_name() for r in rows18),
+          str(sorted({r["sub"] for r in rows18})))
+    full_x = 1000 + np.arange(400) * 0.1
+    full_y = 100 + np.arange(400) * 0.5
+    m18 = (full_x >= 1010) & (full_x <= 1020)
+    exp_y = full_y[m18]
+    r18 = next(r for r in rows18
+               if r["sub"] == a18.subplots[0].display_name() and r["name"] == "Alt")
+    check("AB 数据量正确", r18["n"] == int(m18.sum()), str(r18["n"]))
+    check("AB 起止值正确",
+          abs(r18["y0"] - exp_y[0]) < 1e-6 and abs(r18["y1"] - exp_y[-1]) < 1e-6,
+          f"{r18['y0']}/{r18['y1']}")
+    check("AB 最大/最小/均值正确",
+          abs(r18["vmax"] - exp_y.max()) < 1e-6
+          and abs(r18["vmin"] - exp_y.min()) < 1e-6
+          and abs(r18["mean"] - exp_y.mean()) < 1e-6,
+          f"{r18['vmax']}/{r18['vmin']}/{r18['mean']}")
+    exp_integ = float(np.sum(np.diff(full_x[m18]) * (exp_y[1:] + exp_y[:-1]) / 2))
+    check("AB 时间积分（梯形）正确", abs(r18["integ"] - exp_integ) < 1e-6,
+          f"{r18['integ']} vs {exp_integ}")
+    check("AB 平均间隔 = 0.1 s（内部仍算，只是不再上表）",
+          abs(r18["dt"] - 0.1) < 1e-6, str(r18["dt"]))
+    check("未设真值时均方根误差为空（表里显示 —）", r18["rmse"] is None,
+          str(r18["rmse"]))
+    # 真值按曲线分别设定
+    a18.truth_modes = {s_alt.key: ("const", 175.0)}
+    r18c = next(r for r in a18._ab_rows() if r["name"] == "Alt")
+    exp_rmse = float(np.sqrt(np.mean((exp_y - 175.0) ** 2)))
+    check("手动常量为真值：RMSE 正确",
+          abs(r18c["rmse"] - exp_rmse) < 1e-6,
+          f"{r18c['rmse']:.6f} vs {exp_rmse:.6f}")
+    check("只有设了真值的那条曲线有 RMSE，其余为 —",
+          next(r for r in a18._ab_rows() if r["name"] == "Roll")["rmse"] is None, "")
+    a18.truth_modes[s_roll.key] = ("col", "Roll")
+    check("另一条曲线可独立设真值（自己对自己 RMSE=0）",
+          next(r for r in a18._ab_rows()
+               if r["name"] == "Roll")["rmse"] == 0.0, "")
+    check("前一条的设定没有被覆盖",
+          abs(next(r for r in a18._ab_rows()
+                   if r["name"] == "Alt")["rmse"] - exp_rmse) < 1e-6, "")
+    band_win = np.where(np.arange(400) < 200, 1.0, 2.0)[m18]
+    exp_rmse_e = float(np.sqrt(np.mean((exp_y - band_win) ** 2)))
+    a18.truth_modes[s_alt.key] = ("col", "Band")
+    r18e = next(r for r in a18._ab_rows() if r["name"] == "Alt")
+    check("选另一列作真值：RMSE = 与那列的均方根差",
+          abs(r18e["rmse"] - exp_rmse_e) < 1e-6,
+          f"{r18e['rmse']:.6f} vs {exp_rmse_e:.6f}")
+    # 真值对话框：逐曲线一行、可过滤、读回各自的设定
+    tdlg = cv.TruthDialog(a18.ab_curve_list(), a18.filter_columns(), a18.truth_modes)
+    check("真值对话框按曲线一行",
+          tdlg.table.rowCount() == len(a18.ab_curve_list()),
+          str(tdlg.table.rowCount()))
+    check("真值对话框读回逐曲线设定",
+          tdlg.modes().get(s_alt.key) == ("col", "Band")
+          and tdlg.modes().get(s_roll.key) == ("col", "Roll"),
+          str(tdlg.modes()))
+    row_of = {tdlg.table.item(r, 0).data(Qt.UserRole): r
+              for r in range(tdlg.table.rowCount())}
+    tdlg.edit.setText("alt")
+    check("真值对话框可按曲线过滤",
+          tdlg.table.isRowHidden(row_of[s_roll.key])
+          and not tdlg.table.isRowHidden(row_of[s_alt.key]), "")
+    a18.truth_modes = {}
+    check("AB 间隔时间 = 10 s", abs(r18["span"] - 10.0) < 1e-6, str(r18["span"]))
+    check("竖线处读数取自最近点",
+          abs(dict(a18.subplots[0].canvas.ab_readings_at(1010.0))["Alt"] - 150.0) < 1e-6,
+          str(a18.subplots[0].canvas.ab_readings_at(1010.0)))
+    canvas18 = a18.subplots[0].canvas
+    texts18 = [t.textItem.toPlainText() for t in canvas18._ab_texts]
+    check("AB 读数只写数字，不带「列名=」前缀",
+          texts18 and not any("=" in s for s in texts18), str(texts18))
+    check("读数条数 = 2 条曲线 × A/B",
+          len(texts18) == 4, str(len(texts18)))
+    # A 的读数排在竖线左侧（右锚点），B 的排在右侧（左锚点）
+    left_anchored = sum(1 for t in canvas18._ab_texts if t.anchor[0] == 1.0)
+    right_anchored = sum(1 for t in canvas18._ab_texts if t.anchor[0] == 0.0)
+    check("A 线读数在左侧、B 线读数在右侧",
+          left_anchored == 2 and right_anchored == 2,
+          f"left={left_anchored}/right={right_anchored}")
+
+    axis_texts = [t.textItem.toPlainText() for t in canvas18._ab_axis_texts]
+    check("轴刻度行有时间块，保留 2 位小数",
+          "1010.00" in axis_texts and "1020.00" in axis_texts, str(axis_texts))
+    check("中间只写间隔数字（不带「间隔」二字）",
+          "10.00" in axis_texts and not any("间隔" in s for s in axis_texts),
+          str(axis_texts))
+    check("三块允许重叠：窄区间也照画", len(axis_texts) == 3, str(len(axis_texts)))
+    check("轴下时间块是深灰底白字",
+          "color:#ffffff" in canvas18._ab_axis_texts[0].textItem.toHtml()
+          or "#ffffff" in canvas18._ab_axis_texts[0].textItem.toHtml(),
+          canvas18._ab_axis_texts[0].textItem.toHtml()[:80])
+    # 时间块贴在轴线上（场景 y 在轴线附近，而不是画在坐标区里）
+    ax_line = canvas18._plot.vb.mapViewToScene(
+        cv.QPointF(1010.0, canvas18._plot.vb.viewRange()[1][0]))
+    tp = canvas18._ab_axis_texts[0].scenePos()
+    check("时间块贴在横轴刻度行", 0 <= tp.y() - ax_line.y() <= 14,
+          f"{tp.y():.1f} vs {ax_line.y():.1f}")
+    # 鼠标靠近竖线 → 双箭头
+    near = canvas18.mapFromScene(
+        canvas18._plot.vb.mapViewToScene(cv.QPointF(1010.0, 0.0)))
+    canvas18._update_ab_cursor(cv.QPointF(near))
+    check("鼠标靠近 A 线变成双箭头",
+          canvas18.cursor().shape() == Qt.SplitHCursor,
+          str(canvas18.cursor().shape()))
+    canvas18._update_ab_cursor(cv.QPointF(2, 2))
+    check("离开竖线恢复普通光标",
+          canvas18.cursor().shape() != Qt.SplitHCursor,
+          str(canvas18.cursor().shape()))
+    check("底栏表格按曲线填满", w18.ab_table.rowCount() == len(rows18),
+          str(w18.ab_table.rowCount()))
+    check("底栏自动展开（未被用户关过）",
+          w18.act_bottom.isChecked() and not w18.bottom_panel.isHidden(), "")
+    check("底栏信息含 A/B 与间隔",
+          "A =" in w18.ab_info.text() and "间隔" in w18.ab_info.text(),
+          w18.ab_info.text())
+    check("第一列显示子图名",
+          w18.ab_table.item(0, 0) is not None
+          and w18.ab_table.item(0, 0).text().startswith("子图"),
+          w18.ab_table.item(0, 0).text() if w18.ab_table.item(0, 0) else "")
+
+    # 拖动一格：另一格跟着走
+    a18._on_ab_dragged(a18.subplots[0].canvas, "a", 1005.0)
+    app.processEvents()
+    check("拖动 A 后另一格同步",
+          abs(a18.subplots[1].canvas.ab_values()[0] - 1005.0) < 1e-6,
+          str(a18.subplots[1].canvas.ab_values()))
+
+    # 横轴不是时间（Roll）：竖线改成轴上的两个点
+    sp18.set_x("Roll")
+    app.processEvents()
+    can18 = a18.subplots[0].canvas
+    check("非时间横轴：竖线隐藏、改为 A/B 对应的数据点",
+          (not can18._ab_a.isVisible()) and can18._ab_marks.isVisible()
+          and len(can18._ab_marks.data) == 4,
+          f"line={can18._ab_a.isVisible()} marks={len(can18._ab_marks.data)}")
+    check("非时间轴不画轴下时间文字", len(can18._ab_texts) == 0,
+          str(len(can18._ab_texts)))
+    rows_nt = a18._ab_rows()
+    r_nt = next((r for r in rows_nt if r["name"] == "Alt"), None)
+    check("非时间横轴的统计仍按时间窗口（起止时间是时间）",
+          r_nt is not None and abs(r_nt["t0"] - 1005.0) < 1e-6
+          and abs(r_nt["t1"] - 1020.0) < 1e-6,
+          f"{r_nt['t0']}/{r_nt['t1']}" if r_nt else "没有行")
+    sp18.set_x(cv.X_AUTO)
+    app.processEvents()
+    check("横轴切回时间：竖线与读数恢复",
+          can18._ab_a.isVisible() and not can18._ab_marks.isVisible()
+          and len(can18._ab_texts) > 2, str(len(can18._ab_texts)))
+
+    a18.set_ab_enabled(False)
+    app.processEvents()
+    check("关闭 AB 后竖线隐藏", a18.subplots[0].canvas.ab_values() is None, "")
+    check("关闭 AB 后底栏表格清空", w18.ab_table.rowCount() == 0,
+          str(w18.ab_table.rowCount()))
+    a18.set_layout(1, 1, confirm=False)
+    app.processEvents()
+
+    # 4) 单边谱：Roll 是 sin(i/10)、步长 0.1 s → 周期 6.28 s、峰在 ~0.159 Hz
+    a18.set_active(a18.subplots[0])
+    sp18 = a18.subplots[0]
+    sp18.visible = {s_roll.key}
+    sp18.refresh()
+    app.processEvents()
+    n_area18 = len(w18.areas())
+    a18.make_spectrum()
+    app.processEvents()
+    check("频谱另开一个绘图区", len(w18.areas()) == n_area18 + 1,
+          f"{n_area18}→{len(w18.areas())}")
+    spec18 = w18.areas()[-1]
+    ssp18 = spec18.subplots[0]
+    keys18 = ssp18.canvas.visible_keys()
+    check("频谱区有谱线", len(keys18) == 1, str(keys18))
+    fx18, fy18 = ssp18.canvas._data[keys18[0]]
+    check("频谱横轴从 0 Hz 起", abs(float(fx18[0])) < 1e-12, str(fx18[:3]))
+    check("频谱点数 = n//2+1", fy18.size == 400 // 2 + 1, str(fy18.size))
+    peak18 = float(fx18[int(np.argmax(fy18))])
+    check("正弦谱峰在 0.159 Hz 附近", abs(peak18 - 0.159) < 0.02, str(peak18))
+    check("频谱区图例不带文件名前缀",
+          ssp18.canvas._style.legend_tag is False, str(ssp18.canvas._style.legend_tag))
+    check("频谱区横轴标题是频率 (Hz)",
+          ssp18.canvas._xlabel == "频率 (Hz)", ssp18.canvas._xlabel)
+    check("频谱区纵轴写出「幅值」",
+          ssp18.canvas._style.y_label == "幅值"
+          and ssp18.canvas._plot.getAxis("left").labelText == "幅值",
+          ssp18.canvas._plot.getAxis("left").labelText)
+    check("频谱区的「频谱」按钮已置灰",
+          not spec18.btn_spec.isEnabled(), str(spec18.btn_spec.isEnabled()))
+    n_spec18 = len(w18.areas())
+    spec18.set_active(ssp18)
+    spec18.make_spectrum()          # 谱线不能再做一次谱
+    app.processEvents()
+    check("频谱区不能再做频谱（不会多开绘图区）",
+          len(w18.areas()) == n_spec18, f"{n_spec18}→{len(w18.areas())}")
+
+    # 数字格式：万分隔（4 位一组），不再用千分位逗号
+    check("万分隔：5 位数按 4 位切开",
+          cv._group4("12122") == "1" + cv._NARROW_SP + "2122",
+          repr(cv._group4("12122")))
+    check("万分隔：8 位数切成 1|2122|3344",
+          cv._group4("121223344") ==
+          "1" + cv._NARROW_SP + "2122" + cv._NARROW_SP + "3344",
+          repr(cv._group4("121223344")))
+    check("读数默认 2 位小数、无千分位逗号",
+          cv._fmt_value(9502.292) == "9502.29"
+          and "," not in cv._fmt_value(1234567.891),
+          f"{cv._fmt_value(9502.292)!r}/{cv._fmt_value(1234567.891)!r}")
+    check("太小/太大改科学计数",
+          "e" in cv._fmt_value(0.000123) and "e" in cv._fmt_value(1234567.891)
+          and "e" not in cv._fmt_value(0.05),
+          f"{cv._fmt_value(0.000123)!r}/{cv._fmt_value(1234567.891)!r}")
+
+    # 筛选对话框：勾选列 + 小数位收敛到 3
+    fd18b = cv.FilterDialog(["Alt", "Band"], [cv.FilterRule("Band", "between", 1.0, 2.0)])
+    check("筛选条件行有勾选框（多条件时好选）",
+          fd18b.table.columnCount() == 5
+          and fd18b.table.item(0, 0) is not None
+          and bool(fd18b.table.item(0, 0).flags() & Qt.ItemIsUserCheckable),
+          str(fd18b.table.columnCount()))
+    sp1_18 = fd18b.table.cellWidget(0, 3)
+    check("值1/值2 默认 3 位小数", sp1_18.decimals() == 3, str(sp1_18.decimals()))
+    fd18b.table.item(0, 0).setCheckState(Qt.Checked)
+    fd18b._del_selected()
+    check("勾选后「删除所选」能删掉该条件", fd18b.table.rowCount() == 0,
+          str(fd18b.table.rowCount()))
+
+    # AB 视觉：实线 + 交点圆点 + 主频列
+    w18.tabs.setCurrentWidget(a18)          # 上面刚做频谱，活动页要切回来
+    app.processEvents()
+    sp18.visible = {s_alt.key, s_roll.key}
+    sp18.refresh()
+    a18.set_ab_enabled(True)
+    a18.set_ab(1000.0, 1039.9)
+    app.processEvents()
+    check("AB 竖线是实线（不是虚线）",
+          a18.subplots[0].canvas._ab_a.pen.style() == Qt.SolidLine,
+          str(a18.subplots[0].canvas._ab_a.pen.style()))
+    check("竖线与曲线的交点打了圆点（2 条 × A/B）",
+          len(a18.subplots[0].canvas._ab_dots.data) == 4,
+          str(len(a18.subplots[0].canvas._ab_dots.data)))
+
+    # 主频：Roll = sin(i/10)，周期 ≈62.8 样本、步长 0.1 s → 0.159 Hz
+    rows_f = a18._ab_rows()
+    r_roll_f = next((r for r in rows_f if r["name"] == "Roll"), None)
+    check("底栏给出主频", r_roll_f is not None and r_roll_f["fdom"] is not None,
+          str(r_roll_f["fdom"]) if r_roll_f else "没有行")
+    check("主频数值正确（≈0.159 Hz）",
+          r_roll_f is not None and abs(r_roll_f["fdom"] - 0.159) < 0.03,
+          str(r_roll_f["fdom"]) if r_roll_f else "")
+    heads18 = [c for c, _ in cv.AB_COLUMNS]
+    check("表头含主频、无平均间隔", "主频" in heads18 and "平均间隔" not in heads18,
+          str(heads18))
+    a18._emit_ab_stats()
+    app.processEvents()
+    fcol = heads18.index("主频")
+    check("主频单元格带单位 Hz",
+          w18.ab_table.item(0, fcol) is not None
+          and "Hz" in w18.ab_table.item(0, fcol).text(),
+          w18.ab_table.item(0, fcol).text() if w18.ab_table.item(0, fcol) else "")
+
+    # 默认样式：图例不带数据名、线宽是基准的 3 倍
+    check("默认图例不带数据名", cv.PlotStyle().legend_tag is False, "")
+    check("默认线宽是基准的 3 倍", abs(cv.PlotStyle().line_width - 300.0) < 1e-9,
+          str(cv.PlotStyle().line_width))
+    can_lw = a18.subplots[0].canvas
+    check("实际线宽 ≈ 3× 基准",
+          abs(can_lw.eff_line_width() - 3 * can_lw._base_lw()) < 0.05,
+          f"{can_lw.eff_line_width()} vs {3 * can_lw._base_lw():.2f}")
+
+    # 3D 曲线：右键菜单里的"指定 X / Z"切换
+    sp3d = a18.subplots[0]
+    ok3d = sp3d._show_3d("SysTime", "Alt", "Roll")
+    check("子图可切成 3D 曲线", ok3d and sp3d._in_3d
+          and sp3d._stack.currentIndex() == 1,
+          f"{ok3d}/{sp3d._stack.currentIndex()}")
+    check("3D 视图里有坐标框与曲线",
+          len(sp3d.view3d._items) >= 13, str(len(sp3d.view3d._items)))
+    check("3D 轴向名来自所选列",
+          sp3d.view3d._axis_names == ("SysTime", "Alt", "Roll"),
+          str(sp3d.view3d._axis_names))
+    check("3D 只画一条 X/Y/Z 折线（每个文件一条）",
+          len(sp3d.view3d._curves) == 1, str(len(sp3d.view3d._curves)))
+    sp3d.view3d._yaw += 40
+    sp3d.view3d._pitch -= 15
+    before3d = len(sp3d.view3d._items)
+    sp3d.view3d._redraw()
+    check("旋转后重绘不叠加旧图元", len(sp3d.view3d._items) == before3d,
+          f"{before3d}->{len(sp3d.view3d._items)}")
+    menu3d = sp3d._build_menu()
+    check("3D 状态下右键有「切回 2D」",
+          any(a.text() == "切回 2D 曲线" for a in menu3d.actions()), "")
+    sp3d._back_to_2d()
+    check("切回 2D 页", (not sp3d._in_3d) and sp3d._stack.currentIndex() == 0, "")
+
+    # 右键曲线：直接弹样式窗（不再多一层菜单）
+    called = {}
+    orig_style = w18._edit_curve_style
+    w18._edit_curve_style = lambda key: called.setdefault("key", key)
+    try:
+        item0 = w18.tree.topLevelItem(0).child(0)
+        w18._on_tree_menu(w18.tree.visualItemRect(item0).center())
+    finally:
+        w18._edit_curve_style = orig_style
+    check("右键工作区曲线直接打开样式窗",
+          called.get("key") == item0.data(0, Qt.UserRole)[1], str(called))
+
+    # 5) 视图菜单：底栏 / 左栏显隐
+    w18.act_bottom.setChecked(False)
+    app.processEvents()
+    check("视图菜单可隐藏底栏", w18.bottom_panel.isHidden(), "")
+    w18.act_bottom.setChecked(True)
+    app.processEvents()
+    check("视图菜单可显示底栏", not w18.bottom_panel.isHidden(), "")
+    w18.act_side.setChecked(False)
+    app.processEvents()
+    check("视图菜单仍可隐藏左栏", w18.side_panel.isHidden(), "")
+    w18.act_side.setChecked(True)
+    app.processEvents()
+    check("视图菜单可恢复左栏", not w18.side_panel.isHidden(), "")
+    check("底栏开关默认关、左栏默认开",
+          w18.act_bottom.isChecked() and w18.act_side.isChecked(), "")
+    w18.close()
+    w18.deleteLater()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root18, ignore_errors=True)
+
+# ---------------------------------------------------------------- 39. v22
+print("\n=== 39. v22：预设样式 / 工程存取 / 底栏拖拽与导出 / 3D 修复 ===")
+_root22 = tempfile.mkdtemp(prefix="cv22_")
+try:
+    # 1) 曲线样式：预设色块 + 预设线型，一点即选
+    dlg22 = cv.CurveStyleDialog("Alt", "#d93b3b", "solid")
+    check("色板直接给出预设颜色", len(dlg22._color_btns) >= 12,
+          str(len(dlg22._color_btns)))
+    check("当前颜色在色板里", "#d93b3b" in dlg22._color_btns, "")
+    dlg22._color_btns["#0f9b9b"].click()
+    app.processEvents()
+    check("点色块就换色（不用二次确认）", dlg22.result_style()[0] == "#0f9b9b",
+          dlg22.result_style()[0])
+    check("线型按钮齐全", set(dlg22._style_btns) == {k for _t, k in cv.LINE_STYLES},
+          str(list(dlg22._style_btns)))
+    dlg22._style_btns["dash"].click()
+    app.processEvents()
+    check("点线型按钮就换线型", dlg22.result_style()[1] == "dash",
+          dlg22.result_style()[1])
+
+    # 2) 工程：保存 / 载入（数据 + 布局 + 筛选 + AB + 颜色线型 + 勾选）
+    w22 = cv.MainWindow()
+    w22.resize(1200, 800)
+    w22.load_paths([NUM])
+    app.processEvents()
+    a22 = w22.area()
+    a22.set_layout(1, 2, confirm=False)
+    app.processEvents()
+    a22.set_active(a22.subplots[0])
+    w22.select_columns({"alt", "roll"})
+    app.processEvents()
+    a22.set_active(a22.subplots[1])
+    w22.select_columns({"pitch"})
+    app.processEvents()
+    s22 = next(s for g in w22._groups for s in g.series if s.name == "Roll")
+    s22.color, s22.lstyle = "#0f9b9b", "dash"
+    a22.subplots[0].refresh()
+    a22.apply_filter_rules([cv.FilterRule("Alt", "gt", 1600.0)])
+    a22.set_ab_enabled(True)
+    a22.set_ab(210.0, 260.0)
+    proj22 = os.path.join(_root22, "p.json")
+    check("工程可保存", bool(w22.save_project(proj22)) and os.path.exists(proj22),
+          proj22)
+
+    w23 = cv.MainWindow()
+    w23.resize(1200, 800)
+    check("工程可载入（自动重新读数据）", w23.load_project(proj22))
+    app.processEvents()
+    a23 = w23.area()
+    check("载入后布局还原", (a23.rows, a23.cols) == (1, 2), f"{a23.rows}x{a23.cols}")
+    check("载入后筛选还原",
+          [(r.col, r.op, r.v1) for r in a23.filter_rules] == [("Alt", "gt", 1600.0)],
+          str([(r.col, r.op, r.v1) for r in a23.filter_rules]))
+    check("载入后 AB 区间还原",
+          a23.ab_on and abs(a23.ab_a - 210.0) < 1e-6 and abs(a23.ab_b - 260.0) < 1e-6,
+          f"{a23.ab_on}/{a23.ab_a}/{a23.ab_b}")
+    s23 = next(s for g in w23._groups for s in g.series if s.name == "Roll")
+    check("载入后曲线颜色/线型还原",
+          s23.color == "#0f9b9b" and s23.lstyle == "dash",
+          f"{s23.color}/{s23.lstyle}")
+    check("载入后勾选还原",
+          len(a23.subplots[0].visible) == 2 and len(a23.subplots[1].visible) == 1,
+          str([len(sp.visible) for sp in a23.subplots]))
+
+    # 3) 底栏：竖向 splitter 可拖拽 + 统计导出
+    check("底栏放在竖向 splitter 里（可拖拽调高）",
+          isinstance(w23._vsplit, cv.QSplitter)
+          and w23._vsplit.indexOf(w23.bottom_panel) > 0
+          and w23._vsplit.handleWidth() >= 4,
+          str(w23._vsplit.handleWidth()))
+    csv22 = os.path.join(_root22, "stats.csv")
+    out22 = w23.export_ab_stats(csv22)
+    check("统计可导出 CSV", out22 == csv22 and os.path.getsize(csv22) > 60,
+          f"{out22}")
+    with open(csv22, encoding="utf-8-sig") as f:
+        lines22 = f.read().strip().splitlines()
+    check("CSV 表头与表格列一致",
+          lines22[0].split(",") == [c for c, _ in cv.AB_COLUMNS], lines22[0][:60])
+    check("CSV 行数 = 统计行数 + 表头",
+          len(lines22) == w23.ab_table.rowCount() + 1,
+          f"{len(lines22)} vs {w23.ab_table.rowCount() + 1}")
+
+    # 4) 3D：轴名用图例名、轴名在轴旁、网格与刻度、右键菜单
+    sp22 = a23.subplots[0]
+    ok3d22 = sp22._show_3d("SysTime", "Alt", "Roll")
+    check("3D 视图可打开", ok3d22 and sp22._in_3d, str(ok3d22))
+    v3d = sp22.view3d
+    check("3D 的 Y 轴名来自所选 Y 列",
+          v3d._axis_names[1] == "Alt", str(v3d._axis_names))
+    check("3D 网格线：地面 + 四面墙各双向（40 条）",
+          len(v3d._grid_segments()) == 40, str(len(v3d._grid_segments())))
+    check("3D 三轴有刻度短线", len(v3d._tick_marks()) == 18,
+          str(len(v3d._tick_marks())))
+    ticks22 = v3d._tick_labels()
+    check("3D 刻度数字（X/Y 跳过原点那格，共 10 个）", len(ticks22) == 10
+          and all(np.isfinite(p[0]) and np.isfinite(p[1]) for _t, p, _a in ticks22)
+          and any(abs(a) > 1.0 for _t, _p, a in ticks22),
+          str(len(ticks22)))
+    check("3D 轴名在轴旁中段、且在图内",
+          all(abs(t[1][0]) < 1.6 and abs(t[1][1]) < 1.6 for t in v3d._axis_labels()),
+          str([(n, (round(p[0], 2), round(p[1], 2))) for n, p in v3d._axis_labels()]))
+    menu22 = sp22._build_menu()
+    check("3D 状态右键菜单仍含「清空本子图」",
+          any("清空" in ac.text() for ac in menu22.actions()),
+          str([ac.text() for ac in menu22.actions()]))
+    check("3D 视图接了右键转发", hasattr(v3d, "_on_context_menu"), "")
+    # 5) AB 三种游标模式
+    a23.set_active(a23.subplots[0])
+    a23.set_ab_mode("one")
+    app.processEvents()
+    check("单线模式：只有 A 线", a23.ab_mode == "one"
+          and a23.ab_on
+          and a23.subplots[0].canvas._ab_b.isVisible() is False,
+          f"{a23.ab_mode}/{a23.subplots[0].canvas._ab_b.isVisible()}")
+    axis_one = [t.textItem.toPlainText() for t in a23.subplots[0].canvas._ab_axis_texts]
+    check("单线模式轴下只有一个时间块", len(axis_one) == 1, str(axis_one))
+    a23._emit_ab_stats()
+    app.processEvents()
+    heads_idx = {k: i for i, (_c, k) in enumerate(cv.AB_COLUMNS)}
+    row0 = [a23._ab_rows()[0][k] for _c, k in cv.AB_COLUMNS]
+    check("单线模式统计只留开始时间/开始值，其余为空",
+          a23._ab_rows()[0]["t1"] is None and a23._ab_rows()[0]["span"] is None
+          and a23._ab_rows()[0]["integ"] is None
+          and a23._ab_rows()[0]["n"] is None,
+          str(row0))
+    t1_txt = w23.ab_table.item(0, heads_idx["t1"]).text()
+    check("单线模式底栏其余格留白", t1_txt == "", repr(t1_txt))
+    check("单线模式表头只写 A", "A =" in w23.ab_info.text()
+          and "间隔" not in w23.ab_info.text(), w23.ab_info.text())
+    check("按钮文字随模式变", a23.btn_ab.text() == "游标 A", a23.btn_ab.text())
+    a23.set_ab_mode("two")
+    app.processEvents()
+    check("回到双线模式 B 线恢复", a23.subplots[0].canvas._ab_b.isVisible(), "")
+    a23.set_ab_mode("off")
+    app.processEvents()
+    check("无游标模式：线都隐藏",
+          a23.subplots[0].canvas.ab_values() is None
+          and not a23.subplots[0].canvas._ab_a.isVisible(), "")
+    # 游标时间：图上写的时间块 == 底栏的开始/结束时间
+    a23.set_ab_mode("two")
+    a23.set_ab(212.5, 258.5)
+    app.processEvents()
+    blk = [t.textItem.toPlainText() for t in a23.subplots[0].canvas._ab_axis_texts]
+    a23._emit_ab_stats()
+    app.processEvents()
+    check("图上时间块与底栏开始/结束时间一致",
+          blk[0] == w23.ab_table.item(0, heads_idx["t0"]).text()
+          and blk[1] == w23.ab_table.item(0, heads_idx["t1"]).text(),
+          f"{blk[:2]} vs {w23.ab_table.item(0, heads_idx['t0']).text()}"
+          f"/{w23.ab_table.item(0, heads_idx['t1']).text()}")
+
+    # 悬停读数：所有模式都有，移开就消失
+    can23 = a23.subplots[0].canvas
+    pt23 = can23._plot.vb.mapViewToScene(cv.QPointF(230.0, 1600.0))
+    can23._on_mouse_moved(pt23)
+    app.processEvents()
+    vis23 = [lab for lab in can23._hover_labels.values() if lab.isVisible()]
+    check("鼠标在曲线上时显示读数框",
+          len(vis23) == len(can23.visible_keys()) and len(vis23) > 0,
+          f"{len(vis23)}/{len(can23.visible_keys())}")
+    txt23 = [lab.textItem.toPlainText() for lab in vis23]
+    check("悬停读数只写数字", all("=" not in t for t in txt23), str(txt23))
+    can23._hide_cursor()
+    check("鼠标移出后读数消失",
+          not any(lab.isVisible() for lab in can23._hover_labels.values()), "")
+    a23.set_ab_mode("off")
+    app.processEvents()
+
+    # 6) 加/减曲线后统计要跟着更新
+    a23.set_ab_mode("two")
+    a23.set_ab(210.0, 260.0)
+    app.processEvents()
+    n_before23 = len(a23._ab_rows())
+    sp23 = a23.subplots[1]
+    a23.set_active(sp23)
+    anchor_key = next(s.key for g in w23._groups for s in g.series
+                      if s.key not in sp23.visible)
+    sp23.visible.add(anchor_key)
+    sp23.refresh()
+    a23._ab_update()
+    app.processEvents()
+    check("新加曲线后 AB 统计随之增加",
+          len(a23._ab_rows()) == n_before23 + 1
+          and w23.ab_table.rowCount() == len(a23._ab_rows()),
+          f"{n_before23} -> {len(a23._ab_rows())}/{w23.ab_table.rowCount()}")
+
+    # 7) 3D 里 A/B 标两个点
+    sp23._show_3d("SysTime", "Alt", "Roll")
+    a23._sync_ab_all()
+    app.processEvents()
+    v3 = sp23.view3d
+    check("3D 页把 A/B 标成两个点",
+          len(v3._ab_pts[0]) == 1 and len(v3._ab_pts[1]) == 1,
+          f"{len(v3._ab_pts[0])}/{len(v3._ab_pts[1])}")
+    check("3D 有专门的右键入口（contextMenuEvent）",
+          "contextMenuEvent" in type(v3).__dict__, "")
+
+    # 8) 频谱区随工程还原
+    a23.set_active(a23.subplots[0])
+    before_areas = len(w23.areas())
+    a23.make_spectrum()
+    app.processEvents()
+    check("先做一张频谱", len(w23.areas()) == before_areas + 1,
+          f"{before_areas}->{len(w23.areas())}")
+    spec23 = w23.areas()[-1]
+    n_spec_curves = len(spec23.subplots[0].canvas.visible_keys())
+    proj22b = os.path.join(_root22, "p2.json")
+    w23.save_project(proj22b)
+    w24 = cv.MainWindow()
+    w24.resize(1200, 800)
+    check("含频谱的工程可载入", w24.load_project(proj22b))
+    app.processEvents()
+    check("频谱区被重建出来", len(w24.areas()) == before_areas + 1,
+          f"{[a.area_name for a in w24.areas()]}")
+    spec24 = w24.areas()[-1]
+    check("频谱区名字还原", "频谱" in spec24.area_name, spec24.area_name)
+    check("频谱曲线有显示（不是空的）",
+          len(spec24.subplots[0].canvas.visible_keys()) == n_spec_curves
+          and n_spec_curves > 0,
+          f"{len(spec24.subplots[0].canvas.visible_keys())} vs {n_spec_curves}")
+    # 3D 右键：真的会弹子图菜单，且"清空"能清掉 3D 图
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtCore import QPoint
+    hit3d = {}
+    orig_bm23 = sp23._build_menu
+    orig_exec = cv.QMenu.exec
+    def _fake_menu23():
+        hit3d["hit"] = True
+        return cv.QMenu(sp23)
+    sp23._build_menu = _fake_menu23
+    cv.QMenu.exec = lambda self, *a, **k: None
+    try:
+        ev = QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(30, 30), QPoint(30, 30))
+        sp23.view3d.contextMenuEvent(ev)      # 直接走覆写，绕开全局事件过滤
+    finally:
+        sp23._build_menu = orig_bm23
+        cv.QMenu.exec = orig_exec
+    check("3D 页右键真的会弹出子图菜单", hit3d.get("hit") is True, str(hit3d))
+    check("3D 视图记着所属子图", sp23.view3d.owner_sub is sp23, "")
+    # 真按一下右键（QGraphicsView 会吞 contextMenu 事件，走的是按下时弹菜单那条路）
+    from PySide6.QtTest import QTest
+    hit3c = {}
+
+    def _fake_menu3():
+        hit3c["hit"] = True
+        return cv.QMenu(sp23)
+
+    sp23._build_menu = _fake_menu3
+    cv.QMenu.exec = lambda self, *a, **k: None
+    try:
+        QTest.mouseClick(sp23.view3d.viewport(), Qt.RightButton,
+                         Qt.NoModifier, QPoint(40, 40))
+        app.processEvents()
+    finally:
+        sp23._build_menu = orig_bm23
+        cv.QMenu.exec = orig_exec
+    check("3D 里真按右键会弹出菜单", hit3c.get("hit") is True, str(hit3c))
+    sp23._show_3d("SysTime", "Alt", "Roll")
+    check("3D 清空前有曲线", len(sp23.view3d._curves) == 1,
+          str(len(sp23.view3d._curves)))
+    sp23.clear_curves()
+    app.processEvents()
+    check("清空本子图会同时清掉 3D 图", len(sp23.view3d._curves) == 0,
+          str(len(sp23.view3d._curves)))
+
+    check("频谱纵轴标题不与刻度重叠（轴宽含标题）",
+          spec24.subplots[0].canvas.left_axis_need()
+          > spec24.subplots[0].canvas.left_axis().textWidth,
+          f"{spec24.subplots[0].canvas.left_axis_need()}"
+          f" vs {spec24.subplots[0].canvas.left_axis().textWidth}")
+    w24.close()
+    w24.deleteLater()
+    app.processEvents()
+    # 拖动游标时，悬停竖线/读数要让位
+    a23.set_ab_mode("one")
+    app.processEvents()
+    can23b = a23.subplots[0].canvas
+    can23b._on_mouse_moved(can23b._plot.vb.mapViewToScene(cv.QPointF(230.0, 1600.0)))
+    app.processEvents()
+    can23b._on_ab_move("a")
+    check("拖动竖线时悬停读数立即消失",
+          can23b._ab_dragging
+          and not any(l.isVisible() for l in can23b._hover_labels.values()), "")
+    can23b._ab_drag_timer.stop()
+    can23b._ab_dragging = False
+    a23.set_ab_mode("off")
+    app.processEvents()
+
+    # 复制到新绘图区（先设一条筛选，确认会带过去）
+    a23.apply_filter_rules([cv.FilterRule("Alt", "gt", 1500.0)])
+    app.processEvents()
+    n_area0 = len(w23.areas())
+    new_area = w23.copy_subplot_to_new_area(a23.subplots[0])
+    app.processEvents()
+    check("子图可复制到新绘图区（1×1）",
+          len(w23.areas()) == n_area0 + 1
+          and (new_area.rows, new_area.cols) == (1, 1), new_area.area_name)
+    check("复制带上了勾选的曲线",
+          len(new_area.subplots[0].visible)
+          == len(a23.subplots[0].canvas.visible_keys()),
+          f"{len(new_area.subplots[0].visible)}")
+    check("复制带上了筛选条件",
+          [(r.col, r.op) for r in new_area.filter_rules]
+          == [(r.col, r.op) for r in a23.filter_rules],
+          str([(r.col, r.op) for r in new_area.filter_rules]))
+    sp22 = a23.subplots[0]
+    sp22._back_to_2d()
+    w22.close()
+    w22.deleteLater()
+    w23.close()
+    w23.deleteLater()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root22, ignore_errors=True)
+
+# ---------------------------------------------------------------- 收尾
+for p in (NUM, BIG, GBK, DATE, DUP):
+    if os.path.exists(p):
+        os.remove(p)
+
+print("\n" + ("全部通过" if not fails else f"失败 {len(fails)} 项: {fails}"))
+sys.exit(1 if fails else 0)

@@ -1,0 +1,6796 @@
+"""curveview — 基于 pyqtgraph 的曲线查看器（v25）。
+
+v25 改动要点
+-----------
+- **读数统一 2 位小数**：`_fmt_value` 默认 2 位，|v| < 0.01 或 ≥ 1e5 改科学计数；
+  图上读数框、悬停、底栏统计、轴下时间块完全一致。
+- **悬停让位**：拖动 A/B 竖线时隐藏鼠标悬停竖线与读数（240ms 内不复活）。
+- **3D 再修**：轴名回到轴中段外侧；四面墙都铺双向网格（原来只画一个方向，
+  另一面是空的）；X/Y 不再标最靠近原点的那格，三轴示数不再叠在角上；
+  去掉左上角"X … Y … Z …"说明。
+- **复制子图**：右键"复制到新绘图区（放大观察）"——新开 1×1 区并带上勾选、
+  横轴、样式、纵向范围、筛选、游标与 3D 设置。
+
+v24 改动要点
+-----------
+- **3D 版式对齐 MATLAB**：默认视角 az≈-37.5/el≈30；三条带刻度的轴边加深、
+  其余棱淡显；每个网格分度都有刻度数字并沿轴旋转；轴名放到轴端。
+- **悬停读数**：任何模式下鼠标移到曲线上，都按 A 游标那种白底彩框显示各曲线
+  读数，移出绘图区自动消失。
+- **单线 A 也有 3D 对应点**（之前只画双线）；进 3D 时直接从所属绘图区取游标值。
+- **时间一致**：底栏开始/结束时间改用游标位置（与图上时间块同值同格式），
+  数值仍取最近采样点；不再出现"图上 900.00、表里 900.100"。
+
+v23 改动要点
+-----------
+- **3D 重做入口**：任意子图右键「3D 曲线…」→ 弹窗分别选 X / Y / Z 三列，
+  画一条三维折线（不再是"X/Z + 当前可见曲线"）。坐标框带网格线、三轴刻度
+  短线与首尾刻度值，轴名写在轴旁；AB 游标在 3D 里标成红/蓝两个对应点。
+- **3D 右键修复**：QGraphicsView 会吞掉 contextMenu 事件，改为右键按下时直接
+  弹子图菜单；"清空本子图"会同时清掉 3D 图。
+- **AB 三种游标**：按钮改成下拉（无游标 / 单线 A / 双线 A-B）。单线模式只画
+  A、只写一个时间块、底栏只填"开始时间/开始值"，其余留白。
+- **统计联动**：增删曲线后底栏 AB 统计立即重算。
+- **工程还原**：频谱区按来源参数重建（不再丢曲线）；纵轴轴宽把标题宽度算进去，
+  "幅值"不再压在刻度数字上。
+
+v22 改动要点
+-----------
+- **AB 文案**：轴下时间块保留 2 位小数；中间块只写区间数字（不再带"间隔"
+  二字）；三块允许重叠，不再按宽度自动隐藏。
+- **曲线样式**：颜色改成预设色板（点一下即选），线型改成 5 个预览按钮，
+  不用再开取色器/下拉框。
+- **文件菜单**：工具栏「文件」下拉 = 导入数据 / 保存绘图设置 / 载入绘图设置
+  / 退出。工程文件记文件列表、子图布局、数据范围、筛选、AB 区间、每条曲线
+  的颜色线型；载入时自动重读数据并还原绘图。
+- **3D**：右键菜单恢复（3D 页转发给子图菜单）；Y 轴名取图例里的曲线名；
+  轴名移到轴中段外侧；补网格线与三轴首尾刻度数字。
+- **底栏**：放进竖向 QSplitter（可拖拽调高），并支持把 AB 统计导出为 CSV。
+
+v21 改动要点
+-----------
+- **AB 交互与标注**：鼠标靠近竖线变双箭头；A 的读数固定在线的左侧、B 在
+  右侧；A/B 的时间块贴到横轴刻度行（深灰底白字，压住原刻度也没关系），
+  中间再显示区间长度（子图太窄放不下时不画，避免叠字）。
+- **3D 子图**：右键"3D 曲线（指定 X / Y / Z 列）…"把子图切成三维视图（Y 用当前
+  可见曲线）；纯 Qt 正交投影，不依赖 OpenGL；左键拖动旋转、滚轮缩放，
+  右键可切回 2D。
+- **右键曲线直接弹样式窗**：工作区里右键某条曲线，不再先弹一层只有一项的菜单。
+- **工作区选中行**：给 QTreeWidget 的 branch 补了选中样式，选中行最左侧不再
+  多出一块系统高亮的矩形。
+
+v20 改动要点
+-----------
+- **AB 读数改成 MATLAB 风格**：竖线用实线；竖线与曲线的交点打圆点，
+  旁边跟"白底 + 曲线色边框"的小方框写读数；横轴下方用深灰底白字的方块
+  写 A/B 的时间/数值。
+- **真值逐曲线设定**：底栏「真值…」打开一张表（带过滤框），每条曲线单独
+  选"不设 / 手输常量 / 某个数据列"，RMSE 按各自的真值算。
+- **底栏加"主频"**：AB 区间内去趋势后的谱峰频率（Hz）。
+- **默认样式**：图例默认不带数据名（只写列名）；默认线宽是基准的 3 倍。
+
+v19 改动要点
+-----------
+- **AB 标记重做**：读数只写数字、贴在各自曲线的交点旁边；时间写在竖线
+  下方、贴近横轴。横轴不是时间时（经度/转速…）竖线没有意义——改用 A/B
+  时刻对应的**数据点**标在曲线上。
+- **联动固定为横轴同步**：去掉"联动"下拉，横轴不同的子图不参与同步。
+- **统计口径**：底栏去掉"平均间隔"；"均方根"改为**均方根误差**，
+  数字改**万分隔**（每 4 位一个窄空格）。
+- **筛选对话框**：每个条件行带勾选框，值默认 3 位小数。
+- **频谱**：横轴"频率 (Hz)"、纵轴"幅值"；频谱区的「频谱」按钮置灰。
+
+v18 改动要点
+-----------
+- **曲线自定义样式**：工作区曲线条目右键「曲线样式…」，可改颜色与线型
+  （实线/虚线/点线/点划线/双点划线），同一列在所有绘图区一起生效。
+- **数据筛选**：绘图区头部「筛选…」，任意列 + 等于/不等于/大于/大于等于/
+  小于/小于等于/介于/不介于，条件之间取交集，作用于本绘图区全部子图。
+  被筛掉的行在图上**断开**（NaN 断口），不会连成假直线。
+- **AB 区间分析**：头部「AB 分析」开启后每格出现两条可拖动竖线（按当前视野
+  20%/80% 自动定位，跨子图同步），底部面板给出区间统计。
+- **视图菜单**：工具栏「视图」下拉集中管理左栏（F9）与底栏（F10）的显隐。
+
+v17 改动要点
+-----------
+- 左栏「文件 / 工作区」两节可折叠，整栏也可收起（视图菜单 / F9）；一键复制
+  绘图区或子图到剪贴板（2 倍位图 + SVG 双格式）。
+
+v13 改动要点
+-----------
+- **纵轴宽度取齐**：刻度位数不同（高度 9530、过载 5.13、迎角 -3）时，
+  pyqtgraph 各留各的宽度，上下子图的 Y 轴就不在一条竖线上。现在按全片最大值
+  写死（`AxisItem.setWidth`），四格的绘图区左边界、宽度完全一致；勾选/换轴/
+  改字号/改窗口大小后自动重算（60ms 合并）。
+- **点绘图区以外收起高亮**：在左侧工作区、标签栏、工具条上一点，活动格的
+  2px 外框就收起来；但"当前子图"这个目标保留，勾选复选框照样有落点。
+- **图上文字改近黑**：刻度、轴标题、图例、子图标题一律 `PLOT_FG=#111111`；
+  轴线/方框也加深到 #3f4653，白底打出来才是学术图表的样子（原来的灰刻度
+  一缩印就糊）。
+- **界面现代化**：圆角 6~8px、发丝分隔线、tab 改成白色圆角胶囊（关闭按钮换成
+  自绘灰叉，Qt 自带那张是橙底红叉）；绘图区头部的按钮改无描边淡底——
+  带描边的圆角按钮贴着分隔线，总看着"差半个像素"。
+
+v12 改动要点
+-----------
+- **去掉子图左下角的「A」**：那是 pyqtgraph 的自动缩放小按钮，鼠标一进子图
+  就自己冒出来（`PlotItem.autoBtn`），挡数据又不在任何菜单里。
+- **活动子图改成 2px 强调色外框**：原来只是把坐标框那条 1px 灰线换成蓝色，
+  和轴线的灰几乎分不开；现在整格描边，且不占布局（非活动态是 2px 透明边）。
+- **绘图区工具条加「清空本区」**：一次清掉本区所有子图的曲线，省得逐格右键。
+- **图例**：底色全透明、无边框；多组数据时"文件名/列名"里的文件名可以在
+  绘图样式里关掉（`PlotStyle.legend_tag`）。
+- **网格线横纵都给齐**：换横轴类型时 `setAxisItems` 会换掉底部 AxisItem，
+  而 `showGrid()` 只是去勾选菜单里的复选框——开关本来就没变，不重发信号，
+  新轴于是永远拿不到 grid（纵向网格线就这么消失）。改成直接给轴设 alpha。
+- 删掉「在左侧工作区勾选曲线」的空图提示：没有曲线就是一张白纸。
+
+v11 改动要点
+-----------
+- **左键框选缩放，右键拖动平移**：ViewBox 用 RectMode（左键拉框定范围），
+  右键那一路改写成平移（原来是"右键双向缩放"，与直觉相反；缩放交给滚轮）。
+  右键拖过之后不会顺带弹出子图菜单。
+- **缩放后纵轴自适应**：滚轮或框选定完横轴窗口，手一停（60ms）就按窗口内
+  的数据重算纵轴。放大十倍的尖峰不会再跑出画面；右键平移不动纵轴。
+- **纵轴不再写变量名**：单条曲线的名字也进图例。轴标题宽度随文字变化，会让
+  并排子图的左轴一宽一窄、绘图区起点参差不齐。
+- **去掉「从左侧文件列表双击载入 CSV」的空白提示**：没有数据时就是一张空图。
+- 结构/性能：勾选只对新出现或换了横轴的曲线重新切片；活动子图没变时不再
+  广播 changed（否则每点一下都重建整棵工作区树）；极值在载入时算一次。
+
+v7 改动要点
+-----------
+- **整块白纸**：绘图区底色与子图、画布统一成白色，子图不再画格子边框，
+  相邻格子之间只剩空白，没有那条灰分隔线；「当前子图」改用坐标框的强调色
+  表示（导出前自动复位，图里不会有蓝框）。
+- **坐标框贴边**：去掉 PlotItem 布局的 1px 内边距，并且不再给标题行留高度
+  （setTitle(None) 才会把行高清零，传空串仍占 30px），于是坐标框上边、右边
+  正好压在格子边界上。
+- **横轴改成可筛选的对话框**：列一多，右键子菜单会一路排到屏幕外。现在菜单
+  里只有一项「设置横轴…（当前：xxx）」，点开是一个固定大小、带关键字筛选的
+  列表（自动时间列 / 序号 / 全部数值列，当前项打勾加粗）。
+- 删掉两处提示文案：工作区标题的「勾选作用于『绘图区/子图』」、绘图区头部的
+  「子图内右键…」。
+
+v6 改动要点
+-----------
+- **子图内部彻底不放常驻控件**：没有标题条、没有 X 轴下拉、没有 ⋯ 按钮。
+  子图的全部操作（横轴、重命名、清空、导出子图）都在**画布右键菜单**里，
+  于是画出来的图、以及任何截屏里，只有曲线、坐标轴、图例。
+- 子图标题默认空（不显示"子图 3"这种占位字），重命名后才作为图内标题出现。
+- 工作区：去掉「载入所选」按钮（双击载入，多选按 Enter），加「全部折叠」。
+- 绘图区工具条只留 布局 行×列 + 联动 + 自动缩放。
+- 顶级工具栏只留 打开 CSV / 绘图样式 / 导出图片：新建绘图区在 tab 栏的 +，
+  自动缩放在绘图区工具条，不再重复。
+
+v5 结构（保留）
+--------------
+- 三层次：**绘图区（tab）→ 子图（格子）→ 画布**，每个绘图区可自定行×列
+- 光标跨子图联动：在一个子图里移动，同绘图区的其他子图同步显示竖向参考线
+- 导出图片导出整个当前绘图区（2 倍矢量重绘）；子图也可单独导出
+
+用法
+----
+    python curveview.py                                  # 空窗口 + 工作目录面板
+    python curveview.py --csv a.csv                      # 自动识别时间列作 X 轴
+    python curveview.py --csv a.csv --csv b.csv --rows 2 --cols 1
+    python curveview.py --csv a.csv --list-columns       # 列出列名后退出
+    python curveview.py --csv a.csv --x SysTime --select "Alt,AirSpeed"
+
+依赖：PySide6、pyqtgraph、numpy
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv as csvmod
+import json
+import difflib
+import os
+import sys
+import zlib
+from dataclasses import asdict, dataclass, field, fields, replace
+from datetime import datetime, timezone
+
+import numpy as np
+import pyqtgraph as pg
+
+# SVG 矢量导出依赖 QtSvg；万一环境缺模块，栅格导出不受影响，只是少一个格式
+try:
+    from PySide6.QtSvg import QSvgGenerator
+    HAVE_SVG = True
+except ImportError:            # pragma: no cover
+    QSvgGenerator = None       # type: ignore[assignment]
+    HAVE_SVG = False
+from PySide6.QtCore import (
+    QBuffer,
+    QByteArray,
+    QEvent,
+    QIODevice,
+    QMarginsF,
+    QMimeData,
+    QPoint,
+    QPointF,
+    QRect,
+    QRectF,
+    QSize,
+    QSizeF,
+    Qt,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import (
+    QAction,
+    QBrush,
+    QColor,
+    QFont,
+    QFontDatabase,
+    QFontMetrics,
+    QIcon,
+    QImage,
+    QImageWriter,
+    QKeySequence,
+    QPainter,
+    QPageSize,
+    QPdfWriter,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGraphicsItem,
+    QGraphicsView,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QStackedWidget,
+    QStatusBar,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QToolBar,
+    QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+# ------------------------------------------------------------------ 主题
+# 浅色主题（默认）。
+
+UI_BG = "#f6f7f9"
+PANEL_BG = "#ffffff"
+BORDER = "#e2e5eb"
+FG = "#1b1f24"
+FG_MUTED = "#6b7280"
+# 再淡一档：文件列表里"看见了但载不进来"的条目用这个色，比正文淡、仍能读清
+FG_FAINT = "#a3aab6"
+PLOT_BG = "#ffffff"
+# 图上的文字一律用近黑：白底图表要经得起打印/缩放，灰色刻度在报告里最先糊掉。
+PLOT_FG = "#111111"
+# 轴线与子图方框：同样是近黑（网格线由它按 alpha 变淡，学不到别处去）
+GRID = "#3f4653"
+CURSOR = "#9aa3af"
+ACCENT = "#3b7fd4"
+
+# 白底上能分辨的调色板（暗色那套的浅黄/浅青在白底会糊）
+PALETTE = [
+    "#d93b3b", "#1f6fd0", "#2f9e44", "#e08b00",
+    "#8f4fd1", "#0f9b9b", "#c93a7a", "#5c6b7a",
+    "#7a8b1f", "#4b5f8f", "#a35b2a", "#2d7d6e",
+    "#e2574c", "#3f8efc", "#6aa726", "#f2a20c",
+    "#a86ce0", "#14a3a3", "#d44f9b", "#8b95a3",
+]
+
+QSS = f"""
+QMainWindow {{ background: {UI_BG}; }}
+QWidget#sidePanel {{ background: {UI_BG}; }}
+QWidget#pathBar {{ background: {UI_BG}; }}
+/* 绘图区头部：白底 + 一条发丝线。按钮一律无边框（QPushButton#flatBtn）：
+   带圆角的描边按钮贴在分隔线旁边，总要留出几像素空隙，看着像"没对齐"。 */
+QWidget#areaHeader {{ background: {PLOT_BG}; border-bottom: 1px solid {BORDER}; }}
+QWidget#areaBody {{ background: {PLOT_BG}; }}
+/* 活动子图：整格描一道 2px 强调色外框。
+   非活动态用"2px 透明边"占位，切换时布局不动，子图不会跳一下。 */
+QFrame#subFrame {{
+    background: {PLOT_BG}; border: 2px solid transparent; border-radius: 0px;
+}}
+QFrame#subFrame[active="true"] {{
+    background: {PLOT_BG}; border: 2px solid {ACCENT}; border-radius: 0px;
+}}
+QToolBar {{
+    background: {PANEL_BG}; border: none; border-bottom: 1px solid {BORDER};
+    spacing: 3px; padding: 4px 8px;
+}}
+QToolButton {{ color: {FG}; padding: 4px 9px; border-radius: 6px; border: none; }}
+QToolButton:hover {{ background: #eef1f6; }}
+QToolButton:checked {{ background: #dfe9f7; color: #17539b; }}
+QToolButton:pressed {{ background: #e4e8ef; }}
+QStatusBar {{ background: {UI_BG}; border-top: 1px solid {BORDER}; }}
+QStatusBar QLabel {{ color: {FG}; }}
+QTreeWidget {{
+    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 8px;
+    alternate-background-color: #fafbfc; outline: none;
+}}
+QTreeWidget::item {{ padding: 2px 4px; color: {FG}; border-radius: 4px; }}
+QTreeWidget::item:selected {{ background: #dfe9f7; color: {FG}; }}
+/* 分支/缩进那一格也要跟着选中色，否则选中行最左侧会多出一块"系统高亮"
+   的小矩形（和行底不同色，看着像多画了个框） */
+QTreeWidget::branch {{ background: transparent; border: none; }}
+QTreeWidget::branch:selected {{ background: #dfe9f7; border: none; }}
+/* 底部 AB 统计面板：白底 + 一条发丝线，和绘图区头部对称 */
+QWidget#bottomPanel {{ background: {PLOT_BG}; border-top: 1px solid {BORDER}; }}
+/* 分栏把手：平时透明，悬停才显出来，提示这里可以拖动 */
+QSplitter::handle {{ background: transparent; }}
+QSplitter::handle:hover {{ background: #dfe9f7; }}
+QTableWidget {{
+    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 8px;
+    gridline-color: #eef0f4;
+}}
+QTableWidget::item {{ padding: 2px 6px; color: {FG}; }}
+QTableWidget::item:selected {{ background: #dfe9f7; color: {FG}; }}
+QDialog {{ background: {UI_BG}; }}
+QListWidget {{
+    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 8px;
+    outline: none;
+}}
+QListWidget::item {{ padding: 4px 6px; color: {FG}; border-radius: 4px; }}
+QListWidget::item:selected {{ background: #dfe9f7; color: {FG}; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 7px;
+    padding: 3px 7px; color: {FG}; selection-background-color: #bcd6f6;
+}}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+    border: 1px solid #86aee2;
+}}
+/* 不可编辑时明显淡下去：筛选里"仅介于需要值2"，值2 关掉时要看得出来 */
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
+    color: {FG_FAINT}; background: #f4f5f8; border-color: #eceef2;
+}}
+QComboBox::drop-down {{ border: none; width: 18px; }}
+QComboBox QAbstractItemView {{
+    border: 1px solid {BORDER}; background: {PANEL_BG};
+    selection-background-color: #dfe9f7; selection-color: {FG}; outline: none;
+}}
+QPushButton {{
+    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 7px;
+    padding: 4px 12px; color: {FG};
+}}
+QPushButton:hover {{ background: #f1f3f7; border-color: #d3d8e0; }}
+QPushButton:pressed {{ background: #e6e9ef; }}
+/* 绘图区头部的按钮：淡底、无描边。有描边的圆角按钮贴着分隔线，总显得
+   "差半个像素"，淡底填充则完全没有这个边界问题。 */
+QPushButton#flatBtn {{
+    background: #f2f4f8; border: none; border-radius: 7px;
+    padding: 4px 11px; color: {FG};
+}}
+QPushButton#flatBtn:hover {{ background: #e8ecf3; }}
+QPushButton#flatBtn:pressed {{ background: #dde3ec; }}
+/* 开关型头部按钮（AB 分析）：开启时用强调色底 */
+QPushButton#flatBtn:checked {{ background: #dfe9f7; color: #17539b; }}
+/* 不给 tab 部件的 pane 子控件写规则：只要写了（哪怕 border: none），Qt 就会在
+   tab 栏最顶上多画一条 1px 的白线——页面本身有自己的白底，这条线纯属多余。 */
+QTabBar {{ background: transparent; }}
+QTabBar::tab {{
+    background: transparent; color: {FG_MUTED}; border: none;
+    padding: 5px 14px; margin: 5px 3px 0px 3px; border-radius: 8px;
+}}
+QTabBar::tab:selected {{ background: {PANEL_BG}; color: {FG}; }}
+QTabBar::tab:hover {{ background: #eceff4; color: {FG}; }}
+QTabBar::tab:selected:hover {{ background: {PANEL_BG}; }}
+QSplitter::handle {{ background: {BORDER}; }}
+QSplitter::handle:horizontal {{ width: 3px; }}
+QSplitter::handle:vertical {{ height: 3px; }}
+QHeaderView::section {{
+    background: #f2f4f7; border: none; border-right: 1px solid #e8ebf0;
+    padding: 4px 5px; color: {FG_MUTED};
+}}
+QLabel {{ color: {FG}; }}
+"""
+
+DATE_FORMATS = (
+    "%Y-%m-%d", "%Y/%m/%d",
+    "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S",
+    "%Y-%m-%d %H:%M:%S.%f", "%Y/%m/%d %H:%M:%S.%f",
+    "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f",
+)
+
+# 少于等于这个唯一值的列，视为常量/状态位，默认跳过
+CONST_UNIQUE_MAX = 1
+
+# 子图 X 轴选择器的两个哨兵值
+X_AUTO = ""              # 跟随各文件自动识别的时间列
+X_INDEX = "\x00index"    # 行号
+
+# 导出图片可选的格式（栅格部分的实际可用性在运行时按 QImageWriter 探测）
+EXPORT_FILTERS = (
+    ("PNG 图片 (*.png)", "png"),
+    ("SVG 矢量图 (*.svg)", "svg"),
+    ("PDF 文档 (*.pdf)", "pdf"),
+    ("JPEG 图片 (*.jpg *.jpeg)", "jpg"),
+    ("BMP 图片 (*.bmp)", "bmp"),
+    ("TIFF 图片 (*.tif *.tiff)", "tif"),
+    ("WebP 图片 (*.webp)", "webp"),
+)
+_EXT2FMT = {
+    "png": "png", "jpg": "jpg", "jpeg": "jpg", "bmp": "bmp",
+    "tif": "tif", "tiff": "tif", "webp": "webp",
+    "svg": "svg", "pdf": "pdf",
+}
+
+# 子图布局上限
+MAX_ROWS = 8
+MAX_COLS = 8
+
+# 导出图片时，绘图区小于这个尺寸就没有导出价值（说明窗口/分隔条把画布压没了）
+MIN_EXPORT_W = 120
+MIN_EXPORT_H = 90
+
+# 坐标轴长线画在 ViewBox 边界外几个像素（pyqtgraph 的固定约定），方框跟着外移
+BOX_OUT = 1.0
+
+# 联动固定为"横轴同步"（v19：不再作为可选项，下拉已移除）
+LINK_MODE_X = 1
+
+# 文件列表里"能载入"的扩展名。其余文件照样列出来，只是灰着、双击不载入——
+# 目录里一半是说明文档和 log，藏起来反而让人以为文件没了。
+DATA_EXTS = (".csv", ".txt", ".tsv", ".dat")
+
+# 曲线线型（显示名, 内部名）与 Qt 画笔的映射
+LINE_STYLES = (
+    ("实线", "solid"),
+    ("虚线", "dash"),
+    ("点线", "dot"),
+    ("点划线", "dashdot"),
+    ("双点划线", "dashdotdot"),
+)
+_LS2QT = {
+    "solid": Qt.SolidLine, "dash": Qt.DashLine, "dot": Qt.DotLine,
+    "dashdot": Qt.DashDotLine, "dashdotdot": Qt.DashDotDotLine,
+}
+
+# 底部 AB 统计表的列（标题, 字段名）
+AB_COLUMNS = (
+    ("子图", "sub"), ("曲线", "name"),
+    ("开始时间", "t0"), ("结束时间", "t1"), ("间隔时间", "span"),
+    ("数据量", "n"), ("开始值", "y0"), ("结束值", "y1"),
+    ("最大值", "vmax"), ("最小值", "vmin"),
+    ("平均值", "mean"), ("标准差", "std"), ("均方根误差", "rmse"),
+    ("主频", "fdom"), ("积分", "integ"),
+)
+
+
+def _fmt_ab_x(v: float, kind: str) -> str:
+    """AB 面板里的"时间"格，和图上刻度行的时间块**同格式**（2 位小数）。
+
+    两边小数位不一致时，同一个游标在图上写 900.00、表里写 900.000，
+    看着像两个不同的时刻。
+    """
+    if kind == "time":
+        return datetime.fromtimestamp(v, tz=timezone.utc).strftime("%H:%M:%S.%f")[:-4]
+    if kind == "value":
+        return _fmt_value(v, 2)
+    return f"#{int(round(v))}"
+
+
+def _fmt_ab_span(v: float, kind: str) -> str:
+    if kind == "time":
+        v = abs(v)
+        if v < 60:
+            return f"{v:.3f} s"
+        m, s = divmod(v, 60)
+        if m < 60:
+            return f"{int(m)}:{s:06.3f}"
+        h, m = divmod(int(m), 60)
+        return f"{h}:{int(m):02d}:{s:06.3f}"
+    return _fmt_value(v)
+
+
+def _activate_tree(w: QWidget) -> None:
+    """自顶向下把布局强制跑一遍。
+
+    `QWidget.render()` 不会替我们跑布局：改过子图行列数、或刚从隐藏的 tab
+    切回来时，新加的子图还停在默认几何 (0,0,640,480)，几个子图会全部叠在
+    左上角；画布 QGraphicsView 也还是旧尺寸。这时直接 render，导出的就是
+    "左上角一小块、其余全白"的废图。所以出图前先把布局 activate 到位。
+    """
+    lay = w.layout()
+    if lay is not None:
+        lay.activate()
+    for child in w.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+        if child.layout() is not None:
+            _activate_tree(child)
+
+
+def _edge_is_clean(img: QImage) -> bool:
+    """导出图最外圈应当只剩我们填的白底；不是就说明内容溢出、被裁掉了。"""
+    bg = QColor(PLOT_BG).rgb()
+    last_x, last_y = img.width() - 1, img.height() - 1
+    for x in range(img.width()):
+        if img.pixel(x, 0) != bg or img.pixel(x, last_y) != bg:
+            return False
+    for y in range(img.height()):
+        if img.pixel(0, y) != bg or img.pixel(last_x, y) != bg:
+            return False
+    return True
+
+
+def _draw_glyph(p: QPainter, kind: str) -> None:
+    """在 16×16 的坐标系里画图标线条（调用方已经 scale 好了）。"""
+    if kind == "up":
+        p.drawLine(QPointF(8.0, 12.6), QPointF(8.0, 4.0))
+        p.drawLine(QPointF(4.2, 7.8), QPointF(8.0, 4.0))
+        p.drawLine(QPointF(11.8, 7.8), QPointF(8.0, 4.0))
+    elif kind == "folder":
+        p.drawRoundedRect(QRectF(2.0, 5.2, 12.0, 8.0), 1.6, 1.6)
+        p.drawLine(QPointF(2.0, 5.6), QPointF(2.0, 4.2))
+        p.drawLine(QPointF(2.0, 4.2), QPointF(5.4, 4.2))
+        p.drawLine(QPointF(5.4, 4.2), QPointF(7.0, 5.6))
+    elif kind == "data":                    # 数据文件：一张小表
+        p.drawRoundedRect(QRectF(2.2, 3.4, 11.6, 9.2), 1.5, 1.5)
+        p.drawLine(QPointF(2.2, 6.6), QPointF(13.8, 6.6))
+        p.drawLine(QPointF(6.4, 6.6), QPointF(6.4, 12.6))
+    else:                                   # 其它文件：一张带字行的纸
+        p.drawRoundedRect(QRectF(3.4, 2.4, 9.2, 11.2), 1.5, 1.5)
+        for y in (5.9, 8.0, 10.1):
+            p.drawLine(QPointF(5.6, y), QPointF(10.4, y))
+
+
+def _glyph_icon(kind: str, size: int = 16, color: str = FG_MUTED) -> QIcon:
+    """自绘的小图标：文件夹 / 表格 / 纸张 / 向上箭头。
+
+    路径栏原来用文字画按钮（"↑"、"…"）。省略号在中文字体的基线上只落三个
+    小点，缩成一个按钮宽度后看着就是一个孤立黑点；箭头又偏粗偏大。改成一
+    支 1.3px 的细笔自绘，按钮里只剩图形，视觉重量和其它扁平控件一致。
+    同时给 1x/2x/3x 三种尺寸，250% 缩放下也不会糊。
+    """
+    icon = QIcon()
+    for px in (size, size * 2, size * 3):
+        pm = QPixmap(px, px)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        try:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.scale(px / float(size), px / float(size))
+            pen = QPen(QColor(color), 1.3)
+            pen.setCapStyle(Qt.RoundCap)
+            pen.setJoinStyle(Qt.RoundJoin)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            _draw_glyph(p, kind)
+        finally:
+            p.end()
+        icon.addPixmap(pm)
+    return icon
+
+
+def _filter_ext(text: str) -> str | None:
+    """从文件对话框返回的过滤器串里取出扩展名，如 'BMP 图片 (*.bmp)' → 'bmp'。"""
+    for token in text.replace(")", " ").replace("(", " ").split():
+        if token.startswith("*.") and len(token) > 2:
+            ext = token[2:].lower()
+            return _EXT2FMT.get(ext)
+    return None
+
+
+# ------------------------------------------------------------------ 数据层
+
+
+@dataclass
+class Series:
+    """一条曲线。
+
+    v5 起不再缓存 x/y 切片：同一份数据在不同子图里可能用不同的横轴，
+    把 x 存进 Series 就锁死了。这里只留列下标与整列 y，取用时按需切片
+    （12k 点量级，一次的切片开销可以忽略）。
+    key 在整个窗口内唯一：`<组 uid>/<列索引>`，换横轴也不会变。
+    """
+
+    key: str
+    uid: str
+    idx: int
+    name: str
+    y: np.ndarray
+    color: str = PALETTE[0]
+    # 线型（solid/dash/dot/…）：默认实线，可经工作区右键逐条改
+    lstyle: str = "solid"
+    # 有效值的上下界，载入时算一次。工作区树的 tooltip 每次重建都要显示范围，
+    # 原来在那里现算 nanmin/nanmax：几十列 × 上万行，一勾一选就白扫一遍。
+    lo: float = 0.0
+    hi: float = 0.0
+
+    def __len__(self) -> int:
+        return int(self.y.size)
+
+
+@dataclass
+class Group:
+    """一个数据文件对应的曲线组。
+
+    保留每列的数值数组（num）是为了让 X 轴可以随时切换：换轴只需重算
+    x 引用，不用重新读盘。12k 行 × 62 列约 6 MB，代价可接受。
+    """
+
+    uid: str
+    path: str
+    short: str                          # 文件名（去扩展名）
+    rows: int = 0                       # 数据行数（首列可能是文本，不能靠 num[0] 取长度）
+    tag: str = ""                       # 界面显示名（剥掉公共前缀后）
+    header: list[str] = field(default_factory=list)
+    num: list[np.ndarray | None] = field(default_factory=list)
+    times: dict[int, np.ndarray] = field(default_factory=dict)   # 日期列解析缓存
+    candidates: list[tuple[int, str]] = field(default_factory=list)   # 单调列：自动挑轴的候选
+    x_any: list[tuple[int, str]] = field(default_factory=list)        # 全部可当横轴的列
+    x_idx: int | None = None            # 默认横轴（自动识别的时间列）
+    x_kind: str = "index"               # index | value | time
+    x_label: str = "序号"
+    # "data"=来自文件；"spectrum"=由频谱分析生成（不能再被频谱一次）
+    kind: str = "data"
+    series: list[Series] = field(default_factory=list)
+    skipped: int = 0
+    _xcache: dict = field(default_factory=dict, repr=False)
+
+    # -- 横轴 ----------------------------------------------------------
+    def x_arr(self, x_idx: int | None) -> tuple[np.ndarray, str, str]:
+        """取横轴数组，按列缓存（换轴频繁，避免每次重新解析日期列）。"""
+        got = self._xcache.get(x_idx)
+        if got is None:
+            got = x_values(self, x_idx)
+            self._xcache[x_idx] = got
+        return got
+
+    def xy(self, col: int, x_idx: int | None,
+           mask: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """取第 col 列在当前横轴下的 (x, y)，两侧非有限值的行一起剔除。
+
+        mask 是数据筛选给的行掩码（True=保留），长度等于行数；None 表示
+        没有筛选条件。
+        """
+        x, kind, _ = self.x_arr(x_idx)
+        a = self.num[col]
+        if a is None:
+            return np.empty(0), np.empty(0)
+        m = np.isfinite(a)
+        if kind != "index":
+            m &= np.isfinite(x)
+        if mask is not None and mask.size == a.size:
+            m &= mask
+        return x[m], a[m]
+
+    def gap_positions(self, col: int, x_idx: int | None,
+                      mask: np.ndarray | None = None) -> np.ndarray | None:
+        """筛选在数据里"挖掉"的区段，相对于 xy() 返回数组的断点下标。
+
+        筛选是把不满足条件的行整行删掉，剩下的点首尾相接——折线会跨过
+        被删掉的那一段连成一条假直线（看上去像数据真的这么变）。这里算出
+        哪里断过，画的时候在断点插 NaN，折线就断在开口处。
+        """
+        if mask is None or mask.all():
+            return None
+        x, kind, _ = self.x_arr(x_idx)
+        a = self.num[col]
+        if a is None:
+            return None
+        m = np.isfinite(a)
+        if kind != "index":
+            m &= np.isfinite(x)
+        if mask.size == a.size:
+            m &= mask
+        idx = np.flatnonzero(m)
+        if idx.size < 2:
+            return None
+        gaps = np.flatnonzero(np.diff(idx) > 1) + 1
+        return gaps if gaps.size else None
+
+
+def _parse_time(text: str) -> float | None:
+    text = text.strip()
+    if not text:
+        return None
+    for fmt in DATE_FORMATS:
+        try:
+            dt = datetime.strptime(text, fmt)
+            return dt.replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(text).replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def _as_float(text: str) -> float | None:
+    t = text.strip().replace(",", "")
+    if not t:
+        return None
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _numeric_column(cells: list[str]) -> np.ndarray | None:
+    """整列转 float，坏值置 NaN。全列无有效数字则返回 None。
+
+    只调一次 _as_float：v1 里写成 f(c) is not None 再 f(c)，每格解析两遍。
+    """
+    out = np.empty(len(cells), dtype=np.float64)
+    ok = 0
+    for i, c in enumerate(cells):
+        v = _as_float(c)
+        if v is None:
+            out[i] = np.nan
+        else:
+            out[i] = v
+            ok += 1
+    return out if ok else None
+
+
+def _time_column(cells: list[str]) -> np.ndarray | None:
+    """整列按日期解析；成功比例够高才认，否则 None。"""
+    probe = [c for c in cells[:60] if c.strip()]
+    if not probe:
+        return None
+    parsed = [_parse_time(c) for c in probe]
+    hit = sum(p is not None for p in parsed)
+    if hit < max(1, int(len(parsed) * 0.9)):
+        return None
+    out = np.array([_parse_time(c) if c.strip() else np.nan for c in cells], dtype=np.float64)
+    return out if np.isfinite(out).any() else None
+
+
+def _looks_monotonic(a: np.ndarray | None) -> bool:
+    """判断一列数值是否像时间/序号轴：单调、无缺失、几乎无重复。"""
+    if a is None or a.size < 3:
+        return False
+    if not np.isfinite(a).all():
+        return False
+    d = np.diff(a)
+    if not (np.all(d > 0) or np.all(d < 0)):
+        return False
+    # 大量重复值的单调列（比如阶梯状状态码）不适合当轴
+    return np.unique(a).size >= a.size * 0.9
+
+
+def _read_table(path: str) -> tuple[list[str], list[list[str]]]:
+    """读 CSV，自动尝试常见编码。
+
+    国产遥测/试验数据的 CSV 经常是 GBK（中文事件消息直接导致 UTF-8 解码失败），
+    所以不能硬编码 utf-8。
+    """
+    rows = None
+    last_exc: Exception | None = None
+    for enc in ("utf-8-sig", "gbk", "cp936", "latin-1"):
+        try:
+            with open(path, newline="", encoding=enc) as fh:
+                rows = [r for r in csvmod.reader(fh)]
+            break
+        except UnicodeDecodeError as exc:
+            last_exc = exc
+    if rows is None:
+        raise ValueError(f"{path}: 无法解码（试过 utf-8/gbk/cp936/latin-1）：{last_exc}")
+
+    rows = [r for r in rows if r and any(c.strip() for c in r)]
+    if len(rows) < 2:
+        raise ValueError(f"{path}: 至少需要表头和一行数据")
+    header, body = rows[0], rows[1:]
+    ncol = max(len(r) for r in body)
+    header = [h.strip() or f"col{i}" for i, h in enumerate(header)]
+    header += [f"col{i}" for i in range(len(header), ncol)]
+    body = [r + [""] * (ncol - len(r)) for r in body]
+    return header, body
+
+
+def available_columns(path: str) -> list[str]:
+    header, _ = _read_table(path)
+    return header
+
+
+def _color_for(name: str) -> str:
+    """按列名取色：同一列名在不同文件里颜色一致，方便跨文件对比。"""
+    return PALETTE[zlib.crc32(name.lower().encode("utf-8")) % len(PALETTE)]
+
+
+def _pick_default_x(cands: list[tuple[int, str]], header: list[str]) -> int | None:
+    """默认 X 轴：优先时间味儿的列名，其次第一个候选。"""
+    if not cands:
+        return None
+    for kw in ("systime", "gpstime", "timestamp", "utctime", "time", "utc"):
+        for i, _ in cands:
+            if kw in header[i].lower():
+                return i
+    return cands[0][0]
+
+
+def x_values(g: Group, idx: int | None) -> tuple[np.ndarray, str, str]:
+    """取某一列的 X 值，返回 (数组, kind, 轴标签)。"""
+    if idx is None:
+        return np.arange(g.rows, dtype=np.float64), "index", "序号"
+    if idx in g.times:
+        return g.times[idx], "time", g.header[idx]
+    a = g.num[idx]
+    if a is None:
+        return np.arange(g.rows, dtype=np.float64), "index", "序号"
+    return a, "value", g.header[idx]
+
+
+def resolve_x(g: Group, sel: str) -> int | None:
+    """把子图的横轴选择解析成该文件的列下标。找不到就退回文件默认横轴。
+
+    候选是「所有能取到数值或日期的列」，不限于单调列：把 Roll 当横轴画
+    Alt 是飞行试验里很常见的做法（姿态 vs 高度），不该只给时间/序号两个选项。
+    """
+    if sel == X_INDEX:
+        return None
+    if not sel:
+        return g.x_idx
+    for i, n in g.x_any:
+        if n == sel:
+            return i
+    return g.x_idx
+
+
+def build_series(g: Group) -> None:
+    """重建该组的曲线列表（只挑可用列，不涉及横轴）。"""
+    g.skipped = 0
+    g.series = []
+    for i, a in enumerate(g.num):
+        if a is None:
+            continue
+        fin = np.isfinite(a)
+        if not fin.any():
+            continue
+        vals = a[fin]
+        uniq = np.unique(vals).size
+        if uniq <= CONST_UNIQUE_MAX:
+            g.skipped += 1
+            continue
+        g.series.append(
+            Series(
+                key=f"{g.uid}/{i}", uid=g.uid, idx=i,
+                name=g.header[i], y=a, color=_color_for(g.header[i]),
+                lo=float(vals.min()), hi=float(vals.max()),
+            )
+        )
+
+
+def load_group(path: str, uid: str) -> Group:
+    """读一个 CSV 成一个组；X 轴先按默认规则选。"""
+    header, body = _read_table(path)
+    ncol = len(header)
+    cols = [[row[i] for row in body] for i in range(ncol)]
+    num = [_numeric_column(c) for c in cols]
+
+    base = os.path.basename(path)
+    g = Group(
+        uid=uid, path=path, short=os.path.splitext(base)[0], rows=len(body),
+        header=header, num=num,
+    )
+
+    # 候选 X 列：单调数值列 + 可解析的日期列
+    for i in range(ncol):
+        if num[i] is not None:
+            if _looks_monotonic(num[i]):
+                g.candidates.append((i, header[i]))
+        else:
+            probe = cols[i][:8]
+            if any(("-" in c) or ("/" in c) or (":" in c) for c in probe):
+                t = _time_column(cols[i])
+                if t is not None:
+                    g.times[i] = t
+                    g.candidates.append((i, f"{header[i]}（日期）"))
+
+    g.x_idx = _pick_default_x(g.candidates, header)
+    # 所有能当横轴的列（按原始列序，日期列用带"（日期）"的标签区分）。
+    # g.candidates 只留单调列供"自动挑轴"用，是候选集的子集。
+    g.x_any = []
+    date_label = {i: n for i, n in g.candidates if i in g.times}
+    for i in range(ncol):
+        if i in g.times:
+            g.x_any.append((i, date_label[i]))
+        elif num[i] is not None:
+            g.x_any.append((i, header[i]))
+    build_series(g)
+    if not g.series:
+        raise ValueError(f"{base}: 没找到可画的数值列（用 --list-columns 看列名）")
+    g._xcache[g.x_idx] = x_values(g, g.x_idx)
+    g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
+    return g
+
+
+def _human_size(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{int(n)} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+# 万分隔用的窄空格：中文报表里千分位的逗号容易被误读成小数点，
+# 也和外文数字习惯混着看；按 4 位一组（万位）分开更清楚
+_NARROW_SP = "\u2009"
+
+
+def _group4(text: str) -> str:
+    """整数部分每 4 位插一个窄空格（万分隔）；负号与小数部分原样保留。"""
+    neg = text.startswith("-")
+    body = text[1:] if neg else text
+    ip, dot, fp = body.partition(".")
+    groups: list[str] = []
+    while len(ip) > 4:
+        groups.insert(0, ip[-4:])
+        ip = ip[:-4]
+    groups.insert(0, ip)
+    out = _NARROW_SP.join(groups)
+    if dot:
+        out += "." + fp
+    return ("-" + out) if neg else out
+
+
+def _fmt_value(v: float, digits: int = 2) -> str:
+    """读数格式：默认 2 位小数；太小/太大改用科学计数，整数部分万分隔。
+
+    2 位小数是这几轮定下来的口径：轴下时间块、读数框、底栏统计统一，
+    免得同一个数在图上和表里长得不一样。|v| < 0.01 或 ≥ 1e5 时改写科学
+    计数（0.00 和 123456.00 都读不出量级）。
+    """
+    if v is None or not np.isfinite(float(v)):
+        return "—"
+    v = float(v)
+    if v == 0 or 1e-2 <= abs(v) < 1e5:
+        return _group4(f"{v:.{digits}f}")
+    m, e = f"{v:.4e}".split("e")
+    return f"{m}e{int(e)}"
+
+
+def _fmt_count(n: float) -> str:
+    """计数（数据量）：整数 + 万分隔。"""
+    return _group4(f"{int(round(n))}")
+
+
+def _timeish(name: str) -> bool:
+    """列名看起来是不是"时间（秒）"：频谱换算 Hz 与否靠它判断。"""
+    s = (name or "").strip().lower()
+    if s in ("t", "s", "sec", "secs", "second", "seconds"):
+        return True
+    return any(k in s for k in ("time", "时间", "秒"))
+
+
+# ------------------------------------------------------------------ 绘图样式
+
+
+@dataclass
+class PlotStyle:
+    """一张子图的绘制属性。改样式不必重建窗口。
+
+    font_size / line_width 都是**相对值**（百分比，100 = 自动）：字号和线宽的
+    基准随子图大小自动算（见 PlotCanvas._base_font_pt / _base_lw），一个子图
+    时字大线粗、四个子图时字小线细，风格保持一致。写死的绝对 pt 在布局变化
+    时必然顾此失彼。
+    """
+
+    font_family: str = ""          # "" = 跟随应用默认字体
+    font_size: int = 100           # 相对字号（%）
+    font_bold: bool = False        # 刻度/标题加粗
+    font_italic: bool = False      # 刻度/标题斜体
+    grid: str = "both"             # none | x | y | both
+    grid_alpha: float = 0.25
+    box: bool = True               # 画不画 ViewBox 的四边框
+    axis_labels: bool = True       # 显示 X/Y 轴标题
+    log_y: bool = False
+    line_width: float = 300.0      # 相对线宽（%）；v20 起默认是基准的 3 倍
+    # 图例里是否带上数据名（"文件名/列名"）。多组数据叠在一格时，同名曲线
+    # 分不清出自哪个文件；名字太长或只想看列名时可以关掉。
+    legend_tag: bool = False       # v20 起默认图例只写列名（不带文件名前缀）
+    # 纵轴标题。默认空——纵轴一律留空，名字统一交给图例，各格画幅才同宽；
+    # 只有频谱这类"纵轴单位非写不可"的图才填（见 PlotArea.make_spectrum）。
+    y_label: str = ""
+
+    def with_grid_lines(self) -> tuple[bool, bool]:
+        return (self.grid in ("x", "both"), self.grid in ("y", "both"))
+
+
+GRID_CHOICES = (
+    ("不显示网格", "none"),
+    ("仅横向网格", "y"),
+    ("仅纵向网格", "x"),
+    ("双向网格", "both"),
+)
+
+
+# ------------------------------------------------------------------ 绘图层
+
+
+class FrameItem(QGraphicsItem):
+    """子图的方框：始终压在坐标轴线上，和它是一条线。
+
+    pyqtgraph 的 AxisItem 把轴线画在 ViewBox 边界**外 1px**（左/上 -1、
+    右/下 +1，见 generateDrawSpecs 的 left_offset / bottom_offset），而 ViewBox
+    自带的 border 以边界为中线画 —— 两者差整整 1px，高 DPI 下就是一条白缝。
+    所以方框自己画：每次重绘按 ViewBox 的当前几何现算，永远对得齐。
+
+    还不能挂在 ViewBox 下面：ViewBox 开了 ItemClipsChildrenToShape，
+    画到边界外的部分会被裁掉（右上两条边会整条消失）。
+    """
+
+    def __init__(self, vb: pg.ViewBox, pen: QPen) -> None:
+        super().__init__()
+        self._vb = vb
+        self._pen = pen
+        self.setZValue(5)          # 压在坐标轴（z=0）上面
+
+    def frame_rect(self) -> QRectF:
+        return self._vb.geometry().adjusted(-BOX_OUT, -BOX_OUT, BOX_OUT, BOX_OUT)
+
+    def boundingRect(self) -> QRectF:      # noqa: N802 (Qt 接口)
+        # 四周留余量：几何微调时 Qt 不至于漏刷新
+        return self.frame_rect().adjusted(-4, -4, 4, 4)
+
+    def invalidate_geometry(self) -> None:
+        """ViewBox 改了大小之后必须走一遍。
+
+        frame_rect() 是现算的，但 Qt 只认 boundingRect() 缓存下来的那份——
+        scene 的索引与脏区都按旧矩形走。不 prepareGeometryChange，坐标框挪到
+        新位置后那块区域根本不会被重绘：屏幕上就是"上边线（或整条边）消失"，
+        而 grab()/导出（整体重绘，不查索引）却一切正常。勾选曲线会改变左轴
+        宽度与底轴高度，ViewBox 因此重排，所以症状总是在"加完曲线"之后出现。
+        """
+        self.prepareGeometryChange()
+        self.update()
+
+    def paint(self, p: QPainter, *args) -> None:
+        p.setPen(self._pen)
+        p.setRenderHint(QPainter.Antialiasing, False)
+        p.drawRect(self.frame_rect())
+
+    def set_frame_pen(self, pen: QPen) -> None:
+        self._pen = pen
+        self.update()
+
+
+class RubberViewBox(pg.ViewBox):
+    """左键框选缩放，右键拖动平移。
+
+    pyqtgraph 的默认约定是"左键平移、右键双向缩放"，和这里要的正好相反：
+    框选一块区域放大才是看曲线的常用手法，右键则用来随手挪图。左键那一路
+    交给 RectMode（它自带橡皮筋选框），右键那一路改写成平移——原来的右键
+    缩放由滚轮替代，不会丢功能。
+    """
+
+    zoom_done = Signal()        # 框选松手：范围已定，可以按新窗口重算 Y
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.panned = False     # 右键这次是否真的拖动过（用来压掉松手后的菜单）
+        # 框选时那块"橡皮筋"默认是亮黄色实心，白底上很刺眼；换成强调色的
+        # 虚框 + 极淡填充。pen/brush 只在创建时设一次，拖动时 pyqtgraph 只改几何。
+        fill = QColor(ACCENT)
+        fill.setAlpha(28)
+        self.rbScaleBox.setPen(pg.mkPen(ACCENT, width=1, style=Qt.DashLine))
+        self.rbScaleBox.setBrush(pg.mkBrush(fill))
+
+    def mouseDragEvent(self, ev, axis=None) -> None:      # noqa: N802
+        if ev.button() & Qt.RightButton:
+            ev.accept()
+            if ev.isStart():
+                self.panned = False
+            if (ev.pos() - ev.buttonDownPos(Qt.RightButton)).manhattanLength() > 2:
+                self.panned = True
+            self._pan_by(ev, axis)
+            return
+        # RectMode 下左键/中键是框选；松手那一刻才真正改范围
+        rubber = self.state["mouseMode"] == self.RectMode and axis is None
+        super().mouseDragEvent(ev, axis)
+        if rubber and ev.isFinish():
+            self.zoom_done.emit()
+
+    def _pan_by(self, ev, axis) -> None:
+        """按鼠标位移平移视图。
+
+        位移是屏幕像素，要先经 childGroup 的逆变换换算成视图坐标，再交给
+        translateBy——这正是 PanMode 内部的做法，只是换成右键触发。
+        """
+        dif = (ev.pos() - ev.lastPos()) * -1
+        mask = np.array(self.state["mouseEnabled"], dtype=np.float64)
+        if axis is not None:
+            mask[1 - axis] = 0.0
+        inv, ok = self.childGroup.transform().inverted()
+        if not ok:
+            return
+        d = inv.map(QPointF(dif.x() * mask[0], dif.y() * mask[1])) - inv.map(QPointF(0.0, 0.0))
+        self._resetTarget()
+        self.translateBy(x=d.x() if mask[0] else None,
+                         y=d.y() if mask[1] else None)
+        self.sigRangeChangedManually.emit(self.state["mouseEnabled"])
+
+
+class PlotCanvas(pg.PlotWidget):
+    """一个子图的画布：只负责画、缩放、十字光标，数据由 SubPlot 驱动。"""
+
+    hovered = Signal(object, float, dict)   # 本画布, x, {显示名: 原始 y}
+    activated = Signal(object)              # 本画布被点击（用于切换活动子图）
+    range_changed = Signal(object, str, float, float)   # 本画布, "x"/"y", lo, hi
+    ab_dragged = Signal(object, str, float)             # 本画布, "a"/"b", 新 x
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        # 用自定义 ViewBox：左键框选缩放、右键拖动平移（见 RubberViewBox）
+        super().__init__(parent=parent, viewBox=RubberViewBox())
+        self.setBackground(PLOT_BG)
+        self._plot = self.getPlotItem()
+        self._plot.setMenuEnabled(False)
+        self._plot.vb.setMouseEnabled(x=True, y=True)
+        self._plot.vb.setMouseMode(pg.ViewBox.RectMode)
+        # 贴着格子边画：默认 (1,1,1,1) 的内边距会让坐标轴上留下一条 1px 缝，
+        # 看起来跟格子边界"没对齐"。上/右留 2px 是给外移的框线腾地方：
+        # 只留 1px 时框线的上边正好压在控件第 0 行，半个像素落在视口外，
+        # 高 DPI 屏上就"看不见上边线"；留 2px 后它落在第 1 行，完整可见，
+        # 而轴线也随之落到第 1 行，两者依旧严丝合缝。
+        self._plot.layout.setContentsMargins(0, int(BOX_OUT) * 2, int(BOX_OUT) * 2, 0)
+
+        # 重绘策略：只刷真正变了的区域（MinimalViewportUpdate 也是 Qt 默认）。
+        # 不要开 DontSavePainterState —— 那会让 pyqtgraph 的 item 之间串掉
+        # painter 状态，自绘的坐标方框直接画不出来（试过，整条上边线消失）。
+        self.setViewportUpdateMode(QGraphicsView.MinimalViewportUpdate)
+        self.setFrameShape(QFrame.NoFrame)
+        # 不给画布挂 tooltip（"左键框选缩放 · 右键拖动平移…"）：悬停弹出来的
+        # 那条黑底气泡总在图上飘，挡刻度也挡曲线，交互习惯一两次就记住了。
+
+        self._style = PlotStyle()
+        self._curves: dict[str, pg.PlotDataItem] = {}
+        self._data: dict[str, tuple[np.ndarray, np.ndarray]] = {}   # 原始数组（裁剪前）
+        self._meta: dict[str, tuple[str, str]] = {}     # key -> (列名, 组显示名)
+        self._color: dict[str, str] = {}
+        self._lstyle: dict[str, str] = {}               # key -> 线型
+        self._yrange: dict[str, tuple[float, float]] = {}
+        self._xrange: dict[str, tuple[float, float]] = {}
+        self._drawn: dict[str, tuple] = {}   # key -> 上次喂进来的 (横轴, 颜色, 名, 组名)
+        self._xsorted: dict[str, bool] = {}  # x 是否单调递增（决定能否用 searchsorted）
+        self._legend_sig: tuple = ()
+        self._highlight: str | None = None
+        self._log_on = False
+        self._title = ""
+        self._xkind, self._xlabel = None, ""
+        # A/B 区间分析的标记（懒建：不开分析就不占内存/不出现在图里）
+        self._ab_a: pg.InfiniteLine | None = None
+        self._ab_b: pg.InfiniteLine | None = None
+        self._ab_marks = None       # 非时间轴上的对应数据点
+        self._ab_points: list[tuple[float, float, str]] = []
+        self._ab_mode = "two"       # one = 只有 A；two = A + B + 间隔
+        self._hover_labels: dict[str, pg.TextItem] = {}   # 悬停读数（按曲线复用）
+        self._ab_texts: list = []       # 图内的读数方框
+        self._ab_axis_texts: list = []  # 轴刻度行的时间/间隔块（场景项）
+        self._ab_axis_pos: list = []    # [(textitem, 数据 x)]
+        self._ab_on = False
+        self._ab_sync = False       # 程序性 setPos 期间屏蔽拖动回调
+        # 纵轴范围一变，贴在轴线上的时间标签就得跟着挪；拖动时每帧都重建太费
+        self._ab_view_timer = QTimer(self)
+        self._ab_view_timer.setSingleShot(True)
+        self._ab_view_timer.setInterval(120)
+        self._ab_view_timer.timeout.connect(self._refresh_ab_marks)
+
+        axis = self._new_axis("bottom", "index")
+        self._plot.setAxisItems({"bottom": axis})
+        self._xkind = "index"
+
+        # 「A」是 pyqtgraph 的自动缩放小按钮：鼠标一进子图，它就浮在左下角。
+        # 这里缩放全靠框选/滚轮/工具条，那个按钮只会挡住曲线和刻度。
+        self._plot.hideButtons()
+
+        self._vline = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen(CURSOR, width=1))
+        self._dots = pg.ScatterPlotItem(size=9, pen=pg.mkPen(PLOT_BG, width=1.5))
+        # 兄弟子图的竖向参考线：光标联动用，自身的光标走 _vline
+        self._guide = pg.InfiniteLine(
+            angle=90, movable=False, pen=pg.mkPen("#b9c0cb", width=1, style=Qt.DashLine)
+        )
+        for item in (self._vline, self._dots, self._guide):
+            item.setZValue(20)
+            item.setVisible(False)
+            self.addItem(item, ignoreBounds=True)
+
+        # 图例（画在图内，不进 UI 控件）。一条也显示——名字统一放这里，
+        # 纵轴标题就不再随变量名长短变宽（那会让并排的子图宽度参差不齐）。
+        # 底色透明、不描边：原来那层 80% 白底压住了底下的网格和曲线。
+        self._legend = self._plot.addLegend(
+            offset=(10, 6), labelTextColor=QColor(PLOT_FG), labelTextSize="9pt",
+            brush=pg.mkBrush(0, 0, 0, 0), pen=pg.mkPen(None),
+        )
+        self._legend.setZValue(18)
+        self._legend.setVisible(False)
+
+        self.scene().sigMouseMoved.connect(self._on_mouse_moved)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._box = FrameItem(self._plot.vb, pg.mkPen(None))
+        self._box.setParentItem(self._plot)
+
+        # 方框几何跟着 ViewBox 走。这两个信号少了任何一个，加曲线（左轴变宽、
+        # 底轴变高 → ViewBox 重排）之后框线就会停在旧位置不刷新。
+        self._plot.vb.sigResized.connect(self._box.invalidate_geometry)
+        self._plot.geometryChanged.connect(lambda *_a: self._box.invalidate_geometry())
+
+        # 缩放/拖动期间：暂关抗锯齿、别广播参考线。见 _mark_busy()。
+        self._busy = False
+        self._busy_timer = QTimer(self)
+        self._busy_timer.setSingleShot(True)
+        self._busy_timer.setInterval(220)
+        self._busy_timer.timeout.connect(self._end_busy)
+        # 缩放（滚轮/框选）之后按新窗口重算 Y：手一停就对齐一次，
+        # 拖动过程中不跟着算，免得每一帧都多一趟全量扫描。
+        self._yfit_timer = QTimer(self)
+        self._yfit_timer.setSingleShot(True)
+        self._yfit_timer.setInterval(60)
+        self._yfit_timer.timeout.connect(self.fit_y_to_view)
+        self._plot.vb.zoom_done.connect(self._arm_yfit)
+        self._plot.vb.sigXRangeChanged.connect(self._on_x_range)
+        self._plot.vb.sigYRangeChanged.connect(self._on_y_range)
+        # 视窗变了（平移/缩放/改尺寸）→ 轴刻度行上的时间块要重新贴位。
+        # 轴下的小块是场景项（不是 ViewBox 子项），不会跟着自动走。
+        self._plot.vb.sigYRangeChanged.connect(self._on_ab_view_change)
+        self._plot.vb.sigXRangeChanged.connect(self._on_ab_view_change)
+        self._plot.vb.sigResized.connect(self._on_ab_view_change)
+        self.viewport().installEventFilter(self)
+
+        self.apply_style(self._style)
+
+    # -- 交互态（缩放/拖动） -------------------------------------------
+    def _on_x_range(self, _vb, rng) -> None:
+        self.range_changed.emit(self, "x", float(rng[0]), float(rng[1]))
+
+    def _on_y_range(self, _vb, rng) -> None:
+        self.range_changed.emit(self, "y", float(rng[0]), float(rng[1]))
+
+    def _mark_busy(self) -> None:
+        """进入"正在缩放"状态：关抗锯齿（渲染快 3~4 倍），停掉参考线广播。
+
+        抗锯齿是缩放卡顿的最大来源：4 个子图同屏、250% 缩放下，开着抗锯齿
+        一帧要 200ms 以上，关掉约 55ms。静止 220ms 后自动恢复，视觉上只是
+        停手瞬间线条变平滑。
+
+        只在真正的鼠标操作里调用：程序性 setXRange（勾选曲线后的自动量程）
+        不该让曲线抖一下画质。
+        """
+        self._busy_timer.start()
+        if self._busy:
+            return
+        self._busy = True
+        self._set_curves_antialias(False)
+
+    def wheelEvent(self, ev) -> None:          # noqa: N802 (Qt 命名)
+        self._mark_busy()
+        super().wheelEvent(ev)
+        self._busy_timer.start()
+        self._arm_yfit()
+
+    def eventFilter(self, obj, ev) -> bool:    # noqa: N802
+        """缩放/拖动的起止与"点一下切活动子图"都从 viewport 上抓。
+
+        QGraphicsView 的鼠标事件走 viewport，覆写 mousePressEvent 收不到
+        （实测 QTest 与真机都一样），只能挂在 viewport 的过滤器上。
+        """
+        if obj is self.viewport():
+            t = ev.type()
+            if t == QEvent.MouseButtonPress:
+                if ev.button() == Qt.LeftButton:
+                    self.activated.emit(self)
+                else:
+                    # 新的右键动作：先当"没拖过"，否则上一次平移会把
+                    # 这一次的右键菜单吃掉
+                    self._plot.vb.panned = False
+                self._mark_busy()
+                self._busy_timer.start()
+            elif t in (QEvent.MouseButtonDblClick, QEvent.Wheel):
+                self._mark_busy()
+                self._busy_timer.start()
+            elif t == QEvent.MouseMove:
+                if ev.buttons() & (Qt.LeftButton | Qt.RightButton):
+                    self._busy_timer.start()
+                self._update_ab_cursor(ev.position())
+            elif t == QEvent.MouseButtonRelease:
+                self._busy_timer.start()
+            elif t == QEvent.Leave:
+                self.unsetCursor()
+                self._hide_cursor()
+                self.hovered.emit(self, float("nan"), {})
+        return super().eventFilter(obj, ev)
+
+    def take_panned(self) -> bool:
+        """右键拖动过就返回 True（并清掉标记）：这一下不该弹菜单。"""
+        vb = self._plot.vb
+        moved = bool(getattr(vb, "panned", False))
+        vb.panned = False
+        return moved
+
+    def _end_busy(self) -> None:
+        if not self._busy:
+            return
+        self._busy = False
+        self._set_curves_antialias(True)
+
+    def is_busy(self) -> bool:
+        return self._busy
+
+    def _set_curves_antialias(self, on: bool) -> None:
+        """on=True 恢复成全局默认（通常开着），False 走快速路径。
+
+        两层都要设：PlotDataItem.setData() 会拿自己的 opts 覆盖 curve 的，
+        只改 curve.opts 的话，下一次刷新曲线抗锯齿就自己开回来了。
+        """
+        want = bool(pg.getConfigOption("antialias")) if on else False
+        for item in self._curves.values():
+            item.opts["antialias"] = want
+            curve = getattr(item, "curve", None)
+            if curve is not None:
+                curve.opts["antialias"] = want
+                curve.update()
+            sc = getattr(item, "scatter", None)
+            if sc is not None:
+                sc.opts["antialias"] = want
+                sc.update()
+
+    # -- 样式 ----------------------------------------------------------
+    def _new_axis(self, side: str, kind: str) -> pg.AxisItem:
+        axis = pg.DateAxisItem(orientation=side) if kind == "time" else pg.AxisItem(side)
+        axis.setPen(pg.mkPen(GRID, width=1))
+        axis.setTextPen(pg.mkPen(PLOT_FG))
+        # 关掉 SI 前缀：轴标题里没有单位，光一个 (×0.001) 只会让人看不懂；
+        # 更要紧的是底部读数始终是原始值，轴上一缩就对不上了。
+        axis.enableAutoSIPrefix(False)
+        return axis
+
+    def left_axis(self) -> pg.AxisItem:
+        return self._plot.getAxis("left")
+
+    def left_axis_need(self) -> int:
+        """这条纵轴"需要"多宽（像素），供同列子图取齐。
+
+        不能直接读 `AxisItem.textWidth`/`width()`：那是上一次画完留下的实测值，
+        刚换完数据、量程还没重画时是旧的，拿它对齐会慢一拍。这里照 pyqtgraph
+        自己的算法重算：取当前量程下的刻度值 → 格式化 → 用同一个字体量最宽的
+        一条 → 加刻度线与间距。同列取最大值后写死成固定宽度（`setWidth`），
+        上下子图的纵轴就落在同一条竖线上了。
+        """
+        ax = self.left_axis()
+        if not ax.isVisible():
+            return 0
+        style = ax.style
+        fm = QFontMetrics(style["tickFont"])
+        h = max(40.0, float(ax.geometry().height()))
+        y0, y1 = self._plot.vb.viewRange()[1]
+        widest = 0
+        try:
+            # 对数轴的刻度是 10 的幂，tickValues/tickStrings 内部会自己换算
+            for spacing, vals in ax.tickValues(y0, y1, h):
+                for text in ax.tickStrings(vals, ax.autoSIPrefixScale * ax.scale, spacing):
+                    if text:
+                        widest = max(widest, fm.horizontalAdvance(text))
+        except (ValueError, TypeError, IndexError):
+            widest = 0
+        if widest <= 0:
+            widest = int(ax.textWidth)
+        if self._style.y_label and getattr(ax, "label", None) is not None:
+            # 固定轴宽时 pyqtgraph 不再给轴标题留位置（它只在自动宽度里算），
+            # 不补这一块，"幅值"就会压在刻度数字上
+            try:
+                widest += int(ax.label.boundingRect().height() * 0.8)
+            except RuntimeError:
+                pass
+        return int(widest + max(0, int(style["tickLength"]))
+                   + int(style["tickTextOffset"][0]) + 4)
+
+    def _base_font_pt(self) -> float:
+        """相对字号的基准（pt）：随子图尺寸走。
+
+        基准 ∝ min(宽,高)^0.34——指数是照着两种典型布局调的：单格（≈760px
+        高）≈11pt、2×2 每格（≈380px 高）≈8.7pt，和原来手调的"单格嫌小、
+        四格嫌大"正好反过来各取所长。再夹在 7~15pt 之间，极端小格不至于糊。
+        """
+        d = max(120, min(self.width(), self.height()))
+        return max(7.0, min(15.0, 1.15 * d ** 0.34))
+
+    def _base_lw(self) -> float:
+        """相对线宽的基准（px）：同样随子图尺寸走，粗细观感一致。"""
+        d = max(120, min(self.width(), self.height()))
+        return max(0.8, min(2.6, 1.2 * (d / 500.0) ** 0.34))
+
+    def eff_font_pt(self) -> int:
+        return max(6, round(self._base_font_pt() * self._style.font_size / 100.0))
+
+    def eff_line_width(self) -> float:
+        return max(0.3, round(self._base_lw() * self._style.line_width / 100.0, 2))
+
+    def apply_style(self, style: PlotStyle) -> None:
+        """字体、网格、边框、轴标签、对数、线宽，一次全套。"""
+        self._style = replace(style)
+        fam = style.font_family or QApplication.font().family()
+        tick_font = QFont(fam)
+        tick_font.setPointSize(self.eff_font_pt())
+        tick_font.setBold(style.font_bold)
+        tick_font.setItalic(style.font_italic)
+
+        for side in ("left", "bottom"):
+            ax = self._plot.getAxis(side)
+            ax.setStyle(tickFont=tick_font, tickTextOffset=3)
+            ax.setPen(pg.mkPen(GRID, width=1))
+            ax.setTextPen(pg.mkPen(PLOT_FG))
+            ax.enableAutoSIPrefix(False)
+
+        gx, gy = style.with_grid_lines()
+        self._apply_grid(gx, gy, style.grid_alpha)
+        self._apply_box_pen()
+
+        # 轴标题的字号/字形跟随样式；不显示时传空串。
+        # 注意：轴标题和图例走两条渲染路径——AxisItem.labelString() 把这里的
+        # 键值对直接拼成 <span style='k: v'>，必须是 CSS 键名（font-size 等）；
+        # 而 LegendItem 的 LabelItem.setText 只认 family/size/bold/italic。
+        # 拿错了键名 Qt 富文本不认，会退回默认的大号衬线体。
+        # 字体名里常有空格，CSS 里要引起来；外层属性用的是单引号，
+        # 内层只能用双引号——单引号会把 style 属性拦腰截断
+        self._label_kw = {
+            "font-family": f'"{fam}"',
+            "font-size": f"{max(7, self.eff_font_pt() + 1)}pt",
+            "color": PLOT_FG,
+            "font-weight": "bold" if style.font_bold else "normal",
+            "font-style": "italic" if style.font_italic else "normal",
+        }
+        self._legend.setLabelTextSize(f"{max(7, self.eff_font_pt())}pt")
+        self._refresh_labels()
+        self.set_title(self._title)     # 标题字号跟着样式走
+
+        log_now = bool(style.log_y)
+        if log_now != self._log_on:
+            self._log_on = log_now
+            self._plot.setLogMode(x=False, y=log_now)
+        if log_now:
+            self._plot.enableAutoRange(axis="y")
+        self._apply_pens()
+
+    def _apply_grid(self, gx: bool, gy: bool, alpha: float) -> None:
+        """横/纵网格直接设在轴上，不走 PlotItem.showGrid()。
+
+        showGrid() 只是去点右下角菜单里的两个复选框，再由复选框的信号回来
+        调 updateGrid()；复选框本来就是勾上的（默认双向网格），再勾一次不
+        发信号，于是新换上的 AxisItem 永远拿不到 grid —— 症状是"换了横轴
+        之后纵向网格线就没了"。这里直接给可见的两条轴设 alpha（网格就是
+        把轴上的刻度线延长，轴隐藏了也就不会画）。
+        """
+        a = max(0, min(255, int(round(alpha * 255))))
+        self._plot.getAxis("bottom").setGrid(a if gx else False)
+        self._plot.getAxis("left").setGrid(a if gy else False)
+
+    def _apply_box_pen(self) -> None:
+        """坐标框线：这条线就是子图的边界，灰色即可。
+
+        "当前子图"由 SubPlot 的 2px 强调色外框表示（见 QSS）—— 原来在这里
+        改框线颜色，1px 的灰换成 1px 的蓝，和轴线几乎分不出来。
+        导出前会把活动态清掉，图里不会出现蓝框。
+        """
+        # ViewBox 自带的 border 以边界为中线，贴不准轴线，关掉
+        self._plot.vb.border = None
+        self._plot.vb.borderRect.setPen(pg.mkPen(None))
+        pen = pg.mkPen(GRID, width=1)
+        self._box.set_frame_pen(pen if self._style.box else pg.mkPen(None))
+
+    def _visible_items(self) -> list[tuple[str, pg.PlotDataItem]]:
+        return [(k, it) for k, it in self._curves.items() if it.isVisible()]
+
+    def _refresh_labels(self) -> None:
+        """轴标题：纵轴一律留空，横轴按样式显示。
+
+        纵轴曾经在"只有一条曲线"时写变量名，可轴标题宽度随文字长短变化，
+        并排的子图左轴一宽一窄，绘图区起点就参差不齐。名字统一交给图例，
+        各格的画幅才是同一块。
+        """
+        kw = getattr(self, "_label_kw", {})
+        show = self._style.axis_labels
+        self._plot.setLabel("left", self._style.y_label if show else "", **kw)
+        self._plot.setLabel("bottom", self._xlabel if show else "", **kw)
+        self._refresh_legend()
+
+    def _refresh_legend(self) -> None:
+        """图例跟着可见集合走，一条也显示；集合没变就不动它。
+
+        重建图例等于重排一遍所有条目，勾选/刷新都会走到这里，所以先比一下
+        签名——名字、颜色没变就直接返回。"是否带文件名"和字体样式也在
+        签名里：改了那些，条目文字或字形就变了，得重建。
+        """
+        items = self._visible_items()
+        tag_on = bool(self._style.legend_tag)
+        st = self._style
+        # 签名里放**有效字号**而不是百分比：布局变了有效 pt 跟着变，
+        # 百分比不变——签名若用百分比，图例会在早退分支里保留旧字号，
+        # 先后两次重建的条目就会一大小小
+        style_sig = (st.font_family, round(self.eff_font_pt(), 1),
+                     st.font_bold, st.font_italic)
+        sig = (tag_on, style_sig,
+               tuple((k, self._meta.get(k, (k, ""))) for k, _ in items))
+        if sig == self._legend_sig and self._legend.isVisible() == bool(items):
+            return
+        self._legend_sig = sig
+        self._legend.clear()
+        if not items:
+            self._legend.setVisible(False)
+            return
+        for k, item in items:
+            name, tag = self._meta.get(k, (k, ""))
+            self._legend.addItem(item, f"{tag}/{name}" if (tag_on and tag) else name)
+        # 图例文字的字体/字形/字号。注意 LabelItem.setText 只认
+        # family / size / bold / italic 这四个键（"font-family" 那种
+        # CSS 键名放进去永远不渲染）；且 opts 改完必须重新 setText
+        # 才会重建 HTML——只 setAttr 不 setText 是改不动显示的。
+        fam = st.font_family or QApplication.font().family()
+        size_css = f"{max(7, self.eff_font_pt())}pt"
+        for _sample, label in self._legend.items:
+            label.setAttr("family", fam)
+            label.setAttr("size", size_css)
+            label.setAttr("bold", bool(st.font_bold))
+            label.setAttr("italic", bool(st.font_italic))
+            label.setText(label.text)
+        self._legend.setVisible(True)
+
+    def set_title(self, text: str) -> None:
+        """子图标题。默认空——不显示"子图 3"这种占位字样，只在人工命名后出现。"""
+        self._title = (text or "").strip()
+        if not self._title:
+            # 必须用 setTitle(None)：传空串时 pyqtgraph 仍把标题行定死成 30px，
+            # 图上就空出一条白带，坐标框上边也就碰不到格子边了。
+            # （setTitle(None) 才会把 row0 固定高度和 LabelItem 上限一起清 0。）
+            self._plot.setTitle(None)
+            return
+        size = max(8, self.eff_font_pt() + 3)
+        self._plot.setTitle(self._title, color=PLOT_FG, size=f"{size}pt",
+                            bold=self._style.font_bold,
+                            italic=self._style.font_italic)
+
+    def set_x_axis(self, kind: str, label: str) -> None:
+        """切换横轴类型（序号/数值/日期）。类型不变时只更新标签。"""
+        self._xlabel = label
+        if kind != self._xkind:
+            axis = self._new_axis("bottom", kind)
+            self._plot.setAxisItems({"bottom": axis})
+            self._xkind = kind
+            self.apply_style(self._style)     # 新轴要重新上样式
+        else:
+            self._refresh_labels()
+
+    # -- 曲线 ----------------------------------------------------------
+    def _pen(self, key: str):
+        w = self.eff_line_width()
+        color = QColor(self._color.get(key, PALETTE[0]))
+        ls = _LS2QT.get(self._lstyle.get(key, "solid"), Qt.SolidLine)
+        if self._highlight is None:
+            return pg.mkPen(color, width=w, style=ls)
+        if key == self._highlight:
+            return pg.mkPen(color, width=w * 2.0, style=ls)
+        color.setAlphaF(0.14)
+        return pg.mkPen(color, width=max(0.6, w * 0.7), style=ls)
+
+    def _apply_pens(self) -> None:
+        for k, item in self._curves.items():
+            item.setPen(self._pen(k))
+
+    def set_curve(
+        self, key: str, x: np.ndarray, y: np.ndarray, color: str,
+        name: str, tag: str = "", sig: tuple | None = None,
+        lstyle: str = "solid", breaks: np.ndarray | None = None,
+    ) -> None:
+        """喂一条曲线（有就更新、没有就新建）。
+
+        sig 是这份数据的"身份"（横轴、颜色、线型、显示名），记下来供 has_curve()
+        判断下次刷新要不要重新喂——勾一个勾不必把所有可见曲线重新切片。
+
+        breaks 是数据筛选留下的断口位置（相对数组下标）。画的时候在这些位置
+        插 NaN 让折线断开；_data 里仍然存紧凑数组，读数/统计/频谱都不受干扰。
+        """
+        if y.size == 0:
+            self.hide_curve(key)
+            return
+        self._color[key] = color
+        self._lstyle[key] = lstyle
+        self._meta[key] = (name, tag)
+        item = self._curves.get(key)
+        if item is None:
+            # 顺序要紧：先建空 item 入图，再 setData。
+            # 带着数据 addItem 时，itemChange 会在父链连到 ViewBox 之前就触发
+            # viewRangeChanged → _getDisplayDataset，此时 getViewBox() 退化成
+            # 返回 PlotWidget，而它没有 autoRangeEnabled，直接 AttributeError。
+            item = pg.PlotDataItem()
+            self.addItem(item)
+            item.setDownsampling(auto=True, method="peak")
+            item.setClipToView(True)
+            self._curves[key] = item
+            if self._busy:
+                # 正在缩放时新建的曲线也要走快速路径，否则一帧就回到 200ms
+                self._set_curves_antialias(False)
+        if breaks is not None and len(breaks) and x.size:
+            # 断点处插 NaN：pyqtgraph 在非有限点上断开折线，不会把被筛掉的
+            # 那段连成一条假直线。插入的是副本，_data 仍存紧凑数组。
+            xd = np.insert(np.asarray(x, dtype=float), breaks, np.nan)
+            yd = np.insert(np.asarray(y, dtype=float), breaks, np.nan)
+        else:
+            xd, yd = x, y
+        item.setData(xd, yd, pen=self._pen(key))
+        item.setVisible(True)
+        if self._busy:
+            # setData 会拿 PlotDataItem 自己的 opts 覆盖 curve.opts，
+            # 缩放中刷新曲线就得补一刀，否则抗锯齿又开回来了。
+            item.opts["antialias"] = False
+            curve = getattr(item, "curve", None)
+            if curve is not None:
+                curve.opts["antialias"] = False
+        # 记原始数组：clipToView 打开时 item.getData() 只给可视窗口内的片段，
+        # 拿它算读数会在窗口边缘取错点。
+        self._data[key] = (x, y)
+        self._yrange[key] = (float(np.min(y)), float(np.max(y)))
+        self._xrange[key] = (float(np.min(x)), float(np.max(x)))
+        self._xsorted[key] = bool(x.size < 3 or np.all(np.diff(x) >= 0))
+        self._drawn[key] = sig
+
+    def has_curve(self, key: str, sig: tuple) -> bool:
+        """这条曲线是否已经按同一份数据喂过了。"""
+        return self._drawn.get(key) == sig and key in self._curves
+
+    def show_curve(self, key: str) -> None:
+        """把已有的曲线重新亮出来（数据没变，不必重喂）。"""
+        item = self._curves.get(key)
+        if item is not None and not item.isVisible():
+            item.setVisible(True)
+
+    def hide_curve(self, key: str) -> None:
+        """只切可见性，量程缓存留着——再勾回来时不必重新切片。"""
+        item = self._curves.get(key)
+        if item is not None:
+            item.setVisible(False)
+
+    def drop_curves(self, keys: set[str] | None = None) -> None:
+        """删掉曲线（会话结束/组被移除时）。keys 为 None 表示全删。"""
+        targets = list(self._curves) if keys is None else [k for k in keys if k in self._curves]
+        for k in targets:
+            item = self._curves.pop(k, None)
+            if item is not None:
+                self.removeItem(item)
+            self._meta.pop(k, None)
+            self._color.pop(k, None)
+            self._lstyle.pop(k, None)
+            self._data.pop(k, None)
+            self._yrange.pop(k, None)
+            self._xrange.pop(k, None)
+            self._drawn.pop(k, None)
+            self._xsorted.pop(k, None)
+        self._highlight = None if self._highlight in targets else self._highlight
+        self._hide_cursor()
+
+    def clear_data(self) -> None:
+        """清掉所有曲线。
+
+        别叫 clear：pyqtgraph 的 PlotItem 有 clear()，Shiboken 生成包装类时
+        会往子类字典里写同名成员，两者撞上后 self.clear() 实际调用的是
+        PlotItem.clear()，把十字光标那套 item 一起删了——排查了很久。
+        """
+        self.drop_curves(None)
+
+    def visible_keys(self) -> list[str]:
+        return [k for k, it in self._curves.items() if it.isVisible()]
+
+    # -- 量程 ----------------------------------------------------------
+    def _auto_x(self) -> None:
+        """显式设定 X 范围。
+
+        两个坑叠在一起：
+        1. 不能用 enableAutoRange 了事——它按 item 的 dataBounds 算，实测
+           195.4~2650.2 的数据会给出 109.4~2735.8，左边凭空多一段空白。
+        2. 也不能把 padding 交给 pyqtgraph：它内部会换算成像素，窗口尺寸/DPI
+           变化时同一份数据能算出不同的边界（实测见过 220.9~2592.0）。
+           这里自己算绝对边界，padding=0 传入，结果才是确定的。
+        """
+        rs = [r for k, r in self._xrange.items()
+              if (it := self._curves.get(k)) is not None and it.isVisible()]
+        if not rs:
+            return
+        lo = min(r[0] for r in rs)
+        hi = max(r[1] for r in rs)
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            return
+        if hi <= lo:
+            hi = lo + 1.0
+        pad = (hi - lo) * 0.01
+        self._plot.setXRange(lo - pad, hi + pad, padding=0)
+
+    def _set_y_span(self, lo: float, hi: float, pad: float) -> None:
+        """把纵轴定到 [lo, hi]（再按比例留边）。对数轴自己换算成 log10。
+
+        显式给绝对边界、padding=0：交给 pyqtgraph 做 padding 时它按像素换算，
+        同一份数据在不同窗口尺寸/DPI 下会算出不同的边界。
+        """
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            return
+        if self._style.log_y:
+            if hi <= 0:
+                return
+            self._plot.setYRange(float(np.log10(max(lo, hi * 1e-9))),
+                                 float(np.log10(hi)), padding=0)
+            return
+        if hi - lo < 1e-12:
+            lo, hi = lo - 1.0, hi + 1.0
+        d = (hi - lo) * pad
+        self._plot.setYRange(lo - d, hi + d, padding=0)
+
+    def _auto_y(self) -> None:
+        self._refresh_labels()      # 图例跟着可见集合走
+        if not self._curves:
+            return
+        if self._style.log_y:
+            self._plot.enableAutoRange(axis="y")
+            return
+        rs = [r for k, r in self._yrange.items()
+              if (it := self._curves.get(k)) is not None and it.isVisible()]
+        if not rs:
+            # 没有可见曲线（默认全不选就是这种状态）。这里也要显式设范围，
+            # 否则 ViewBox 的 autoRange 还开着，会按隐藏 item 算出 6e+07 那种
+            # 毫无意义的纵轴刻度。
+            self._plot.setYRange(0.0, 1.0, padding=0)
+            return
+        self._set_y_span(min(r[0] for r in rs), max(r[1] for r in rs), 0.04)
+
+    def _arm_yfit(self) -> None:
+        """缩放手一停，按新窗口重算纵轴。"""
+        if self._visible_items():
+            self._yfit_timer.start()
+
+    def fit_y_to_view(self) -> None:
+        """把纵轴对到"当前横轴窗口里真的有数据"的那一段。
+
+        框选/滚轮只定了看哪一段横轴，纵向量程还停在原处：放大十倍的
+        尖峰经常整条跑出画面。这里扫一遍窗口内的可见曲线，取新的上下界。
+        """
+        if not self._visible_items():
+            return
+        (x0, x1), _ = self._plot.vb.viewRange()
+        if not (np.isfinite(x0) and np.isfinite(x1)) or x1 <= x0:
+            return
+        log = bool(self._style.log_y)
+        lo, hi = np.inf, -np.inf
+        for key, _item in self._visible_items():
+            pair = self._data.get(key)
+            if pair is None:
+                continue
+            xs, ys = pair
+            i0, i1 = self._span_in(key, xs, x0, x1)
+            if i1 <= i0:
+                continue
+            seg = ys[i0:i1]
+            if log:
+                seg = seg[seg > 0]
+                if not seg.size:
+                    continue
+            lo = min(lo, float(seg.min()))
+            hi = max(hi, float(seg.max()))
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            return
+        self._set_y_span(lo, hi, 0.06)
+
+    def _span_in(self, key: str, xs: np.ndarray, lo: float, hi: float) -> tuple[int, int]:
+        """[lo, hi] 落在数组里的下标区间（左闭右开）。
+
+        横轴多数是时间/序号这类单调列，二分即可；把 Roll 之类非单调的列
+        当横轴时退回布尔掩码，结果一样，只是慢一点。
+        """
+        if self._xsorted.get(key):
+            return int(np.searchsorted(xs, lo, "left")), int(np.searchsorted(xs, hi, "right"))
+        idx = np.flatnonzero((xs >= lo) & (xs <= hi))
+        return (int(idx[0]), int(idx[-1]) + 1) if idx.size else (0, 0)
+
+    def auto_range(self) -> None:
+        self._auto_x()
+        self._auto_y()
+
+    # -- 高亮 ----------------------------------------------------------
+    def set_highlight(self, key: str | None) -> None:
+        """提亮一条、压暗其余。几十条曲线同图时靠这个看清单条。"""
+        self._highlight = key
+        self._apply_pens()
+
+    # -- 光标 ----------------------------------------------------------
+    def _hide_cursor(self) -> None:
+        for item in (self._vline, self._dots):
+            item.setVisible(False)
+        for lab in getattr(self, "_hover_labels", {}).values():
+            lab.setVisible(False)
+
+    def show_guide(self, x: float | None) -> None:
+        """兄弟子图的参考线；None 表示隐藏。"""
+        if x is None or not np.isfinite(x):
+            self._guide.setVisible(False)
+            return
+        self._guide.setPos(float(x))
+        self._guide.setVisible(True)
+
+    # -- A/B 区间标记 ---------------------------------------------------
+    AB_COLOR_A = "#d93b3b"
+    AB_COLOR_B = "#1f6fd0"
+
+    def _ensure_ab(self) -> None:
+        """懒建 A/B 标记：时间轴上是两条可拖动竖线，其它轴上换成两个点。
+
+        竖线横跨一张"不是时间"的横轴（比如经度）没有意义——A/B 是时间刻度，
+        在经度轴上画一条竖直虚线只会让人以为那是某个经度闸门。这种子图
+        只在轴上标两个点，表示 A/B 落在轴上的位置。
+        """
+        if self._ab_a is not None:
+            return
+        for which, color in (("a", self.AB_COLOR_A), ("b", self.AB_COLOR_B)):
+            # 实线：MATLAB 的区间标尺就是实线，虚线在密集振荡的数据上会被
+            # 看成"数据本身的走势"
+            line = pg.InfiniteLine(
+                angle=90, movable=True,
+                pen=pg.mkPen(color, width=1.2, style=Qt.SolidLine),
+                hoverPen=pg.mkPen(color, width=2.4),
+            )
+            line.setZValue(25)
+            line.setVisible(False)
+            self.addItem(line, ignoreBounds=True)
+            line.sigPositionChanged.connect(lambda _ln, w=which: self._on_ab_move(w))
+            setattr(self, f"_ab_{which}", line)
+        # 非时间轴上的"对应数据点"（圆点，颜色随曲线）
+        self._ab_marks = pg.ScatterPlotItem(size=9, symbol="o")
+        self._ab_marks.setZValue(26)
+        self._ab_marks.setVisible(False)
+        self.addItem(self._ab_marks, ignoreBounds=True)
+        # 竖线与曲线的交点圆点（MATLAB 那样：点上打一个标记）
+        # 拖竖线期间要屏蔽"鼠标悬停读数"，否则两套竖线/读数糊在一起
+        self._ab_dragging = False
+        self._ab_drag_timer = QTimer(self)
+        self._ab_drag_timer.setSingleShot(True)
+        self._ab_drag_timer.setInterval(250)
+        self._ab_drag_timer.timeout.connect(lambda: setattr(self, "_ab_dragging", False))
+        self._ab_dots = pg.ScatterPlotItem(size=7, symbol="o")
+        self._ab_dots.setZValue(26)
+        self._ab_dots.setVisible(False)
+        self.addItem(self._ab_dots, ignoreBounds=True)
+        self._ab_texts: list[pg.TextItem] = []
+
+    def _update_ab_cursor(self, pos) -> None:
+        """鼠标靠近 A/B 竖线时换成左右双箭头：提示"这里可以拖"。
+
+        判定用像素距离（6px），比按数据距离稳：放大缩小都不会一会儿灵一会儿不灵。
+        """
+        if not self._ab_on or self._ab_a is None or not self._ab_a.isVisible():
+            self.unsetCursor()
+            return
+        scene_pos = self.mapToScene(pos.toPoint())
+        (x0, x1), (y0, _y1) = self._plot.vb.viewRange()
+        if x1 <= x0:
+            self.unsetCursor()
+            return
+        near = False
+        for line in (self._ab_a, self._ab_b):
+            p = self._plot.vb.mapViewToScene(QPointF(float(line.value()), y0))
+            if abs(p.x() - scene_pos.x()) <= 6:
+                near = True
+                break
+        if near:
+            self.setCursor(Qt.SplitHCursor)
+        else:
+            self.unsetCursor()
+
+    def _on_ab_move(self, which: str) -> None:
+        if self._ab_sync:
+            return
+        line = self._ab_a if which == "a" else self._ab_b
+        if line is None or not line.isVisible():
+            return
+        # 拖动期间把悬停竖线/读数收掉（它们会跟游标线抢画面）
+        self._ab_dragging = True
+        self._ab_drag_timer.start()
+        self._hide_cursor()
+        self.ab_dragged.emit(self, which, float(line.value()))
+
+    def show_ab(self, a: float, b: float) -> None:
+        self._ensure_ab()
+        self._ab_on = True
+        self.set_ab_pos(a, b)
+
+    def set_ab_pos(self, a: float, b: float, mode: str = "two") -> None:
+        """程序性定位（含开启时自动定位、拖动后同步到兄弟子图）。"""
+        self._ensure_ab()
+        self._ab_mode = mode if mode in ("one", "two") else "two"
+        self._ab_sync = True
+        try:
+            self._ab_a.setPos(float(a))
+            self._ab_b.setPos(float(b))
+        finally:
+            self._ab_sync = False
+        self._ab_on = True
+        self._refresh_ab_marks()
+
+    def hide_ab(self) -> None:
+        self._ab_on = False
+        for line in (self._ab_a, self._ab_b):
+            if line is not None:
+                line.setVisible(False)
+        if self._ab_marks is not None:
+            self._ab_marks.setVisible(False)
+        if getattr(self, "_ab_dots", None) is not None:
+            self._ab_dots.setVisible(False)
+        self._clear_ab_texts()
+
+    def ab_values(self) -> tuple[float, float] | None:
+        if self._ab_a is None or not self._ab_on:
+            return None
+        return float(self._ab_a.value()), float(self._ab_b.value())
+
+    def _ab_fmt_x(self, x: float) -> str:
+        """横轴刻度式的时间/数值文本（贴在轴下方，和刻度数字同一观感）。
+
+        保留 2 位小数：轴下的块只有一行的高度，3 位在小格里糊成一团。
+        """
+        if self._xkind == "time":
+            return datetime.fromtimestamp(x, tz=timezone.utc).strftime("%H:%M:%S.%f")[:-4]
+        if self._xkind == "value":
+            return _fmt_value(x, 2)
+        return f"#{int(round(x))}"
+
+    def ab_readings_at(self, x: float) -> list[tuple[str, float]]:
+        """竖线处的各曲线读数（取最近点，与十字光标同一套逻辑）。"""
+        out: list[tuple[str, float]] = []
+        for key, _px, py in self.ab_points_at(x):
+            name, tag = self._meta.get(key, (key, ""))
+            out.append((f"{tag}/{name}" if tag else name, py))
+        return out
+
+    def ab_points_at(self, x: float) -> list[tuple[str, float, float]]:
+        """竖线附近每条曲线的最近点：(key, 该点的 x, 该点的 y)。"""
+        out: list[tuple[str, float, float]] = []
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            xs, ys = pair
+            i = int(np.searchsorted(xs, x))
+            i = min(max(i, 0), xs.size - 1)
+            if i > 0 and abs(xs[i - 1] - x) < abs(xs[i] - x):
+                i -= 1
+            out.append((key, float(xs[i]), float(ys[i])))
+        return out
+
+    def _ab_text_item(self, text: str, color: str, anchor=(0, 0.5),
+                      fill=None, border=None, z: float = 27) -> pg.TextItem:
+        """图画区里的 AB 小字（读数方框）。
+
+        颜色必须写进 HTML：TextItem 走 html= 分支时不再看 color 参数，
+        只给 color 会出现"灰底黑字"那种看不清的组合。
+        """
+        size = max(7, self.eff_font_pt() - 1)
+        t = pg.TextItem(
+            html=f"<span style='font-size:{size}pt; color:{color}'>{text}</span>",
+            anchor=anchor, fill=fill, border=border)
+        t.setZValue(z)
+        self.addItem(t, ignoreBounds=True)
+        self._ab_texts.append(t)
+        return t
+
+    def _ab_axis_text(self, text: str, fill, color: str = "#ffffff") -> pg.TextItem:
+        """贴在横轴刻度行的小方块（时间/间隔）。
+
+        画在**场景坐标**里而不是 ViewBox 里：ViewBox 会裁掉边界外的子项，
+        放到轴下方的字会被剪没了；场景项能压在原刻度数字上（MATLAB 就是这么干的）。
+        """
+        size = max(7, self.eff_font_pt() - 1)
+        t = pg.TextItem(
+            html=f"<span style='font-size:{size}pt; color:{color}'>{text}</span>",
+            anchor=(0.5, 0.0), fill=fill)
+        t.setZValue(60)
+        self.scene().addItem(t)
+        self._ab_axis_texts.append(t)
+        return t
+
+    def _place_ab_axis_texts(self) -> None:
+        """把轴下小方块对齐到刻度行（数据 x → 场景 x，轴线上方几像素）。"""
+        if not getattr(self, "_ab_axis_pos", None):
+            return
+        (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
+        for t, xv in self._ab_axis_pos:
+            p = self._plot.vb.mapViewToScene(QPointF(float(xv), float(y0)))
+            t.setPos(p.x(), p.y() + 2)
+
+    def _clear_ab_texts(self) -> None:
+        for t in getattr(self, "_ab_texts", []):
+            self.removeItem(t)
+        self._ab_texts = []
+        for t in getattr(self, "_ab_axis_texts", []):
+            try:
+                self.scene().removeItem(t)
+            except RuntimeError:
+                pass
+        self._ab_axis_texts = []
+        self._ab_axis_pos = []
+
+    def set_ab_points(self, points: list[tuple[float, float, str]]) -> None:
+        """非时间横轴用的"对应数据点"：(x, y, 颜色)。
+
+        A/B 是按时间定的；横轴换成经度之后，竖线画在 800、1600 上毫无
+        意义（那是别的量纲）。绘图区会把"时间 A/B 落在哪一行"算出来，这里
+        只负责把这些行在各自曲线上的坐标标成点。
+        """
+        self._ab_points = list(points or [])
+        if self._ab_on:
+            self._refresh_ab_marks()
+
+    def _ab_is_time_axis(self) -> bool:
+        """横轴是不是"时间"：日期列算，SysTime/时间 这类秒数数值列也算。"""
+        return self._xkind == "time" or (self._xkind == "value"
+                                         and _timeish(self._xlabel))
+
+    def _refresh_ab_marks(self) -> None:
+        """按横轴类型重建 A/B 标记。
+
+        参考 MATLAB 的区间读数：竖线是实线；竖线与曲线的交点打圆点，旁边跟
+        "白底 + 曲线色边框"的小方框写读数（A 的读数排在线的左侧、B 的排在
+        右侧）；横轴刻度行上用深灰底白字的方块写 A/B 时间，中间再写区间长度。
+        """
+        if not self._ab_on or self._ab_a is None:
+            return
+        self._clear_ab_texts()
+        a = float(self._ab_a.value())
+        b = float(self._ab_b.value())
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        span = max(1e-12, x1 - x0)
+        vspan = max(1e-12, y1 - y0)
+        time_axis = self._ab_is_time_axis()
+        single = self._ab_mode == "one"
+        self._ab_a.setVisible(time_axis)
+        self._ab_b.setVisible(time_axis and not single)
+        self._ab_dots.setVisible(False)
+
+        if time_axis:
+            self._ab_marks.setVisible(False)
+            dots: list[tuple[float, float, str]] = []
+            # A 的读数在线左侧、B 的在线右侧（按用户要求固定，不再自动翻边）
+            pairs = ((a, 1.0),) if single else ((a, 1.0), (b, 0.0))
+            for x, side in pairs:
+                for key, px, py in self.ab_points_at(x):
+                    color = self._color.get(key, PALETTE[0])
+                    dots.append((px, py, color))
+                    fy = (py - y0) / vspan
+                    ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.16 else 0.5)
+                    r = self._ab_text_item(
+                        _fmt_value(py), color, anchor=(side, ax_y),
+                        fill=pg.mkBrush(255, 255, 255, 235),
+                        border=pg.mkPen(color, width=1.0), z=27)
+                    off = -span * 0.006 if side else span * 0.006
+                    r.setPos(px + off, py + (vspan * 0.05 if fy < 0.16 else 0.0))
+            if dots:
+                self._ab_dots.setData(
+                    x=[d[0] for d in dots], y=[d[1] for d in dots],
+                    brush=[pg.mkBrush(d[2]) for d in dots],
+                    pen=pg.mkPen("#ffffff", width=1.2),
+                )
+            self._ab_dots.setVisible(bool(dots))
+            # 轴刻度行：A、B 的时间块，中间夹一个"间隔"块
+            style = pg.mkBrush(72, 76, 82, 245)
+            times = (a,) if single else (a, b)
+            for x in times:
+                self._ab_axis_pos.append((self._ab_axis_text(self._ab_fmt_x(x), style), x))
+            if not single:
+                # 中间写区间长度：只要数字（"间隔"两字省掉），三块允许叠在一起
+                mid = (a + b) / 2.0
+                span_txt = (_fmt_ab_span(b - a, self._xkind) if self._xkind == "time"
+                            else _fmt_value(b - a, 2))
+                self._ab_axis_pos.append((self._ab_axis_text(span_txt, style), mid))
+            self._place_ab_axis_texts()
+        else:
+            # 非时间横轴：不画竖线，只把 A/B 对应的数据点标出来
+            self._ab_marks.setVisible(True)
+            # 单线模式只留 A 的点（B 的点颜色是另一个）
+            pts = ([p for p in self._ab_points if p[2] == self.AB_COLOR_A]
+                   if single else list(self._ab_points))
+            if pts:
+                self._ab_marks.setData(
+                    x=[p[0] for p in pts],
+                    y=[p[1] for p in pts],
+                    brush=[pg.mkBrush(p[2]) for p in pts],
+                    pen=pg.mkPen("#ffffff", width=1.2),
+                )
+            else:
+                self._ab_marks.setData(x=[], y=[])
+
+    def _on_ab_view_change(self, *_a) -> None:
+        """纵轴范围变了：轴下的时间标签要跟着贴到新的轴线上。
+
+        拖动/滚轮期间纵轴每帧都变，重建一次标记要新建好几个文字项；
+        合并成 120ms 一次，手停下来才重排。
+        """
+        if not getattr(self, "_ab_on", False):
+            return
+        self._ab_view_timer.start()
+
+    def _on_mouse_moved(self, pos) -> None:
+        """十字光标与读数。鼠标事件本身走 viewport 的事件过滤器。"""
+        if getattr(self, "_ab_dragging", False):
+            self._hide_cursor()
+            return
+        if not self._curves or not self._plot.sceneBoundingRect().contains(pos):
+            self._hide_cursor()
+            self.hovered.emit(self, float("nan"), {})
+            return
+
+        pt = self._plot.vb.mapSceneToView(pos)
+        xd = float(pt.x())
+
+        values: dict[str, float] = {}
+        xs, ys, brushes = [], [], []
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None:
+                continue
+            xd_arr, yd_arr = pair
+            if xd_arr.size == 0:
+                continue
+            i = int(np.searchsorted(xd_arr, xd))
+            i = min(max(i, 0), xd_arr.size - 1)
+            if i > 0 and abs(xd_arr[i - 1] - xd) < abs(xd_arr[i] - xd):
+                i -= 1
+            yd = float(yd_arr[i])           # 读数永远是原始工程值
+            name, tag = self._meta.get(key, (key, ""))
+            values[f"{tag}/{name}" if tag else name] = yd
+            xs.append(float(xd_arr[i]))
+            ys.append(yd)
+            brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+
+        self._vline.setPos(xd)
+        self._vline.setVisible(True)
+        self._dots.setData(x=xs, y=ys, brush=brushes)
+        self._dots.setVisible(bool(xs))
+        self._sync_hover_labels(xd)
+        self.hovered.emit(self, xd, values)
+
+    def _sync_hover_labels(self, xd: float) -> None:
+        """鼠标处的读数：和 A 游标同样的白底彩框，跟着曲线走、移开就隐藏。"""
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        span = max(1e-12, x1 - x0)
+        vspan = max(1e-12, y1 - y0)
+        seen: set[str] = set()
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            xs_arr, ys_arr = pair
+            i = int(np.searchsorted(xs_arr, xd))
+            i = min(max(i, 0), xs_arr.size - 1)
+            if i > 0 and abs(xs_arr[i - 1] - xd) < abs(xs_arr[i] - xd):
+                i -= 1
+            px, py = float(xs_arr[i]), float(ys_arr[i])
+            color = self._color.get(key, PALETTE[0])
+            lab = self._hover_labels.get(key)
+            if lab is None:
+                lab = pg.TextItem("", anchor=(0, 0.5),
+                                  fill=pg.mkBrush(255, 255, 255, 235),
+                                  border=pg.mkPen(color, width=1.0))
+                lab.setZValue(29)
+                self.addItem(lab, ignoreBounds=True)
+                self._hover_labels[key] = lab
+            size = max(7, self.eff_font_pt() - 1)
+            lab.setHtml(f"<span style='font-size:{size}pt; color:{color}'>"
+                        f"{_fmt_value(py)}</span>")
+            fy = (py - y0) / vspan
+            fx = (px - x0) / span
+            ax_x = 1.0 if fx > 0.9 else 0.0
+            ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.1 else 0.5)
+            lab.setAnchor((ax_x, ax_y))
+            lab.setPos(px + (-span * 0.006 if ax_x else span * 0.006),
+                       py + (vspan * 0.045 if fy < 0.1 else 0.0))
+            lab.setVisible(True)
+            seen.add(key)
+        for key, lab in self._hover_labels.items():
+            if key not in seen:
+                lab.setVisible(False)
+
+
+# ------------------------------------------------------------------ 选轴对话框
+
+
+class AxisDialog(QDialog):
+    """挑横轴变量：一个筛选框 + 一个固定大小的列表。
+
+    横轴候选是"这一格里所有列"，试验数据动辄几十列；早先做成右键子菜单，
+    列一多就一路排到屏幕外面，还得分页翻。这里改成可筛选列表：敲几个字母就
+    只剩几条，窗口大小固定，不会随列数膨胀。
+    """
+
+    def __init__(self, items: list[tuple[str, str]], current: str,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("选择横轴变量")
+        self.resize(330, 430)
+        self.setMinimumSize(280, 300)
+
+        self.selected = current
+        self._items = list(items)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+
+        self.edit = QLineEdit(self)
+        self.edit.setPlaceholderText("输入关键字筛选…（回车选第一条）")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(self._refilter)
+        self.edit.returnPressed.connect(self._accept_first)
+        lay.addWidget(self.edit)
+
+        self.listw = QListWidget(self)
+        self.listw.setUniformItemSizes(True)
+        self.listw.itemDoubleClicked.connect(lambda _i: self._accept())
+        lay.addWidget(self.listw, 1)
+
+        self.count_label = QLabel("", self)
+        self.count_label.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(self.count_label)
+
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        box.button(QDialogButtonBox.Ok).setText("确定")
+        box.button(QDialogButtonBox.Cancel).setText("取消")
+        box.accepted.connect(self._accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._populate()
+        self.edit.setFocus()
+
+    def _populate(self) -> None:
+        key = self.edit.text().strip().lower()
+        keep = self.listw.currentItem()
+        keep_val = keep.data(Qt.UserRole) if keep is not None else self.selected
+
+        self.listw.clear()
+        shown = 0
+        for label, val in self._items:
+            if key and key not in label.lower():
+                continue
+            # 当前生效的那条打勾并加粗，一眼能看出"现在是什么"
+            item = QListWidgetItem(("✓ " if val == self.selected else "   ") + label)
+            item.setData(Qt.UserRole, val)
+            if val == self.selected:
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+            self.listw.addItem(item)
+            shown += 1
+            if val == keep_val:
+                self.listw.setCurrentItem(item)
+
+        self.count_label.setText(f"共 {shown} 条候选")
+        if self.listw.currentRow() < 0 and self.listw.count():
+            self.listw.setCurrentRow(0)
+
+    def _refilter(self, _text: str) -> None:
+        self._populate()
+
+    def _accept_first(self) -> None:
+        if self.listw.currentRow() < 0 and self.listw.count():
+            self.listw.setCurrentRow(0)
+        self._accept()
+
+    def _accept(self) -> None:
+        item = self.listw.currentItem()
+        if item is not None:
+            self.selected = item.data(Qt.UserRole)
+        self.accept()
+
+
+# ------------------------------------------------------------------ 曲线样式 / 数据筛选
+
+
+@dataclass
+class FilterRule:
+    """一条数据筛选规则：列名 + 比较 + 参数（介于用 v1、v2，其余只用 v1）。
+
+    列按**名字**记：一个绘图区里可以同时挂着多个文件，列下标各不相同，
+    名字才是它们共同的锚。某文件没有这一列时，该规则对这个文件不生效
+    （而不是把整个文件筛没——静默忽略比"图突然空了"好排查）。
+    """
+
+    col: str
+    op: str            # eq ne gt ge lt le between notbetween
+    v1: float = 0.0
+    v2: float = 0.0
+
+    OPS = {
+        "eq": "等于", "ne": "不等于",
+        "gt": "大于", "ge": "大于等于",
+        "lt": "小于", "le": "小于等于",
+        "between": "介于", "notbetween": "不介于",
+    }
+
+    def apply(self, a: np.ndarray) -> np.ndarray:
+        """对一列数值算行掩码（NaN 行一律 False）。"""
+        ok = np.isfinite(a)
+        with np.errstate(invalid="ignore"):
+            if self.op == "eq":
+                m = a == self.v1
+            elif self.op == "ne":
+                m = a != self.v1
+            elif self.op == "gt":
+                m = a > self.v1
+            elif self.op == "ge":
+                m = a >= self.v1
+            elif self.op == "lt":
+                m = a < self.v1
+            elif self.op == "le":
+                m = a <= self.v1
+            elif self.op == "notbetween":
+                m = (a < self.v1) | (a > self.v2)
+            else:                                   # between（默认）
+                m = (a >= self.v1) & (a <= self.v2)
+        return m & ok
+
+    def describe(self) -> str:
+        name = self.OPS.get(self.op, self.op)
+        if self.op in ("between", "notbetween"):
+            return f"{self.col} {name} [{_fmt_value(self.v1)}, {_fmt_value(self.v2)}]"
+        return f"{self.col} {name} {_fmt_value(self.v1)}"
+
+
+class CurveStyleDialog(QDialog):
+    """单条曲线的颜色与线型：预设色板 + 预设线型，点一下就选。
+
+    原来颜色要开系统取色器、线型要拉下拉框，改一条曲线至少点两次；
+    常用的就那么十几种颜色、五种线型，直接铺成色块/线样更快。
+    """
+
+    # 预设色：默认调色板 + 黑/灰/白，够覆盖常规报表
+    PRESET_COLORS = tuple(PALETTE) + ("#1b1f24", "#6b7480", "#9aa3ae", "#ffffff")
+
+    def __init__(self, name: str, color: str, lstyle: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"曲线样式 — {name}")
+        self.setMinimumWidth(360)
+        self._color = color
+        self._lstyle = lstyle if lstyle in _LS2QT else "solid"
+        self._color_btns: dict[str, QPushButton] = {}
+        self._style_btns: dict[str, QPushButton] = {}
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(8)
+
+        cap1 = QLabel("颜色")
+        cap1.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(cap1)
+
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        for i, hex_color in enumerate(self.PRESET_COLORS):
+            b = QPushButton()
+            b.setFixedSize(26, 26)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(hex_color)
+            b.setStyleSheet(
+                f"QPushButton {{ background: {hex_color}; border: 1px solid {BORDER};"
+                f" border-radius: 6px; }}")
+            b.clicked.connect(lambda _c=False, h=hex_color: self._set_color(h))
+            grid.addWidget(b, i // 8, i % 8)
+            self._color_btns[hex_color] = b
+        lay.addLayout(grid)
+
+        cap2 = QLabel("线型")
+        cap2.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(cap2)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        for text, key in LINE_STYLES:
+            b = QPushButton()
+            b.setFixedSize(54, 28)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(text)
+            b.setIcon(_line_icon(key))
+            b.setIconSize(QSize(44, 14))
+            b.clicked.connect(lambda _c=False, k=key: self._set_lstyle(k))
+            row.addWidget(b)
+            self._style_btns[key] = b
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        box.button(QDialogButtonBox.Ok).setText("确定")
+        box.button(QDialogButtonBox.Cancel).setText("取消")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._sync()
+
+    # -- 选择 ----------------------------------------------------------
+    def _set_color(self, hex_color: str) -> None:
+        self._color = hex_color
+        self._sync()
+
+    def _set_lstyle(self, key: str) -> None:
+        self._lstyle = key
+        self._sync()
+
+    def _sync(self) -> None:
+        """选中的色块加一圈深色描边（其余保持细边），线型按钮同理。"""
+        for hex_color, b in self._color_btns.items():
+            on = hex_color.lower() == self._color.lower()
+            b.setStyleSheet(
+                f"QPushButton {{ background: {hex_color};"
+                f" border: {3 if on else 1}px solid "
+                f"{'#274a76' if on else BORDER}; border-radius: 6px; }}")
+        for key, b in self._style_btns.items():
+            on = key == self._lstyle
+            b.setStyleSheet(
+                f"QPushButton {{ background: {'#dfe9f7' if on else '#ffffff'};"
+                f" border: 1px solid {'#86aee2' if on else BORDER};"
+                f" border-radius: 6px; }}")
+
+    def result_style(self) -> tuple[str, str]:
+        return self._color, self._lstyle
+
+
+def _line_icon(key: str) -> QIcon:
+    """线型小图标：一条 44×14 的线，按目标线型画。"""
+    pm = QPixmap(44, 14)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    pen = QPen(QColor(FG), 2.0)
+    pen.setStyle(_LS2QT.get(key, Qt.SolidLine))
+    p.setPen(pen)
+    p.drawLine(2, 7, 42, 7)
+    p.end()
+    return QIcon(pm)
+
+
+def _on_color(hex_color: str) -> str:
+    """在给定底色上写字该用黑还是白（按钮文字对比度）。"""
+    c = QColor(hex_color)
+    if not c.isValid():
+        return FG
+    lum = 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
+    return "#ffffff" if lum < 140 else "#1b1f24"
+
+
+class FilterDialog(QDialog):
+    """数据筛选规则编辑器（条件之间是与的关系）。
+
+    筛选作用于**整个绘图区**的所有子图：规则按行掩码先算好，再交给各子图
+    重新切片，所以这里只需要编辑规则本身。
+    """
+
+    def __init__(self, columns: list[str], rules: list[FilterRule], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("数据筛选（作用于本绘图区全部子图）")
+        self.setMinimumSize(560, 360)
+        self._columns = list(columns)
+
+        lay = QVBoxLayout(self)
+        tip = QLabel("条件之间是「与」的关系；介于需要两个值。某文件没有所选列时，"
+                     "该条件对此文件不生效。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(tip)
+
+        self.table = QTableWidget(0, 5, self)
+        self.table.setHorizontalHeaderLabels(["选", "列", "条件", "值 1", "值 2"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        # 值 1 / 值 2 平分剩余宽度；原来只让最后一列 stretch，值 2 比值 1 宽出一截
+        hh = self.table.horizontalHeader()
+        hh.setStretchLastSection(False)
+        hh.setSectionResizeMode(0, QHeaderView.Fixed)
+        hh.setSectionResizeMode(1, QHeaderView.Interactive)
+        hh.setSectionResizeMode(2, QHeaderView.Fixed)
+        hh.setSectionResizeMode(3, QHeaderView.Stretch)
+        hh.setSectionResizeMode(4, QHeaderView.Stretch)
+        hh.resizeSection(0, 34)
+        hh.resizeSection(1, 190)
+        hh.resizeSection(2, 110)
+        lay.addWidget(self.table, 1)
+
+        row = QHBoxLayout()
+        self.btn_add = QPushButton("添加条件")
+        self.btn_del = QPushButton("删除所选")
+        self.btn_add.clicked.connect(lambda: self._add_rule(FilterRule(self._columns[0] if self._columns else "", "between")))
+        self.btn_del.clicked.connect(self._del_selected)
+        row.addWidget(self.btn_add)
+        row.addWidget(self.btn_del)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        box.button(QDialogButtonBox.Ok).setText("应用")
+        box.button(QDialogButtonBox.Cancel).setText("取消")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        for r in rules:
+            self._add_rule(r)
+        if self.table.rowCount() == 0 and self._columns:
+            self._add_rule(FilterRule(self._columns[0], "between"))
+
+    def _add_rule(self, rule: FilterRule) -> None:
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+
+        # 第一列是"选"：格子里全是下拉框/数字框，点行选中很容易点到控件上，
+        # 想删某一条条件得先能勾上它。勾选只用于删除，不影响规则本身是否生效。
+        pick = QTableWidgetItem()
+        pick.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        pick.setCheckState(Qt.Unchecked)
+        pick.setToolTip("勾选后可点「删除所选」")
+        self.table.setItem(r, 0, pick)
+
+        col_combo = QComboBox()
+        col_combo.addItems(self._columns)
+        if rule.col in self._columns:
+            col_combo.setCurrentText(rule.col)
+        self.table.setCellWidget(r, 1, col_combo)
+
+        op_combo = QComboBox()
+        for key, text in FilterRule.OPS.items():
+            op_combo.addItem(text, key)
+        op_combo.setCurrentIndex(list(FilterRule.OPS).index(rule.op) if rule.op in FilterRule.OPS else list(FilterRule.OPS).index("between"))
+        self.table.setCellWidget(r, 2, op_combo)
+
+        # 小数位默认 3：6 位的 "0.000000" 在窄格子里又长又难读
+        v1 = QDoubleSpinBox()
+        v1.setRange(-1e12, 1e12)
+        v1.setDecimals(3)
+        v1.setSingleStep(0.1)
+        v1.setValue(rule.v1)
+        self.table.setCellWidget(r, 3, v1)
+
+        v2 = QDoubleSpinBox()
+        v2.setRange(-1e12, 1e12)
+        v2.setDecimals(3)
+        v2.setSingleStep(0.1)
+        v2.setValue(rule.v2)
+        self.table.setCellWidget(r, 4, v2)
+
+        op_combo.currentIndexChanged.connect(lambda _i, c=v2: self._sync_op(row=op_combo, v2=c))
+        self._sync_op(op_combo, v2)
+        self.table.resizeRowToContents(r)
+
+    def _sync_op(self, row: QComboBox, v2: QDoubleSpinBox) -> None:
+        op = row.currentData()
+        two = op in ("between", "notbetween")
+        v2.setEnabled(two)
+        v2.setToolTip("介于/不介于的第二个值" if two else "仅介于/不介于需要第二个值")
+
+    def _del_selected(self) -> None:
+        """删掉勾选的条件；一个都没勾时退回"当前行"的选择。"""
+        rows = [r for r in range(self.table.rowCount())
+                if (it := self.table.item(r, 0)) is not None
+                and it.checkState() == Qt.Checked]
+        if not rows:
+            rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
+        for r in sorted(rows, reverse=True):
+            self.table.removeRow(r)
+
+    def rules(self) -> list[FilterRule]:
+        out = []
+        for r in range(self.table.rowCount()):
+            col_w = self.table.cellWidget(r, 1)
+            op_w = self.table.cellWidget(r, 2)
+            v1 = self.table.cellWidget(r, 3)
+            v2 = self.table.cellWidget(r, 4)
+            col = col_w.currentText().strip() if col_w else ""
+            op = op_w.currentData() if op_w else "between"
+            if not col:
+                continue
+            out.append(FilterRule(col=col, op=op,
+                                  v1=float(v1.value()), v2=float(v2.value())))
+        return out
+
+
+class TruthDialog(QDialog):
+    """每条曲线各自的真值（均方根误差的参考）。
+
+    和"设置横轴"那个对话框一个路子：上面一个过滤框，下面一张表——一屏内
+    把每条曲线的真值一次看完、改完。真值可以是"不设"、手输常量，或选同
+    文件里的某一列。
+    """
+
+    def __init__(self, curves: list[tuple[str, str]], columns: list[str],
+                 modes: dict[str, tuple[str, object]], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("真值设置（均方根误差的参考）")
+        self.setMinimumSize(620, 420)
+        self._columns = list(columns)
+        self._rows: list[tuple[str, str, QComboBox, QDoubleSpinBox]] = []
+
+        lay = QVBoxLayout(self)
+        tip = QLabel("每条曲线单独设真值；不设的曲线，均方根误差显示「—」。"
+                     "常量与所选列都按 AB 区间内的同一批行对齐。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(tip)
+
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("过滤曲线…")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(self._refilter)
+        lay.addWidget(self.edit)
+
+        self.table = QTableWidget(0, 3, self)
+        self.table.setHorizontalHeaderLabels(["曲线", "真值来源", "常量值"])
+        self.table.verticalHeader().setVisible(False)
+        hh = self.table.horizontalHeader()
+        hh.setStretchLastSection(False)
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.Fixed)
+        hh.setSectionResizeMode(2, QHeaderView.Fixed)
+        hh.resizeSection(1, 190)
+        hh.resizeSection(2, 120)
+        lay.addWidget(self.table, 1)
+
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        box.button(QDialogButtonBox.Ok).setText("确定")
+        box.button(QDialogButtonBox.Cancel).setText("取消")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        for key, label in curves:
+            self._add_row(key, label, modes.get(key, ("none", None)))
+
+    def _add_row(self, key: str, label: str, mode: tuple[str, object]) -> None:
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+
+        it = QTableWidgetItem(label)
+        it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        it.setData(Qt.UserRole, key)
+        self.table.setItem(r, 0, it)
+
+        combo = QComboBox()
+        combo.addItem("不设（RMSE 显示 —）", ("none", None))
+        combo.addItem("手动输入常量", ("const", None))
+        for name in self._columns:
+            combo.addItem(f"列：{name}", ("col", name))
+        kind, val = mode
+        idx = 0
+        for i in range(combo.count()):
+            k, v = combo.itemData(i)
+            if kind == "col" and k == "col" and v == val:
+                idx = i
+            elif kind == "const" and k == "const":
+                idx = i
+        combo.setCurrentIndex(idx)
+        self.table.setCellWidget(r, 1, combo)
+
+        spin = QDoubleSpinBox()
+        spin.setRange(-1e12, 1e12)
+        spin.setDecimals(3)
+        spin.setSingleStep(0.1)
+        spin.setValue(float(val) if kind == "const" and val is not None else 0.0)
+        spin.setEnabled(kind == "const")
+        combo.currentIndexChanged.connect(
+            lambda _i, c=combo, s=spin: s.setEnabled(c.currentData()[0] == "const"))
+        self.table.setCellWidget(r, 2, spin)
+
+        self._rows.append((key, label.lower(), combo, spin))
+
+    def _refilter(self, text: str) -> None:
+        key = text.strip().lower()
+        for r, (_k, label, _c, _s) in enumerate(self._rows):
+            self.table.setRowHidden(r, bool(key) and key not in label)
+
+    def modes(self) -> dict[str, tuple[str, object]]:
+        """读回设定：没设真值的曲线不写进字典（默认就是 none）。"""
+        out: dict[str, tuple[str, object]] = {}
+        for key, _label, combo, spin in self._rows:
+            kind, val = combo.currentData()
+            if kind == "const":
+                out[key] = ("const", float(spin.value()))
+            elif kind == "col":
+                out[key] = ("col", val)
+        return out
+
+
+# ------------------------------------------------------------------ 频谱辅助
+
+
+def _single_sided_amp(y: np.ndarray) -> np.ndarray:
+    """单边幅值谱（长度 n//2+1）。
+
+    先去均值：遥测量的直流分量动辄比交流大两三个数量级，不去掉的话
+    0 Hz 一根巨柱，其余频率全被压平看不见。幅值按单边折算（除 DC 与
+    Nyquist 外乘 2），纵轴单位与原始信号同量纲。
+    """
+    n = int(y.size)
+    seg = y - float(np.mean(y))
+    amp = np.abs(np.fft.rfft(seg)) / n
+    if n % 2 == 0:
+        amp[1:-1] *= 2.0
+    else:
+        amp[1:] *= 2.0
+    return amp
+
+
+# ------------------------------------------------------------------ 3D 视图
+
+
+class Plot3DDialog(QDialog):
+    """选 3D 曲线用的 X / Y / Z 三列（一条三维折线）。"""
+
+    def __init__(self, columns: list[str], cur: tuple[str, str, str], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("3D 曲线（指定 X / Y / Z 列）")
+        self.setMinimumWidth(380)
+        lay = QVBoxLayout(self)
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+
+        self.combos: list[QComboBox] = []
+        for i, title in enumerate(("X 轴列", "Y 轴列", "Z 轴列")):
+            cb = QComboBox()
+            cb.addItems(columns)
+            if cur[i] in columns:
+                cb.setCurrentText(cur[i])
+            elif columns:
+                cb.setCurrentIndex(min(i, len(columns) - 1))
+            form.addRow(title, cb)
+            self.combos.append(cb)
+        lay.addLayout(form)
+
+        tip = QLabel("一条三维折线：X/Y/Z 各取一列，按当前筛选后的行画。"
+                     "左键拖动旋转、滚轮缩放，右键可切回 2D。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(tip)
+
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        box.button(QDialogButtonBox.Ok).setText("确定")
+        box.button(QDialogButtonBox.Cancel).setText("取消")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def result_cols(self) -> tuple[str, str, str]:
+        return tuple(cb.currentText() for cb in self.combos)  # type: ignore[return-value]
+
+
+class Curve3DView(pg.PlotWidget):
+    """子图的 3D 曲线视图：正交投影自己算，不依赖 OpenGL。
+
+    pyqtgraph 的 3D 要靠 PyOpenGL，很多机器上没装；这里用最朴素的办法：
+    三条坐标轴的外框 + 每条曲线一条折线，左键拖动旋转、滚轮缩放。数据还是
+    同一批（X 列、各曲线、Z 列），只是换个角度看。
+    """
+
+    # 立方体 12 条棱（顶点按 x,y,z ∈ {0,1} 编号）
+    _EDGES = ((0, 1), (0, 2), (1, 3), (2, 3), (4, 5), (4, 6),
+              (5, 7), (6, 7), (0, 4), (1, 5), (2, 6), (3, 7))
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setBackground(PLOT_BG)
+        self._plot = self.getPlotItem()
+        self._plot.hideAxis("left")
+        self._plot.hideAxis("bottom")
+        self._plot.hideButtons()
+        self._plot.setMenuEnabled(False)
+        self._plot.vb.setMouseEnabled(x=False, y=False)
+        self._plot.vb.setAspectLocked(True)
+        self._plot.setRange(xRange=(-1.7, 1.7), yRange=(-1.7, 1.7), padding=0)
+
+        # 构造时的父对象才是"所属子图"：加进 QStackedWidget 后 parent() 会变成 stack
+        self.owner_sub = parent
+        # MATLAB 默认视角（az≈-37.5°, el≈30°），画出来才像教科书里的三维图
+        self._yaw = -37.5
+        self._pitch = 30.0
+        self._zoom = 1.0
+        self._curves: list[tuple[str, str, np.ndarray]] = []   # (名, 颜色, N×3 归一化)
+        self._real_ranges: list[tuple[float, float]] = []
+        # A/B 对应的三维点：[(x, y, z, 颜色)]，两条线各一组
+        self._ab_pts: tuple[list, list] = ([], [])
+        self._ranges: list[str] = []
+        self._axis_names: tuple[str, str, str] = ("X", "Y", "Z")
+        self._items: list = []
+        self._labels: list = []
+        self._drag: tuple[float, float] | None = None
+
+        self.viewport().installEventFilter(self)
+        # 3D 页也要能弹子图菜单（清空/切回 2D/设置横轴都在里面）
+        self.viewport().setContextMenuPolicy(Qt.CustomContextMenu)
+        self.viewport().customContextMenuRequested.connect(self._on_context_menu)
+
+    # -- 数据 ----------------------------------------------------------
+    def set_data(self, x_name: str, y_name: str, z_name: str,
+                 curves: list[tuple]) -> None:
+        """curves: [(显示名, x, y, z, 颜色[, 时间列])]，共用一套归一化尺度。"""
+        self._curves = []
+        self._ranges = []
+        if not curves:
+            self._redraw()
+            return
+        def rng(v):
+            lo, hi = float(np.min(v)), float(np.max(v))
+            if hi - lo < 1e-12:
+                lo, hi = lo - 0.5, lo + 0.5
+            return lo, hi
+        xy = [rng(np.concatenate([c[1] for c in curves])),
+              rng(np.concatenate([c[2] for c in curves])),
+              rng(np.concatenate([c[3] for c in curves]))]
+        self._ranges = [f"{x_name} {xy[0][0]:.4g}~{xy[0][1]:.4g}",
+                        f"Y {xy[1][0]:.4g}~{xy[1][1]:.4g}",
+                        f"{z_name} {xy[2][0]:.4g}~{xy[2][1]:.4g}"]
+        for rec in curves:
+            label, x, y, z, color = rec[:5]
+            P = np.empty((x.size, 3), dtype=float)
+            for i, a in enumerate((x, y, z)):
+                lo, hi = xy[i]
+                P[:, i] = (np.asarray(a, dtype=float) - lo) / (hi - lo) * 2.0 - 1.0
+            self._curves.append((label, color, P))
+        self._real_ranges = xy
+        self._axis_names = (x_name, y_name, z_name)
+        self._redraw()
+
+    # -- 投影与重绘 ----------------------------------------------------
+    def _norm_triples(self, triples: list) -> np.ndarray:
+        """把真实 (x,y,z) 按三轴量程折到 [-1, 1]，和曲线用同一把尺。"""
+        P = np.zeros((len(triples), 3), dtype=float)
+        for i, t in enumerate(triples):
+            for j in range(3):
+                lo, hi = self._real_ranges[j]
+                P[i, j] = (float(t[j]) - lo) / (hi - lo) * 2.0 - 1.0
+        return P
+
+    def clear_data(self) -> None:
+        """清掉曲线与 A/B 点（"清空本子图"时用）。"""
+        self._curves = []
+        self._ab_pts = ([], [])
+        self._real_ranges = []
+        self._redraw()
+
+    def set_ab_points(self, pts_a: list, pts_b: list) -> None:
+        """A/B 两个时刻在三维里的对应点：[(x, y, z, 颜色)]。"""
+        self._ab_pts = (list(pts_a or []), list(pts_b or []))
+        if self._curves:
+            self._redraw()
+
+    def _project(self, P: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        yaw = np.radians(self._yaw)
+        pitch = np.radians(self._pitch)
+        cy, sy = np.cos(yaw), np.sin(yaw)
+        cp, sp = np.cos(pitch), np.sin(pitch)
+        X = P[:, 0] * cy - P[:, 1] * sy
+        Y = P[:, 0] * sy + P[:, 1] * cy
+        sx = X * self._zoom
+        sy2 = (P[:, 2] * cp - Y * sp) * self._zoom
+        depth = Y * cp + P[:, 2] * sp
+        return sx, sy2, depth
+
+    def _clear_items(self) -> None:
+        for it in self._items:
+            self._plot.removeItem(it)
+        self._items.clear()
+        for t in self._labels:
+            self._plot.removeItem(t)
+        self._labels.clear()
+
+    def _redraw(self) -> None:
+        self._clear_items()
+        # 网格（先画，压在最底下）
+        pen_g = pg.mkPen("#c7d0dc", width=0.5)
+        for p0, p1 in self._grid_segments():
+            seg = np.array([p0, p1], dtype=float)
+            sx, sy2, _d = self._project(seg)
+            self._items.append(self._plot.plot(
+                [sx[0], sx[1]], [sy2[0], sy2[1]], pen=pen_g))
+        # 刻度短线（比网格深一点，贴着三条轴）
+        pen_tick = pg.mkPen("#8b95a3", width=0.9)
+        for p0, p1 in self._tick_marks():
+            seg = np.array([p0, p1], dtype=float)
+            sx, sy2, _d = self._project(seg)
+            self._items.append(self._plot.plot(
+                [sx[0], sx[1]], [sy2[0], sy2[1]], pen=pen_tick))
+        # 坐标框
+        corners = np.array([[x, y, z] for x in (-1.0, 1.0)
+                            for y in (-1.0, 1.0) for z in (-1.0, 1.0)], dtype=float)
+        cs, cy2, _ = self._project(corners)
+        pen_box = pg.mkPen("#c7d0dc", width=0.7)
+        pen_axis = pg.mkPen("#3f4653", width=1.2)
+        # 三条"轴"边（前下角出发的 X / Y / 竖直边）画深，其余棱淡——MATLAB 就是这样
+        axis_edges = set()
+        # 三条带刻度的轴：(-1,-1,-1) 出发的竖直边、两条底边——和刻度数字贴的边一致
+        base = 0
+        for k in range(3):
+            axis_edges.add(frozenset((base, base ^ (1 << (2 - k)))))
+        for i, j in self._EDGES:
+            pen = pen_axis if frozenset((i, j)) in axis_edges else pen_box
+            self._items.append(self._plot.plot(
+                [cs[i], cs[j]], [cy2[i], cy2[j]], pen=pen))
+        # 曲线：按平均深度从远到近画（近的压在上面）
+        ordered = sorted(self._curves,
+                         key=lambda c: float(np.mean(self._project(c[2])[2])))
+        for _label, color, P in ordered:
+            sx, sy2, _d = self._project(P)
+            self._items.append(self._plot.plot(
+                sx, sy2, pen=pg.mkPen(color, width=max(1.8, self.eff_line_width()))))
+        # A/B 对应的三维点（和 2D 的"非时间横轴"一个意思：标出这两个时刻）
+        for pts, color in ((self._ab_pts[0], "#d93b3b"), (self._ab_pts[1], "#1f6fd0")):
+            if not pts:
+                continue
+            P = self._norm_triples([p[:3] for p in pts])
+            sx, sy2, _d = self._project(P)
+            item = pg.ScatterPlotItem(
+                size=10, symbol="o", brush=pg.mkBrush(color),
+                pen=pg.mkPen("#ffffff", width=1.4))
+            item.setData(x=sx, y=sy2)
+            self._plot.addItem(item, ignoreBounds=True)
+            self._items.append(item)
+        # 刻度数字（淡色小字）
+        for text, pos, ang in self._tick_labels():
+            t = pg.TextItem(html=f"<span style='font-size:7pt'>{text}</span>",
+                            color="#4a5560", anchor=(0.5, 0.5), angle=ang)
+            t.setPos(*pos)
+            self._plot.addItem(t, ignoreBounds=True)
+            self._labels.append(t)
+        # 轴名（写在轴的中段旁边，浅底避免和刻度数字糊在一起）
+        for text, pos in self._axis_labels():
+            t = pg.TextItem(html=f"<span style='font-size:9pt'>{text}</span>",
+                            color=PLOT_FG, anchor=(0.5, 0.5))
+            t.setPos(*pos)
+            self._plot.addItem(t, ignoreBounds=True)
+            self._labels.append(t)
+
+    def contextMenuEvent(self, ev) -> None:      # noqa: N802
+        """3D 页右键 → 子图菜单（ViewBox 关了自带菜单，事件不会自己往上冒）。"""
+        owner = getattr(self, "owner_sub", None)
+        if owner is not None and hasattr(owner, "_build_menu"):
+            owner._build_menu().exec(ev.globalPos())
+            ev.accept()
+            return
+        super().contextMenuEvent(ev)
+
+    def _on_context_menu(self, pos) -> None:
+        """3D 页右键 → 弹所属子图的菜单（清空/切回 2D/设置横轴…）。"""
+        owner = getattr(self, "owner_sub", None)
+        if owner is None or not hasattr(owner, "_build_menu"):
+            return
+        menu = owner._build_menu()
+        menu.exec(self.viewport().mapToGlobal(pos))
+
+    def _axis_labels(self) -> list[tuple[str, tuple[float, float]]]:
+        """三轴名字写在**轴的中段旁边**（径向朝外一点），不是贴在顶点上。"""
+        # 轴名放在轴的中段旁（不贴顶点），并沿法向朝外偏一点
+        mids = np.array([[0.0, -1.0, -1.0], [-1.0, 0.0, -1.0], [-1.0, -1.0, 0.0]])
+        sx, sy2, _d = self._project(mids)
+        out = []
+        for i in range(3):
+            px, py = self._push_out(i, float(sx[i]), float(sy2[i]), 0.34)
+            out.append((self._axis_names[i],
+                        (float(np.clip(px, -1.58, 1.58)),
+                         float(np.clip(py, -1.5, 1.5)))))
+        return out
+
+    @staticmethod
+    def _front_corner(corners: np.ndarray, sx: np.ndarray, sy2: np.ndarray) -> int:
+        """屏幕最靠下的那个底角（三条轴都从这里出发）。"""
+        bottom = [i for i in range(len(corners)) if corners[i][2] < 0]
+        return min(bottom, key=lambda i: sy2[i])
+
+    def _axis_dir(self, axis: int) -> np.ndarray:
+        """该轴在屏幕上的单位方向向量。"""
+        p0 = np.array([-1.0, -1.0, -1.0])
+        p1 = p0.copy()
+        p1[axis] = 1.0
+        sx, sy2, _d = self._project(np.array([p0, p1]))
+        d = np.array([sx[1] - sx[0], sy2[1] - sy2[0]], dtype=float)
+        n = float(np.hypot(d[0], d[1]))
+        return d / n if n > 1e-9 else np.array([1.0, 0.0])
+
+    def _push_out(self, axis: int, px: float, py: float, amount: float):
+        """把点沿"垂直于该轴、朝盒外"的方向推开 amount（屏幕单位）。"""
+        n = self._axis_dir(axis)
+        perp = np.array([-n[1], n[0]])
+        if float(perp @ np.array([px, py])) < 0:
+            perp = -perp
+        return px + float(perp[0]) * amount, py + float(perp[1]) * amount
+
+    def _axis_angle(self, axis: int) -> float:
+        """该轴在屏幕上的倾角（度）：X/Y 的刻度数字跟着轴转，Z 保持水平。"""
+        if axis >= 2:
+            return 0.0
+        p0 = np.array([-1.0, -1.0, -1.0])
+        p1 = np.array([-1.0, -1.0, -1.0])
+        p1[axis] = 1.0
+        sx, sy2, _d = self._project(np.array([p0, p1]))
+        ang = float(np.degrees(np.arctan2(sy2[1] - sy2[0], sx[1] - sx[0])))
+        if ang > 90:
+            ang -= 180
+        elif ang < -90:
+            ang += 180
+        return max(-42.0, min(42.0, ang))
+
+    def _tick_labels(self) -> list[tuple[str, tuple[float, float], float]]:
+        """刻度数字：每个网格分度一个，贴在轴外侧并沿轴方向旋转（MATLAB 风格）。"""
+        out: list[tuple[str, tuple[float, float], float]] = []
+        if len(self._real_ranges) != 3:
+            return out
+        # 三条轴在左下角会汇到一起：X/Y 的标签错开一点高度，数字少一些
+        for axis in range(3):
+            lo, hi = self._real_ranges[axis]
+            ang = self._axis_angle(axis)
+            # X/Y 的 min 标签正好压在原点那个角上（三轴示数叠一起），跳过
+            ticks = (-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0) if axis == 2 else (
+                -1.0 / 3.0, 1.0 / 3.0, 1.0)
+            push = {0: 0.10, 1: 0.15, 2: 0.18}[axis]
+            for t in ticks:
+                p = np.array([-1.0, -1.0, -1.0], dtype=float)
+                p[axis] = t
+                sx, sy2, _d = self._project(p[None, :])
+                px, py = self._push_out(axis, float(sx[0]), float(sy2[0]), push)
+                val = lo + (t + 1.0) / 2.0 * (hi - lo)
+                out.append((f"{val:.4g}", (px, py), ang))
+        return out
+
+    def _tick_marks(self) -> list[tuple[tuple[float, float, float],
+                                       tuple[float, float, float]]]:
+        """三轴上的刻度短线：每个 1/5 分度处朝盒外挑一小段。"""
+        segs = []
+        for t in (-1.0, -0.6, -0.2, 0.2, 0.6, 1.0):
+            segs.append(((t, -1.0, -1.0), (t, -1.07, -1.0)))       # X 轴
+            segs.append(((-1.0, t, -1.0), (-1.07, t, -1.0)))       # Y 轴
+            segs.append(((-1.0, -1.0, t), (-1.07, -1.0, t)))       # Z 轴
+        return segs
+
+    def _grid_segments(self) -> list[tuple[tuple[float, float, float],
+                                          tuple[float, float, float]]]:
+        """网格：地面 + 四面墙，每面墙两个方向。
+
+        原来只铺"背墙"，可视角一转，朝前的那面就成空白了；四面都铺最稳，
+        反正数据线画在网格之后，不会被挡住。
+        """
+        segs = []
+        for t in (-0.6, -0.2, 0.2, 0.6):
+            segs.append(((t, -1.0, -1.0), (t, 1.0, -1.0)))      # 地面 x=const
+            segs.append(((-1.0, t, -1.0), (1.0, t, -1.0)))      # 地面 y=const
+            for wall in (-1.0, 1.0):
+                # y = wall 的墙：竖向 x=const + 横向 z=const
+                segs.append(((t, wall, -1.0), (t, wall, 1.0)))
+                segs.append(((-1.0, wall, t), (1.0, wall, t)))
+                # x = wall 的墙：竖向 y=const + 横向 z=const
+                segs.append(((wall, t, -1.0), (wall, t, 1.0)))
+                segs.append(((wall, -1.0, t), (wall, 1.0, t)))
+        return segs
+
+    def eff_line_width(self) -> float:
+        d = max(120, min(self.width(), self.height()))
+        return max(0.8, min(6.0, 3.0 * (d / 500.0) ** 0.34))
+
+    # -- 交互 ----------------------------------------------------------
+    def eventFilter(self, obj, ev) -> bool:      # noqa: N802
+        if obj is self.viewport():
+            t = ev.type()
+            if t == QEvent.MouseButtonPress and ev.button() == Qt.RightButton:
+                # QGraphicsView 会把右键吃掉（场景里当交互处理），根本不会生成
+                # QContextMenuEvent，所以在这里直接弹菜单
+                self._on_context_menu(ev.position().toPoint())
+                return True
+            if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                self._drag = (ev.position().x(), ev.position().y())
+                self.setCursor(Qt.ClosedHandCursor)
+            elif t == QEvent.MouseMove and self._drag is not None:
+                dx = ev.position().x() - self._drag[0]
+                dy = ev.position().y() - self._drag[1]
+                self._drag = (ev.position().x(), ev.position().y())
+                self._yaw += dx * 0.5
+                self._pitch = max(-89.0, min(89.0, self._pitch + dy * 0.4))
+                self._redraw()
+            elif t in (QEvent.MouseButtonRelease, QEvent.Leave):
+                self._drag = None
+                self.unsetCursor()
+            elif t == QEvent.ContextMenu:
+                self._on_context_menu(ev.pos())
+                return True
+            elif t == QEvent.Wheel:
+                step = 1.1 if ev.angleDelta().y() > 0 else 1 / 1.1
+                self._zoom = max(0.4, min(3.0, self._zoom * step))
+                self._redraw()
+                return True
+        return super().eventFilter(obj, ev)
+
+
+# ------------------------------------------------------------------ 子图
+
+
+
+class SubPlot(QFrame):
+    """绘图区里的一格：一个画布 + 一组可见曲线 + 自己的横轴与样式。
+
+    v6 起**没有任何常驻控件**：标题、横轴选择、清空、导出、重命名全收进画布的
+    右键菜单。这样做图（以及任何外部截屏）里只有曲线、坐标轴、图例，不会把
+    下拉框、按钮、⋯ 之类的界面元素留在图上。
+    """
+
+    activated = Signal(object)
+    changed = Signal()          # 勾选集合变了（工作区树要重建）
+    x_changed = Signal()        # 只换了横轴（树不用动）
+    axes_dirty = Signal()       # 纵轴宽度可能变了（同列子图要重新取齐）
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("subFrame")
+        self.setProperty("active", False)
+        self._styled_active = False      # 已应用到样式表的活动态（避免重复 polish）
+        self.setMinimumHeight(120)
+
+        self.title_text = ""            # 人工命名的标题；空 = 图上不写任何标题
+        self._auto_name = "子图"        # 只在状态栏/提示里用，绝不画到图上
+        self._groups: list[Group] = []
+        self.visible: set[str] = set()
+        # 数据筛选（全区统一）：_fmask 按组 uid 存行掩码，_filter_ver 变了
+        # 才重新切片——勾选勾掉时不必每条曲线都重算
+        self._fmask: dict[str, np.ndarray] = {}
+        self._filter_ver: int = 0
+        # 注意别叫 style：QWidget.style() 是同名方法，赋值会被实例属性遮住，
+        # 后面 st = self.style() 就变成"调用一个 PlotStyle"，直接 TypeError。
+        self.pstyle = PlotStyle()
+        self.x_sel: str = X_AUTO
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        self.canvas = PlotCanvas(self)
+        # 第 0 页是普通 2D 画布；第 1 页按需创建 3D 曲线视图（见 _ask_3d）
+        self.view3d: Curve3DView | None = None
+        self._in_3d = False
+        self._3d_cols: tuple[str, str, str] | None = None
+        self._3d_curves: list = []
+        self._ab3d: float | None = None
+        self._ab3d_b: float | None = None
+        self._stack = QStackedWidget(self)
+        self._stack.addWidget(self.canvas)
+        self.canvas.owner_sub = self       # 状态栏读数要写"子图 N"（父级已是 stack）
+        lay.addWidget(self._stack, 1)
+
+        # 字号/线宽是相对值：格子大小一变（布局调整、拉分隔条、窗口缩放），
+        # 基准就得重算。resize 一时storm一次，去抖 150ms 再重套样式。
+        self._restyle_timer = QTimer(self)
+        self._restyle_timer.setSingleShot(True)
+        self._restyle_timer.setInterval(150)
+        self._restyle_timer.timeout.connect(self._restyle_after_resize)
+
+        self.canvas.activated.connect(lambda: self.activated.emit(self))
+        # 右键出菜单：菜单是弹出窗口，永远不在渲染结果里
+        self.canvas.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.canvas.customContextMenuRequested.connect(self._show_menu)
+
+    def resizeEvent(self, ev) -> None:      # noqa: N802 (Qt 命名)
+        super().resizeEvent(ev)
+        self._restyle_timer.start()
+
+    def _restyle_after_resize(self) -> None:
+        self.canvas.apply_style(self.canvas._style)
+        if self._in_3d and self.view3d is not None:
+            self.view3d._redraw()
+        # 字号变了，左轴刻度的宽度可能跟着变：同列子图要重新取齐
+        self.axes_dirty.emit()
+
+    # -- 右键菜单 ------------------------------------------------------
+    def _build_menu(self) -> QMenu:
+        """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。"""
+        m = QMenu(self)
+        m.addAction(f"设置横轴…（当前：{self.x_label()}）", self._ask_x)
+        if self._in_3d:
+            m.addAction("切回 2D 曲线", self._back_to_2d)
+        else:
+            m.addAction("3D 曲线（指定 X / Y / Z 列）…", self._ask_3d)
+        m.addSeparator()
+        m.addAction("重命名子图…", self._ask_rename)
+        m.addAction("清空本子图", self.clear_curves)
+        m.addAction("复制子图到剪贴板", self._copy_self)
+        m.addAction("导出子图…", self._export_self)
+        return m
+
+    def _show_menu(self, pos) -> None:
+        # 刚用右键拖过图：这一下是平移的收尾，不该弹菜单
+        if self.canvas.take_panned():
+            return
+        self.activated.emit(self)               # 右键即切换活动子图
+        # pos 是 viewport 坐标（QAbstractScrollArea 把右键从 viewport 转发上来）
+        self._build_menu().exec(self.canvas.viewport().mapToGlobal(pos))
+
+    def x_label(self) -> str:
+        """当前横轴的人类可读名字（菜单里显示用）。"""
+        if self.x_sel == X_AUTO:
+            return "时间列（自动）"
+        if self.x_sel == X_INDEX:
+            return "序号"
+        return self.x_sel or "时间列（自动）"
+
+    def x_candidates(self) -> list[tuple[str, str]]:
+        """横轴候选：(显示名, 选择值)。
+
+        早先只给时间列和序号，可"Roll 当横轴看 Alt"是试验数据里最常用的读法，
+        所以候选放开到全部列（`Group.x_any`）。
+        """
+        out: list[tuple[str, str]] = [("时间列（自动）", X_AUTO), ("序号（行号）", X_INDEX)]
+        cols: list[str] = []
+        for g in self._groups:
+            for _, n in g.x_any:
+                if n not in cols:
+                    cols.append(n)
+        out.extend((n, n) for n in cols)
+        return out
+
+    # -- 3D 视图 -------------------------------------------------------
+    def _col_index(self, g: Group, name: str) -> int | None:
+        for i, n in enumerate(g.header):
+            if n == name:
+                return i
+        for i, n in g.x_any:
+            if n == name:
+                return i
+        return None
+
+    def _col_values(self, g: Group, idx: int):
+        return g.times[idx] if idx in g.times else g.num[idx]
+
+    def _3d_columns(self) -> list[str]:
+        cols: list[str] = []
+        for g in self._groups:
+            for n in g.header:
+                if n and n not in cols:
+                    cols.append(n)
+        return cols
+
+    def _build_3d_curves(self, x_name: str, y_name: str, z_name: str) -> list:
+        """一条三维折线：X/Y/Z 各取一列（含这三列的每个文件画一条）。"""
+        out = []
+        for g in self._groups:
+            xi = self._col_index(g, x_name)
+            yi = self._col_index(g, y_name)
+            zi = self._col_index(g, z_name)
+            if xi is None or yi is None or zi is None:
+                continue
+            xv = self._col_values(g, xi)
+            yv = self._col_values(g, yi)
+            zv = self._col_values(g, zi)
+            if xv is None or yv is None or zv is None:
+                continue
+            mask = self._fmask.get(g.uid)
+            m = np.isfinite(xv) & np.isfinite(yv) & np.isfinite(zv)
+            if mask is not None and mask.size == m.size:
+                m &= mask
+            if int(m.sum()) < 2:
+                continue
+            tarr = g.x_arr(g.x_idx)[0][m] if g.x_idx is not None else None
+            out.append((y_name, xv[m], yv[m], zv[m], _color_for(y_name), tarr))
+        return out
+
+    def _ask_3d(self) -> None:
+        cols = self._3d_columns()
+        if not cols:
+            return
+        cur = list(self._3d_cols) if self._3d_cols else []
+        if len(cur) == 3:
+            x_cur, y_cur, z_cur = cur
+        else:
+            x_cur = self.canvas._xlabel if self.canvas._xlabel in cols else cols[0]
+            names = [s.name for g in self._groups for s in g.series
+                     if s.key in self.visible]
+            y_cur = names[0] if names and names[0] in cols else (
+                cols[1] if len(cols) > 1 else cols[0])
+            z_cur = next((c for c in cols if c not in (x_cur, y_cur)), cols[0])
+        dlg = Plot3DDialog(cols, (x_cur, y_cur, z_cur), self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        x, y, z = dlg.result_cols()
+        if not self._show_3d(x, y, z):
+            win = self.window()
+            if hasattr(win, "_flash"):
+                win._flash("这三列没有可用数据，换 X/Y/Z 试试", 6000)
+
+    def _show_3d(self, x_name: str, y_name: str, z_name: str) -> bool:
+        """按 X/Y/Z 三列切到 3D 页；没有可用数据返回 False。"""
+        curves = self._build_3d_curves(x_name, y_name, z_name)
+        if not curves:
+            return False
+        if self.view3d is None:
+            self.view3d = Curve3DView(self)
+            self._stack.addWidget(self.view3d)
+        self._3d_cols = (x_name, y_name, z_name)
+        self._3d_curves = curves
+        self.view3d.set_data(x_name, y_name, z_name, curves)
+        self._stack.setCurrentWidget(self.view3d)
+        self._in_3d = True
+        area = getattr(self, "owner_area", None)
+        if area is not None and area.ab_on:
+            self.set_ab3d(area.ab_a, None if area.ab_mode == "one" else area.ab_b)
+        elif self._ab3d is not None:
+            self.set_ab3d(self._ab3d, self._ab3d_b)
+        return True
+
+    def set_ab3d(self, a: float | None, b: float | None) -> None:
+        """游标在 3D 里标成点：双线两个（A 红、B 蓝），单线只有 A。"""
+        self._ab3d, self._ab3d_b = a, b
+        if not self._in_3d or self.view3d is None:
+            return
+        if a is None or not np.isfinite(a):
+            self.view3d.set_ab_points([], [])
+            return
+        self.view3d.set_ab_points(
+            self._3d_marks_at(a),
+            self._3d_marks_at(b) if (b is not None and np.isfinite(b)) else [])
+
+    def _3d_marks_at(self, tval: float) -> list:
+        out = []
+        for rec in getattr(self, "_3d_curves", []):
+            x, y, z, color = rec[1], rec[2], rec[3], rec[4]
+            tarr = rec[5] if len(rec) > 5 else None
+            if tarr is None or tarr.size == 0 or not np.isfinite(tval):
+                continue
+            i = int(np.searchsorted(tarr, tval))
+            i = min(max(i, 0), tarr.size - 1)
+            if i > 0 and abs(tarr[i - 1] - tval) < abs(tarr[i] - tval):
+                i -= 1
+            out.append((float(x[i]), float(y[i]), float(z[i]), color))
+        return out
+
+    def _copy_to_new_area(self) -> None:
+        """把本格复制到一个新的 1×1 绘图区，方便放大看。"""
+        win = self.window()
+        if hasattr(win, "copy_subplot_to_new_area"):
+            win.copy_subplot_to_new_area(self)
+
+    def _back_to_2d(self) -> None:
+        self._in_3d = False
+        self._stack.setCurrentWidget(self.canvas)
+
+    def _ask_x(self) -> None:
+        """挑横轴变量。列多的时候菜单会撑满整屏，所以改成"可筛选的列表"。"""
+        dlg = AxisDialog(self.x_candidates(), self.x_sel, self)
+        if dlg.exec() == QDialog.Accepted and dlg.selected:
+            self.set_x(dlg.selected)
+
+    def set_x(self, sel: str) -> None:
+        """设定本子图的横轴。只影响这一格，别的子图各用各的。"""
+        if sel == self.x_sel:
+            return
+        self.x_sel = sel
+        self.refresh()
+        self.canvas.auto_range()
+        # 不发 changed：勾选集合没变，重建工作区树只会白丢滚动位置；
+        # 更糟的是外部正拿着的 QTreeWidgetItem 会被这次重建删掉。
+        self.x_changed.emit()
+
+    def _ask_rename(self) -> None:
+        text, ok = QInputDialog.getText(self, "重命名子图", "标题（留空则不显示）：",
+                                        text=self.title_text)
+        if ok:
+            self.set_name(text)
+            self.changed.emit()      # 左侧"作用于"提示要同步
+
+    def _export_self(self) -> None:
+        win = self.window()
+        if hasattr(win, "export_subplot"):
+            win.export_subplot(self)
+
+    def _copy_self(self) -> None:
+        win = self.window()
+        if hasattr(win, "copy_subplot_image"):
+            win.copy_subplot_image(self)
+
+    # -- 组与横轴 ------------------------------------------------------
+    @property
+    def name(self) -> str:
+        """人工标题，没命名时是空串（图上什么都不写）。"""
+        return self.title_text
+
+    def display_name(self) -> str:
+        """给状态栏、提示文案用的名字：没命名就退回"子图 N"。"""
+        return self.title_text or self._auto_name
+
+    def set_name(self, text: str) -> None:
+        self.title_text = (text or "").strip()
+        self.canvas.set_title(self.title_text)
+
+    def set_auto_name(self, index: int) -> None:
+        self._auto_name = f"子图 {index}"
+
+    def update_groups(self, groups: list[Group]) -> None:
+        self._groups = groups
+        self.refresh()
+
+    def set_filter(self, masks: dict[str, np.ndarray], ver: int) -> None:
+        """接收绘图区的行掩码（按组 uid）。ver 变了就说明筛选条件动过，
+        曲线签名里带着它，refresh 会把可见曲线重新切一遍。"""
+        self._fmask = masks
+        self._filter_ver = ver
+
+    def x_axis_meta(self) -> tuple[str, str]:
+        """本子图当前的横轴类型与标签：多文件不一致时给一个中性标签。"""
+        labels, kinds = [], []
+        used = [g for g in self._groups if any(s.key in self.visible for s in g.series)]
+        for g in (used or self._groups):
+            _, kind, label = g.x_arr(resolve_x(g, self.x_sel))
+            kinds.append(kind)
+            labels.append(label)
+        if not labels:
+            return "index", "序号"
+        if len(set(labels)) == 1 and len(set(kinds)) == 1:
+            return kinds[0], labels[0]
+        # 同一格里混了"秒"和"日期"这类不同轴时，量级能差出 6 个数量级，
+        # 图会被压平。轴标题上直接写出来，省得人去猜为什么是平的。
+        words = {"index": "序号", "time": "日期", "value": "数值"}
+        mixed = "/".join(dict.fromkeys(words.get(k, k) for k in kinds))
+        return "value", f"X（各文件不同：{mixed}）"
+
+    # -- 刷新 ----------------------------------------------------------
+    def refresh(self) -> None:
+        """按当前可见集合与横轴重建画布内容。
+
+        只对"还没画过、或换了横轴/颜色/名字"的曲线重新切片；其余只切一下
+        可见性。勾一个复选框本来就要跑一遍 refresh，若把几十条可见曲线全部
+        重新 mask 一遍（每条上万点），连点几下就能感到顿。
+        """
+        if not self._groups:
+            self.canvas.clear_data()
+            self.canvas.set_x_axis("index", "序号")
+            return
+
+        was_empty = not self.canvas.visible_keys()
+        self.canvas.set_x_axis(*self.x_axis_meta())
+        multi = len(self._groups) > 1
+        alive: set[str] = set()
+        for g in self._groups:
+            xi = resolve_x(g, self.x_sel)
+            tag = (g.tag or g.short) if multi else ""
+            for s in g.series:
+                alive.add(s.key)
+                if s.key not in self.visible:
+                    self.canvas.hide_curve(s.key)
+                    continue
+                sig = (xi, s.color, s.lstyle, s.name, tag, self._filter_ver)
+                if self.canvas.has_curve(s.key, sig):
+                    self.canvas.show_curve(s.key)
+                    continue
+                mask = self._fmask.get(g.uid)
+                x, y = g.xy(s.idx, xi, mask)
+                self.canvas.set_curve(s.key, x, y, s.color, s.name, tag, sig,
+                                      s.lstyle, g.gap_positions(s.idx, xi, mask))
+        self.canvas.drop_curves(set(self.canvas._curves) - alive)
+        self.canvas._auto_y()
+        # 从空图变成有图：横轴还没按这批数据对过（此前一直是占位量程），
+        # 不重设的话曲线会画在当前视野之外，看着像"勾了但没反应"。
+        # 只在 0 → 有 的这一下补，其余情况不动 X，免得每次勾选都把人的缩放冲掉。
+        if was_empty and self.canvas.visible_keys():
+            self.canvas._auto_x()
+        if self.canvas._ab_on:
+            # 换轴/换筛选后横轴单位变了，竖线标签（时间/序号）要重新格式化
+            self.canvas._refresh_ab_marks()
+        if self._in_3d and self._3d_cols and self.view3d is not None:
+            # 3D 页也跟着勾选/筛选更新：数据换一批就重画
+            cur = self._build_3d_curves(*self._3d_cols)
+            if cur:
+                self._3d_curves = cur
+                self.view3d.set_data(*self._3d_cols, cur)
+                self.set_ab3d(self._ab3d, self._ab3d_b)
+        self.axes_dirty.emit()      # 刻度位数变了，同列子图要重新取齐
+
+    def clear_curves(self) -> None:
+        self.visible.clear()
+        # 3D 页是按列画的，不跟着勾选走；"清空本子图"至少要把它一起清掉，
+        # 否则右键点了清空，画面上那根 3D 线还杵着，看着像没生效
+        self._3d_curves = []
+        self._3d_cols = None
+        if self.view3d is not None:
+            self.view3d.clear_data()
+        self.refresh()          # 里面会重算量程
+        self.changed.emit()
+
+    def autoscale(self) -> None:
+        self.canvas.auto_range()
+
+    # -- 样式 ----------------------------------------------------------
+    def set_style(self, style: PlotStyle) -> None:
+        self.pstyle = replace(style)
+        self.canvas.apply_style(self.pstyle)
+        self.canvas._auto_y()
+        self.axes_dirty.emit()      # 字号变了，纵轴所需宽度也跟着变
+
+    def set_active(self, on: bool) -> None:
+        """活动态 = 整格 2px 强调色外框（样式在 QSS 的 subFrame[active] 里）。
+
+        Qt 不会因为动态属性变了就重跑样式表，要自己 unpolish/polish 一遍。
+        非活动态也是 2px 边（透明的），所以切换时布局不重排、子图不跳。
+        """
+        on = bool(on)
+        if self._styled_active == on:
+            return
+        self._styled_active = on
+        self.setProperty("active", on)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
+# ------------------------------------------------------------------ 绘图区
+
+
+class PlotArea(QWidget):
+    """一个绘图区（一个 tab）：格状子图布局 + 自己的工具条。"""
+
+    changed = Signal()
+    ab_stats = Signal(object)          # AB 区间统计行（列表），发给主窗口底栏
+
+    def __init__(self, name: str = "绘图区 1", rows: int = 1, cols: int = 1,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.area_name = name
+        self._groups: list[Group] = []
+        self.subplots: list[SubPlot] = []
+        self.active: SubPlot | None = None
+        self.rows = max(1, min(MAX_ROWS, rows))
+        self.cols = max(1, min(MAX_COLS, cols))
+        self.default_style = PlotStyle()
+
+        # 数据筛选：全区一套规则（与的关系），按组算好行掩码后下发给子图
+        self.filter_rules: list[FilterRule] = []
+        self._filter_ver = 0
+        self._masks: dict[str, np.ndarray] = {}   # 最近一次算出的行掩码（按组）
+
+        # AB 区间分析：全区共享一对位置，每格各画一对标记
+        self.ab_mode = "off"       # off | one | two
+        self.ab_on = False
+        self.ab_a, self.ab_b = 0.0, 1.0
+        # 均方根误差的真值：**每条曲线各一套**（key -> ("const", 数值) /
+        # ("col", 列名)）；没设的曲线就是 "none"，表里显示"—"
+        self.truth_modes: dict[str, tuple[str, object]] = {}
+        # 由别的区派生出来的（目前只有频谱）：工程里只存来源参数，载入时重建
+        self.derived: dict | None = None
+        self._ab_sync = False
+        self._ab_timer = QTimer(self)
+        self._ab_timer.setSingleShot(True)
+        self._ab_timer.setInterval(160)
+        self._ab_timer.timeout.connect(self._emit_ab_stats)
+
+        # 子图联动：0 不联动 / 1 横轴同步 / 2 横纵同步。默认横轴同步——
+        # 多格对比同一段时间是最常见的用法。
+        self.link_mode = LINK_MODE_X     # 保留属性：横轴同步是唯一模式
+        self._link_guard = False
+        self._link_src = None
+        self._link_user = False
+        self._link_pending = None
+        self._link_timer = QTimer(self)
+        self._link_timer.setSingleShot(True)
+        self._link_timer.setInterval(16)        # 合并拖动过程中的高频信号
+        self._link_timer.timeout.connect(self._apply_link)
+
+        # 行列微调：等手停下来再重排。连点箭头时不会一格一格地重建子图。
+        self._layout_timer = QTimer(self)
+        self._layout_timer.setSingleShot(True)
+        self._layout_timer.setInterval(130)
+        self._layout_timer.timeout.connect(self._apply_layout_from_spins)
+
+        # 纵轴取齐：合并勾选/换轴/改字号/改窗口大小引起的一串变化，只算一次
+        self._align_busy = False
+        self._align_timer = QTimer(self)
+        self._align_timer.setSingleShot(True)
+        self._align_timer.setInterval(60)
+        self._align_timer.timeout.connect(self.align_left_axes)
+
+        # 活动格的高亮可以单独收起（点绘图区以外的地方），但"当前子图"这个
+        # 目标要留着——勾选复选框始终作用于它。
+        self._glow = True
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.header = self._build_header()
+        outer.addWidget(self.header)
+
+        body = QWidget()
+        body.setObjectName("areaBody")
+        self.grid = QGridLayout(body)
+        self.grid.setContentsMargins(6, 6, 6, 6)
+        self.grid.setSpacing(5)
+        self.body = body
+        outer.addWidget(body, 1)
+
+        self.set_layout(self.rows, self.cols)
+
+    # -- 头部工具条 ----------------------------------------------------
+    def _build_header(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("areaHeader")
+        h = QHBoxLayout(bar)
+        # 上下只留 3px：按钮做成无边框的平铺样式（objectName=flatBtn），
+        # 圆角贴着分隔线也不会出现"按钮和线之间夹一条白缝"的观感。
+        h.setContentsMargins(10, 5, 10, 5)
+        h.setSpacing(6)
+
+        def cap(text: str) -> QLabel:
+            lb = QLabel(text)
+            lb.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+            return lb
+
+        # —— 绘图区选择（v15：原 tab 栏整行并入这里，省一行高度）——
+        # tab 栏被藏掉了，切换/新增/关闭/改名全走这一组控件；
+        # MainWindow 负责让所有绘图区的下拉保持同步。
+        self.btn_prev_area = QToolButton()
+        self.btn_prev_area.setText("‹")
+        self.btn_prev_area.setToolTip("上一个绘图区")
+        self.btn_prev_area.setCursor(Qt.PointingHandCursor)
+        self.btn_prev_area.setFixedSize(20, 24)
+        self._arrow_style(self.btn_prev_area)
+        h.addWidget(self.btn_prev_area)
+
+        self.area_combo = QComboBox()
+        self.area_combo.setFixedHeight(24)
+        self.area_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.area_combo.setMinimumContentsLength(6)
+        self.area_combo.setToolTip(
+            "切换绘图区\n右键：重命名 / 新建 / 关闭"
+        )
+        self.area_combo.setContextMenuPolicy(Qt.CustomContextMenu)
+        h.addWidget(self.area_combo)
+
+        self.btn_next_area = QToolButton()
+        self.btn_next_area.setText("›")
+        self.btn_next_area.setToolTip("下一个绘图区")
+        self.btn_next_area.setCursor(Qt.PointingHandCursor)
+        self.btn_next_area.setFixedSize(20, 24)
+        self._arrow_style(self.btn_next_area)
+        h.addWidget(self.btn_next_area)
+
+        self.btn_add_area = QToolButton()
+        self.btn_add_area.setText("+")
+        self.btn_add_area.setToolTip("新建绘图区")
+        self.btn_add_area.setCursor(Qt.PointingHandCursor)
+        self.btn_add_area.setFixedSize(24, 24)
+        self.btn_add_area.setStyleSheet(
+            f"""
+            QToolButton {{
+                border: none; background: transparent; color: {FG_MUTED};
+                font-size: 16px; padding: 0px;
+            }}
+            QToolButton:hover {{ background: #e6e9ef; color: {FG}; border-radius: 4px; }}
+            QToolButton:pressed {{ background: #d2d7df; border-radius: 4px; }}
+            """
+        )
+        h.addWidget(self.btn_add_area)
+
+        self.btn_close_area = QToolButton()
+        self.btn_close_area.setText("×")
+        self.btn_close_area.setToolTip("关闭本绘图区（至少保留一个）")
+        self.btn_close_area.setCursor(Qt.PointingHandCursor)
+        self.btn_close_area.setFixedSize(24, 24)
+        self.btn_close_area.setStyleSheet(
+            f"""
+            QToolButton {{
+                border: none; background: transparent; color: {FG_MUTED};
+                font-size: 15px; padding: 0px;
+            }}
+            QToolButton:hover {{ background: #e6e9ef; color: {FG}; border-radius: 4px; }}
+            QToolButton:pressed {{ background: #d2d7df; border-radius: 4px; }}
+            QToolButton:disabled {{ color: {FG_FAINT}; }}
+            """
+        )
+        h.addWidget(self.btn_close_area)
+
+        h.addWidget(self._header_sep())
+
+        h.addWidget(cap("布局"))
+        self.spin_rows = QSpinBox()
+        self.spin_rows.setRange(1, MAX_ROWS)
+        self.spin_rows.setValue(self.rows)
+        # 46px 时输入区被挤成 0 宽、两个箭头各占一半，看着像"一次跳两格"，
+        # 数字也看不见。留 62px 让箭头和数字各归各位。
+        self.spin_rows.setFixedWidth(62)
+        self.spin_rows.setFixedHeight(24)
+        self.spin_rows.setToolTip("子图行数")
+        self.spin_rows.setKeyboardTracking(False)
+        self.spin_rows.setAccelerated(False)
+        self.spin_rows.valueChanged.connect(self._on_layout_spin)
+        h.addWidget(self.spin_rows)
+
+        h.addWidget(cap("×"))
+
+        self.spin_cols = QSpinBox()
+        self.spin_cols.setRange(1, MAX_COLS)
+        self.spin_cols.setValue(self.cols)
+        self.spin_cols.setFixedWidth(62)
+        self.spin_cols.setFixedHeight(24)
+        self.spin_cols.setToolTip("子图列数")
+        self.spin_cols.setKeyboardTracking(False)
+        self.spin_cols.setAccelerated(False)
+        self.spin_cols.valueChanged.connect(self._on_layout_spin)
+        h.addWidget(self.spin_cols)
+
+        # 联动不再做成可选项（下拉太占地方）：横轴同步是唯一模式。
+        # 横纵一起同步会把量纲完全不同的格子（高度/过载/迎角）压到一条
+        # 纵向量程上，从来没人想看；不同横轴的格子也不会互相拉扯
+        # （见 _apply_link 里按横轴标签过滤）。
+
+        h.addWidget(self._header_sep())
+
+        # —— 数据分析三件套：筛选（全区）/ AB 区间（全区）/ 频谱（当前子图）——
+        self.btn_filter = QPushButton("筛选…")
+        self.btn_filter.setObjectName("flatBtn")
+        self.btn_filter.setFixedHeight(24)
+        self.btn_filter.setToolTip("按任意列的条件筛选数据（作用于本绘图区全部子图）")
+        self.btn_filter.clicked.connect(self._open_filter_dialog)
+        h.addWidget(self.btn_filter)
+
+        # 游标下拉：三种模式（原来是一个开关，单线/双线只能二选一）
+        self.btn_ab = QToolButton()
+        self.btn_ab.setText("AB 分析")
+        self.btn_ab.setCursor(Qt.PointingHandCursor)
+        self.btn_ab.setPopupMode(QToolButton.InstantPopup)
+        self.btn_ab.setFixedHeight(24)
+        self.btn_ab.setToolTip("游标模式：无 / 单线 A / 双线 A-B（可拖动）")
+        ab_menu = QMenu(self.btn_ab)
+        self._ab_actions: dict[str, QAction] = {}
+        for key, text in (("off", "无游标"), ("one", "单线 A"),
+                          ("two", "双线 A-B")):
+            act = QAction(text, self)
+            act.setCheckable(True)
+            act.triggered.connect(lambda _c=False, k=key: self.set_ab_mode(k))
+            ab_menu.addAction(act)
+            self._ab_actions[key] = act
+        self.btn_ab.setMenu(ab_menu)
+        h.addWidget(self.btn_ab)
+
+        self.btn_spec = QPushButton("频谱")
+        self.btn_spec.setObjectName("flatBtn")
+        self.btn_spec.setFixedHeight(24)
+        self.btn_spec.setToolTip(
+            "对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区\n"
+            "AB 分析开启时只对 [A, B] 区间做谱"
+        )
+        self.btn_spec.clicked.connect(self.make_spectrum)
+        h.addWidget(self.btn_spec)
+
+        h.addStretch(1)
+
+        self.btn_copy = QPushButton("复制图")
+        self.btn_copy.setObjectName("flatBtn")
+        self.btn_copy.setFixedHeight(24)
+        self.btn_copy.setToolTip(
+            "把整个绘图区复制到剪贴板：2 倍分辨率位图"
+            + ("＋SVG 矢量" if HAVE_SVG else "")
+            + "，可直接粘贴进 Word/WPS"
+        )
+        h.addWidget(self.btn_copy)
+
+        self.btn_clear = QPushButton("清空本区")
+        self.btn_clear.setObjectName("flatBtn")
+        self.btn_clear.setFixedHeight(24)
+        self.btn_clear.setToolTip("清掉本绘图区所有子图的曲线（数据仍留在左侧工作区）")
+        self.btn_clear.clicked.connect(self.clear_all_curves)
+        h.addWidget(self.btn_clear)
+
+        self.btn_scale = QPushButton("自动缩放")
+        self.btn_scale.setObjectName("flatBtn")
+        self.btn_scale.setFixedHeight(24)
+        self.btn_scale.setToolTip("把本绘图区所有子图缩放到各自数据的范围")
+        self.btn_scale.clicked.connect(self._autoscale_all)
+        h.addWidget(self.btn_scale)
+
+        return bar
+
+    @staticmethod
+    def _arrow_style(btn: QToolButton) -> None:
+        """‹/› 循环切换按钮的样式：无底色，悬停浮浅底。"""
+        btn.setStyleSheet(
+            f"""
+            QToolButton {{
+                border: none; background: transparent; color: {FG_MUTED};
+                font-size: 15px; padding: 0px;
+            }}
+            QToolButton:hover {{ background: #e6e9ef; color: {FG}; border-radius: 4px; }}
+            QToolButton:pressed {{ background: #d2d7df; border-radius: 4px; }}
+            """
+        )
+
+    @staticmethod
+    def _header_sep() -> QWidget:
+        """头部工具条里的竖向发丝线：把"绘图区"组和"布局"组隔开。"""
+        sep = QWidget()
+        sep.setFixedSize(1, 16)
+        sep.setStyleSheet(f"background: {BORDER};")
+        return sep
+
+    # -- 布局 ----------------------------------------------------------
+    def set_layout(self, rows: int, cols: int, confirm: bool = True) -> None:
+        rows = max(1, min(MAX_ROWS, int(rows)))
+        cols = max(1, min(MAX_COLS, int(cols)))
+        n = rows * cols
+        if n < len(self.subplots):
+            dying = self.subplots[n:]
+            busy = [sp for sp in dying if sp.visible]
+            if busy and confirm:
+                r = QMessageBox.question(
+                    self, "缩小布局",
+                    f"将移除 {len(dying)} 个子图，其中 {len(busy)} 个已经画了曲线，确定？",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                )
+                if r != QMessageBox.Yes:
+                    self._sync_spins()
+                    return
+            for sp in dying:
+                self.grid.removeWidget(sp)
+                sp.setParent(None)
+                sp.deleteLater()
+            self.subplots = self.subplots[:n]
+
+        while len(self.subplots) < n:
+            i = len(self.subplots) + 1
+            sp = SubPlot()
+            sp.set_auto_name(i)
+            # 新格子沿用当前子图的样式与横轴：新开一格不该突然变回默认外观
+            src = self.active
+            sp.pstyle = replace(src.pstyle if src is not None else self.default_style)
+            if src is not None:
+                sp.x_sel = src.x_sel
+            sp.canvas.apply_style(sp.pstyle)
+            sp.activated.connect(self.set_active)
+            sp.owner_area = self
+            sp.changed.connect(self._on_sub_changed)
+            # 换横轴也要重算 AB（非时间轴的"对应数据点"会跟着变）
+            sp.x_changed.connect(self._ab_update)
+            sp.axes_dirty.connect(self._queue_align)
+            sp.canvas.hovered.connect(self._on_hover)
+            sp.canvas.range_changed.connect(self._on_canvas_range)
+            sp.canvas.ab_dragged.connect(self._on_ab_dragged)
+            self.subplots.append(sp)
+            sp.update_groups(self._groups)
+
+        self.rows, self.cols = rows, cols
+        # 重新排位（多余的行列伸缩也一并清掉）
+        for c in range(MAX_COLS):
+            self.grid.setColumnStretch(c, 0)
+        for r in range(MAX_ROWS):
+            self.grid.setRowStretch(r, 0)
+        for idx, sp in enumerate(self.subplots):
+            r, c = divmod(idx, cols)
+            self.grid.addWidget(sp, r, c)
+            # 新建的子图是 hidden 态，而 QLayout 会跳过 hidden 项、不给它下发
+            # 几何（会一直停在 640×480 的初始尺寸并叠在原点）。显式 show 一次，
+            # 布局当场就能把它摆到格子里——否则要等下一轮事件循环才正常。
+            sp.show()
+            # 只更新内部编号：人工命名的标题不能被重排布局冲掉
+            sp.set_auto_name(idx + 1)
+        for c in range(cols):
+            self.grid.setColumnStretch(c, 1)
+        for r in range(rows):
+            self.grid.setRowStretch(r, 1)
+
+        keep = self.active if self.active in self.subplots else (self.subplots[0] if self.subplots else None)
+        self.set_active(keep)
+        self._sync_spins()
+        self.sync_link_now()
+        self._queue_align()     # 新的行列意味着新的列分组
+        if self.filter_rules:
+            # 新建的子图还没拿到行掩码（update_groups 只给了组），补一次
+            self._push_filter()
+        if self.ab_on:          # 新格子也要有线，且位置跟全区一致
+            self._sync_ab_all()
+
+    # -- 纵轴取齐 ------------------------------------------------------
+    def _queue_align(self) -> None:
+        """稍后再算：勾选一条曲线会连着触发好几轮 refresh，没必要每轮都对齐。"""
+        self._align_timer.start()
+
+    def align_left_axes(self) -> None:
+        """整片绘图区的子图共用一条左边距，纵轴落在同一条竖线上。
+
+        纵轴刻度位数天然不同（高度 9530、过载 5.13、迎角 -3），pyqtgraph 按
+        各自文字宽度给纵轴留位置，于是上下两格的绘图区左边界错开几个像素，
+        Y 轴根本不在一条竖线上——并排看同一段时间时特别别扭。这里取全局
+        最大值写死（`AxisItem.setWidth`），多出来的一点留白换来整片对齐。
+
+        取全局而不是"每列各自取齐"：逐列对齐虽然上下也齐了，但左右两列的
+        绘图区宽度会差十几个像素，整片格子看着还是毛的。
+        """
+        if not self.subplots or self._align_busy:
+            return
+        self._align_busy = True
+        try:
+            need = max([sp.canvas.left_axis_need() for sp in self.subplots] + [0])
+            if need <= 0:
+                return
+            need = max(26, min(200, need))
+            for sp in self.subplots:
+                ax = sp.canvas.left_axis()
+                if ax.fixedWidth != need:
+                    ax.setWidth(need)
+        finally:
+            self._align_busy = False
+
+    def resizeEvent(self, ev) -> None:      # noqa: N802
+        super().resizeEvent(ev)
+        # 轴的长度变了 → 刻度条数变了 → 最宽的那条可能也变了
+        self._queue_align()
+
+    def _sync_spins(self) -> None:
+        for w, v in ((self.spin_rows, self.rows), (self.spin_cols, self.cols)):
+            w.blockSignals(True)
+            w.setValue(v)
+            w.blockSignals(False)
+
+    def _on_layout_spin(self, _v: int) -> None:
+        # 只重排一次：连点箭头时把中间值全部吞掉，等 130ms 手停下来再动布局。
+        # 顺带解决了"点一下跳两格"——重建子图期间鼠标事件会被二次派发。
+        self._layout_timer.start()
+
+    def _apply_layout_from_spins(self) -> None:
+        r, c = self.spin_rows.value(), self.spin_cols.value()
+        if (r, c) != (self.rows, self.cols):
+            self.set_layout(r, c)
+
+    # -- 联动缩放（固定横轴同步）---------------------------------------
+    def _on_canvas_range(self, canvas, axis: str, lo: float, hi: float) -> None:
+        """只做横轴同步：纵向量纲各不相同，横纵一起对齐没有意义。"""
+        if self._link_guard or axis != "x":
+            return
+        self._link_src = canvas
+        # 源是"人正在拖"才算交互：程序性刷新（勾选曲线后的自动量程）
+        # 不该把整排子图都切成低画质。
+        self._link_user = canvas.is_busy()
+        self._link_pending = (axis, lo, hi)
+        if not self._link_timer.isActive():
+            self._link_timer.start()
+
+    def _link_targets(self, src) -> list[SubPlot]:
+        """能跟着 src 一起缩放的子图：横轴与 src 是同一个量。
+
+        横轴不是同一列时不联动——把"经度"格子跟着"时间"格子平移，
+        窗里剩下的根本不是同一段数据，看上去像曲线凭空消失了。
+        例外：还没画东西、也没手动指定过横轴的空格子照常跟随，否则新开
+        一格会停在 0~1 的占位量程上，跟旁边的图完全对不上。
+        """
+        label = getattr(src, "_xlabel", "")
+        out: list[SubPlot] = []
+        for sp in self.subplots:
+            if sp.canvas is src:
+                continue
+            if sp.canvas._xlabel != label and (sp.x_sel != X_AUTO
+                                               or sp.canvas.visible_keys()):
+                continue
+            out.append(sp)
+        return out
+
+    def _apply_link(self) -> None:
+        """把源子图的范围广播给横轴相同的兄弟子图。
+
+        合并成"最后一个值"再发：拖动时 ViewBox 每移动一像素就发一次
+        sigXRangeChanged，逐个转发等于让 4 个子图各重绘几十次。
+        """
+        pend, self._link_pending = self._link_pending, None
+        if pend is None or self._link_guard:
+            return
+        _axis, lo, hi = pend
+        if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
+            return
+        self._link_guard = True
+        try:
+            for sp in self._link_targets(self._link_src):
+                vb = sp.canvas.getPlotItem().vb
+                vb.setXRange(lo, hi, padding=0)
+                # 被联动的格子也在"动"，一样走快速路径，否则它们仍按抗锯齿
+                # 一帧一帧地画，联动反而比单格更卡。
+                if self._link_user:
+                    sp.canvas._mark_busy()
+        finally:
+            self._link_guard = False
+
+    def sync_link_now(self) -> None:
+        """按当前活动子图对齐其余子图（新开格子、切区时调用）。
+
+        源必须是"真的画了东西"的格子：活动格子若是空的，量程还是占位
+        0~1，拿它去对齐会把别人好好的曲线压成一条线。
+        """
+        src = self.active
+        if src is None or not src.canvas.visible_keys():
+            src = next((sp for sp in self.subplots if sp.canvas.visible_keys()), None)
+        if src is None:
+            return
+        (x0, x1), _y = src.canvas.getPlotItem().vb.viewRange()
+        self._link_src = src.canvas
+        self._link_pending = ("x", x0, x1)
+        self._apply_link()
+
+    def _interacting(self) -> bool:
+        """有没有子图正在缩放/拖动（它们会自己恢复）。"""
+        return any(sp.canvas.is_busy() for sp in self.subplots)
+
+    def set_active(self, sp: SubPlot | None) -> None:
+        if sp is not None and sp not in self.subplots:
+            return
+        moved = sp is not self.active
+        # 点同一个子图不该再来一遍：changed 会引发工作区树整棵重建，
+        # 而"在已经活动的格子里点一下"是最频繁的鼠标动作。
+        # 例外是高亮被收起之后（见 clear_active_highlight），这时要把它亮回来。
+        if not moved and self._glow:
+            return
+        self.active = sp
+        self._glow = True
+        for s in self.subplots:
+            s.set_active(s is sp)
+        if moved:
+            self.changed.emit()
+
+    def clear_active_highlight(self) -> None:
+        """点绘图区以外的地方：只收起高亮，不丢"当前子图"这个目标。
+
+        勾选复选框始终作用于"当前子图"，如果把目标一起清掉，点一下左侧面板
+        就再也勾不出曲线了。高亮纯粹是视觉提示，可以自己藏起来。
+        """
+        if not self._glow:
+            return
+        self._glow = False
+        for s in self.subplots:
+            s.set_active(False)
+
+    # -- 数据 ----------------------------------------------------------
+    def set_groups(self, groups: list[Group]) -> None:
+        self._groups = groups
+        # 换了数据：掩码要按新的列/行重算，版本号也变（签名失效，曲线重切）
+        self._filter_ver += 1
+        masks = self._compute_filter_masks()
+        for sp in self.subplots:
+            sp.set_filter(masks, self._filter_ver)
+            sp.update_groups(groups)
+        self._sync_analysis_buttons()
+
+    # -- 数据筛选 ------------------------------------------------------
+    def filter_columns(self) -> list[str]:
+        """可筛选的列名（本区挂着的所有文件取并集，按出现顺序）。"""
+        cols: list[str] = []
+        for g in self._groups:
+            for n in g.header:
+                if n and n not in cols:
+                    cols.append(n)
+        return cols
+
+    def _compute_filter_masks(self) -> dict[str, np.ndarray]:
+        """按当前规则给每组算行掩码。没有规则时全是 True（也存着，省一次判空）。"""
+        masks: dict[str, np.ndarray] = {}
+        for g in self._groups:
+            m = np.ones(g.rows, dtype=bool)
+            for r in self.filter_rules:
+                idx = next((i for i, n in enumerate(g.header) if n == r.col), None)
+                if idx is None:
+                    continue            # 该文件没这一列：这条规则对它不生效
+                a = g.num[idx]
+                if a is None:
+                    continue            # 非数值列不能比大小
+                m &= r.apply(a)
+            masks[g.uid] = m
+        self._masks = masks             # 统计行要按同一套掩码取真值列
+        return masks
+
+    def _push_filter(self, masks: dict[str, np.ndarray] | None = None) -> None:
+        masks = masks if masks is not None else self._compute_filter_masks()
+        for sp in self.subplots:
+            sp.set_filter(masks, self._filter_ver)
+            sp.refresh()
+
+    def _open_filter_dialog(self) -> None:
+        cols = self.filter_columns()
+        if not cols:
+            self._notify("还没有可筛选的数据列，先载入数据")
+            return
+        dlg = FilterDialog(cols, self.filter_rules, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.apply_filter_rules(dlg.rules())
+
+    def apply_filter_rules(self, rules: list[FilterRule]) -> None:
+        """设定筛选规则并让全区子图重切数据。"""
+        self.filter_rules = [r for r in rules if r.col]
+        self._filter_ver += 1
+        masks = self._compute_filter_masks()
+        self._push_filter(masks)
+        self._sync_filter_btn()
+        if self.filter_rules:
+            kept = sum(int(m.sum()) for m in masks.values())
+            total = sum(g.rows for g in self._groups)
+            self._notify(f"筛选：{len(self.filter_rules)} 个条件，"
+                         f"保留 {_fmt_count(kept)}/{_fmt_count(total)} 行")
+        else:
+            self._notify("已清除数据筛选")
+        self.changed.emit()
+        self._ab_update()
+
+    def _sync_filter_btn(self) -> None:
+        n = len(self.filter_rules)
+        self.btn_filter.setText(f"筛选 {n}…" if n else "筛选…")
+        tip = "按任意列的条件筛选数据（作用于本绘图区全部子图）"
+        if n:
+            tip += "\n当前条件：\n" + "\n".join("· " + r.describe() for r in self.filter_rules)
+        self.btn_filter.setToolTip(tip)
+
+    # -- AB 区间分析 ----------------------------------------------------
+    def set_ab_mode(self, mode: str) -> None:
+        """切换游标模式：off 无 / one 单线 A / two 双线 A-B。"""
+        mode = mode if mode in ("off", "one", "two") else "off"
+        if mode == self.ab_mode:
+            return
+        was = self.ab_mode
+        self.ab_mode = mode
+        self.ab_on = mode != "off"
+        self._sync_ab_button()
+        if mode != "off":
+            if was == "off":
+                self.ab_a, self.ab_b = self._default_ab()
+            self._sync_ab_all()
+            self._emit_ab_stats()
+            self._notify("单线 A：只读 A 处的时间与各曲线读数"
+                         if mode == "one" else
+                         "双线 A-B：区间统计（拖动任一格的竖线，其它子图跟着走）")
+        else:
+            for sp in self.subplots:
+                sp.canvas.hide_ab()
+                sp.set_ab3d(None, None)
+            self.ab_stats.emit([])
+            self._notify("已关闭游标")
+
+    def set_ab_enabled(self, on: bool) -> None:
+        """兼容旧调用：开=双线模式，关=无游标。"""
+        self.set_ab_mode("two" if on else "off")
+
+    def _sync_ab_button(self) -> None:
+        for key, act in getattr(self, "_ab_actions", {}).items():
+            act.setChecked(key == self.ab_mode)
+        label = {"off": "AB 分析", "one": "游标 A", "two": "游标 A-B"}[self.ab_mode]
+        self.btn_ab.setText(label)
+
+    def _default_ab(self) -> tuple[float, float]:
+        """按活动子图当前显示范围定 A/B（20% / 80%）；没视野就退到数据范围。"""
+        sp = self.active or (self.subplots[0] if self.subplots else None)
+        lo = hi = None
+        if sp is not None:
+            (x0, x1), _ = sp.canvas.getPlotItem().vb.viewRange()
+            if np.isfinite(x0) and np.isfinite(x1) and x1 > x0:
+                lo, hi = float(x0), float(x1)
+            else:
+                rs = [r for k, r in sp.canvas._xrange.items()
+                      if (it := sp.canvas._curves.get(k)) is not None and it.isVisible()]
+                if rs:
+                    lo, hi = min(r[0] for r in rs), max(r[1] for r in rs)
+        if lo is None or hi is None or hi <= lo:
+            lo, hi = 0.0, 1.0
+        span = hi - lo
+        return lo + span * 0.2, lo + span * 0.8
+
+    def _sync_ab_all(self) -> None:
+        if self._ab_sync:
+            return
+        self._ab_sync = True
+        try:
+            for sp in self.subplots:
+                if self.ab_on:
+                    # 非时间横轴的格子要用"对应数据点"，先算好再定位
+                    sp.canvas.set_ab_points(self._ab_point_marks(sp))
+                    sp.canvas.set_ab_pos(self.ab_a, self.ab_b, self.ab_mode)
+                    sp.set_ab3d(self.ab_a,
+                                None if self.ab_mode == "one" else self.ab_b)
+                else:
+                    sp.canvas.hide_ab()
+                    sp.set_ab3d(None, None)
+        finally:
+            self._ab_sync = False
+
+    def _ab_point_marks(self, sp) -> list[tuple[float, float, str]]:
+        """A/B 时刻对应的数据点在每一格里的坐标（只在非时间横轴用）。
+
+        A/B 是按时间定的。某格横轴换成长边角/经度之后，竖线只能画在 800、
+        1600 这种"别的量纲"的刻度上，没有意义；正确的位置是"时间 A 落在
+        哪一行"，再取那一行在这格的 (x, y)。
+        """
+        out: list[tuple[float, float, str]] = []
+        for key in sp.canvas.visible_keys():
+            g = self._group_of_key(key)
+            if g is None:
+                continue
+            s = next((x for x in g.series if x.key == key), None)
+            if s is None:
+                continue
+            tarr = (np.arange(g.rows, dtype=float) if g.x_idx is None
+                    else g.x_arr(g.x_idx)[0])
+            xi = resolve_x(g, sp.x_sel)
+            xarr = g.x_arr(xi)[0]
+            # 只认"真的会画出来"的行：筛选掉的和 NaN 行不标点
+            ok = np.isfinite(tarr) & np.isfinite(s.y) & np.isfinite(xarr)
+            fm = self._masks.get(g.uid)
+            if fm is not None and fm.size == ok.size:
+                ok &= fm
+            idx = np.flatnonzero(ok)
+            if not idx.size:
+                continue
+            tvalid = tarr[idx]
+            for val, color in ((self.ab_a, PlotCanvas.AB_COLOR_A),
+                               (self.ab_b, PlotCanvas.AB_COLOR_B)):
+                if not np.isfinite(val):
+                    continue
+                j = int(np.searchsorted(tvalid, val))
+                j = min(max(j, 0), tvalid.size - 1)
+                if j > 0 and abs(tvalid[j - 1] - val) < abs(tvalid[j] - val):
+                    j -= 1
+                row = int(idx[j])
+                out.append((float(xarr[row]), float(s.y[row]), color))
+        return out
+
+    def _on_ab_dragged(self, _canvas, which: str, x: float) -> None:
+        """某一格的竖线被拖动：更新值，再把位置广播给所有格。"""
+        if self._ab_sync or not self.ab_on or not np.isfinite(x):
+            return
+        eps = max(1e-9, abs(self.ab_b - self.ab_a) * 1e-6)
+        if which == "a":
+            self.ab_a = min(float(x), self.ab_b - eps)
+        else:
+            self.ab_b = max(float(x), self.ab_a + eps)
+        self._sync_ab_all()
+        self._ab_timer.start()      # 拖动中每帧都算统计太费，手停 160ms 再算
+
+    def set_ab(self, a: float, b: float) -> None:
+        """程序性设定区间（测试与"按当前视野重设"都走这里）。"""
+        self.ab_a, self.ab_b = float(min(a, b)), float(max(a, b))
+        if self.ab_on:
+            self._sync_ab_all()
+            self._emit_ab_stats()
+
+    def _ab_rows(self) -> list[dict]:
+        """统计每一格每条曲线在 [A, B] 内的指标（一个曲线一行）。
+
+        数据直接从 Group 取而不是画布缓存：均方根误差要拿"真值列"做参考，
+        必须和 y 按同一批行对齐，而画布缓存里只有筛完的数组、没有行号。
+        """
+        lo = min(self.ab_a, self.ab_b)
+        hi = max(self.ab_a, self.ab_b)
+        single = self.ab_mode == "one"
+        rows: list[dict] = []
+        for sp in self.subplots:
+            kind, _xlabel = sp.x_axis_meta()
+            for key in sp.canvas.visible_keys():
+                g = self._group_of_key(key)
+                if g is None:
+                    continue
+                s = next((x for x in g.series if x.key == key), None)
+                if s is None:
+                    continue
+                gxi = resolve_x(g, sp.x_sel)
+                x_all, xkind, _ = g.x_arr(gxi)
+                col = g.num[s.idx]
+                if col is None:
+                    continue
+                # AB 是"时间区间"：横轴不是时间的格子（经度/Roll…）要按文件
+                # 自己的时间列选行，否则拿 Roll 的 -40~40 去套 800~1600 只会空
+                time_axis = (xkind == "time"
+                             or (xkind == "value" and _timeish(sp.canvas._xlabel)))
+                if time_axis:
+                    tsel = x_all
+                else:
+                    ti = g.x_idx
+                    tsel = g.x_arr(ti)[0] if ti is not None else x_all
+                m = np.isfinite(col) & np.isfinite(tsel)
+                if time_axis:
+                    m &= np.isfinite(x_all)
+                fm = self._masks.get(g.uid)
+                if fm is not None and fm.size == col.size:
+                    m &= fm
+                if single:
+                    # 单线模式：只取离 A 最近的那一个点，其余统计量没有意义
+                    idx = np.flatnonzero(m)
+                    if idx.size == 0:
+                        continue
+                    tv = tsel[idx]
+                    j = int(np.searchsorted(tv, self.ab_a))
+                    j = min(max(j, 0), tv.size - 1)
+                    if j > 0 and abs(tv[j - 1] - self.ab_a) < abs(tv[j] - self.ab_a):
+                        j -= 1
+                    row = int(idx[j])
+                    name, tag = sp.canvas._meta.get(key, (key, ""))
+                    rows.append({
+                        "sub": sp.display_name(),
+                        "name": f"{tag}/{name}" if tag else name,
+                        "xkind": kind,
+                        "t0": float(self.ab_a), "t1": None, "span": None, "n": None,
+                        "y0": float(col[row]), "y1": None, "dt": None,
+                        "vmax": None, "vmin": None, "mean": None, "std": None,
+                        "rmse": None, "fdom": None, "integ": None,
+                    })
+                    continue
+                m &= (tsel >= lo) & (tsel <= hi)
+                if not m.any():
+                    continue
+                y = col[m]
+                t_win = tsel[m]
+                # 时间列可能有回绕/乱序：排序后再算间隔与积分，否则会出现负步长
+                order = None
+                if t_win.size > 2 and not bool(np.all(np.diff(t_win) >= 0)):
+                    order = np.argsort(t_win)
+                    t_win = t_win[order]
+                    y = y[order]
+                n = int(y.size)
+                dx = np.diff(t_win) if n > 1 else np.empty(0)
+                # 梯形积分自己算，不依赖 np.trapz（NumPy 2 已改名 trapezoid）
+                integ = float(np.sum(dx * (y[1:] + y[:-1]) / 2.0)) if n > 1 else 0.0
+                # 主频：去线性趋势后取谱峰（直流不算，否则永远是 0）
+                fdom = None
+                if n >= 8 and dx.size:
+                    dtm = float(np.median(dx))
+                    if np.isfinite(dtm) and dtm > 0:
+                        seg = y - np.polyval(np.polyfit(t_win, y, 1), t_win)
+                        spec = np.abs(np.fft.rfft(seg))
+                        freqs = np.fft.rfftfreq(n, d=dtm)
+                        if freqs.size > 1:
+                            fdom = float(freqs[1 + int(np.argmax(spec[1:]))])
+                name, tag = sp.canvas._meta.get(key, (key, ""))
+                rows.append({
+                    "sub": sp.display_name(),
+                    "name": f"{tag}/{name}" if tag else name,
+                    "xkind": kind,
+                    # 时间和间隔用**游标位置**（图上写的就是这两个数），
+                    # 数值仍取最近采样点——两边必须能对上
+                    "t0": float(self.ab_a), "t1": float(self.ab_b),
+                    "span": float(abs(self.ab_b - self.ab_a)), "n": n,
+                    "y0": float(y[0]), "y1": float(y[-1]),
+                    "dt": float(dx.mean()) if dx.size else 0.0,
+                    "vmax": float(y.max()), "vmin": float(y.min()),
+                    "mean": float(y.mean()),
+                    "std": float(y.std(ddof=1)) if n > 1 else 0.0,
+                    "rmse": self._rmse_for(g, key, m, order, y),
+                    "fdom": fdom,
+                    "integ": integ,
+                })
+        return rows
+
+    def ab_curve_list(self) -> list[tuple[str, str]]:
+        """当前区"有画出来"的曲线：(key, 显示名)，供真值对话框用。"""
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for sp in self.subplots:
+            for key in sp.canvas.visible_keys():
+                if key in seen:
+                    continue
+                seen.add(key)
+                name, tag = sp.canvas._meta.get(key, (key, ""))
+                out.append((key, f"{tag}/{name}" if tag else name))
+        return out
+
+    def _group_of_key(self, key: str):
+        for g in self._groups:
+            if any(s.key == key for s in g.series):
+                return g
+        return None
+
+    def _rmse_for(self, g: Group, key: str, mask: np.ndarray,
+                  order: np.ndarray | None, y: np.ndarray) -> float | None:
+        """均方根误差：需要**这条曲线自己的**真值（常量，或同文件某一列）。
+
+        没有设真值就返回 None（表格里显示"—"）——"均方根"和"均方根误差"
+        是两回事，没有参考值就不该硬算一个数出来。
+        """
+        mode, val = self.truth_modes.get(key, ("none", None))
+        if mode == "const":
+            ref = np.full(y.size, float(val))
+        elif mode == "col":
+            ci = next((i for i, n in enumerate(g.header) if n == val), None)
+            if ci is None or g.num[ci] is None:
+                return None
+            ref = g.num[ci][mask]
+            if order is not None:
+                ref = ref[order]
+        else:
+            return None
+        ok = np.isfinite(ref)
+        if not ok.any() or ok.size != y.size:
+            return None
+        return float(np.sqrt(np.mean((y[ok] - ref[ok]) ** 2)))
+
+    def _emit_ab_stats(self) -> None:
+        self.ab_stats.emit(self._ab_rows() if self.ab_on else [])
+
+    def _ab_update(self) -> None:
+        """曲线/筛选/横轴变了：AB 标记与统计都要跟着重算（关着就什么都不做）。"""
+        if self.ab_on:
+            self._sync_ab_all()
+            self._emit_ab_stats()
+
+    # -- 单边谱 --------------------------------------------------------
+    def is_spectrum_area(self) -> bool:
+        """本绘图区是不是"频谱"区（里面的曲线都是谱线）。"""
+        if not self._groups:
+            return False
+        return all(g.kind == "spectrum" for g in self._groups)
+
+    def make_spectrum(self) -> None:
+        """对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区。
+
+        每条曲线各自成组：同一格里几条曲线有效点数未必相同，共用一条
+        频率轴就得插值对齐，反而把谱形状改了。
+        """
+        if self.is_spectrum_area():
+            self._notify("这已经是频谱图，不能再做一次频谱分析")
+            return
+        sp = self.active or next(
+            (s for s in self.subplots if s.canvas.visible_keys()), None)
+        if sp is None or not sp.canvas.visible_keys():
+            self._notify("当前子图没有曲线，无法做频谱")
+            return
+        lo = hi = None
+        if self.ab_on:
+            lo, hi = min(self.ab_a, self.ab_b), max(self.ab_a, self.ab_b)
+        kind, xlabel = sp.x_axis_meta()
+        if kind == "time" or _timeish(xlabel):
+            # SysTime/t 这类以秒为单位的数值轴，频率就是 Hz
+            freq_label = "频率 (Hz)"
+        elif kind == "value" and xlabel:
+            freq_label = f"频率 (1/{xlabel})"
+        else:
+            freq_label = "频率 (1/采样)"
+        win = self.window()
+        if not hasattr(win, "add_area"):
+            return
+
+        curves: list[tuple[str, str, np.ndarray, np.ndarray, str]] = []
+        for key in sp.canvas.visible_keys():
+            pair = sp.canvas._data.get(key)
+            if pair is None:
+                continue
+            xs, ys = pair
+            m = np.ones(xs.size, dtype=bool)
+            if lo is not None:
+                m = (xs >= lo) & (xs <= hi)
+            x, y = xs[m], ys[m]
+            if x.size < 8:
+                continue
+            if not bool(np.all(np.diff(x) >= 0)):
+                o = np.argsort(x)
+                x, y = x[o], y[o]
+            dx = float(np.median(np.diff(x)))
+            if not np.isfinite(dx) or dx <= 0:
+                continue
+            # 先摘掉线性趋势：一段飞行数据里缓慢的漂移/斜坡会在 0 Hz 附近
+            # 堆出一根几十倍于交流成分的巨柱，把真正关心的振荡峰压成一条平线
+            if x.size > 2:
+                k, b = np.polyfit(x, y, 1)
+                y = y - (k * x + b)
+            freqs = np.fft.rfftfreq(int(x.size), d=dx)
+            amp = _single_sided_amp(y)
+            name, tag = sp.canvas._meta.get(key, (key, ""))
+            curves.append((name, tag, freqs, amp,
+                           sp.canvas._color.get(key, PALETTE[0])))
+        if not curves:
+            self._notify("没有足够的数据点做频谱（每条至少 8 点）")
+            return
+
+        # 图例只写列名；只有不同文件里同名时才补上文件名，谱图里没有"幅值/
+        # 文件"这类前缀的分辨需求
+        dup = {n for n, *_ in curves if [c[0] for c in curves].count(n) > 1}
+        groups: list[Group] = []
+        for name, tag, freqs, amp, color in curves:
+            label = f"{tag}/{name}" if (tag and name in dup) else name
+            uid = win._next_uid() if hasattr(win, "_next_uid") else f"spec{name}"
+            g = Group(uid=uid, path="", short=label, rows=int(freqs.size),
+                      header=[freq_label, "幅值"], num=[freqs, amp],
+                      tag="", series=[], kind="spectrum")
+            g.x_idx = 0
+            g.x_kind, g.x_label = "value", freq_label
+            g.x_any = [(0, freq_label)]
+            g._xcache[0] = (freqs, "value", freq_label)
+            g.series = [Series(
+                key=f"{uid}/1", uid=uid, idx=1, name=label, y=amp,
+                color=color, lo=float(amp.min()), hi=float(amp.max()),
+            )]
+            groups.append(g)
+
+        area = win.add_area(f"频谱 · {sp.display_name()}")
+        try:
+            area.derived = {
+                "kind": "spectrum",
+                "source": win.areas().index(self),
+                "sub": self.subplots.index(sp),
+                "x": sp.x_sel,
+                "ab": [lo, hi] if lo is not None else None,
+            }
+        except ValueError:
+            area.derived = None
+        area.set_groups(groups)
+        # 图例只留曲线名；纵轴写上"幅值"——频谱图没有单位说明就基本没法读
+        area.apply_style(replace(sp.pstyle, legend_tag=False, log_y=False,
+                                 y_label="幅值"))
+        for s2 in area.subplots:
+            s2.x_sel = freq_label
+            s2.visible = {s.key for g in groups for s in g.series}
+            s2.refresh()
+            s2.autoscale()
+        span_note = "（取 A-B 区间）" if lo is not None else "（取全部数据）"
+        self._notify(f"已生成 {len(groups)} 条单边谱{span_note}，见新绘图区")
+
+
+    # -- 工具条动作 ----------------------------------------------------
+    def _autoscale_all(self) -> None:
+        """每格按自己的数据缩放。
+
+        联动开着时先静音广播：否则 A 缩完把 B 拉过去、B 又拉 C……
+        一路串下去，最后所有格子都停在最后一格的范围，看着像"自动缩放失灵"。
+        逐格缩完之后再统一对齐一次。
+        """
+        was = self.link_mode
+        self._link_guard = True
+        try:
+            for sp in self.subplots:
+                sp.autoscale()
+        finally:
+            self._link_guard = False
+        if was:
+            self.sync_link_now()
+
+    def _sync_analysis_buttons(self) -> None:
+        """频谱区里「频谱」按钮置灰：谱线不能再做一次谱。"""
+        spec = self.is_spectrum_area()
+        self.btn_spec.setEnabled(not spec)
+        self.btn_spec.setToolTip(
+            "这已经是频谱图，不能再做频谱分析" if spec else
+            "对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区\n"
+            "AB 分析开启时只对 [A, B] 区间做谱"
+        )
+
+    def _on_sub_changed(self) -> None:
+        self.changed.emit()
+        self._ab_update()       # AB 开着时统计要跟着曲线/筛选变化重算
+
+    def clear_all_curves(self) -> None:
+        """一键清掉本区所有子图的曲线。
+
+        以前只能逐格右键「清空本子图」，2×2 以上要清四次。这里只清勾选
+        集合，数据仍留在工作区，随时能勾回来；联动不需要特别处理——量程
+        回到占位 0~1 时同步一下就行，不会互相拽着跑。
+        """
+        hit = sum(len(sp.visible) for sp in self.subplots)
+        if not hit:
+            self._notify("本绘图区没有曲线可清")
+            return
+        for sp in self.subplots:
+            sp.visible.clear()
+            sp.refresh()
+        self.changed.emit()
+        self._notify(f"已清空本区 {hit} 条曲线")
+
+    def _notify(self, text: str) -> None:
+        """借用主窗口状态栏的临时提示（绘图区自己没有状态栏）。"""
+        win = self.window()
+        if hasattr(win, "_flash"):
+            win._flash(text, 4000)
+
+    # -- 光标联动 ------------------------------------------------------
+    def _on_hover(self, canvas: PlotCanvas, x: float, values: dict) -> None:
+        # 缩放/拖动中不刷兄弟子图的参考线：那会让每一帧多出几次整幅重绘，
+        # 是"拖起来一顿一顿"的另一半原因。手一停（220ms 后）自动恢复。
+        if not self._interacting():
+            for sp in self.subplots:
+                if sp.canvas is not canvas:
+                    sp.canvas.show_guide(None if not values else x)
+        win = self.window()
+        if hasattr(win, "_on_cursor"):
+            win._on_cursor(canvas, x, values)
+
+    # -- 样式 ----------------------------------------------------------
+    def apply_style(self, style: PlotStyle, targets: list[SubPlot] | None = None) -> None:
+        for sp in (targets if targets is not None else self.subplots):
+            sp.set_style(style)
+        if targets is None:
+            self.default_style = replace(style)
+
+    # -- 导出辅助 ------------------------------------------------------
+    def set_export_mode(self, on: bool) -> None:
+        """导出前处理"交互态"：光标、参考线、活动子图的蓝边都不该印进图里。
+
+        子图本身已经没有常驻控件（v6），所以这里只需要收拾这些东西。
+        """
+        if on:
+            # 出图前把纵轴宽度对齐一次：导出的那一刻布局会被重新激活，
+            # 万一还停在"没算过"的状态，图上就会出现参差的左边界。
+            self.align_left_axes()
+            self._keep_active = self.active
+            self._keep_glow = self._glow
+            for sp in self.subplots:
+                # 交互期曲线走的是"关抗锯齿"的快速路径，出图必须切回来
+                sp.canvas._end_busy()
+                sp.canvas._hide_cursor()
+                sp.canvas.show_guide(None)
+                sp.set_active(False)        # 活动格的强调色外框不该印进图里
+        else:
+            keep = getattr(self, "_keep_active", None)
+            glow = getattr(self, "_keep_glow", True)
+            for sp in self.subplots:
+                sp.set_active(glow and sp is keep)
+
+
+# ------------------------------------------------------------------ 样式对话框
+
+
+# 字体家族名里的粗细/斜体后缀：去掉最后一个词后若仍是另一个家族，
+# 且该词在这些后缀里，就认定是变体（如 "Segoe UI" + "Semibold"）
+_VARIANT_TAILS = {
+    "bold", "semibold", "semilight", "light", "regular", "italic", "oblique",
+    "black", "thin", "heavy", "medium", "extralight", "extrabold",
+    "demibold", "narrow", "condensed",
+}
+
+
+def _font_families_for_dialog() -> list[str]:
+    """样式对话框的字体清单：全部字体、剔除变体家族、中文字体排前。
+
+    QFontDatabase 会把 "Segoe UI Semibold" 这类粗细变体注册成独立家族，
+    几百项的列表里变体和主字体并排挤着，很难挑。字形（粗/斜）交给
+    对话框里独立的复选框，变体家族就不列了。
+    """
+    all_fams = list(QFontDatabase.families())
+    cn_fams = list(QFontDatabase.families(QFontDatabase.WritingSystem.SimplifiedChinese))
+    if len(all_fams) < 2:                 # offscreen 等无字体环境
+        return list(dict.fromkeys(cn_fams or [QApplication.font().family()]))
+    fam_set = set(all_fams)
+    cn_set = set(cn_fams)
+
+    def is_variant(f: str) -> bool:
+        parts = f.split(" ")
+        if len(parts) < 2:
+            return False
+        return (" ".join(parts[:-1]) in fam_set
+                and parts[-1].lower() in _VARIANT_TAILS)
+
+    kept = [f for f in all_fams if f and not is_variant(f)]
+    return [f for f in kept if f in cn_set] + [f for f in kept if f not in cn_set]
+
+
+class StyleDialog(QDialog):
+    """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽。"""
+
+    def __init__(self, style: PlotStyle, parent: QWidget | None = None,
+                 scopes: tuple[str, ...] = ("sub", "area", "all")) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("绘图样式")
+        self.setMinimumWidth(360)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+
+        # 名字别用 font/size/width：QWidget 自带同名方法，被实例属性遮住后
+        # Qt 内部或调试代码里一调 self.width() 就会 TypeError。
+        # 列出系统全部字体，但**粗细/斜体变体家族不要**（"Segoe UI Semibold"
+        # 这类）——字形交给下面的粗体/斜体开关；变体挤在列表里只会把主字体
+        # 淹没。支持中文的字体排在前面（中文界面里最常选），其余跟在后面。
+        self.font_combo = QComboBox()
+        self.font_combo.addItem("（跟随应用默认）", "")
+        for fam in _font_families_for_dialog():
+            self.font_combo.addItem(fam, fam)
+        if style.font_family:
+            fi = self.font_combo.findData(style.font_family)
+            if fi >= 0:
+                self.font_combo.setCurrentIndex(fi)
+            else:                      # 系统里已不存在的字体：补一项保证可见
+                self.font_combo.insertItem(1, style.font_family, style.font_family)
+                self.font_combo.setCurrentIndex(1)
+        self.font_combo.setMaximumWidth(220)
+        form.addRow("字体", self.font_combo)
+
+        # 字形独立于字体家族：变体家族不进上面的列表，粗斜体在这里勾
+        shape = QWidget()
+        sl = QHBoxLayout(shape)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(12)
+        self.bold_chk = QCheckBox("粗体")
+        self.bold_chk.setChecked(style.font_bold)
+        self.italic_chk = QCheckBox("斜体")
+        self.italic_chk.setChecked(style.font_italic)
+        sl.addWidget(self.bold_chk)
+        sl.addWidget(self.italic_chk)
+        sl.addStretch(1)
+        form.addRow("字形", shape)
+
+        self.size_spin = QSpinBox()
+        self.size_spin.setRange(50, 300)
+        self.size_spin.setValue(style.font_size)
+        self.size_spin.setSuffix(" %")
+        self.size_spin.setToolTip(
+            "相对字号：100 = 按子图大小自动\n"
+            "单格时自动偏大、多格时自动偏小，保持各布局下观感一致"
+        )
+        self.size_spin.setMaximumWidth(110)
+        form.addRow("字号", self.size_spin)
+
+        self.grid = QComboBox()
+        for text, key in GRID_CHOICES:
+            self.grid.addItem(text, key)
+        gi = self.grid.findData(style.grid)
+        self.grid.setCurrentIndex(gi if gi >= 0 else 3)
+        self.grid.setMaximumWidth(180)
+        form.addRow("网格线", self.grid)
+
+        self.alpha = QSpinBox()
+        self.alpha.setRange(5, 100)
+        self.alpha.setValue(int(round(style.grid_alpha * 100)))
+        self.alpha.setSuffix(" %")
+        self.alpha.setMaximumWidth(110)
+        form.addRow("网格浓度", self.alpha)
+
+        self.box = QCheckBox("显示绘图边框")
+        self.box.setChecked(style.box)
+        form.addRow("边框", self.box)
+
+        self.axis_labels = QCheckBox("显示轴标题")
+        self.axis_labels.setChecked(style.axis_labels)
+        form.addRow("轴标题", self.axis_labels)
+
+        self.log_y = QCheckBox("对数 Y 轴")
+        self.log_y.setChecked(style.log_y)
+        form.addRow("坐标轴", self.log_y)
+
+        self.legend_tag = QCheckBox("图例前带数据名")
+        self.legend_tag.setChecked(style.legend_tag)
+        self.legend_tag.setToolTip(
+            "多组数据画在同一格时，图例显示为「文件名/列名」，免得同名曲线分不清\n"
+            "关掉就只写列名（名字太长时可关）"
+        )
+        form.addRow("图例", self.legend_tag)
+
+        self.lw_spin = QDoubleSpinBox()
+        self.lw_spin.setRange(20, 300)
+        self.lw_spin.setSingleStep(10)
+        self.lw_spin.setDecimals(0)
+        self.lw_spin.setValue(style.line_width)
+        self.lw_spin.setSuffix(" %")
+        self.lw_spin.setToolTip("相对线宽：100 = 按子图大小自动")
+        self.lw_spin.setMaximumWidth(110)
+        form.addRow("曲线线宽", self.lw_spin)
+
+        self.scope = QComboBox()
+        names = {"sub": "当前子图", "area": "整个绘图区", "all": "所有绘图区"}
+        for s in scopes:
+            self.scope.addItem(names.get(s, s), s)
+        # 默认所有绘图区：调样式多半是想全局统一，逐区调是少数场景
+        di = self.scope.findData("all")
+        if di >= 0:
+            self.scope.setCurrentIndex(di)
+        self.scope.setMaximumWidth(180)
+        form.addRow("应用范围", self.scope)
+
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.button(QDialogButtonBox.Ok).setText("确定")
+        box.button(QDialogButtonBox.Cancel).setText("取消")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addSpacing(4)
+        lay.addWidget(box)
+
+    def result_style(self) -> PlotStyle:
+        fam = self.font_combo.currentData() or ""
+        return PlotStyle(
+            font_family=fam,
+            font_size=int(self.size_spin.value()),
+            font_bold=self.bold_chk.isChecked(),
+            font_italic=self.italic_chk.isChecked(),
+            grid=self.grid.currentData(),
+            grid_alpha=self.alpha.value() / 100.0,
+            box=self.box.isChecked(),
+            axis_labels=self.axis_labels.isChecked(),
+            log_y=self.log_y.isChecked(),
+            line_width=float(self.lw_spin.value()),
+            legend_tag=self.legend_tag.isChecked(),
+        )
+
+    def scope_value(self) -> str:
+        return self.scope.currentData()
+
+
+# ------------------------------------------------------------------ 外壳层
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("curveview")
+        self._fit_screen()
+
+        self._groups: list[Group] = []
+        self._uid = 0
+        self._hl_key: str | None = None
+        self._syncing = False           # 拦程序化改动触发的 itemChanged
+        self._tree_dirty = False        # 勾选是自己点的：树已经是对的，别再重建
+        self._workdir = os.path.dirname(os.path.abspath(__file__))
+        self._last_export_dir = self._workdir
+        self._color_of: dict[str, str] = {}   # 列名 -> 颜色，跨文件保持稳定
+        self._area_seq = 0
+        self._ws_folded = False         # 工作区树是否被"全部折叠"了
+        self._project_path: str | None = None   # 最近一次存/载的工程文件
+
+        self._build_path_bar()
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        # v15：绘图区的名字不再单独占一整行 tab 栏——藏掉它，切换/新增/
+        # 关闭/改名并入每个绘图区头部工具条左侧的下拉框。QTabWidget 只
+        # 剩"管页面栈"这一个职责。
+        self.tabs.tabBar().hide()
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        self.side_panel = self._build_side_panel()
+        split.addWidget(self.side_panel)
+        split.addWidget(self.tabs)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([350, 1000])
+        self._split = split
+
+        central = QWidget()
+        lay = QVBoxLayout(central)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self._path_bar)
+        # 绘图区与底栏放进竖向 splitter：底栏高度可以拖着调
+        self._vsplit = QSplitter(Qt.Vertical)
+        self._vsplit.setChildrenCollapsible(False)
+        self._vsplit.setHandleWidth(6)
+        self._vsplit.addWidget(split)
+        # 底部 AB 统计面板：默认收起，开启 AB 分析时自动展开（视图菜单可关）
+        self._bottom_hidden_by_user = False
+        self.bottom_panel = self._build_bottom_panel()
+        self.bottom_panel.setVisible(False)
+        self._vsplit.addWidget(self.bottom_panel)
+        self._vsplit.setStretchFactor(0, 1)
+        self._vsplit.setStretchFactor(1, 0)
+        self._vsplit.setSizes([720, 220])
+        lay.addWidget(self._vsplit, 1)
+        self.setCentralWidget(central)
+
+        self._build_toolbar()
+
+        bar = QStatusBar()
+        self._readout = QLabel("—")
+        self._hint = QLabel("")
+        self._hint.setStyleSheet(f"color:{FG_MUTED};")
+        bar.addWidget(self._readout, 1)
+        bar.addPermanentWidget(self._hint)
+        self.setStatusBar(bar)
+
+        self.add_area("绘图区 1")
+        self.set_workdir(self._workdir)
+        # 点绘图区以外的地方（左侧面板、工具条、标签栏、绘图区头部）要把
+        # 子图的高亮收掉。事件走的是各控件自己，只能挂到 QApplication 上；
+        # 别处窗口的事件靠 window() is self 挡掉。
+        QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self, obj, ev) -> bool:      # noqa: N802
+        """点绘图区以外的地方就把子图高亮收掉。
+
+        判据只能用"鼠标落点"而不是"事件发给谁"：被点中的控件若忽略这一下，
+        Qt 会把事件一路往上转给父控件，同一个按下会在子图、body、窗口上各
+        来一遍——按接收者判断就会"刚点进子图又被判成点在外面"。坐标不会变。
+        """
+        if ev.type() == QEvent.MouseButtonPress and isinstance(obj, QWidget) \
+                and obj.window() is self:
+            a = self.area()
+            if a is not None:
+                gp = obj.mapToGlobal(ev.position().toPoint())
+                if not a.rect().contains(a.mapFromGlobal(gp)):
+                    for ar in self.areas():
+                        ar.clear_active_highlight()
+        return super().eventFilter(obj, ev)
+
+    def _fit_screen(self) -> None:
+        """初始尺寸收敛到屏幕可用区域。
+
+        默认 1280x760 在 1248x784 可用区域的屏幕上会被裁掉右边缘，
+        绘图区右侧就"显示不出来"了。这里按可用区域留 40 px 余量。
+        """
+        av = QApplication.primaryScreen().availableGeometry()
+        w = min(1440, max(560, av.width() - 40))
+        h = min(940, max(440, av.height() - 40))
+        self.setMinimumSize(min(680, w), min(460, h))
+        self.resize(w, h)
+
+    # -- 顶部工作目录栏（横贯全宽）-------------------------------------
+    def _build_path_bar(self) -> None:
+        bar = QWidget()
+        bar.setObjectName("pathBar")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(10, 6, 10, 6)
+        lay.setSpacing(4)
+
+        cap = QLabel("工作目录")
+        cap.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(cap)
+
+        self.path_edit = QLineEdit()
+        self.path_edit.setPlaceholderText("输入目录后回车")
+        self.path_edit.returnPressed.connect(self._on_path_enter)
+        lay.addWidget(self.path_edit, 1)
+
+        # 两个图标按钮：只放图形，不放字符（"…" 缩到按钮里就剩一个黑点）
+        self.btn_up = QPushButton()
+        self.btn_up.setIcon(_glyph_icon("up", 15, FG))
+        self.btn_up.setIconSize(QSize(15, 15))
+        self.btn_up.setFixedSize(30, 26)
+        self.btn_up.setToolTip("上一级目录")
+        self.btn_up.clicked.connect(self._go_up)
+        lay.addWidget(self.btn_up)
+
+        self.btn_browse = QPushButton()
+        self.btn_browse.setIcon(_glyph_icon("folder", 15, FG))
+        self.btn_browse.setIconSize(QSize(15, 15))
+        self.btn_browse.setFixedSize(30, 26)
+        self.btn_browse.setToolTip("浏览目录…")
+        self.btn_browse.clicked.connect(self._browse_dir)
+        lay.addWidget(self.btn_browse)
+
+        self._path_bar = bar
+
+    # -- 左侧面板：文件 + 工作区 ---------------------------------------
+    @staticmethod
+    def _section_header(title: str, tip: str = "") -> QToolButton:
+        """可折叠小节的标题：箭头 + 标题，点一下收起/展开整节。
+
+        左栏窄，文件区和工作区常打架——两边都能一键收起，把竖向空间
+        让给当下要看的那一个。
+        """
+        b = QToolButton()
+        b.setText(title)
+        b.setCheckable(True)
+        b.setChecked(True)
+        b.setAutoRaise(True)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        b.setArrowType(Qt.DownArrow)
+        b.setStyleSheet(
+            f"QToolButton {{ border: none; background: transparent;"
+            f" color: {FG_MUTED}; font-size: 12px; padding: 0; }}"
+        )
+        if tip:
+            b.setToolTip(tip)
+        return b
+
+    def _toggle_file_section(self, on: bool) -> None:
+        self.btn_files.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+        self.file_tree.setVisible(on)
+        # 折叠时把整节高度封顶到标题行：QSplitter 的 sizes() 会保留旧值，
+        # 光藏树的话这一节仍占着一大块空白
+        self._fsec.setMaximumHeight(
+            16777215 if on else self.btn_files.sizeHint().height() + 6)
+        self._balance_vsplit()
+
+    def _toggle_ws_section(self, on: bool) -> None:
+        self.btn_ws.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+        self.filter.setVisible(on)
+        self.tree.setVisible(on)
+        self._wsec.setMaximumHeight(
+            16777215 if on else self.btn_ws.sizeHint().height() + 6)
+        self._balance_vsplit()
+
+    def _balance_vsplit(self) -> None:
+        """哪一节收起了，就把竖向空间全让给展开的那节。
+
+        折叠节的高度已被 maximumHeight 封顶到一行标题，这里只需把
+        splitter 的尺寸意向设对：两节全收时两行标题紧凑排在面板顶部，
+        面板本身不消失。
+        """
+        f_on, w_on = self.btn_files.isChecked(), self.btn_ws.isChecked()
+        vs = self._vsplit
+        h = max(1, vs.height())
+        if f_on and w_on:
+            vs.setSizes([int(h * 200 / 640), int(h * 440 / 640)])
+        elif f_on:
+            vs.setSizes([h, 0])
+        elif w_on:
+            vs.setSizes([0, h])
+        else:
+            vs.setSizes([1, 1])
+
+    def _build_side_panel(self) -> QWidget:
+        panel = QWidget()
+        panel.setObjectName("sidePanel")
+        panel.setMaximumWidth(760)
+        lay = QVBoxLayout(panel)
+        lay.setContentsMargins(10, 8, 8, 10)
+        lay.setSpacing(4)
+
+        # 文件
+        fsec = QWidget()
+        flay = QVBoxLayout(fsec)
+        flay.setContentsMargins(0, 0, 0, 0)
+        flay.setSpacing(4)
+        # 标题本身可点：收起后文件区只剩这一行，空间全让给工作区
+        self.btn_files = self._section_header(
+            "文件",
+            "点击折叠/展开文件区\n"
+            "文件夹：双击进入；数据文件：双击载入（多选后按 Enter 一起载入）\n"
+            "灰色文件不能载入，只是列出来便于对照\n"
+            "右键可在资源管理器中打开"
+        )
+        self.btn_files.toggled.connect(self._toggle_file_section)
+        flay.addWidget(self.btn_files)
+
+        self.file_tree = QTreeWidget()
+        self.file_tree.setHeaderLabels(["文件", "大小"])
+        self.file_tree.setRootIsDecorated(False)
+        self.file_tree.setUniformRowHeights(True)
+        self.file_tree.setAlternatingRowColors(True)
+        self.file_tree.setSelectionMode(QTreeWidget.ExtendedSelection)
+        self.file_tree.setColumnWidth(0, 200)
+        self.file_tree.setColumnWidth(1, 62)
+        self.file_tree.itemDoubleClicked.connect(self._open_file_item)
+        self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.file_tree.customContextMenuRequested.connect(self._on_file_menu)
+        self.file_tree.setToolTip(
+            "文件夹：双击进入\n"
+            "数据文件（csv/txt/tsv/dat）：双击载入，选中多个后按 Enter 一起载入\n"
+            "灰色文件不能载入，只是列出来便于对照\n"
+            "右键可在资源管理器中打开"
+        )
+        # 「载入所选」按钮已去掉：双击是主路径，多选交给 Enter，
+        # 面板上留一行按钮占地方还容易误点。
+        act_enter = QAction(self.file_tree)
+        act_enter.setShortcut(QKeySequence(Qt.Key_Return))
+        act_enter.setShortcutContext(Qt.WidgetShortcut)
+        act_enter.triggered.connect(self._load_selected_files)
+        self.file_tree.addAction(act_enter)
+        flay.addWidget(self.file_tree, 1)
+
+        # 工作区（已载入的曲线，按文件分组）
+        wsec = QWidget()
+        wlay = QVBoxLayout(wsec)
+        wlay.setContentsMargins(0, 4, 0, 0)
+        wlay.setSpacing(4)
+
+        head = QWidget()
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(6)
+        self.btn_ws = self._section_header("工作区", "点击折叠/展开工作区")
+        self.btn_ws.toggled.connect(self._toggle_ws_section)
+        hl.addWidget(self.btn_ws)
+        hl.addStretch(1)
+
+        self.btn_fold = QToolButton()
+        self.btn_fold.setText("全部折叠")
+        self.btn_fold.setToolTip("一键折叠/展开所有文件分组")
+        self.btn_fold.setAutoRaise(True)
+        self.btn_fold.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        self.btn_fold.clicked.connect(self._toggle_fold_all)
+        hl.addWidget(self.btn_fold, 0, Qt.AlignTop)
+        wlay.addWidget(head)
+
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("过滤列名…")
+        self.filter.setClearButtonEnabled(True)
+        self.filter.textChanged.connect(self._apply_filter)
+        wlay.addWidget(self.filter)
+
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.itemChanged.connect(self._on_tree_changed)
+        self.tree.itemDoubleClicked.connect(self._on_tree_double_clicked)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._on_tree_menu)
+        self.tree.setToolTip(
+            "勾选 → 画到当前子图；双击列名高亮；右键组名可移除文件"
+        )
+        wlay.addWidget(self.tree, 1)
+
+        vsplit = QSplitter(Qt.Vertical)
+        vsplit.setChildrenCollapsible(False)
+        vsplit.addWidget(fsec)
+        vsplit.addWidget(wsec)
+        vsplit.setSizes([200, 440])
+        self._fsec, self._wsec = fsec, wsec
+        self._vsplit = vsplit
+        lay.addWidget(vsplit, 1)
+        return panel
+
+    # -- 工具栏（只留全局动作）-----------------------------------------
+    def _build_toolbar(self) -> None:
+        tb = QToolBar("主工具栏")
+        tb.setMovable(False)
+        self.addToolBar(tb)
+
+        def add(text: str, shortcut: str | None, slot, tip: str = "") -> QAction:
+            act = QAction(text, self)
+            if shortcut:
+                act.setShortcut(QKeySequence(shortcut))
+            if tip:
+                act.setToolTip(tip)
+            act.triggered.connect(slot)
+            tb.addAction(act)
+            return act
+
+        # 只留三件事：载入、样式、导出。
+        # 「新建绘图区」去 tab 栏右上角的 +，「自动缩放」在绘图区自己的工具条上，
+        # 全局菜单里不再重复一份。
+        # 「文件」下拉：导入 / 保存绘图设置 / 载入绘图设置
+        file_btn = QToolButton()
+        file_btn.setText("文件")
+        file_btn.setCursor(Qt.PointingHandCursor)
+        file_btn.setPopupMode(QToolButton.InstantPopup)
+        file_btn.setToolTip("导入数据、保存/载入绘图设置")
+        fmenu = QMenu(file_btn)
+
+        act_import = QAction("导入数据…", self)
+        act_import.setShortcut(QKeySequence("Ctrl+O"))
+        act_import.triggered.connect(self.open_csv)
+        fmenu.addAction(act_import)
+        self.addAction(act_import)
+
+        act_psave = QAction("保存绘图设置…", self)
+        act_psave.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        act_psave.setToolTip("把当前的文件列表、子图布局、数据范围、AB 区间、"
+                             "颜色线型等存成一个工程文件")
+        act_psave.triggered.connect(lambda: self.save_project())
+        fmenu.addAction(act_psave)
+        self.addAction(act_psave)
+
+        act_pload = QAction("载入绘图设置…", self)
+        act_pload.setShortcut(QKeySequence("Ctrl+Shift+O"))
+        act_pload.setToolTip("打开工程文件：自动载入数据并还原绘图")
+        act_pload.triggered.connect(lambda: self.load_project())
+        fmenu.addAction(act_pload)
+        self.addAction(act_pload)
+
+        fmenu.addSeparator()
+        act_quit = QAction("退出", self)
+        act_quit.triggered.connect(self.close)
+        fmenu.addAction(act_quit)
+
+        file_btn.setMenu(fmenu)
+        tb.addWidget(file_btn)
+
+        add("绘图样式…", "Ctrl+E", lambda: self.open_style_dialog(),
+            "字体、字号、网格线、边框、轴标题、对数 Y、线宽")
+        add("导出图片", "Ctrl+S", self.export_image, "导出当前绘图区为图片")
+
+        # 「视图」下拉：面板显隐集中在这里（原来只有一个"左栏"按钮）
+        view_btn = QToolButton()
+        view_btn.setText("视图")
+        view_btn.setCursor(Qt.PointingHandCursor)
+        view_btn.setPopupMode(QToolButton.InstantPopup)
+        view_btn.setToolTip("显示 / 隐藏左栏与底栏")
+        menu = QMenu(view_btn)
+
+        self.act_side = QAction("左栏（文件 / 工作区）", self)
+        self.act_side.setCheckable(True)
+        self.act_side.setChecked(True)
+        self.act_side.setShortcut(QKeySequence("F9"))
+        self.act_side.setToolTip("显示/隐藏左侧面板，快捷键 F9")
+        self.act_side.toggled.connect(self._toggle_side_panel)
+        menu.addAction(self.act_side)
+        self.addAction(self.act_side)       # 让 F9 在窗口范围内生效
+
+        self.act_bottom = QAction("底栏（AB 区间统计）", self)
+        self.act_bottom.setCheckable(True)
+        self.act_bottom.setChecked(False)
+        self.act_bottom.setShortcut(QKeySequence("F10"))
+        self.act_bottom.setToolTip("显示/隐藏底部统计面板，快捷键 F10")
+        self.act_bottom.toggled.connect(self._toggle_bottom_panel)
+        menu.addAction(self.act_bottom)
+        self.addAction(self.act_bottom)
+
+        view_btn.setMenu(menu)
+        tb.addWidget(view_btn)
+
+    def _toggle_side_panel(self, on: bool) -> None:
+        self.side_panel.setVisible(on)
+
+    def _toggle_bottom_panel(self, on: bool) -> None:
+        self.bottom_panel.setVisible(on)
+        # 用户自己关掉的：之后再有 AB 统计也别硬弹出来
+        self._bottom_hidden_by_user = not on
+
+    # -- 底部 AB 统计面板 ----------------------------------------------
+    def _build_bottom_panel(self) -> QWidget:
+        panel = QWidget()
+        panel.setObjectName("bottomPanel")
+        lay = QVBoxLayout(panel)
+        lay.setContentsMargins(10, 6, 10, 10)
+        lay.setSpacing(4)
+
+        head = QHBoxLayout()
+        cap = QLabel("AB 区间统计")
+        cap.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        head.addWidget(cap)
+        self.ab_info = QLabel("")
+        self.ab_info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        head.addWidget(self.ab_info, 1)
+
+        # 均方根误差需要真值，而且**每条曲线各设各的**：点开一张表逐条选
+        self.truth_info = QLabel("")
+        self.truth_info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        head.addWidget(self.truth_info)
+        self.btn_truth = QPushButton("真值…")
+        self.btn_truth.setObjectName("flatBtn")
+        self.btn_truth.setFixedHeight(24)
+        self.btn_truth.setToolTip(
+            "为每条曲线分别设定均方根误差的参考真值：\n"
+            "不设 / 手动输入常量 / 选数据里的某一列"
+        )
+        self.btn_truth.clicked.connect(self._open_truth_dialog)
+        head.addWidget(self.btn_truth)
+
+        self.btn_export_stats = QPushButton("导出统计")
+        self.btn_export_stats.setObjectName("flatBtn")
+        self.btn_export_stats.setFixedHeight(24)
+        self.btn_export_stats.setToolTip("把当前 AB 统计表导出为 CSV（可用 Excel 打开）")
+        self.btn_export_stats.clicked.connect(lambda: self.export_ab_stats())
+        head.addWidget(self.btn_export_stats)
+        lay.addLayout(head)
+
+        self.ab_table = QTableWidget(0, len(AB_COLUMNS))
+        self.ab_table.setHorizontalHeaderLabels([c for c, _ in AB_COLUMNS])
+        self.ab_table.verticalHeader().setVisible(False)
+        self.ab_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.ab_table.setAlternatingRowColors(True)
+        self.ab_table.setMinimumHeight(110)
+        self.ab_table.setMaximumHeight(260)
+        self.ab_table.horizontalHeader().setStretchLastSection(False)
+        lay.addWidget(self.ab_table, 1)
+        panel.setMaximumHeight(300)
+        return panel
+
+    def _on_ab_stats(self, rows) -> None:
+        """接收某个绘图区的 AB 统计：只显示当前绘图区的那一份。"""
+        if self.sender() is not None and self.sender() is not self.area():
+            return
+        rows = list(rows or [])
+        self._fill_ab_table(rows)
+        a = self.area()
+        if rows and a is not None and a.ab_on:
+            kind = rows[0]["xkind"]
+            if a.ab_mode == "one":
+                self.ab_info.setText(
+                    f"A = {_fmt_ab_x(a.ab_a, kind)}    {len(rows)} 条曲线")
+            else:
+                self.ab_info.setText(
+                    f"A = {_fmt_ab_x(a.ab_a, kind)}    B = {_fmt_ab_x(a.ab_b, kind)}"
+                    f"    间隔 {_fmt_ab_span(abs(a.ab_b - a.ab_a), kind)}"
+                    f"    {len(rows)} 条曲线"
+                )
+            if not self.act_bottom.isChecked() and not self._bottom_hidden_by_user:
+                self.act_bottom.setChecked(True)
+            self._sync_truth_ui(a)
+        elif not rows:
+            self.ab_info.setText("开启绘图区头部的「AB 分析」后，这里给出区间统计")
+
+    def _sync_truth_ui(self, area) -> None:
+        """底栏「真值…」按钮的提示：当前有几条曲线设了真值。"""
+        if not hasattr(self, "truth_info"):
+            return
+        if area is None:
+            self.truth_info.setText("")
+            return
+        n = len([k for k, v in area.truth_modes.items() if v and v[0] != "none"])
+        total = len(area.ab_curve_list())
+        self.truth_info.setText(f"{n}/{total} 条设了真值" if total else "")
+
+    def _open_truth_dialog(self) -> None:
+        """每条曲线各自的真值。"""
+        a = self.area()
+        if a is None:
+            return
+        curves = a.ab_curve_list()
+        if not curves:
+            self._flash("先画曲线、打开 AB 分析，再设真值", 5000)
+            return
+        dlg = TruthDialog(curves, a.filter_columns(), a.truth_modes, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        a.truth_modes = dlg.modes()
+        a._ab_update()
+        self._sync_truth_ui(a)
+
+    def export_ab_stats(self, path: str | None = None) -> str | None:
+        """把 AB 统计表导出成 CSV（原始数值，不做万分隔，Excel 可直接算）。"""
+        rows = list(getattr(self, "_ab_rows_cache", []) or [])
+        if not rows:
+            self._flash("当前没有可导出的 AB 统计（先打开 AB 分析）", 6000)
+            return None
+        if path is None:
+            base = os.path.join(self._last_export_dir, "ab_stats.csv")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出统计结果", base, "CSV (*.csv)")
+            if not path:
+                return None
+            self._last_export_dir = os.path.dirname(path)
+        def num(v):
+            return "" if v is None else f"{float(v):.10g}"
+        try:
+            with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                w = csvmod.writer(f)
+                w.writerow([c for c, _ in AB_COLUMNS])
+                for d in rows:
+                    w.writerow([
+                        d["sub"], d["name"],
+                        _fmt_ab_x(d["t0"], d["xkind"]),
+                        _fmt_ab_x(d["t1"], d["xkind"]),
+                        _fmt_ab_span(d["span"], d["xkind"]),
+                        int(d["n"]) if d.get("n") is not None else "",
+                        num(d["y0"]), num(d["y1"]),
+                        num(d["vmax"]), num(d["vmin"]),
+                        num(d["mean"]), num(d["std"]),
+                        num(d.get("rmse")), num(d.get("fdom")),
+                        num(d["integ"]),
+                    ])
+        except OSError as e:
+            self._flash(f"导出失败：{e}", 8000)
+            return None
+        self._flash(f"统计已导出：{os.path.basename(path)}", 6000)
+        return path
+
+    def _fill_ab_table(self, rows: list[dict]) -> None:
+        self._ab_rows_cache = list(rows)
+        t = self.ab_table
+        t.setRowCount(len(rows))
+        single = getattr(self.area(), "ab_mode", "two") == "one"
+        def cell(v, fmt):
+            # 单线模式没有区间统计，这些格直接空着（比写"—"更干净）
+            if v is None:
+                return "" if single else "—"
+            return fmt(v)
+        for r, d in enumerate(rows):
+            kind = d["xkind"]
+            texts = {
+                "sub": str(d["sub"]), "name": str(d["name"]),
+                "t0": _fmt_ab_x(d["t0"], kind),
+                "t1": cell(d["t1"], lambda v: _fmt_ab_x(v, kind)),
+                "span": cell(d["span"], lambda v: _fmt_ab_span(v, kind)),
+                "n": cell(d["n"], _fmt_count),
+                "y0": cell(d["y0"], _fmt_value),
+                "y1": cell(d["y1"], _fmt_value),
+                "vmax": cell(d["vmax"], _fmt_value),
+                "vmin": cell(d["vmin"], _fmt_value),
+                "mean": cell(d["mean"], _fmt_value),
+                "std": cell(d["std"], _fmt_value),
+                "rmse": cell(d.get("rmse"), _fmt_value),
+                "fdom": cell(d.get("fdom"), lambda v: _fmt_value(v) + " Hz"),
+                "integ": cell(d["integ"], _fmt_value),
+            }
+            for c, (_title, key) in enumerate(AB_COLUMNS):
+                item = QTableWidgetItem(texts[key])
+                if key not in ("sub", "name"):
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                t.setItem(r, c, item)
+        if rows:
+            t.resizeColumnsToContents()
+
+
+    # -- 绘图区管理 ----------------------------------------------------
+    def add_area(self, name: str | None = None, rows: int = 1, cols: int = 1) -> PlotArea:
+        self._area_seq += 1
+        area = PlotArea(name or f"绘图区 {self._area_seq}", rows, cols)
+        area.changed.connect(self._on_area_changed)
+        area.ab_stats.connect(self._on_ab_stats)
+        area.set_groups(self._groups)
+        self.tabs.addTab(area, area.area_name)
+        # 绘图区的切换/新增/关闭/改名走头部工具条（tab 栏已并入那一行）
+        area.area_combo.activated.connect(
+            lambda i: self.tabs.setCurrentIndex(i))
+        area.btn_prev_area.clicked.connect(lambda: self._cycle_area(-1))
+        area.btn_next_area.clicked.connect(lambda: self._cycle_area(1))
+        area.btn_add_area.clicked.connect(lambda: self.add_area())
+        area.btn_copy.clicked.connect(lambda: self.copy_area_image())
+        area.btn_close_area.clicked.connect(
+            lambda _=False, a=area: self._close_area(self.tabs.indexOf(a)))
+        area.area_combo.customContextMenuRequested.connect(
+            lambda pos, a=area: self._area_menu(a, pos))
+        self.tabs.setCurrentWidget(area)
+        area.set_active(area.subplots[0] if area.subplots else None)
+        self._sync_area_selectors()
+        return area
+
+    def areas(self) -> list[PlotArea]:
+        return [self.tabs.widget(i) for i in range(self.tabs.count())]
+
+    def area(self) -> PlotArea | None:
+        w = self.tabs.currentWidget()
+        return w if isinstance(w, PlotArea) else None
+
+    def subplot(self) -> SubPlot | None:
+        a = self.area()
+        return a.active if a else None
+
+    def _sync_area_selectors(self) -> None:
+        """让每个绘图区头部下拉保持三件事：条目、当前项、能否关闭。
+
+        下拉只连 activated（用户手点才发），程序改 currentIndex 不会绕回
+        setCurrentIndex，省掉一整套 blockSignals 防环。
+        """
+        areas = self.areas()
+        names = [a.area_name for a in areas]
+        cur = self.tabs.currentIndex()
+        for a in areas:
+            cb = a.area_combo
+            if [cb.itemText(i) for i in range(cb.count())] != names:
+                cb.clear()
+                cb.addItems(names)
+            if cb.currentIndex() != cur:
+                cb.setCurrentIndex(cur)
+            a.btn_close_area.setEnabled(len(areas) > 1)
+
+    def _area_menu(self, area: PlotArea, pos) -> None:
+        m = self._build_area_menu(area)
+        m.exec(area.area_combo.mapToGlobal(pos))
+
+    def _cycle_area(self, delta: int) -> None:
+        """‹/› 单击循环切绘图区：下拉要点两次（展开+选），箭头一下就切。"""
+        n = self.tabs.count()
+        if n > 1:
+            self.tabs.setCurrentIndex((self.tabs.currentIndex() + delta) % n)
+
+    def _build_area_menu(self, area: PlotArea) -> QMenu:
+        """下拉框上的右键菜单：改名挪到这儿（原来靠双击 tab）。"""
+        m = QMenu(self)
+        m.addAction("重命名本绘图区…",
+                    lambda: self._rename_area(self.tabs.indexOf(area)))
+        m.addAction("新建绘图区", lambda: self.add_area())
+        act = m.addAction("关闭本绘图区",
+                          lambda: self._close_area(self.tabs.indexOf(area)))
+        act.setEnabled(self.tabs.count() > 1)
+        return m
+
+    def copy_subplot_to_new_area(self, sp) -> "PlotArea":
+        """把某个子图（含勾选、横轴、样式、数据范围、筛选、游标、3D）复制成新绘图区。"""
+        # 源绘图区要按子图去找：调用时当前页未必是它（比如刚看过频谱页）
+        src = getattr(sp, "owner_area", None) or self.area()
+        area = self.add_area(f"{sp.display_name()} 放大", 1, 1)
+        area.set_layout(1, 1, confirm=False)
+        new_sp = area.subplots[0]
+        new_sp.set_style(replace(sp.pstyle))
+        if src is not None:
+            area.apply_filter_rules([replace(r) for r in src.filter_rules])
+        if sp.x_sel:
+            new_sp.set_x(sp.x_sel)
+        new_sp.visible = set(sp.canvas.visible_keys())
+        new_sp.refresh()
+        # 纵向范围照搬，放大后一眼就是同一段数据
+        (_x0, _x1), (y0, y1) = sp.canvas.getPlotItem().vb.viewRange()
+        try:
+            new_sp.canvas.getPlotItem().vb.setYRange(y0, y1, padding=0)
+        except (TypeError, ValueError):
+            pass
+        if sp._in_3d and sp._3d_cols:
+            new_sp._show_3d(*sp._3d_cols)
+        if src is not None and src.ab_on:
+            area.set_ab_mode(src.ab_mode)
+            area.set_ab(src.ab_a, src.ab_b)
+        area.set_active(new_sp)
+        self.tabs.setCurrentWidget(area)
+        self._flash(f"已复制到新绘图区：{area.area_name}", 5000)
+        return area
+
+    def _close_area(self, idx: int) -> None:
+        if self.tabs.count() <= 1:
+            self._flash("至少保留一个绘图区", 4000)
+            return
+        w = self.tabs.widget(idx)
+        self.tabs.removeTab(idx)
+        w.setParent(None)
+        w.deleteLater()
+        self._sync_area_selectors()
+        self._on_area_changed()
+
+    def _on_tab_changed(self, _i: int) -> None:
+        self._sync_area_selectors()
+        self._on_area_changed()
+        # 底栏跟着当前绘图区换：这个区开着 AB 就重算一份；没开就清空提示
+        a = self.area()
+        self._sync_truth_ui(a)
+        if a is not None and a.ab_on:
+            a._emit_ab_stats()
+        else:
+            self._fill_ab_table([])
+            self.ab_info.setText("开启绘图区头部的「AB 分析」后，这里给出区间统计")
+
+    def _rename_area(self, idx: int) -> None:
+        """改名入口：头部下拉的右键菜单。名字会进导出文件名。"""
+        w = self.tabs.widget(idx)
+        if not isinstance(w, PlotArea):
+            return
+        text, ok = QInputDialog.getText(self, "重命名绘图区", "名称：", text=w.area_name)
+        if ok and text.strip():
+            w.area_name = text.strip()
+            self.tabs.setTabText(idx, w.area_name)
+            self._sync_area_selectors()
+
+    def _on_area_changed(self) -> None:
+        """活动子图/内容变了：工作区勾选状态与列表面板要跟着换。"""
+        # 高亮是"在某一格里提亮某条"，换了格子就不该延续（旧 key 可能根本不在新格里）
+        if self.subplot() is not getattr(self, "_hl_owner", None):
+            self._hl_owner = self.subplot()
+            self._hl_key = None
+        if self._tree_dirty:
+            # 勾选是自己点出来的：树上的状态本来就是最新的，重建一遍等于
+            # 白扔滚动位置、还会把正被回调引用的 QTreeWidgetItem 删掉。
+            return
+        self._rebuild_tree()
+
+    # -- 样式对话框 ----------------------------------------------------
+    def open_style_dialog(self, prefer: SubPlot | None = None) -> None:
+        a = self.area()
+        if a is None:
+            return
+        sp = prefer or a.active or (a.subplots[0] if a.subplots else None)
+        if sp is None:
+            return
+        dlg = StyleDialog(sp.pstyle, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        style = dlg.result_style()
+        scope = dlg.scope_value()
+        if scope == "sub":
+            sp.set_style(style)
+        elif scope == "area":
+            a.apply_style(style)
+        else:
+            for ar in self.areas():
+                ar.apply_style(style)
+        self._flash(
+            f"样式已更新（{ {'sub':'当前子图','area':'整个绘图区','all':'所有绘图区'}[scope] }）",
+            5000,
+        )
+
+    def _autoscale_active(self) -> None:
+        sp = self.subplot()
+        if sp:
+            sp.autoscale()
+
+    # -- 工作目录 ------------------------------------------------------
+    def set_workdir(self, path: str) -> bool:
+        path = (path or "").strip().strip('"')
+        if not path:
+            return False
+        if not os.path.isdir(path):
+            self._flash(f"目录不存在：{path}", 8000)
+            self.path_edit.setText(self._workdir)
+            return False
+        self._workdir = os.path.normpath(path)
+        self.path_edit.setText(self._workdir)
+        self.path_edit.setCursorPosition(0)   # 长路径默认显示开头更符合直觉
+        self._refresh_files()
+        self._update_up_btn()
+        return True
+
+    def _update_up_btn(self) -> None:
+        """已经在盘符根目录时，↑ 没有去处，置灰比点了没反应好。"""
+        btn = getattr(self, "btn_up", None)
+        if btn is None:
+            return
+        parent = os.path.dirname(self._workdir.rstrip("\\/"))
+        btn.setEnabled(bool(parent) and os.path.normcase(parent) != os.path.normcase(self._workdir))
+
+    def _refresh_files(self) -> None:
+        """列出工作目录：文件夹在上，文件在下。
+
+        只有 csv/txt/tsv/dat 能载入；其余文件照样列出来、灰着显示——目录里
+        一半是说明文档和 log，藏起来反而让人以为文件丢了。
+
+        遥测数据的文件名常有很长的公共前缀（本次数据全部以
+        `T20260805054937_8_CUL32@1_` 开头），列表宽度有限时会全被截断成
+        一样的开头，反而分不出哪个是哪个。这里把公共前缀剥掉再显示，
+        完整名放在 tooltip 里。文件夹名不参与剥前缀：那是人起的名字，
+        剥了就不认识了。
+        """
+        self.file_tree.clear()
+        try:
+            with os.scandir(self._workdir) as it:
+                entries = list(it)
+        except OSError as exc:
+            self._flash(f"读目录失败：{exc}", 8000)
+            return
+
+        dirs: list[str] = []
+        files: list[tuple[str, int]] = []
+        for e in entries:
+            try:
+                if e.is_dir():
+                    dirs.append(e.name)
+                elif e.is_file():
+                    files.append((e.name, e.stat().st_size))
+            except OSError:
+                continue            # 单个条目读不到（权限/被占用）不该拖垮整张列表
+        dirs.sort(key=str.lower)
+        files.sort(key=lambda r: r[0].lower())
+
+        # 公共前缀只按"数据文件"算：同目录里混着 readme.md、run.log 时，把它们
+        # 也算进去就永远算不出前缀（第一个字符就分岔），文件名反而又不裁了。
+        prefix = self._common_prefix(
+            [f[0] for f in files if os.path.splitext(f[0])[1].lower() in DATA_EXTS]
+        )
+        loaded = {os.path.normcase(os.path.abspath(g.path)) for g in self._groups}
+        n_data = 0
+
+        for name in dirs:
+            p = os.path.join(self._workdir, name)
+            it = QTreeWidgetItem([name, ""])
+            it.setIcon(0, _glyph_icon("folder", 15))
+            it.setData(0, Qt.UserRole, p)
+            it.setData(0, Qt.UserRole + 1, "dir")
+            it.setToolTip(0, f"{name}\n{p}\n双击进入该目录")
+            self.file_tree.addTopLevelItem(it)
+
+        for name, size in files:
+            p = os.path.join(self._workdir, name)
+            ok = os.path.splitext(name)[1].lower() in DATA_EXTS
+            is_loaded = os.path.normcase(os.path.abspath(p)) in loaded
+            if ok:
+                n_data += 1
+            # 剥了前缀的名字前面带一个"…"：让人一眼看出是裁过的省略写法，
+            # 完整名字在 tooltip 里。不标记的话，"StatusFrameEx" 会被当成
+            # 文件的本名，找文件时对不上。
+            shown = name[len(prefix):] or name
+            if prefix and shown != name:
+                shown = "…" + shown
+            it = QTreeWidgetItem([shown, _human_size(size)])
+            it.setIcon(0, _glyph_icon("data" if ok else "other", 15,
+                                      FG_MUTED if ok else FG_FAINT))
+            it.setData(0, Qt.UserRole, p)
+            it.setData(0, Qt.UserRole + 1, "data" if ok else "other")
+            tip = f"{name}\n{p}"
+            if not ok:
+                tip += "\n不是数据文件，双击不载入"
+            elif is_loaded:
+                tip += "\n已载入"
+            it.setToolTip(0, tip)
+            if not ok:
+                for c in (0, 1):
+                    it.setForeground(c, QBrush(QColor(FG_FAINT)))
+            else:
+                # 普通数据文件用主题前景色（默认黑在换主题时会露馅）
+                it.setForeground(0, QBrush(QColor(FG)))
+                if is_loaded:
+                    # 已在工作区：整行加粗 + 强调色，比原来那个 "● " 前缀干净
+                    f = it.font(0)
+                    f.setBold(True)
+                    it.setFont(0, f)
+                    it.setForeground(0, QBrush(QColor(ACCENT)))
+            self.file_tree.addTopLevelItem(it)
+
+        if not dirs and not files:
+            self._flash(f"{self._workdir} 是空目录", 4000)
+        elif not n_data and not dirs:
+            self._flash(f"{self._workdir} 下没有可载入的数据文件（"
+                        + "/".join(x.lstrip(".") for x in DATA_EXTS) + "）", 6000)
+
+    @staticmethod
+    def _common_prefix(names: list[str]) -> str:
+        if len(names) <= 1:
+            return ""
+        p = os.path.commonprefix(names)
+        return p if len(p) >= 8 else ""     # 太短的前缀（如 "a."）不裁，免得越切越乱
+
+    def _on_path_enter(self) -> None:
+        self.set_workdir(self.path_edit.text())
+
+    def _browse_dir(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "选择工作目录", self._workdir)
+        if d:
+            self.set_workdir(d)
+
+    def _go_up(self) -> None:
+        parent = os.path.dirname(self._workdir.rstrip("\\/"))
+        if parent and parent != self._workdir:
+            self.set_workdir(parent)
+
+    def _load_selected_files(self) -> None:
+        paths = []
+        skipped = 0
+        for it in self.file_tree.selectedItems():
+            if it.data(0, Qt.UserRole + 1) != "data":
+                skipped += 1
+                continue
+            p = it.data(0, Qt.UserRole)
+            if p:
+                paths.append(p)
+        if not paths:
+            self._flash("选中项里没有可载入的数据文件", 5000)
+            return
+        if skipped:
+            self._flash(f"已跳过 {skipped} 个文件夹/非数据文件", 3000)
+        self.load_paths(paths)
+
+    def _open_file_item(self, item: QTreeWidgetItem, _col: int = 0) -> None:
+        path = item.data(0, Qt.UserRole)
+        if not path:
+            return
+        kind = item.data(0, Qt.UserRole + 1)
+        if kind == "dir":
+            self.set_workdir(path)
+        elif kind == "data":
+            self.load_paths([path])
+        else:
+            self._flash(f"{os.path.basename(path)}：不是数据文件，"
+                        f"只支持 " + "/".join(x.lstrip(".") for x in DATA_EXTS), 6000)
+
+    # -- 文件区右键 ----------------------------------------------------
+    def _on_file_menu(self, pos) -> None:
+        self._build_file_menu(pos).exec(self.file_tree.viewport().mapToGlobal(pos))
+
+    def _build_file_menu(self, pos) -> QMenu:
+        """右键菜单：最常干的事是"去资源管理器里看看这个目录"。
+
+        右在文件夹条目上时多给一条"打开此文件夹"；其余情况（空白处、
+        文件条目）都指向工作目录本身。
+        """
+        m = QMenu(self.file_tree)
+        it = self.file_tree.itemAt(pos)
+        if it is not None and it.data(0, Qt.UserRole + 1) == "dir":
+            p = it.data(0, Qt.UserRole)
+            m.addAction("打开此文件夹", lambda: self._reveal_path(p))
+            m.addSeparator()
+        m.addAction("在资源管理器中打开工作目录",
+                    lambda: self._reveal_path(self._workdir))
+        return m
+
+    def _reveal_path(self, path: str) -> None:
+        try:
+            os.startfile(path)          # Windows
+        except OSError as exc:
+            self._flash(f"打开失败：{exc}", 8000)
+
+    def _select_file_in_tree(self, path: str) -> None:
+        target = os.path.normcase(os.path.abspath(path))
+        for i in range(self.file_tree.topLevelItemCount()):
+            it = self.file_tree.topLevelItem(i)
+            p = it.data(0, Qt.UserRole)
+            if p and os.path.normcase(os.path.abspath(p)) == target:
+                self.file_tree.setCurrentItem(it)
+                return
+
+    # -- 载入 / 移除 ----------------------------------------------------
+    def load_paths(self, paths: list[str]) -> None:
+        """载入若干文件，追加到工作区（同名同路径的会替换，不产生重复）。"""
+        ok, failed = 0, []
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for p in paths:
+                try:
+                    g = load_group(p, self._next_uid())
+                except (ValueError, OSError) as exc:
+                    failed.append(str(exc))
+                    continue
+                key = os.path.normcase(os.path.abspath(p))
+                self._groups = [
+                    old for old in self._groups
+                    if os.path.normcase(os.path.abspath(old.path)) != key
+                ]
+                self._groups.append(g)
+                ok += 1
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        if ok:
+            self._retag_groups()
+            self._assign_colors()
+            # 新载入的一组默认全不选：只把新曲线从各子图里清掉，不动别的
+            for a in self.areas():
+                a.set_groups(self._groups)
+                for sp in a.subplots:
+                    sp.visible = {k for k in sp.visible if self._alive(k)}
+            self._rebuild_tree()
+            self._refresh_files()
+            self._sync_truth_ui(self.area())         # 新列可以当选真值
+            QTimer.singleShot(0, self._autoscale_active)
+            n = sum(len(s) for g in self._groups for s in g.series)
+            self._flash(
+                f"已载入 {ok} 个文件，工作区共 {len(self._groups)} 组 / "
+                f"{_fmt_count(n)} 点，默认全不选",
+                9000,
+            )
+        if failed:
+            self._flash("载入失败：" + "；".join(failed[:2]), 12000)
+        if not self._groups:
+            self.setWindowTitle("curveview")
+
+    def _alive(self, key: str) -> bool:
+        return any(s.key == key for g in self._groups for s in g.series)
+
+    def _next_uid(self) -> str:
+        self._uid += 1
+        return f"g{self._uid}"
+
+    def _assign_colors(self) -> None:
+        """给列名分配颜色。
+
+        早先用的是 crc32(列名) % 12，好处是名字到颜色稳定，但 12 色对 31 列
+        的文件必然撞色——实测 InTmp 与 ExTmp 落在同一档，两条量级差 5 倍的曲线
+        画成一个颜色，等于白画。这里改成按出现顺序登记：见过名字沿用原色，
+        新名字挑一个还没被占用的色，只有色板用尽才回绕。
+        """
+        used = set(self._color_of.values())
+        for g in self._groups:
+            for s in g.series:
+                k = s.name.lower()
+                if k not in self._color_of:
+                    pick = next((c for c in PALETTE if c not in used), None)
+                    if pick is None:
+                        pick = PALETTE[len(self._color_of) % len(PALETTE)]
+                    self._color_of[k] = pick
+                    used.add(pick)
+                s.color = self._color_of[k]
+
+    def _retag_groups(self) -> None:
+        """给每组算显示名：先剥公共前缀，再给重名的加父目录后缀。
+
+        同名文件（如两个目录里各有一个 StatusFrameEx.csv）剥完前缀 tag 一样，
+        工作区和图例里就成了两个分不清的"StatusFrameEx"——曲线 key 虽然靠
+        uid 分得开，但人看不出来谁是谁。重名时给**所有**冲突组都加上父目录
+        名后缀（只给后一个加的话，先载入的那个反而变成"没有后缀的那个"，
+        一样要对半天）。
+        """
+        prefix = self._common_prefix([g.short for g in self._groups])
+        base = [(g.short[len(prefix):] or g.short) if prefix else g.short
+                for g in self._groups]
+        dup = {b for b in base if base.count(b) > 1}
+        used: set[str] = set()
+        for g, b in zip(self._groups, base):
+            tag = b
+            if b in dup:
+                parent = os.path.basename(os.path.dirname(g.path)) or "?"
+                tag = f"{b}（{parent}）"
+            while tag in used:            # 父目录也重名（a/d/x.csv 与 b/d/x.csv）
+                i = 2
+                while f"{tag} {i}" in used:
+                    i += 1
+                tag = f"{tag} {i}"
+            used.add(tag)
+            g.tag = tag
+
+    def remove_group(self, uid: str) -> None:
+        self._groups = [g for g in self._groups if g.uid != uid]
+        alive = {s.key for g in self._groups for s in g.series}
+        self._hl_key = None
+        self._retag_groups()
+        for a in self.areas():
+            a.set_groups(self._groups)
+            for sp in a.subplots:
+                sp.visible &= alive
+                sp.refresh()
+        self._rebuild_tree()
+        self._refresh_files()
+        if not self._groups:
+            for a in self.areas():
+                for sp in a.subplots:
+                    sp.visible.clear()
+                    sp.canvas.clear_data()
+                    sp.canvas.set_x_axis("index", "序号")
+
+    def clear_all(self) -> None:
+        """清空整个工作区（数据、色板、所有子图）。"""
+        self._groups.clear()
+        self._color_of.clear()          # 清空后重新开始分配，避免色号越用越偏
+        self._hl_key = None
+        for a in self.areas():
+            a.set_groups([])
+            for sp in a.subplots:
+                sp.visible.clear()
+                sp.canvas.clear_data()
+                sp.canvas.set_x_axis("index", "序号")
+        self.tree.clear()
+        self.btn_fold.setEnabled(False)
+        self._readout.setText("—")
+        self.setWindowTitle("curveview")
+        self._refresh_files()
+        self._flash("工作区已清空", 4000)
+
+    # -- 工作区树 ------------------------------------------------------
+    def _rebuild_tree(self) -> None:
+        """树上的勾选状态始终等于「当前活动子图」的可见集合。"""
+        sp = self.subplot()
+        vis = sp.visible if sp is not None else set()
+        self._syncing = True
+        try:
+            self.tree.clear()
+            for g in self._groups:
+                top = QTreeWidgetItem([f"{g.tag}    ({len(g.series)} 列)"])
+                top.setFlags(top.flags() | Qt.ItemIsUserCheckable)
+                top.setData(0, Qt.UserRole, ("group", g.uid))
+                top.setToolTip(0, g.path)
+                n_on = sum(1 for s in g.series if s.key in vis)
+                # 三态要一次算准：只判 Checked/Unchecked 的话，重建后组名的
+                # 框会显示成"一条都没选"，和下面打勾的子项自相矛盾。
+                if n_on == 0:
+                    state = Qt.Unchecked
+                elif n_on == len(g.series):
+                    state = Qt.Checked
+                else:
+                    state = Qt.PartiallyChecked
+                top.setCheckState(0, state)
+                self.tree.addTopLevelItem(top)
+                for s in g.series:
+                    ch = QTreeWidgetItem([s.name])
+                    ch.setFlags(ch.flags() | Qt.ItemIsUserCheckable)
+                    ch.setData(0, Qt.UserRole, ("series", s.key))
+                    ch.setCheckState(0, Qt.Checked if s.key in vis else Qt.Unchecked)
+                    ch.setToolTip(
+                        0,
+                        f"{len(s)} 点，范围 {s.lo:.6g} ~ {s.hi:.6g}",
+                    )
+                    pm = QPixmap(10, 10)
+                    pm.fill(QColor(s.color))
+                    ch.setIcon(0, QIcon(pm))
+                    top.addChild(ch)
+                top.setExpanded(not self._ws_folded)
+        finally:
+            self._syncing = False
+        self.btn_fold.setEnabled(bool(self._groups))
+        self._apply_filter(self.filter.text())
+
+    def _toggle_fold_all(self) -> None:
+        """一键折叠 / 展开工作区里所有文件分组。
+
+        文件一多（几十组 × 几十列）时逐个点三角太慢，而且折叠状态要能保持：
+        `_rebuild_tree` 每次都会重建节点，所以状态存在窗口上、建树时照着设。
+        """
+        self._ws_folded = not self._ws_folded
+        self.btn_fold.setText("全部展开" if self._ws_folded else "全部折叠")
+        for i in range(self.tree.topLevelItemCount()):
+            self.tree.topLevelItem(i).setExpanded(not self._ws_folded)
+
+    def _apply_filter(self, text: str) -> None:
+        key = text.strip().lower()
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            shown = 0
+            for j in range(top.childCount()):
+                ch = top.child(j)
+                hide = bool(key) and key not in ch.text(0).lower()
+                ch.setHidden(hide)
+                shown += 0 if hide else 1
+            top.setHidden(shown == 0)
+
+    def _on_tree_changed(self, item: QTreeWidgetItem, _col: int) -> None:
+        if self._syncing:
+            return
+        data = item.data(0, Qt.UserRole)
+        if not data:
+            return
+        sp = self.subplot()
+        if sp is None:
+            return
+        kind, ident = data
+        self._syncing = True
+        try:
+            if kind == "series":
+                on = item.checkState(0) == Qt.Checked
+                if on:
+                    sp.visible.add(ident)
+                else:
+                    sp.visible.discard(ident)
+                self._update_group_box(item.parent())
+            else:                                   # 整组勾选
+                on = item.checkState(0) != Qt.Unchecked
+                for j in range(item.childCount()):
+                    ch = item.child(j)
+                    ch.setCheckState(0, Qt.Checked if on else Qt.Unchecked)
+                    key = ch.data(0, Qt.UserRole)[1]
+                    if on:
+                        sp.visible.add(key)
+                    else:
+                        sp.visible.discard(key)
+        finally:
+            self._syncing = False
+        # 勾选状态已经在树上改好了，refresh 引发的 changed 不必再把整棵树重建
+        self._tree_dirty = True
+        try:
+            sp.refresh()
+        finally:
+            self._tree_dirty = False
+        # 刚点过树（在绘图区以外）→ 高亮已被收起。这一下改的正是这格的
+        # 内容，把它亮回来算是动作反馈，也知道曲线画去了哪里。
+        a = self.area()
+        if a is not None:
+            a._ab_update()       # 加/减曲线后底栏统计必须跟着变
+            if sp is a.active and not a._glow:
+                a.set_active(sp)
+
+    def _update_group_box(self, top: QTreeWidgetItem | None) -> None:
+        if top is None:
+            return
+        n = top.childCount()
+        on = sum(1 for j in range(n) if top.child(j).checkState(0) == Qt.Checked)
+        if on == 0:
+            top.setCheckState(0, Qt.Unchecked)
+        elif on == n:
+            top.setCheckState(0, Qt.Checked)
+        else:
+            top.setCheckState(0, Qt.PartiallyChecked)
+
+    def _on_tree_double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+        data = item.data(0, Qt.UserRole)
+        if not data or data[0] != "series":
+            return
+        key = data[1]
+        self._hl_key = None if key == self._hl_key else key
+        sp = self.subplot()
+        self._hl_owner = sp
+        if sp is not None:
+            sp.canvas.set_highlight(self._hl_key)
+        self._flash(f"高亮：{item.text(0)}（再双击取消）" if self._hl_key else "", 2500)
+
+    def _on_tree_menu(self, pos) -> None:
+        item = self.tree.itemAt(pos)
+        menu = QMenu(self)
+        if item is None:
+            act = menu.addAction("清空整个工作区…")
+            if menu.exec(self.tree.viewport().mapToGlobal(pos)) is act:
+                if QMessageBox.question(
+                    self, "清空工作区", "移除全部已载入的数据？",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                ) == QMessageBox.Yes:
+                    self.clear_all()
+            return
+        data = item.data(0, Qt.UserRole)
+        if data and data[0] == "group":
+            act = menu.addAction("从工作区移除该文件")
+            if menu.exec(self.tree.viewport().mapToGlobal(pos)) is act:
+                self.remove_group(data[1])
+            return
+        if data and data[0] == "series":
+            # 右键曲线直接弹样式窗（原来还要多点一次菜单项）
+            self._edit_curve_style(data[1])
+
+    def _edit_curve_style(self, key: str) -> None:
+        """改一条曲线的颜色/线型。Series 是全局共享的，改完全部绘图区一起刷新。"""
+        s = next((s for g in self._groups for s in g.series if s.key == key), None)
+        if s is None:
+            return
+        dlg = CurveStyleDialog(s.name, s.color, s.lstyle, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        s.color, s.lstyle = dlg.result_style()
+        # 签名里带颜色/线型，refresh 会自动重喂这几条；别的曲线不受影响
+        for a in self.areas():
+            for sp in a.subplots:
+                if key in sp.visible:
+                    sp.refresh()
+        self._rebuild_tree()      # 树上那一格的颜色图标跟着换
+
+    # -- 打开 / 导出 ----------------------------------------------------
+    # -- 工程：保存 / 载入绘图设置 --------------------------------------
+    def _series_ref_of_key(self, key: str):
+        for g in self._groups:
+            for s in g.series:
+                if s.key == key:
+                    return [os.path.abspath(g.path), s.name]
+        return None
+
+    def _key_for_ref(self, ref):
+        try:
+            path, name = ref[0], ref[1]
+        except (TypeError, IndexError):
+            return None
+        ap = os.path.abspath(str(path))
+        for g in self._groups:
+            if os.path.abspath(g.path) == ap:
+                s = next((s for s in g.series if s.name == name), None)
+                if s is not None:
+                    return s.key
+        return None
+
+    @staticmethod
+    def _style_kw(d) -> dict:
+        """工程文件里的样式字典 → PlotStyle 关键字（忽略未知字段，向前兼容）。"""
+        names = {f.name for f in fields(PlotStyle)}
+        return {k: v for k, v in (d or {}).items() if k in names}
+
+    def _subplot_dict(self, sp) -> dict:
+        (_x0, _x1), (y0, y1) = sp.canvas.getPlotItem().vb.viewRange()
+        return {
+            "x": sp.x_sel,
+            "visible": [r for k in sp.canvas.visible_keys()
+                        if (r := self._series_ref_of_key(k))],
+            "yrange": [float(y0), float(y1)],
+            "style": asdict(sp.pstyle),
+            "3d": list(sp._3d_cols) if (sp._in_3d and sp._3d_cols) else None,
+        }
+
+    def _area_dict(self, a: "PlotArea") -> dict:
+        truth = []
+        for k, mode in a.truth_modes.items():
+            ref = self._series_ref_of_key(k)
+            if ref:
+                truth.append([ref, [mode[0], mode[1]]])
+        return {
+            "name": a.area_name, "rows": a.rows, "cols": a.cols,
+            "style": asdict(a.default_style),
+            "filter": [{"col": r.col, "op": r.op, "v1": r.v1, "v2": r.v2}
+                       for r in a.filter_rules],
+            "ab": {"on": bool(a.ab_on), "mode": a.ab_mode,
+                   "a": float(a.ab_a), "b": float(a.ab_b)},
+            "truth": truth,
+            "derived": getattr(a, "derived", None),
+            "subplots": [self._subplot_dict(sp) for sp in a.subplots],
+        }
+
+    def _project_dict(self) -> dict:
+        # 逐条曲线的颜色/线型：键（uid/idx）每次载入都会变，只能按"文件+列名"记
+        series = [{"group": os.path.abspath(g.path), "name": s.name,
+                   "color": s.color, "lstyle": s.lstyle}
+                  for g in self._groups for s in g.series]
+        return {
+            "app": "curveview", "version": 1,
+            "files": [os.path.abspath(g.path) for g in self._groups],
+            "series": series,
+            "current": self.tabs.currentIndex(),
+            "areas": [self._area_dict(a) for a in self.areas()],
+        }
+
+    def _apply_series_styles(self, data: dict) -> None:
+        for rec in (data.get("series") or []):
+            ap = os.path.abspath(str(rec.get("group", "")))
+            for g in self._groups:
+                if os.path.abspath(g.path) != ap:
+                    continue
+                s = next((s for s in g.series if s.name == rec.get("name")), None)
+                if s is not None:
+                    if rec.get("color"):
+                        s.color = str(rec["color"])
+                    if rec.get("lstyle") in _LS2QT:
+                        s.lstyle = str(rec["lstyle"])
+
+    def save_project(self, path: str | None = None) -> str | None:
+        """把文件列表 + 布局 + 数据范围 + AB 区间 + 颜色线型存成工程文件。"""
+        if not self._groups:
+            self._flash("还没有数据可存", 5000)
+            return None
+        if path is None:
+            base = os.path.join(self._last_export_dir, "curveview.cvproj.json")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "保存绘图设置", base, "曲线工程 (*.json);;所有文件 (*)")
+            if not path:
+                return None
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self._project_dict(), f, ensure_ascii=False, indent=2)
+        except OSError as e:
+            self._flash(f"保存失败：{e}", 8000)
+            return None
+        self._project_path = path
+        self._last_export_dir = os.path.dirname(path)
+        self._flash(f"绘图设置已保存：{os.path.basename(path)}", 6000)
+        return path
+
+    def _reset_for_project(self) -> None:
+        """载入工程前清场：只留一个空绘图区、清掉旧数据。"""
+        while self.tabs.count() > 1:
+            self.tabs.removeTab(self.tabs.count() - 1)
+        self._groups = []
+        self._uid = 0
+        self._color_of.clear()
+        self._hl_key = None
+        first = self.areas()[0]
+        first.set_layout(1, 1, confirm=False)
+        first.set_groups([])
+
+    def _apply_subplot_state(self, sp, sd: dict) -> None:
+        st = sd.get("style")
+        if st:
+            sp.set_style(PlotStyle(**self._style_kw(st)))
+        x_sel = sd.get("x")
+        if x_sel is not None:
+            sp.set_x(x_sel)
+        keys = {self._key_for_ref(r) for r in sd.get("visible", [])}
+        sp.visible = {k for k in keys if k}
+        sp.refresh()
+        d3 = sd.get("3d")
+        if d3 and len(d3) == 3:
+            sp._show_3d(str(d3[0]), str(d3[1]), str(d3[2]))
+        yr = sd.get("yrange")
+        if yr and len(yr) == 2:
+            try:
+                sp.canvas.getPlotItem().vb.setYRange(float(yr[0]), float(yr[1]),
+                                                     padding=0)
+            except (TypeError, ValueError):
+                pass
+
+    def _apply_area_dict(self, a, idx: int, ad: dict) -> None:
+        if ad.get("name"):
+            a.area_name = ad["name"]
+            self.tabs.setTabText(idx, a.area_name)
+        a.set_layout(int(ad.get("rows", 1)), int(ad.get("cols", 1)), confirm=False)
+        st = ad.get("style")
+        if st:
+            a.apply_style(PlotStyle(**self._style_kw(st)))
+        rules = [FilterRule(r.get("col", ""), r.get("op", "between"),
+                            float(r.get("v1", 0.0)), float(r.get("v2", 0.0)))
+                 for r in (ad.get("filter") or []) if r.get("col")]
+        a.apply_filter_rules(rules)
+        for sp, sd in zip(a.subplots, ad.get("subplots") or []):
+            self._apply_subplot_state(sp, sd)
+        ab = ad.get("ab") or {}
+        if ab.get("on"):
+            a.set_ab_mode(str(ab.get("mode") or "two"))
+            a.set_ab(float(ab.get("a", a.ab_a)), float(ab.get("b", a.ab_b)))
+        else:
+            a.set_ab_mode("off")
+        tm = {}
+        for ref, mode in (ad.get("truth") or []):
+            k = self._key_for_ref(ref)
+            if k and mode:
+                tm[k] = (mode[0], mode[1])
+        a.truth_modes = tm
+        a._ab_update()
+
+    def _rebuild_derived_area(self, target_idx: int, ad: dict) -> None:
+        """频谱这类派生区：按记录的来源参数重新生成一次。"""
+        d = ad.get("derived") or {}
+        if d.get("kind") != "spectrum":
+            return
+        areas = self.areas()
+        src_idx = int(d.get("source", 0))
+        if not (0 <= src_idx < len(areas)):
+            return
+        src = areas[src_idx]
+        if not src.subplots:
+            return
+        sub_i = max(0, min(int(d.get("sub", 0)), len(src.subplots) - 1))
+        src.set_active(src.subplots[sub_i])
+        if d.get("x"):
+            src.subplots[sub_i].set_x(d["x"])
+        ab = d.get("ab")
+        if ab and len(ab) == 2:
+            src.set_ab_mode("two")
+            src.set_ab(float(ab[0]), float(ab[1]))
+        before = len(self.areas())
+        src.make_spectrum()
+        if len(self.areas()) <= before:
+            return
+        newa = self.areas()[-1]
+        if ad.get("name"):
+            newa.area_name = ad["name"]
+        # 派生区不套"可见曲线"（它的曲线是生成的），只还原样式
+        for sp, sd in zip(newa.subplots, ad.get("subplots") or []):
+            st = sd.get("style")
+            if st:
+                sp.set_style(PlotStyle(**self._style_kw(st)))
+            yr = sd.get("yrange")
+            if yr and len(yr) == 2:
+                try:
+                    sp.canvas.getPlotItem().vb.setYRange(
+                        float(yr[0]), float(yr[1]), padding=0)
+                except (TypeError, ValueError):
+                    pass
+        i = self.tabs.indexOf(newa)
+        if i >= 0:
+            self.tabs.removeTab(i)
+            self.tabs.insertTab(min(target_idx, self.tabs.count()), newa,
+                                newa.area_name)
+
+    def _apply_project(self, data: dict) -> None:
+        specs = data.get("areas") or []
+        normal = [ad for ad in specs if not ad.get("derived")]
+        derived = [(i, ad) for i, ad in enumerate(specs) if ad.get("derived")]
+        while len(self.areas()) < len(normal):
+            self.add_area()
+        for idx, ad in enumerate(normal):
+            self._apply_area_dict(self.areas()[idx], idx, ad)
+        for target_idx, ad in derived:
+            self._rebuild_derived_area(target_idx, ad)
+        cur = int(data.get("current", 0) or 0)
+        self.tabs.setCurrentIndex(max(0, min(cur, self.tabs.count() - 1)))
+        self._sync_area_selectors()
+
+    def load_project(self, path: str | None = None) -> bool:
+        """载入工程：重新读数据文件，再把布局/范围/AB/颜色线型还原。"""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "载入绘图设置", self._last_export_dir,
+                "曲线工程 (*.json);;所有文件 (*)")
+            if not path:
+                return False
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            self._flash(f"载入失败：{e}", 8000)
+            return False
+        files = [p for p in (data.get("files") or []) if p and os.path.exists(p)]
+        if not files:
+            self._flash("工程文件里记的数据文件都不在了", 9000)
+            return False
+        self._last_export_dir = os.path.dirname(path)
+        self._project_path = path
+        self._reset_for_project()
+        self.load_paths(files)
+        self._apply_series_styles(data)
+        self._apply_project(data)
+        self._flash(f"已载入绘图设置：{os.path.basename(path)}", 7000)
+        return True
+
+    def open_csv(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "打开 CSV（可多选）", self._workdir, "CSV 文件 (*.csv *.txt);;所有文件 (*)"
+        )
+        if not paths:
+            return
+        self.load_paths(paths)
+        d = os.path.dirname(paths[-1])
+        if os.path.normpath(d) != self._workdir:
+            self.set_workdir(d)
+        self._select_file_in_tree(paths[-1])
+        self.setWindowTitle(f"curveview — {len(self._groups)} 组数据")
+
+    def _render_widget(self, target: QWidget, scale: float = 2.0,
+                       margin: int = 14) -> QImage | None:
+        """把任意控件按 scale 倍矢量重绘成图片。
+
+        不用 grab()：它只按屏幕 1:1 出图，放进报告或打印会发虚；
+        而且 Y 轴标签紧贴控件左边缘，导出的图会被切掉一截。这里在放大后的
+        坐标系里重绘，线段与文字都是矢量渲染，再加一圈白边留出呼吸。
+        """
+        # 先让布局落地：祖先自上而下激活，target 自己的几何也才是最终值；
+        # 再激活 target 的子树，把子图里的画布一起撑到应有尺寸。
+        chain: list[QWidget] = []
+        node: QWidget | None = target
+        while node is not None:
+            chain.append(node)
+            node = node.parentWidget()
+        for anc in reversed(chain):
+            lay = anc.layout()
+            if lay is not None:
+                lay.activate()
+        _activate_tree(target)
+
+        w, h = max(1, target.width()), max(1, target.height())
+        if w < MIN_EXPORT_W or h < MIN_EXPORT_H:
+            self._flash(
+                f"绘图区只有 {w}×{h}，导出会缺内容：请把窗口或分隔条拉大后再导",
+                9000,
+            )
+            return None
+        img = QImage(
+            int(round((w + margin * 2) * scale)),
+            int(round((h + margin * 2) * scale)),
+            QImage.Format_ARGB32,
+        )
+        img.fill(QColor(PLOT_BG))
+        p = QPainter(img)
+        try:
+            p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+            p.scale(scale, scale)
+            # 子图是普通 QWidget（内含 QGraphicsView）：painter + QPoint 重载
+            # 才能吃到 p.scale 的放大倍率；传 QRectF 会直接 TypeError。
+            target.render(p, QPoint(margin, margin))
+        finally:
+            p.end()
+        if not _edge_is_clean(img):
+            # 外圈被画到了，说明内容比画布大——出图会缺边，宁可不留白边也先提醒
+            self._flash("导出图边缘有内容溢出，若有缺边请调大窗口后重导", 9000)
+        return img
+
+    def _render_plot(self, widget: QWidget | None = None, scale: float = 2.0,
+                     margin: int = 14) -> QImage | None:
+        """导出整个绘图区（body 里的全部子图）。"""
+        a = self.area()
+        target = widget or (a.body if a else self)
+        if a is not None:
+            a.set_export_mode(True)
+        try:
+            return self._render_widget(target, scale, margin)
+        finally:
+            if a is not None:
+                a.set_export_mode(False)
+
+    def _ask_save_path(self, stem: str) -> tuple[str, str] | None:
+        """问路径 + 定格式；用户取消返回 None。
+
+        栅格格式按 QImageWriter 的实测能力过滤；SVG 看 QtSvg 在不在；
+        PDF 是 QtGui 自带的，恒可用。
+        """
+        raster = {bytes(f).decode().lower() for f in QImageWriter.supportedImageFormats()}
+        filters = [
+            (t, f) for t, f in EXPORT_FILTERS
+            if f in raster or (f == "svg" and HAVE_SVG) or f == "pdf"
+        ]
+        if not filters:
+            self._flash("当前环境没有可用的图片写入器", 8000)
+            return None
+        default = os.path.join(self._last_export_dir, f"{stem}.{filters[0][1]}")
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "导出图片", default, ";;".join(t for t, _ in filters)
+        )
+        if not path:
+            return None
+        ext = os.path.splitext(path)[1].lower().lstrip(".")
+        if ext in _EXT2FMT:
+            return path, _EXT2FMT[ext]
+        # 没写扩展名（或写了不支持的）：按对话框选中的格式补上
+        fmt = _filter_ext(chosen) or filters[0][1]
+        return f"{path}.{fmt}", fmt
+
+    def _save_image(self, img: QImage, path: str, fmt: str) -> bool:
+        try:
+            if not img.save(path, fmt.upper()):
+                raise OSError("写入失败")
+        except OSError as exc:
+            self._flash(f"导出失败：{exc}", 9000)
+            return False
+        self._last_export_dir = os.path.dirname(os.path.abspath(path))
+        self._flash(
+            f"已导出 {os.path.basename(path)}（{fmt.upper()} "
+            f"{img.width()}×{img.height()}）", 6000
+        )
+        return True
+
+    def _render_vector(self, target: QWidget, path: str, fmt: str,
+                       margin: int = 14) -> bool:
+        """矢量导出（SVG/PDF）：widget 经 QPainter 画进矢量设备。
+
+        曲线和文字都保持矢量，论文里缩放不糊。栅格导出走的 QImage 拉伸
+        那条路在这里不适用——QSvgGenerator/QPdfWriter 是 QPaintDevice，
+        直接 render 进去即可。
+        """
+        w, h = target.width(), target.height()
+        if fmt == "svg" and not HAVE_SVG:
+            self._flash("当前环境没有 QtSvg，无法导出 SVG", 8000)
+            return False
+        if fmt == "svg":
+            dev = QSvgGenerator()
+            dev.setFileName(path)
+            dev.setSize(QSize(w + margin * 2, h + margin * 2))
+            dev.setViewBox(QRect(0, 0, w + margin * 2, h + margin * 2))
+            dev.setTitle("curveview")
+        else:
+            dev = QPdfWriter(path)
+            dev.setResolution(96)          # 1 设备像素 = 1 逻辑像素
+            dev.setPageMargins(QMarginsF(0, 0, 0, 0))
+            # 页面尺寸单位是磅（1/72 英寸）：96dpi 下 像素 × 0.75 = 磅
+            dev.setPageSize(QPageSize(
+                QSizeF((w + margin * 2) * 0.75, (h + margin * 2) * 0.75),
+                QPageSize.Point))
+        p = QPainter(dev)
+        try:
+            p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+            target.render(p, QPoint(margin, margin))
+        finally:
+            p.end()
+        try:
+            ok = os.path.getsize(path) > 0
+        except OSError:
+            ok = False
+        if not ok:
+            self._flash(f"导出失败：{path}", 9000)
+            return False
+        self._last_export_dir = os.path.dirname(os.path.abspath(path))
+        self._flash(
+            f"已导出 {os.path.basename(path)}（{fmt.upper()} 矢量，{w}×{h}）", 6000
+        )
+        return True
+
+    def export_image(self) -> None:
+        """导出当前绘图区，栅格/矢量格式可选。"""
+        # 先验尺寸再问路径：画布被压没时不用让人白选一次文件名
+        a = self.area()
+        target = a.body if a is not None else self
+        if target.width() < MIN_EXPORT_W or target.height() < MIN_EXPORT_H:
+            self._flash(
+                f"绘图区只有 {target.width()}×{target.height()}，导出会缺内容："
+                f"请把窗口或分隔条拉大后再导", 9000,
+            )
+            return
+        base = (a.area_name if a else "curve").replace(" ", "_")
+        if self._groups:
+            base = f"{base}_{self._groups[0].tag}"
+        got = self._ask_save_path(base)
+        if got is None:
+            return
+        path, fmt = got
+        if fmt in ("svg", "pdf"):
+            if a is not None:
+                a.set_export_mode(True)
+            try:
+                self._render_vector(target, path, fmt)
+            finally:
+                if a is not None:
+                    a.set_export_mode(False)
+            return
+        img = self._render_plot()
+        if img is None:
+            return
+        self._save_image(img, path, fmt)
+
+    def export_subplot(self, sp: SubPlot) -> None:
+        """只导出这一格（子图右键菜单里的「导出子图…」）。"""
+        # 光标、参考线、活动外框都是交互态，不该进图
+        sp.canvas._hide_cursor()
+        sp.canvas.show_guide(None)
+        was_active = bool(sp.property("active"))
+        sp.set_active(False)
+        try:
+            base = "_".join(
+                x for x in ((self.area().area_name if self.area() else ""),
+                            sp.display_name()) if x
+            )
+            got = self._ask_save_path(base.replace(" ", "_") or "subplot")
+            if got is None:
+                return
+            path, fmt = got
+            if fmt in ("svg", "pdf"):
+                self._render_vector(sp, path, fmt)
+                return
+            # 渲染子图这个 QFrame 而不是里面的 canvas：
+            # PlotWidget 是 QGraphicsView，它的 render 只收 QRectF 目标矩形，
+            # 走 QWidget 的 (QPainter, QPoint) 重载才能吃到 2 倍放大。
+            img = self._render_widget(sp)
+            if img is None:
+                return
+            self._save_image(img, path, fmt)
+        finally:
+            sp.set_active(was_active)
+
+    # -- 剪贴板 --------------------------------------------------------
+    def copy_area_image(self) -> None:
+        """整个绘图区一键进剪贴板：2 倍位图＋SVG（有 QtSvg 时）。
+
+        Word/WPS 粘贴时按自己的能力挑格式：认 SVG 的版本直接得到矢量，
+        不认的退回 2 倍位图，打印和缩放也够用。
+        """
+        a = self.area()
+        if a is None:
+            return
+        img = self._render_plot()
+        if img is None:
+            return
+        # SVG 那份也要在导出态下画：光标、活动蓝框不该进图
+        a.set_export_mode(True)
+        try:
+            self._put_clipboard(img, a.body)
+        finally:
+            a.set_export_mode(False)
+
+    def copy_subplot_image(self, sp: SubPlot) -> None:
+        """单格子图进剪贴板（子图右键菜单）。"""
+        sp.canvas._hide_cursor()
+        sp.canvas.show_guide(None)
+        was_active = bool(sp.property("active"))
+        sp.set_active(False)
+        try:
+            img = self._render_widget(sp)
+            if img is None:
+                return
+            self._put_clipboard(img, sp)
+        finally:
+            sp.set_active(was_active)
+
+    def _put_clipboard(self, img: QImage, vector_src: QWidget) -> None:
+        """一份内容两种格式进剪贴板：位图（声明 2 倍 DPI）＋SVG 矢量。
+
+        2 倍出图又声明 2 倍 DPI：物理尺寸不变、像素密度翻倍——粘进
+        Word 不用手动缩放，打印不发糊。认 image/svg+xml 的程序会优先
+        拿矢量那份（Qt 没有 EMF 写入器，这是 Windows 上不依赖外部
+        工具能做到的最好组合）。
+        """
+        dpm = round(2 * 96 / 0.0254)
+        img.setDotsPerMeterX(dpm)
+        img.setDotsPerMeterY(dpm)
+        md = QMimeData()
+        md.setImageData(img)
+        png = QByteArray()
+        buf = QBuffer(png)
+        buf.open(QIODevice.WriteOnly)
+        img.save(buf, "PNG")
+        buf.close()
+        if not png.isEmpty():
+            md.setData("PNG", png)
+        vec_note = ""
+        if HAVE_SVG:
+            svg = QByteArray()
+            sbuf = QBuffer(svg)
+            sbuf.open(QIODevice.WriteOnly)
+            dev = QSvgGenerator()
+            dev.setOutputDevice(sbuf)
+            w, h = vector_src.width(), vector_src.height()
+            m = 14
+            dev.setSize(QSize(w + m * 2, h + m * 2))
+            dev.setViewBox(QRect(0, 0, w + m * 2, h + m * 2))
+            p = QPainter(dev)
+            try:
+                p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+                vector_src.render(p, QPoint(m, m))
+            finally:
+                p.end()
+            sbuf.close()
+            if not svg.isEmpty():
+                # 格式名两种都挂上：Office 认 image/svg+xml，
+                # 个别老版本只认裸名 "SVG"
+                md.setData("image/svg+xml", svg)
+                md.setData("SVG", svg)
+                vec_note = "＋SVG 矢量"
+        QApplication.clipboard().setMimeData(md)
+        self._flash(f"已复制到剪贴板（2 倍位图{vec_note}），可粘贴到 Word", 5000)
+
+    # -- 状态栏 --------------------------------------------------------
+    def _flash(self, text: str, ms: int = 6000) -> None:
+        """状态栏右侧临时提示。不能用 showMessage——那会盖掉左侧读数。"""
+        self._hint.setText(text)
+        QTimer.singleShot(ms, lambda: self._hint.setText(""))
+
+    def _on_cursor(self, canvas: PlotCanvas, xd: float, values: dict[str, float]) -> None:
+        if not values:
+            self._readout.setText("—")
+            return
+        kind = canvas._xkind
+        label = canvas._xlabel
+        if kind == "time":
+            stamp = datetime.fromtimestamp(xd, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        elif kind == "value":
+            stamp = f"{label}={xd:,.4g}"
+        else:
+            stamp = f"#{int(round(xd))}"
+        parts = [f"{k} {_fmt_value(v)}" for k, v in values.items()]
+        tail = "    " + "    ".join(parts)
+        if len(parts) > 6:
+            tail = "    " + "    ".join(parts[:6]) + f"    …共 {len(parts)} 条"
+        # 多子图时标一下读数来自哪一格，免得看串
+        owner = getattr(canvas, "owner_sub", None)
+        who = f"{owner.display_name()}  " if owner is not None else ""
+        self._readout.setText(f"{who}{stamp}{tail}")
+
+    # -- 命令行辅助 ----------------------------------------------------
+    def select_columns(self, names: set[str]) -> int:
+        """按列名勾选到当前子图（跨文件生效），返回勾上的条数。"""
+        sp = self.subplot()
+        if sp is None:
+            return 0
+        hit = 0
+        for g in self._groups:
+            for s in g.series:
+                if s.name.lower() in names:
+                    sp.visible.add(s.key)
+                    hit += 1
+        if hit:
+            sp.refresh()
+            a = self.area()
+            if a is not None:
+                a._ab_update()   # AB 打开时，底栏统计随勾选变化
+            self._rebuild_tree()
+        return hit
+
+
+# ------------------------------------------------------------------ 入口
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="curveview — pyqtgraph 曲线查看器")
+    ap.add_argument("--csv", action="append", metavar="文件",
+                    help="载入 CSV，可重复给出多个文件")
+    ap.add_argument("--x", dest="x_col", help="指定 X 轴列名；none 表示用序号")
+    ap.add_argument("--columns", help="只画这些列，逗号分隔（列名）")
+    ap.add_argument("--select", help="载入后自动勾选这些列（逗号分隔）")
+    ap.add_argument("--rows", type=int, default=1, help="子图行数（默认 1）")
+    ap.add_argument("--cols", type=int, default=1, help="子图列数（默认 1）")
+    ap.add_argument("--keep-constant", action="store_true", help="保留全零/常量列")
+    ap.add_argument("--list-columns", action="store_true", help="列出 CSV 的列名后退出")
+    ap.add_argument("--workdir", help="启动时的工作目录")
+    args = ap.parse_args(argv)
+
+    if args.list_columns:
+        if not args.csv:
+            ap.error("--list-columns 需要同时给 --csv")
+        for i, name in enumerate(available_columns(args.csv[0])):
+            print(f"{i:3d}  {name}")
+        return 0
+
+    pg.setConfigOptions(antialias=True, useOpenGL=False)
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setStyle("Fusion")
+    app.setStyleSheet(QSS)
+
+    win = MainWindow()
+    if args.workdir:
+        win.set_workdir(args.workdir)
+
+    if args.rows > 1 or args.cols > 1:
+        a = win.area()
+        if a is not None:
+            a.set_layout(args.rows, args.cols, confirm=False)
+
+    if args.csv:
+        try:
+            groups = [load_group(p, win._next_uid()) for p in args.csv]
+        except (ValueError, OSError) as exc:
+            # 命令行场景不该甩一屏 traceback
+            print(f"错误：{exc}", file=sys.stderr)
+            return 2
+        win._groups = groups
+        win._retag_groups()
+        win._assign_colors()
+
+        # 命令行给的列名写错时必须报错。静默回退会让人以为 X 轴/筛选已生效，
+        # 却看着一张按别的列画的图做判断 —— 这类错最难发现。
+        if args.x_col:
+            want = args.x_col.strip()
+            if want.lower() in ("none", "index", "序号"):
+                for g in win._groups:
+                    g.x_idx = None
+            else:
+                all_names = [n for g in win._groups for _, n in g.x_any]
+                hits = [g for g in win._groups if any(n == want for _, n in g.x_any)]
+                if not hits:
+                    print(f"错误：没有名为 {want!r} 的列，无法作为 X 轴", file=sys.stderr)
+                    near = difflib.get_close_matches(want, all_names, n=6, cutoff=0.5)
+                    if near:
+                        print(f"  相近的列：{', '.join(near)}", file=sys.stderr)
+                    print("  用 --list-columns 查看全部列名；用 --x none 改用序号",
+                          file=sys.stderr)
+                    return 2
+                for g in win._groups:
+                    if any(n == want for _, n in g.x_any):
+                        g.x_idx = next(i for i, n in g.x_any if n == want)
+                for a in win.areas():
+                    for sp in a.subplots:
+                        sp.x_sel = want
+
+        if args.columns:
+            keep = {c.strip().lower() for c in args.columns.split(",") if c.strip()}
+            if keep:
+                have = {s.name.lower() for g in win._groups for s in g.series}
+                missing = sorted(keep - have)
+                for g in win._groups:
+                    g.series = [s for s in g.series if s.name.lower() in keep]
+                if missing:
+                    print(f"警告：这些列不存在，已忽略：{', '.join(missing)}", file=sys.stderr)
+                if not any(g.series for g in win._groups):
+                    print("错误：--columns 没有匹配到任何列", file=sys.stderr)
+                    return 2
+
+        for a in win.areas():
+            a.set_groups(win._groups)
+        win._rebuild_tree()
+        win.set_workdir(os.path.dirname(os.path.abspath(args.csv[0])))
+        win._select_file_in_tree(args.csv[0])
+        win.setWindowTitle(f"curveview — {os.path.basename(args.csv[0])}")
+        if args.select:
+            names = {c.strip().lower() for c in args.select.split(",") if c.strip()}
+            if names and win.select_columns(names) == 0:
+                print(f"警告：--select 没有匹配到任何列：{', '.join(sorted(names))}",
+                      file=sys.stderr)
+
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

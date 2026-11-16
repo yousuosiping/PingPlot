@@ -1,0 +1,16 @@
+# Python 编译缓存
+__pycache__/
+*.py[cod]
+
+# 自测/截图脚本的临时数据（_t_num.csv 这类，跑完自己会删，漏了也别进库）
+_t_*.csv
+_t_*.json
+
+# PlotJuggler 是早期调研时浅克隆的独立仓库（自带 .git，35 MB），
+# 与 curveview 无关，不进本库；需要时单独看那边
+/PlotJuggler/
+
+# Windows/macOS 垃圾文件
+Thumbs.db
+desktop.ini
+.DS_Store
