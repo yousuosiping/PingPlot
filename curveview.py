@@ -7177,24 +7177,16 @@ class MainWindow(QMainWindow):
             self.tree.clear()
             for g in self._groups:
                 top = QTreeWidgetItem([f"{g.tag}  ({len(g.series)} 列)"])
-                top.setFlags(top.flags() | Qt.ItemIsUserCheckable)
+                top.setFlags(top.flags() & ~Qt.ItemIsUserCheckable)
                 top.setData(0, Qt.UserRole, ("group", g.uid))
-                top.setToolTip(0, g.path)
-                n_on = sum(1 for s in g.series if s.key in vis)
-                # 三态要一次算准：只判 Checked/Unchecked 的话，重建后组名的
-                # 框会显示成"一条都没选"，和下面打勾的子项自相矛盾。
-                if n_on == 0:
-                    state = Qt.Unchecked
-                elif n_on == len(g.series):
-                    state = Qt.Checked
-                else:
-                    state = Qt.PartiallyChecked
-                top.setCheckState(0, state)
+                top.setToolTip(0, f"{g.path}\n双击展开/收起该组")
+                f = top.font(0)
+                f.setBold(True)
+                top.setFont(0, f)
                 self.tree.addTopLevelItem(top)
                 # 每组数据的第一项就是"X 轴数据列"：改了它，所有没自定义横轴
                 # 的子图一起换轴（自定义过的子图与 3D 视图不受影响）。
-                # 它是**表头行**不是曲线：不勾选、置顶不跟着滚动，免得勾"全组"
-                # 时把它也勾上（阅读顺序仍是"数据名在前、X 轴在后"）。
+                # 它是**表头行**不是曲线：不勾选、置顶不跟着滚动。
                 ax = QTreeWidgetItem([f"X 轴数据列：{group_x_label(g)}"])
                 ax.setData(0, Qt.UserRole, ("group_x", g.uid))
                 ax.setToolTip(0, "该数据源的统一横轴；双击或右键可改。\n"
@@ -7289,28 +7281,14 @@ class MainWindow(QMainWindow):
         if sp is None:
             return
         kind, ident = data
+        if kind != "series":
+            return
         self._syncing = True
         try:
-            if kind == "series":
-                on = item.checkState(0) == Qt.Checked
-                if on:
-                    sp.visible.add(ident)
-                else:
-                    sp.visible.discard(ident)
-                self._update_group_box(item.parent())
-            else:                                   # 整组勾选
-                on = item.checkState(0) != Qt.Unchecked
-                for j in range(item.childCount()):
-                    ch = item.child(j)
-                    cd = ch.data(0, Qt.UserRole)
-                    if not cd or cd[0] != "series":
-                        continue        # "X 轴数据列"是表头行，不是曲线，不能勾
-                    ch.setCheckState(0, Qt.Checked if on else Qt.Unchecked)
-                    key = cd[1]
-                    if on:
-                        sp.visible.add(key)
-                    else:
-                        sp.visible.discard(key)
+            if item.checkState(0) == Qt.Checked:
+                sp.visible.add(ident)
+            else:
+                sp.visible.discard(ident)
         finally:
             self._syncing = False
         # 勾选状态已经在树上改好了，refresh 引发的 changed 不必再把整棵树重建
@@ -7327,24 +7305,8 @@ class MainWindow(QMainWindow):
             if sp is a.active and not a._glow:
                 a.set_active(sp)
 
-    def _update_group_box(self, top: QTreeWidgetItem | None) -> None:
-        if top is None:
-            return
-        n = top.childCount()
-        on = sum(1 for j in range(n) if top.child(j).checkState(0) == Qt.Checked)
-        if on == 0:
-            top.setCheckState(0, Qt.Unchecked)
-        elif on == n:
-            top.setCheckState(0, Qt.Checked)
-        else:
-            top.setCheckState(0, Qt.PartiallyChecked)
-
     def _on_tree_double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         data = item.data(0, Qt.UserRole)
-        if data and data[0] == "group":
-            # 缩进设 0 后没有展开箭头了：双击组名展开/收起，保住这个操作
-            item.setExpanded(not item.isExpanded())
-            return
         if data and data[0] == "group_x":
             self._ask_group_x(data[1])
             return

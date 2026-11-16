@@ -304,22 +304,26 @@ win._rebuild_tree()
 app.processEvents()
 top0 = win.tree.topLevelItem(0)
 check("切子图后树同步", tree_on(win) == 0, f"{tree_on(win)}")
-top0.setCheckState(0, Qt.Checked)
+check("组名没有复选框", not bool(top0.flags() & Qt.ItemIsUserCheckable),
+      str(top0.flags()))
+check("组名是加粗字体", top0.font(0).bold(), "")
+# 没有整组勾选了：逐条勾满（groups[0] 这一组，另一个日期文件不动）
+for j in range(top0.childCount()):
+    ch = top0.child(j)
+    cd = ch.data(0, Qt.UserRole)
+    if cd and cd[0] == "series":
+        ch.setCheckState(0, Qt.Checked)
 app.processEvents()
-# 勾的是 groups[0] 这一组（另一个日期文件不动）：按这一组的曲线数核对
 n_ser0 = len(win._groups[0].series)
-check("勾整组全选", tree_on(win) == n_ser0,
-      f"{tree_on(win)}/{n_ser0}")
-check("勾整组全选（按当前子图实际可见数复核）",
+check("逐条勾满 = 全选", tree_on(win) == n_ser0 and
       len(sp1.canvas.visible_keys()) == n_ser0,
-      f"{len(sp1.canvas.visible_keys())} vs {n_ser0} / 树 {tree_on(win)}")
-check("父项全选", top0.checkState(0) == Qt.Checked)
+      f"{tree_on(win)}/{n_ser0} vs {len(sp1.canvas.visible_keys())}")
 top0.child(2).setCheckState(0, Qt.Unchecked)      # 0 号子是「X 轴数据列」，曲线从 1 号起
 app.processEvents()
-check("取消一条后父项半选", top0.checkState(0) == Qt.PartiallyChecked)
+check("取消一条只影响那一条", tree_on(win) == n_ser0 - 1
+      and len(sp1.canvas.visible_keys()) == n_ser0 - 1,
+      f"{tree_on(win)} / {len(sp1.canvas.visible_keys())}")
 check("子图 2 不受影响", len(sp2.visible) == 1, f"{len(sp2.visible)}")
-check("子图 1 可见曲线数", len(sp1.canvas.visible_keys()) == n_ser0 - 1,
-      f"{len(sp1.canvas.visible_keys())}")
 
 print("\n=== 10. 工作区一键折叠 ===")
 check("初始是展开的", win.tree.topLevelItem(0).isExpanded())
@@ -342,7 +346,11 @@ print("\n=== 10b. 纵轴标题与图内图例 ===")
 a0.set_active(sp2)
 app.processEvents()
 top0 = win.tree.topLevelItem(0)
-top0.setCheckState(0, Qt.Unchecked)
+for j in range(top0.childCount()):
+    ch = top0.child(j)
+    cd = ch.data(0, Qt.UserRole)
+    if cd and cd[0] == "series":
+        ch.setCheckState(0, Qt.Unchecked)
 app.processEvents()
 top0.child(2).setCheckState(0, Qt.Checked)       # 单条
 app.processEvents()
@@ -3430,11 +3438,9 @@ try:
           and all("    (" not in w45.tree.topLevelItem(i).text(0)
                   for i in range(w45.tree.topLevelItemCount())),
           str(w45.tree.topLevelItem(0).text(0)) if w45.tree.topLevelItemCount() else "")
-    top45 = w45.tree.topLevelItem(0)
-    expanded45 = top45.isExpanded()
-    w45._on_tree_double_clicked(top45, 0)
-    check("缩进 0 后双击组名仍能展开/收起",
-          top45.isExpanded() != expanded45, str(top45.isExpanded()))
+    check("缩进 0 后双击组名展开/收起（交给 Qt 默认处理）",
+          w45.tree.expandsOnDoubleClick() is True
+          and w45.tree.topLevelItem(0).childCount() > 0, "")
 finally:
     w45.close()
     w45.deleteLater()
