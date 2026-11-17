@@ -5675,6 +5675,20 @@ class SubPlot(QFrame):
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
         m.addSeparator()
+        cm = m.addMenu("子图曲线")
+        hide = cm.addMenu("隐藏曲线")
+        dele = cm.addMenu("删除曲线（仅本子图）")
+        keys = self.canvas.visible_keys()
+        if not keys:
+            hide.addAction("（没有可见曲线）").setEnabled(False)
+            dele.addAction("（没有可见曲线）").setEnabled(False)
+        for key in keys:
+            name, tag = self.canvas._meta.get(key, (key, ""))
+            label = f"{tag}/{name}" if tag else name
+            hide.addAction(label, lambda _=False, k=key: self.hide_curve(k))
+            dele.addAction(label, lambda _=False, k=key: self.remove_curve(k))
+        cm.addSeparator()
+        cm.addAction("清空本子图曲线", self.clear_curves)
         mm = m.addMenu("测量")
         mm.addAction("两点差值…", self.canvas.start_measure)
         mm.addAction("标出峰值/谷值", self.canvas.mark_extremes)
@@ -6071,6 +6085,33 @@ class SubPlot(QFrame):
                     m &= mask
                 out[s.key] = tarr[m]
         return out
+
+    def _curve_undo(self) -> None:
+        w = self.window()
+        if hasattr(w, "_record_undo"):
+            w._record_undo()
+
+    def hide_curve(self, key: str) -> None:
+        """只隐藏当前子图里的这条曲线；工作区数据保留，可再勾选。"""
+        self._curve_undo()
+        self.visible.discard(key)
+        if key == self.canvas._highlight:
+            self.canvas.set_highlight(None)
+        self.refresh()
+        self.changed.emit()
+
+    def remove_curve(self, key: str) -> None:
+        """从本子图移除曲线，并清掉独立轴/真值引用；数据仍留在工作区。"""
+        self._curve_undo()
+        self.visible.discard(key)
+        self.indep_keys.discard(key)
+        area = getattr(self, "owner_area", None)
+        if area is not None:
+            area.truth_modes.pop(key, None)
+        if key == self.canvas._highlight:
+            self.canvas.set_highlight(None)
+        self.refresh()
+        self.changed.emit()
 
     def clear_curves(self) -> None:
         self.visible.clear()

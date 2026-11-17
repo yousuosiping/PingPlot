@@ -4352,6 +4352,24 @@ try:
     sp62.refresh()
     app.processEvents()
 
+    _cm62 = next((a.menu() for a in sp62._build_menu().actions()
+                  if a.text() == "子图曲线"), None)
+    _hide_names = ([a.text() for a in _cm62.actions()[0].menu().actions()]
+                   if _cm62 is not None else [])
+    check("子图右键直接列曲线可隐藏/删除",
+          _cm62 is not None and any("Alt" in n for n in _hide_names), str(_hide_names))
+    _key62 = next(k for k in sp62.canvas.visible_keys()
+                  if sp62.canvas._meta.get(k, ("",))[0] == "Alt")
+    sp62.hide_curve(_key62)
+    check("隐藏曲线只影响子图可见集合", _key62 not in sp62.visible, "")
+    sp62.visible.add(_key62)
+    sp62.indep_keys.add(_key62)
+    a62.truth_modes[_key62] = (False, 0.0)
+    sp62.remove_curve(_key62)
+    check("删除曲线同时清独立轴/真值",
+          _key62 not in sp62.visible and _key62 not in sp62.indep_keys
+          and _key62 not in a62.truth_modes, "")
+
     a62.set_ab_mode("two")
     a62.set_ab(10.0, 20.0)
     a62.save_ab_bookmark("低段")
