@@ -162,8 +162,11 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 _view_actions = [a.text() for a in _view_menu.actions() if a.text()]
 check("视图菜单含左栏与底栏两项（以及撤销/重做）",
-      _view_actions[-2:] == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）"]
-      and _view_actions[:2] == ["撤销", "重做"],
+      _view_actions[:2] == ["撤销", "重做"]
+      and "左栏（文件 / 工作区）" in _view_actions
+      and "底栏（AB 区间统计）" in _view_actions
+      and _view_actions.index("左栏（文件 / 工作区）")
+      < _view_actions.index("底栏（AB 区间统计）"),
       str(_view_actions))
 check("菜单栏无 X 轴下拉", not hasattr(win, "x_combo"))
 area_btns = [b.text() for b in win.area().header.findChildren(QPushButton)]
@@ -4362,6 +4365,44 @@ try:
     a62.apply_ab_bookmark(0)
     check("区间书签可切换", abs(a62.ab_a - 10.0) < 1e-9
           and abs(a62.ab_b - 20.0) < 1e-9, "")
+
+    # 切书签 = 游标 + 视野一起过去（v82）
+    sp62.canvas.getPlotItem().vb.setXRange(60.0, 90.0, padding=0)
+    a62.goto_ab_bookmark(1)                 # 高段 30..50
+    app.processEvents()
+    _vx0, _vx1 = sp62.canvas.getPlotItem().vb.viewRange()[0]
+    check("切书签连视野一起定位",
+          abs(a62.ab_a - 30.0) < 1e-9 and abs(_vx0 - 29.2) < 0.5
+          and abs(_vx1 - 50.8) < 0.5, f"{_vx0:.2f}..{_vx1:.2f}")
+    a62._fill_bm_menu(a62._bm_menu)
+    check("书签菜单显示区间时长",
+          any("时长" in ac.text() for ac in a62._bm_menu.actions()),
+          str([ac.text() for ac in a62._bm_menu.actions()]))
+    check("Ctrl+1~9 快跳已注册",
+          len(w62._bm_shortcuts) == 9
+          and [a.shortcut().toString() for a in w62._bm_shortcuts[:2]]
+          == ["Ctrl+1", "Ctrl+2"],
+          str([a.shortcut().toString() for a in w62._bm_shortcuts[:2]]))
+    _goto62 = cv.QMenu(w62)
+    w62._fill_bm_goto_menu(_goto62)
+    check("快跳菜单列出当前区书签",
+          len(_goto62.actions()) == 2 and "低段" in _goto62.actions()[0].text(),
+          str([a.text() for a in _goto62.actions()]))
+    w62._goto_bookmark_n(0)
+    app.processEvents()
+    check("快跳槽切到书签并定位", abs(a62.ab_a - 10.0) < 1e-9, "")
+    # 非时间横轴：按 A-B 时刻对应的数据点定位，而不是把时间当 x
+    sp62.set_x("Roll")
+    app.processEvents()
+    a62.set_ab(31.0, 33.0)                  # Roll = 1 … 3
+    a62.zoom_to_ab()
+    app.processEvents()
+    _rx0, _rx1 = sp62.canvas.getPlotItem().vb.viewRange()[0]
+    check("非时间横轴按对应点定位",
+          0.5 <= _rx0 <= 1.5 and 2.5 <= _rx1 <= 3.5,
+          f"{_rx0:.2f}..{_rx1:.2f}")
+    sp62.set_x("SysTime")
+    app.processEvents()
 
     _rep62 = os.path.join(_root62, "report.xlsx")
     w62.export_report(_rep62)

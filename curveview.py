@@ -4200,7 +4200,7 @@ class BookmarkDialog(QDialog):
     def _apply(self) -> None:
         i = self._index()
         if i >= 0:
-            self.area.apply_ab_bookmark(i)
+            self.area.goto_ab_bookmark(i)
             self.accept()
 
     def _delete(self) -> None:
@@ -7302,8 +7302,9 @@ class PlotArea(QWidget):
         while len(menu.actions()) > 3:
             menu.removeAction(menu.actions()[-1])
         for i, bm in enumerate(self.ab_bookmarks):
-            menu.addAction(f"{bm['name']}  [{bm['a']:.3g} … {bm['b']:.3g}]",
-                           lambda _=False, k=i: self.apply_ab_bookmark(k))
+            a, b = float(bm["a"]), float(bm["b"])
+            menu.addAction(f"{bm['name']}  [{a:.3g} … {b:.3g}]  时长 {abs(b - a):.3g}",
+                           lambda _=False, k=i: self.goto_ab_bookmark(k))
 
     def save_ab_bookmark(self, name: str) -> None:
         name = (name or "").strip()
@@ -7322,6 +7323,34 @@ class PlotArea(QWidget):
         self.set_ab_mode("two")
         self.set_ab(float(bm["a"]), float(bm["b"]))
         self._notify(f"已切换到书签：{bm['name']}")
+
+    def zoom_to_ab(self) -> None:
+        """把各子图视野收到 A-B 区间；非时间横轴按对应数据点算。
+
+        只挪游标数字的话，切书签在图上看不出变化——这一跳才是"切换"的体感。
+        """
+        lo, hi = min(self.ab_a, self.ab_b), max(self.ab_a, self.ab_b)
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            return
+        for sp in self.subplots:
+            if sp.canvas._ab_is_time_axis():
+                a, b = lo, hi
+            else:
+                xs = [p[0] for p in self._ab_point_marks(sp) if np.isfinite(p[0])]
+                if not xs:
+                    continue
+                a, b = min(xs), max(xs)
+            span = abs(b - a)
+            pad = span * 0.04 if span > 1e-12 else max(abs(a), 1.0) * 0.01
+            sp.canvas.getPlotItem().vb.setXRange(a - pad, b + pad, padding=0)
+            sp.canvas._arm_yfit()
+
+    def goto_ab_bookmark(self, index: int) -> None:
+        """应用书签并把视野一起带过去（菜单/管理窗/快捷键都走这里）。"""
+        if not (0 <= index < len(self.ab_bookmarks)):
+            return
+        self.apply_ab_bookmark(index)
+        self.zoom_to_ab()
 
     def delete_ab_bookmark(self, index: int) -> None:
         if 0 <= index < len(self.ab_bookmarks):
@@ -8947,9 +8976,39 @@ class MainWindow(QMainWindow):
         self.act_bottom.setChecked(False)
         self.act_bottom.setShortcut(QKeySequence("F10"))
         self.act_bottom.setToolTip("显示/隐藏底部统计面板，快捷键 F10")
-        self.act_bottom.toggled.connect(self._toggle_bottom_panel)
+        self.        act_bottom.toggled.connect(self._toggle_bottom_panel)
         m_view.addAction(self.act_bottom)
         self.addAction(self.act_bottom)
+
+        # 书签快跳：Ctrl+1~9。action 不进菜单，但必须挂到窗口上快捷键才生效；
+        # 菜单入口另做动态子菜单，只列当前绘图区真实存在的前 9 个书签。
+        self._bm_shortcuts: list[QAction] = []
+        for i in range(9):
+            act = QAction(self)
+            act.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
+            act.setShortcutContext(Qt.WindowShortcut)
+            act.triggered.connect(lambda _c=False, k=i: self._goto_bookmark_n(k))
+            self.addAction(act)
+            self._bm_shortcuts.append(act)
+        bm_view = m_view.addMenu("切到书签")
+        bm_view.aboutToShow.connect(lambda: self._fill_bm_goto_menu(bm_view))
+
+    def _goto_bookmark_n(self, index: int) -> None:
+        area = self.area()
+        if area is not None:
+            area.goto_ab_bookmark(index)
+
+    def _fill_bm_goto_menu(self, menu: QMenu) -> None:
+        while menu.actions():
+            menu.removeAction(menu.actions()[-1])
+        area = self.area()
+        bms = area.ab_bookmarks[:9] if area is not None else []
+        if not bms:
+            menu.addAction("（暂无书签）").setEnabled(False)
+            return
+        for i, bm in enumerate(bms):
+            act = menu.addAction(f"{i + 1}. {bm.get('name', '')}\tCtrl+{i + 1}")
+            act.triggered.connect(lambda _c=False, k=i: self._goto_bookmark_n(k))
 
     def _toggle_side_panel(self, on: bool) -> None:
         self.side_panel.setVisible(on)
