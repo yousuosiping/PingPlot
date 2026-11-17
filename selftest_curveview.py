@@ -4226,11 +4226,20 @@ try:
     check("文字标注已加入", len(sp60.canvas._ann_items) == 2
           and len(sp60.canvas.annotation_state()) == 2, "")
     _e0_60 = sp60.canvas._ann_items[0]
-    sp60.canvas._select_annotation(_e0_60)
-    check("点击文字标注高亮",
+    _pt60 = sp60.canvas.mapFromScene(
+        _e0_60["group"].sceneBoundingRect().center())
+    sp60.canvas._select_annotation(None)
+    QTest.mouseClick(sp60.canvas.viewport(), Qt.LeftButton, pos=_pt60)
+    check("鼠标点击文字标注高亮",
           sp60.canvas._selected_ann is _e0_60
           and _e0_60["label"].border.color().name() == cv.ACCENT.lower(),
           _e0_60["label"].border.color().name())
+    _old_edit60 = sp60.canvas._edit_annotation
+    _hit60 = []
+    sp60.canvas._edit_annotation = lambda e: _hit60.append(e)
+    QTest.mouseDClick(sp60.canvas.viewport(), Qt.LeftButton, pos=_pt60)
+    sp60.canvas._edit_annotation = _old_edit60
+    check("鼠标双击文字标注进入编辑", _hit60 == [_e0_60], "")
     sp60.canvas.set_annotation_text(_e0_60, "修改后的文字")
     check("编辑文字标注内容",
           "修改后的文字" in sp60.canvas.annotation_state()[0]["text"], "")

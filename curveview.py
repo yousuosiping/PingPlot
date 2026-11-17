@@ -1768,6 +1768,7 @@ class PlotCanvas(pg.PlotWidget):
         self.setBackground(PLOT_BG)
         self._plot = self.getPlotItem()
         self._plot.setMenuEnabled(False)
+        self._plot.vb.setZValue(10)
         self._plot.vb.setMouseEnabled(x=True, y=True)
         self._plot.vb.setMouseMode(pg.ViewBox.RectMode)
         # 贴着格子边画：默认 (1,1,1,1) 的内边距会让坐标轴上留下一条 1px 缝，
@@ -1818,6 +1819,8 @@ class PlotCanvas(pg.PlotWidget):
         self._hover_labels: dict[str, pg.TextItem] = {}   # 悬停读数（按曲线复用）
         self._ann_items: list[dict] = []
         self._selected_ann: dict | None = None
+        self._ann_drag: dict | None = None
+        self._ann_drag_off = None
         self._hover_last = 0.0
         self._ab_texts: list = []       # 图内的读数方框
         self._ab_axis_texts: list = []  # 轴刻度行的时间/间隔块（场景项）
@@ -2889,14 +2892,12 @@ class PlotCanvas(pg.PlotWidget):
         self._stacked = on
         self._refresh_labels()
 
-    def _ann_for_item(self, item):
-        """从场景 item 向上找到对应的标注 entry。"""
-        node = item
-        while node is not None:
-            for entry in self._ann_items:
-                if entry["group"] is node:
-                    return entry
-            node = node.parentItem()
+    def _ann_at(self, pos):
+        """视口坐标命中的标注（按显示顺序倒序，后加的更靠前）。"""
+        p = self.mapToScene(pos)
+        for entry in reversed(self._ann_items):
+            if entry["group"].sceneBoundingRect().contains(p):
+                return entry
         return None
 
     def _select_annotation(self, entry) -> None:
@@ -2945,10 +2946,10 @@ class PlotCanvas(pg.PlotWidget):
                            border=pg.mkPen("#555555", width=1.0))
         text.setHtml(self._ann_html(ann))
         text.setPos(ann.x, ann.y)
-        text.setZValue(30)
+        text.setZValue(1000)
         text.setFlag(QGraphicsItem.ItemIsMovable, True)
         text.setFlag(QGraphicsItem.ItemIsSelectable, True)
-        self.addItem(text, ignoreBounds=True)
+        self._plot.vb.addItem(text, ignoreBounds=True)
         return text, text
 
     def add_annotation(self, kind: str = "text", text: str = "",
@@ -2974,7 +2975,7 @@ class PlotCanvas(pg.PlotWidget):
     def clear_annotations(self) -> None:
         for entry in self._ann_items:
             try:
-                self.removeItem(entry["group"])
+                self._plot.vb.removeItem(entry["group"])
             except RuntimeError:
                 pass
         self._ann_items = []
@@ -3015,14 +3016,44 @@ class PlotCanvas(pg.PlotWidget):
 
     def mousePressEvent(self, ev) -> None:    # noqa: N802
         self.setFocus()
-        item = self.itemAt(ev.position().toPoint())
-        self._select_annotation(self._ann_for_item(item))
+        pos = ev.position().toPoint()
+        entry = self._ann_at(pos)
+        if entry is not None and ev.button() == Qt.LeftButton:
+            self._select_annotation(entry)
+            p = self.mapToScene(pos)
+            self._ann_drag = entry
+            self._ann_drag_off = p - entry["group"].scenePos()
+            ev.accept()
+            return
+        self._select_annotation(None)
         super().mousePressEvent(ev)
 
+    def mouseMoveEvent(self, ev) -> None:     # noqa: N802
+        if self._ann_drag is not None and self._ann_drag_off is not None:
+            p = self.mapToScene(ev.position().toPoint())
+            self._ann_drag["group"].setPos(p - self._ann_drag_off)
+            ev.accept()
+            return
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        if self._ann_drag is not None:
+            entry = self._ann_drag
+            pt = self._plot.vb.mapSceneToView(entry["group"].scenePos())
+            entry["ann"].x, entry["ann"].y = float(pt.x()), float(pt.y())
+            self._ann_drag = None
+            self._ann_drag_off = None
+            owner = getattr(self, "owner_sub", None)
+            if owner is not None:
+                owner.changed.emit()
+            ev.accept()
+            return
+        super().mouseReleaseEvent(ev)
+
     def mouseDoubleClickEvent(self, ev) -> None:      # noqa: N802
-        item = self.itemAt(ev.position().toPoint())
-        entry = self._ann_for_item(item)
+        entry = self._ann_at(ev.position().toPoint())
         if entry is not None:
+            self._ann_drag = None
             self._select_annotation(entry)
             self._edit_annotation(entry)
             ev.accept()
