@@ -2748,9 +2748,6 @@ class PlotCanvas(pg.PlotWidget):
                 if k in self._indep_keys and it.isVisible()]
 
     def set_indep_keys(self, keys) -> None:
-        _w = self.window()
-        if hasattr(_w, "_record_undo"):
-            _w._record_undo()
         """指定哪些曲线各用一条左侧独立 Y 轴；空集合就没有独立轴。"""
         keys = set(keys or ())
         if keys == self._indep_keys:
@@ -3028,33 +3025,39 @@ class PlotCanvas(pg.PlotWidget):
             x = _fmt_ab_x(ann.x, self._xkind,
                           _is_bj_time_col(self._xlabel),
                           bool(getattr(self, "_x_date_only", False)))
-            return f"x={x}  y={_fmt_value(ann.y, 2)}"
+            return f"X {x}\nY {_fmt_value(ann.y, 2)}"
         return ann.text or ("标注" if ann.kind == "text" else "箭头")
 
+    def _ann_html(self, ann: Annotation) -> str:
+        label = self._ann_label(ann).replace("\n", "<br>")
+        size = max(8, int(round(self.eff_font_pt() - 1)))
+        return f"<span style='color:#111111; font-size:{size}pt'>{label}</span>"
+
     def _make_ann_group(self, ann: Annotation):
-        """文字/点/箭头都装进一个可拖动 group；箭头带文字和引线。"""
+        """MATLAB 风格：点=黑点+两行坐标框；箭头=文字+引线+箭头；文字=边框框。"""
         group = QGraphicsItemGroup()
-        col = ann.color
-        text = pg.TextItem("", color=PLOT_FG, anchor=(0, 0.5),
-                           fill=pg.mkBrush(255, 255, 255, 235),
-                           border=pg.mkPen(col, width=1.0))
+        boxed = ann.kind in ("point", "text")
+        anchor = (1, 0.5) if ann.kind == "point" else (0, 0.5)
+        text = pg.TextItem("", color="#111111", anchor=anchor,
+                           fill=pg.mkBrush(250, 250, 250, 245) if boxed else None,
+                           border=pg.mkPen("#555555", width=1.0) if boxed else None)
         text.setParentItem(group)
-        label = self._ann_label(ann)
-        text.setHtml(f"<span style='color:{col}'>{label}</span>")
+        text.setHtml(self._ann_html(ann))
         if ann.kind == "point":
-            dot = pg.ScatterPlotItem(size=9, symbol="o",
-                                     brush=pg.mkBrush(col),
-                                     pen=pg.mkPen("#ffffff", width=1.2))
+            dot = pg.ScatterPlotItem(size=6, symbol="o",
+                                     brush=pg.mkBrush("#111111"),
+                                     pen=pg.mkPen("#111111", width=0.5))
             dot.setParentItem(group)
             dot.setPos(0, 0)
             text.setPos(ann.dx, ann.dy)
         elif ann.kind == "arrow":
             line = QGraphicsLineItem(ann.dx, ann.dy, 0, 0)
-            line.setPen(pg.mkPen(col, width=1.4))
+            line.setPen(pg.mkPen("#111111", width=1.2))
             line.setParentItem(group)
             ang = float(np.degrees(np.arctan2(-ann.dy, -ann.dx)))
-            arrow = pg.ArrowItem(angle=ang, tipAngle=28, headLen=13,
-                                 brush=pg.mkBrush(col), pen=pg.mkPen(col, width=1.2))
+            arrow = pg.ArrowItem(angle=ang, tipAngle=24, headLen=11,
+                                 brush=pg.mkBrush("#111111"),
+                                 pen=pg.mkPen("#111111", width=1.0))
             arrow.setParentItem(group)
             arrow.setPos(0, 0)
             text.setPos(ann.dx, ann.dy)
@@ -3070,14 +3073,18 @@ class PlotCanvas(pg.PlotWidget):
     def add_annotation(self, kind: str = "text", text: str = "",
                        x: float | None = None, y: float | None = None,
                        color: str | None = None, angle: float = -45.0,
-                       dx: float = 32.0, dy: float = 24.0) -> None:
+                       dx: float | None = None, dy: float | None = None) -> None:
         """加文字/数据点/箭头标注；点/箭头带文字，可拖动或用方向键微调。"""
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         if x is None:
             x = (x0 + x1) / 2.0
         if y is None:
             y = (y0 + y1) / 2.0
-        ann = Annotation(kind, text, float(x), float(y), color or ACCENT,
+        if dx is None:
+            dx = 55.0 if kind == "arrow" else (-12.0 if kind == "point" else 0.0)
+        if dy is None:
+            dy = -35.0 if kind == "arrow" else (24.0 if kind == "point" else 0.0)
+        ann = Annotation(kind, text, float(x), float(y), color or "#111111",
                          float(angle), float(dx), float(dy))
         group, label = self._make_ann_group(ann)
         self._ann_items.append({"ann": ann, "group": group, "label": label})
@@ -3101,8 +3108,10 @@ class PlotCanvas(pg.PlotWidget):
                                 float(d.get("x", 0.0)), float(d.get("y", 0.0)),
                                 str(d.get("color", ACCENT)),
                                 float(d.get("angle", -45.0)),
-                                float(d.get("dx", 32.0)),
-                                float(d.get("dy", 24.0)))
+                                float(d.get("dx", 55.0 if d.get("kind") == "arrow"
+                                            else (-12.0 if d.get("kind") == "point" else 0.0))),
+                                float(d.get("dy", -35.0 if d.get("kind") == "arrow"
+                                            else (24.0 if d.get("kind") == "point" else 0.0))))
 
     def annotation_state(self) -> list[dict]:
         out: list[dict] = []
@@ -3159,7 +3168,7 @@ class PlotCanvas(pg.PlotWidget):
         ann.x, ann.y = nx, ny
         group.setPos(nx, ny)
         if ann.kind == "point":
-            entry["label"].setHtml(f"<span style='color:{ann.color}'>{self._ann_label(ann)}</span>")
+            entry["label"].setHtml(self._ann_html(ann))
         owner = getattr(self, "owner_sub", None)
         if owner is not None:
             owner.changed.emit()
@@ -4715,7 +4724,6 @@ class Curve3DView(pg.PlotWidget):
         self._yaw = 37.5
         self._pitch = 30.0
         self._zoom = 1.0
-        self._color_by_z = False
         self._panx = 0.0
         self._pany = 0.0
         self._pan_drag: tuple[float, float] | None = None
@@ -4752,15 +4760,6 @@ class Curve3DView(pg.PlotWidget):
 
     def reset_view(self) -> None:
         self.set_view("iso")
-
-    def set_color_by_z(self, on: bool) -> None:
-        """按归一化 Z 值给三维折线分段着色。"""
-        on = bool(on)
-        if on == self._color_by_z:
-            return
-        self._color_by_z = on
-        if self._curves:
-            self._redraw()
 
     def pan_by(self, dx: float, dy: float) -> None:
         self._panx += float(dx)
@@ -4867,35 +4866,10 @@ class Curve3DView(pg.PlotWidget):
         # 曲线：按平均深度从远到近画（近的压在上面）
         ordered = sorted(self._curves,
                          key=lambda c: float(np.mean(self._project(c[2])[2])))
-        table = None
-        if self._color_by_z:
-            try:
-                cmap = pg.colormap.get("turbo")
-                table = cmap.getLookupTable(nPts=256)
-            except Exception:      # noqa: BLE001
-                table = None
         for _label, color, P in ordered:
             sx, sy2, _d = self._project(P)
-            if table is None or len(P) < 3:
-                self._items.append(self._plot.plot(
-                    sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width()))))
-                continue
-            # 用一条淡线 + 一个逐点着色的散点；比 400 个分段 PlotDataItem
-            # 快得多，拖动旋转时不会卡
             self._items.append(self._plot.plot(
-                sx, sy2, pen=pg.mkPen("#9aa3af", width=1.0)))
-            step = max(1, len(P) // 3000)
-            idxs = np.arange(0, len(P), step)
-            brushes = []
-            for i in idxs:
-                z = float(P[i, 2])
-                ci = max(0, min(255, int((z + 1.0) * 0.5 * 255)))
-                c = table[ci]
-                brushes.append(pg.mkBrush(QColor(int(c[0]), int(c[1]), int(c[2]))))
-            sc = pg.ScatterPlotItem(size=3.0, pen=None)
-            sc.setData(x=sx[idxs], y=sy2[idxs], brush=brushes)
-            self._plot.addItem(sc, ignoreBounds=True)
-            self._items.append(sc)
+                sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width()))))
         # A/B 对应的三维点（和 2D 的"非时间横轴"一个意思：标出这两个时刻）
         for pts, color in ((self._ab_pts[0], "#d93b3b"), (self._ab_pts[1], "#1f6fd0")):
             if not pts:
@@ -5375,7 +5349,6 @@ class SubPlot(QFrame):
         self._3d_curves: list = []
         self._ab3d: float | None = None
         self._ab3d_b: float | None = None
-        self._3d_color_z = False
         self._stack = QStackedWidget(self)
         self._stack.addWidget(self.canvas)
         self.canvas.owner_sub = self       # 状态栏读数要写"子图 N"（父级已是 stack）
@@ -5457,6 +5430,9 @@ class SubPlot(QFrame):
 
     # -- 右键菜单 ------------------------------------------------------
     def set_indep_keys(self, keys) -> None:
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
         keys = set(keys or ())
         if keys == self.indep_keys:
             return
@@ -5538,10 +5514,6 @@ class SubPlot(QFrame):
             view.addAction("XZ 平面", lambda: self.view3d.set_view("xz"))
             view.addAction("YZ 平面", lambda: self.view3d.set_view("yz"))
             view.addAction("复位视角", self.view3d.reset_view)
-            act_cz = m.addAction("按 Z 值着色")
-            act_cz.setCheckable(True)
-            act_cz.setChecked(self._3d_color_z)
-            act_cz.triggered.connect(self._toggle_3d_color)
             m.addAction("转为二维曲线（保留 X/Y 轴）", self._back_to_2d_keep_xy)
         else:
             m.addAction("3D 曲线（指定 X / Y / Z 列）…", self._ask_3d)
@@ -5676,8 +5648,6 @@ class SubPlot(QFrame):
         self._3d_cols = (x_name, y_name, z_name)
         self._3d_curves = curves
         self.view3d.set_data(x_name, y_name, z_name, curves)
-        if self.view3d is not None:
-            self.view3d.set_color_by_z(self._3d_color_z)
         self._stack.setCurrentWidget(self.view3d)
         self._in_3d = True
         area = getattr(self, "owner_area", None)
@@ -5728,12 +5698,6 @@ class SubPlot(QFrame):
         win = self.window()
         if hasattr(win, "copy_subplot_to_new_area"):
             win.copy_subplot_to_new_area(self)
-
-    def _toggle_3d_color(self, on: bool) -> None:
-        self._3d_color_z = bool(on)
-        if self.view3d is not None:
-            self.view3d.set_color_by_z(self._3d_color_z)
-        self.changed.emit()
 
     def _back_to_2d(self) -> None:
         self._in_3d = False
@@ -7866,6 +7830,7 @@ class MainWindow(QMainWindow):
         self._undo_loading = False
         self._undo_limit = 30
         self._tree_rebuilding = False
+        self._tree_rebuild_until = 0.0
 
         self._build_path_bar()
         self.tabs = QTabWidget()
@@ -7952,7 +7917,8 @@ class MainWindow(QMainWindow):
 
     def _record_undo(self) -> None:
         if (self._undo_loading or self._loading
-                or getattr(self, "_tree_rebuilding", False)):
+                or getattr(self, "_tree_rebuilding", False)
+                or time.monotonic() < getattr(self, "_tree_rebuild_until", 0.0)):
             return
         snap = self._ui_snapshot()
         if self._undo_stack and self._undo_stack[-1] == snap:
@@ -9142,6 +9108,7 @@ class MainWindow(QMainWindow):
     def _rebuild_tree(self) -> None:
         """树上的勾选状态始终等于「当前活动子图」的可见集合。"""
         self._tree_rebuilding = True
+        self._tree_rebuild_until = time.monotonic() + 0.15
         QTimer.singleShot(0, lambda: setattr(self, "_tree_rebuilding", False))
         sp = self.subplot()
         vis = sp.visible if sp is not None else set()
@@ -9424,7 +9391,6 @@ class MainWindow(QMainWindow):
             "view": sp.view_mode,
             "stack": bool(sp.stack),
             "3d": list(sp._3d_cols) if (sp._in_3d and sp._3d_cols) else None,
-            "3d_color": bool(sp._3d_color_z),
         }
 
     def _area_dict(self, a: "PlotArea") -> dict:
@@ -9826,12 +9792,9 @@ class MainWindow(QMainWindow):
         keys = {self._key_for_ref(r) for r in sd.get("visible", [])}
         sp.visible = {k for k in keys if k}
         sp.refresh()
-        sp._3d_color_z = bool(sd.get("3d_color"))
         d3 = sd.get("3d")
         if d3 and len(d3) == 3:
             sp._show_3d(str(d3[0]), str(d3[1]), str(d3[2]))
-            if sp.view3d is not None:
-                sp.view3d.set_color_by_z(sp._3d_color_z)
         xr = sd.get("xrange")
         yr = sd.get("yrange")
         try:

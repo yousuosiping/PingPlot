@@ -4240,17 +4240,6 @@ try:
         w60b.deleteLater()
         app.processEvents()
 
-    # 3D 按 Z 着色
-    check("进入 3D", sp60._show_3d("SysTime", "Alt", "Roll"), "")
-    sp60._toggle_3d_color(True)
-    app.processEvents()
-    check("3D 按 Z 着色为轻量散点",
-          sp60.view3d._color_by_z
-          and any(isinstance(it, cv.pg.ScatterPlotItem)
-                  for it in sp60.view3d._items), "")
-    sp60._toggle_3d_color(False)
-    check("取消 3D 按 Z 着色", not sp60.view3d._color_by_z, "")
-
     # 撤销/重做视图显示方式
     sp60.set_view_mode("norm")
     app.processEvents()
@@ -4316,8 +4305,8 @@ try:
     entry61 = sp61.canvas._ann_items[-1]
     check("数据点标注是带文字的组",
           isinstance(entry61["group"], cv.QGraphicsItemGroup)
-          and "x=" in entry61["label"].toPlainText()
-          and "y=" in entry61["label"].toPlainText(), "")
+          and "X " in entry61["label"].toPlainText()
+          and "Y " in entry61["label"].toPlainText(), "")
     _x0_61 = sp61.canvas.annotation_state()[-1]["x"]
     sp61.canvas.move_annotation(1)
     _x1_61 = sp61.canvas.annotation_state()[-1]["x"]
