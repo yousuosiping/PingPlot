@@ -8022,7 +8022,7 @@ class IndepAxisDialog(QDialog):
 
 
 class DerivedDialog(QDialog):
-    """统一的新建数据对话框：表达式 / 曲线处理两页，共用数据组与验证栏。
+    """统一的新建数据对话框：表达式 / 滤波与重采样两页，共用数据组与验证栏。
 
     两者本质都是"从已有列生成新数据"，只是算法不同；合成一个窗口后，
     文件菜单和组右键都只留一个「自定义数据…」入口，不必记两个对话框。
@@ -8074,7 +8074,7 @@ class DerivedDialog(QDialog):
         ef.addRow("", tip)
         self.tabs.addTab(expr_page, "表达式")
 
-        # -- 曲线处理页 --
+        # -- 滤波与重采样页（低通/高通/带通/滑动平均/重采样）--
         proc_page = QWidget()
         pf = QFormLayout(proc_page)
         pf.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -8097,7 +8097,7 @@ class DerivedDialog(QDialog):
         pf.addRow("参数 2（带通用）", self.p2)
         self.proc_name = QLineEdit()
         pf.addRow("新列名", self.proc_name)
-        self.tabs.addTab(proc_page, "曲线处理")
+        self.tabs.addTab(proc_page, "滤波与重采样")
 
         # 验证/确认栏两页共用，错误信息也落在同一处
         self.info = QLabel("")
@@ -8126,7 +8126,7 @@ class DerivedDialog(QDialog):
         return next((g for g in self.groups if g.uid == uid), None)
 
     def mode(self) -> str:
-        """当前页：expr=表达式，process=曲线处理。"""
+        """当前页：expr=表达式，process=滤波与重采样。"""
         return "process" if self.tabs.currentIndex() == 1 else "expr"
 
     def _sync_columns(self) -> None:

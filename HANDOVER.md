@@ -1,9 +1,9 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v86**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **776 条全通过**）
+> 当前版本：**v87**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **776 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v85（`c2d0a2f`）之上叠加 v86 修订（孤儿方法清理/菜单精简/曲线处理并入自定义数据）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v86（`e72c775`）之上叠加 v87 修订（自定义数据第二页改名「滤波与重采样」）；实验分支：`backup/v77-curve-dialog`
 
 ---
 
@@ -11,7 +11,7 @@
 
 ### 当前状态
 
-- 工作树 = v85（`c2d0a2f`）之上**叠加 v86 修订**（见下）。
+- 工作树 = v86（`e72c775`）之上**叠加 v87 修订**（见下）。
 - 自测基线：**776 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
@@ -49,8 +49,8 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
   「重新定位数据」「导出统计报告」，组右键删独立「曲线处理」。
   底层 `relocate_data`/`export_report` 方法保留作编程入口（自测用）。
 - **自定义数据统一 UI**：`ProcessDialog` 删除；`DerivedDialog` 改为
-  `QTabWidget` 双页（表达式 / 曲线处理），共用顶部数据组下拉与底部验证栏。
-  `mode()` 分派：表达式走 `add_derived_column`，曲线处理走 `process_group_column`。
+  `QTabWidget` 双页（表达式 / **滤波与重采样**），共用顶部数据组下拉与底部验证栏。
+  `mode()` 分派：表达式走 `add_derived_column`，滤波与重采样走 `process_group_column`。
   文件菜单与组右键都只有一个「自定义数据…」入口。
 - 截图 `shot_v86_expr/process/menu_file/menu_view.png`；详见当日 memory。
 
@@ -127,7 +127,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
 | `selftest_curveview.py` | **自测**，63 节 / 776 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v86.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84.py` 出右键主菜单 / 峰谷标记开关，`shot_v85.py` 出极值标签错开 / 缩放重标 / 默认 Y 页，`shot_v86.py` 出自定义数据双页 / 精简后的文件与视图菜单 |
+| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v87.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84.py` 出右键主菜单 / 峰谷标记开关，`shot_v85.py` 出极值标签错开 / 缩放重标 / 默认 Y 页，`shot_v86.py` 出自定义数据双页 / 精简后的文件与视图菜单，`shot_v87.py` 出改名后的「滤波与重采样」页签 |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
@@ -289,7 +289,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | 撤销/重做 | 快照式撤销：可见性、布局、筛选、显示方式、样式、标注、AB 模式；**文件增删、派生列、曲线处理、绘图区增删**也已纳入；**只在视图菜单外**，靠 `Ctrl+Z` / `Ctrl+Shift+Z` 快捷键（`self.addAction()` 挂窗口维持） | `_record_undo/_restore_ui` |
 | A-B 区间书签 | 保存/切换常用 A-B 区间；**切换时自动把视野缩到 A-B**（非时间横轴按对应点算）；书签下拉**只显示名字**（起止/时长在管理窗看）；管理窗可**重命名**（名称列双击/F2 或「重命名」按钮，空名回退）；视图菜单**不再有**快跳子菜单/Ctrl+1~9；随工程保存 | `PlotArea.goto_ab_bookmark/zoom_to_ab` / `BookmarkDialog._on_item_changed` |
 | 统计报告 | 一键导出 Excel：汇总、每区 A-B 统计、区间书签；批量图片功能已有。**菜单入口已删（v86），底层保留作编程入口** | `export_report()` / `cvxlsx` |
-| 曲线处理 | 低通/高通/带通、滑动平均、重采样；生成独立数据组，随工程恢复。**已并入「自定义数据」对话框的「曲线处理」页（v86），无独立菜单/对话框** | `cvprocess` / `DerivedDialog` / `process_group_column` / `_append_processed_group` |
+| 曲线处理 | 低通/高通/带通、滑动平均、重采样；生成独立数据组，随工程恢复。**已并入「自定义数据」对话框的「滤波与重采样」页（v86 并入、v87 改名），无独立菜单/对话框** | `cvprocess` / `DerivedDialog` / `process_group_column` / `_append_processed_group` |
 | 测量 | 右键主菜单「峰谷值」**单一开关**（无子菜单）：点一次在可视范围标出每条曲线的峰/谷，再点一次清除；**开着时随缩放自动重标**（80ms 防抖）；文本与三角箭头错开不遮挡，数值最多 2 位小数、标签 `max (X, Y)` 避开边界。两点差值/定位最大最小等底层方法保留作编程入口，不再挂菜单 | `PlotCanvas.toggle_extremes/mark_extremes/_arm_extreme_remark` |
 | 重载/重定位 | 重新载入文件保留颜色线型；数据目录搬家后按文件名重定位 | `reload_group()` / `relocate_data()` |
 | 工程重定位 | 载入工程时数据文件丢失，可按目录按文件名重新定位并替换路径 | `load_project(relocate_dir=)` / `_replace_paths` |
@@ -542,5 +542,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v84 测量简化：右键主菜单直接放「峰谷值」一项（无子菜单），toggle 点一次标记、再点清除；两点差值/定位最大最小从菜单删除、底层方法保留；selftest 仍 762。**
 → **v85 三修：极值文本框按视野比例偏移、不压住三角标记；峰谷值开着时随缩放 80ms 防抖自动重标；更改曲线默认打开 Y 页；selftest 762→766。**
 → **v86 减负：清孤儿方法（两点测量/定位极值/旧横轴与独立轴包装）；视图菜单撤撤销重做（留快捷键）、文件菜单删重新定位/统计报告；曲线处理并入自定义数据成双页统一对话框（删 ProcessDialog）；selftest 766→776。**
+→ **v87 改名：自定义数据第二页「曲线处理」→「滤波与重采样」（仅显示名，内部 `process`/`process_group_column` 不变）；截图 shot_v87_tab.png；selftest 仍 776。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

@@ -3768,19 +3768,19 @@ try:
     check("危险表达式被拒绝且不留下半截列",
           bad_ok and g50.header == before50, str(g50.header[-2:]))
 
-    # 统一对话框：表达式 + 曲线处理两页，共用数据组与验证栏
+    # 统一对话框：表达式 + 滤波与重采样两页，共用数据组与验证栏
     _dlg50 = cv.DerivedDialog(w50._groups, 0, w50)
-    check("自定义数据对话框有两页（表达式 / 曲线处理）",
+    check("自定义数据对话框有两页（表达式 / 滤波与重采样）",
           _dlg50.tabs.count() == 2
           and _dlg50.tabs.tabText(0) == "表达式"
-          and _dlg50.tabs.tabText(1) == "曲线处理",
+          and _dlg50.tabs.tabText(1) == "滤波与重采样",
           str([_dlg50.tabs.tabText(i) for i in range(_dlg50.tabs.count())]))
     check("默认打开表达式页", _dlg50.mode() == "expr", _dlg50.mode())
     _dlg50.expr_edit.setText("Alt*2")
     check("表达式页可验证", _dlg50._validate()
           and "✓" in _dlg50.info.text(), _dlg50.info.text())
     _dlg50.tabs.setCurrentIndex(1)
-    check("切到曲线处理页后 mode 正确", _dlg50.mode() == "process", _dlg50.mode())
+    check("切到滤波与重采样页后 mode 正确", _dlg50.mode() == "process", _dlg50.mode())
     _dlg50.method.setCurrentIndex(0)          # 低通：p1 必须 >0
     _dlg50.p1.setValue(0.0)
     check("处理页参数校验拦截非法值",
