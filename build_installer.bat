@@ -25,7 +25,7 @@ if not defined APPNAME (
     exit /b 1
 )
 
-set "ISS=installer\curveview.iss"
+set "ISS=installer\pingplot.iss"
 set "SETUP=dist_installer\%APPNAME%_setup_%APPVER%.exe"
 
 rem 找 ISCC.exe：默认安装（Program Files）与 winget 用户级安装都要认

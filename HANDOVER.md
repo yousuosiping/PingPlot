@@ -144,7 +144,7 @@ PyInstaller 继续用，外面套一层 Inno Setup 即可。
 - **重打绿色版**：`dist/curveview` 换成 v90 代码（含事件竖线拖动修复、双箭头、轴下时间标记），
   313 文件 / 154MB。旧命名 `curveview_portable_v88.zip` 已过时，改出
   `curveview_portable_v90.zip`（61MB，313 条，顶层 `curveview/` 保持旧惯例）并删旧包。
-- **安装包**：新增 `installer/curveview.iss`、`installer/ChineseSimplified.isl`、
+- **安装包**：新增 `installer/pingplot.iss`、`installer/ChineseSimplified.isl`、
   根目录 `build_installer.bat`。Inno Setup 6.7.3（`winget install JRSoftware.InnoSetup`，
   实际装到 `%LOCALAPPDATA%\Programs\Inno Setup 6`，**不在 Program Files**，脚本里两个路径都找）。
   - LZMA2/ultra64：154MB → **43MB**，比 deflate 的 61MB 更小
@@ -306,7 +306,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `selftest_curveview.py` | **自测**，64 节 / 802 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v89.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84.py` 出右键主菜单 / 峰谷标记开关，`shot_v85.py` 出极值标签错开 / 缩放重标 / 默认 Y 页，`shot_v86.py` 出自定义数据双页 / 精简后的文件与视图菜单，`shot_v87.py` 出改名后的「滤波与重采样」页签，`shot_v88.py` 出瞬时事件竖线 / 事件下拉，`shot_v89.py` 出改进后的疏虚线 + 下移标签 /「添加事件」菜单 |
 | `curveview.spec` / `build_exe.bat` | **打包（绿色版）**：PyInstaller 配置（onedir，应用名/版本/图标均从源码与 `assets/` 读）+ 一键脚本；产物 `dist/PingPlot/PingPlot.exe`、`PingPlot_portable_v<版本>.zip` |
-| `installer/curveview.iss` / `installer/ChineseSimplified.isl` / `build_installer.bat` | **打包（安装包）**：Inno Setup 脚本 + 简体中文消息 + 一键脚本；产物 `dist_installer/PingPlot_setup_<版本>.exe`（43MB，默认免管理员安装） |
+| `installer/pingplot.iss` / `installer/ChineseSimplified.isl` / `build_installer.bat` | **打包（安装包）**：Inno Setup 脚本 + 简体中文消息 + 一键脚本；产物 `dist_installer/PingPlot_setup_<版本>.exe`（43MB，默认免管理员安装） |
 | `assets/pingplot.ico` / `tools/make_icon.py` | **图标**：从 `_app_icon_pixmap()` 逐尺寸渲染合成 7 尺寸 ico，供 exe 内嵌与 setup.exe 使用 |
 | `tools/read_version.py` / `tools/make_zip.py` | **发版辅助**：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
@@ -606,7 +606,7 @@ python shot_v36.py
 - **两文件对比**：尚未实现（用户之前明确说暂不需要）。
 - **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip（`PingPlot_portable_v1.0.0.zip`）+
   Inno Setup 安装包（`dist_installer/PingPlot_setup_1.0.0.exe`），均已含 PingPlot 1.0.0。
-  发版流程：`build_exe.bat` → `build_installer.bat`；版本号改 `installer/curveview.iss`
+  发版流程：`build_exe.bat` → `build_installer.bat`；版本号改 `installer/pingplot.iss`
   顶部的 `#define`。产物都不入 git。
 - **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
   下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
@@ -733,7 +733,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v90 修复拖动卡住+双箭头：根因是 `_on_event_dragged` 走 `_sync_events_all` 重建竖线，正在被 grab 的线被 removeItem 致 grab 断裂；改为 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（A/B 竖线套路）；`_update_ab_cursor` 兼检事件线显示 SplitHCursor；selftest 794→800（含后续轴下时间标记）。本次不打包（exe 仍 v89）。同轮清理工作目录 205 项临时文件（截图/演示脚本/缓存），全部 git 可恢复。**
 → **仓库瘦身（非代码）：`git filter-repo` 清除 `samples/import/` 三个 240MB+ 数据快照（xlsx/csv/txt，同一批数据三格式，工作区早已删除）；`.git` 437MB → 25MB，commit 仍 77，内容零变化，37 个 hash 被改写（旧 hash 对照表在备份目录 `HASH_MAP_20261117.txt`）。**
 
-→ **v91 打包与安装包（无代码改动）：按 v90 重打绿色 exe（`dist/curveview/`，313 文件/154MB）与便携 zip（`curveview_portable_v90.zip`，61MB，删除过时的 v88 命名）；新增 Inno Setup 安装包（`installer/curveview.iss` + 中文消息 + `build_installer.bat`），LZMA2 压到 43MB，默认"仅为我安装"免管理员，静默装卸冒烟全通过。**
+→ **v91 打包与安装包（无代码改动）：按 v90 重打绿色 exe（`dist/curveview/`，313 文件/154MB）与便携 zip（`curveview_portable_v90.zip`，61MB，删除过时的 v88 命名）；新增 Inno Setup 安装包（`installer/pingplot.iss` + 中文消息 + `build_installer.bat`），LZMA2 压到 43MB，默认"仅为我安装"免管理员，静默装卸冒烟全通过。**
 
 → **v92 产品化改名 PingPlot：产品名/副标题/版本常量收敛到 curveview.py 的 APP_NAME/APP_VERSION/APP_TAGLINE；图标抽 _app_icon_pixmap 并由 tools/make_icon.py 生成 7 尺寸 ico 进 exe（此前只有运行时 QIcon，exe 无图标故快捷方式没图标）；spec 读源码常量生成 version_info.txt 写进 exe 属性，两个 bat 经 tools/read_version.py 取版本，iss 用 /D 注入；新增 帮助→关于；deliverable 全面改名并删旧产物；selftest 800→802。**
 

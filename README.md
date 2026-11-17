@@ -71,10 +71,10 @@ python -m PyInstaller curveview.spec --noconfirm --clean
 ```powershell
 # 双击 build_installer.bat，或手动：
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=1.0.0 `
-    /DMyAppVersion4=1.0.0.0 installer\curveview.iss
+    /DMyAppVersion4=1.0.0.0 installer\pingplot.iss
 ```
 
-- `installer/curveview.iss`：LZMA2 极限压缩 154MB→43MB；**默认「仅为我安装」免管理员**，安装时可切「为所有用户」；覆盖安装先删 `_internal` 防旧 DLL 残留；AppId 固定，升级替换而非并存
+- `installer/pingplot.iss`：LZMA2 极限压缩 154MB→43MB；**默认「仅为我安装」免管理员**，安装时可切「为所有用户」；覆盖安装先删 `_internal` 防旧 DLL 残留；AppId 固定，升级替换而非并存
 - `installer/ChineseSimplified.isl`：简体中文消息文件（Inno 官方包不含中文，取自 jrsoftware/issrc）
 - `.iss` 里的 `#define MyAppVersion` 只是直接调 ISCC 时的兜底，正常走 bat 会被源码版本覆盖
 - 产物未做代码签名，首次运行会弹 SmartScreen「未知发布者」
