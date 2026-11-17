@@ -159,10 +159,11 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       not any(k in "".join(menu_titles) for k in ("对数", "新建绘图区", "自动缩放")),
       str(menu_titles))
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
-check("视图菜单含左栏与底栏两项",
-      [a.text() for a in _view_menu.actions()]
-      == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）"],
-      str([a.text() for a in _view_menu.actions()]))
+_view_actions = [a.text() for a in _view_menu.actions() if a.text()]
+check("视图菜单含左栏与底栏两项（以及撤销/重做）",
+      _view_actions[-2:] == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）"]
+      and _view_actions[:2] == ["撤销", "重做"],
+      str(_view_actions))
 check("菜单栏无 X 轴下拉", not hasattr(win, "x_combo"))
 area_btns = [b.text() for b in win.area().header.findChildren(QPushButton)]
 check("绘图区无 全选/全不选/反选/清空",
@@ -4197,6 +4198,101 @@ try:
 finally:
     w59.close()
     w59.deleteLater()
+    app.processEvents()
+
+print("\n=== 60. v61：标注 / 3D 着色 / 撤销 / 重定位 / 延迟刷新 ===")
+_root60 = tempfile.mkdtemp()
+_src60 = os.path.join(_root60, "reloc.csv")
+with open(_src60, "w", encoding="utf-8") as _f:
+    _f.write("SysTime,Alt,Roll,Pitch\n")
+    for _i in range(80):
+        _f.write(f"{_i},{1000 + _i},{_i % 5},{_i % 3}\n")
+w60 = cv.MainWindow()
+w60.resize(1100, 760)
+w60.show()
+app.processEvents()
+try:
+    w60.load_paths([_src60])
+    app.processEvents()
+    sp60 = w60.area().subplots[0]
+    g60 = w60._groups[0]
+    sp60.visible = {s.key for s in g60.series if s.name in ("Alt", "Roll")}
+    sp60.refresh()
+    app.processEvents()
+
+    # 标注
+    sp60.canvas.add_annotation("text", "hello", 10, 1000)
+    sp60.canvas.add_annotation("arrow", "", 20, 1001)
+    check("文字/箭头标注已加入", len(sp60.canvas._ann_items) == 2
+          and len(sp60.canvas.annotation_state()) == 2, "")
+    proj60 = os.path.join(_root60, "p60.json")
+    w60.save_project(proj60)
+    w60b = cv.MainWindow()
+    w60b.show()
+    app.processEvents()
+    try:
+        w60b.load_project(proj60)
+        sp60b = w60b.area().subplots[0]
+        check("标注随工程恢复",
+              len(sp60b.canvas.annotation_state()) == 2, "")
+    finally:
+        w60b.close()
+        w60b.deleteLater()
+        app.processEvents()
+
+    # 3D 按 Z 着色
+    check("进入 3D", sp60._show_3d("SysTime", "Alt", "Roll"), "")
+    sp60._toggle_3d_color(True)
+    app.processEvents()
+    check("3D 按 Z 着色为分段线",
+          sp60.view3d._color_by_z and len(sp60.view3d._items) > 10, "")
+    sp60._toggle_3d_color(False)
+    check("取消 3D 按 Z 着色", not sp60.view3d._color_by_z, "")
+
+    # 撤销/重做视图显示方式
+    sp60.set_view_mode("norm")
+    app.processEvents()
+    _had = sp60.view_mode
+    w60.undo()
+    app.processEvents()
+    check("撤销恢复显示方式", sp60.view_mode == "raw", f"{_had}/{sp60.view_mode}")
+    w60.redo()
+    app.processEvents()
+    check("重做恢复显示方式", sp60.view_mode == "norm", sp60.view_mode)
+    sp60.set_view_mode("raw")
+
+    # 延迟刷新
+    sp60.visible = {s.key for s in g60.series if s.name == "Alt"}
+    sp60.refresh_later()
+    check("刷新进入待处理队列", sp60._refresh_pending, "")
+    QTest.qWait(30)
+    check("延迟刷新已执行", not sp60._refresh_pending, "")
+
+    # 工程重定位
+    w60.load_paths([_src60])
+    app.processEvents()
+    proj60b = os.path.join(_root60, "p60b.json")
+    w60.save_project(proj60b)
+    _newdir = os.path.join(_root60, "moved")
+    os.makedirs(_newdir)
+    _moved = os.path.join(_newdir, "reloc.csv")
+    os.replace(_src60, _moved)
+    w60c = cv.MainWindow()
+    w60c.show()
+    app.processEvents()
+    try:
+        ok60 = w60c.load_project(proj60b, relocate_dir=_newdir)
+        check("缺失数据文件可按目录重定位",
+              ok60 and w60c._groups
+              and os.path.abspath(w60c._groups[0].path) == os.path.abspath(_moved), "")
+    finally:
+        w60c.close()
+        w60c.deleteLater()
+        app.processEvents()
+finally:
+    w60.close()
+    w60.deleteLater()
+    shutil.rmtree(_root60, ignore_errors=True)
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

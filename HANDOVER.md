@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v60**（`curveview.py` 10191 行 + `cvstats.py` / `cvstream.py`，自测 700 条全通过）
+> 当前版本：**v61**（`curveview.py` 10498 行 + `cvstats.py` / `cvstream.py`，自测 710 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -53,7 +53,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | `curveview.py` | **主程序**（UI、绘图、工程存取；统计/流式解析已拆模块） |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，59 节 / 700 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，60 节 / 710 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -210,6 +210,11 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 宽表按列裁剪 | 表头 >200 列时弹**双栏**列选择（左候选/右已选，支持 Shift/Ctrl 与左键拖选、全部加入/移回）；只解析勾选列；文本流式、xlsx 流式都支持；取消或全不选则跳过该文件 | `peek_columns()` / `ColumnSelectDialog` / `load_group(keep=)` / `_load_group_xlsx()` |
 | 大文件流式 | 文本 >1.5MB 走流式：样本判表头/分隔符，逐行只落数值/时间列，不再保留整份字符串；失败自动回退整表 | `_load_group_stream()` / `cvstream.py` |
 | A-B 扩展统计 | 底部表格新增中位数/峰峰值/趋势斜率/变化量，删除过零次数；数值最多 2 位小数（极大/极小用 2 位小数科学计数）；导出同步 | `cvstats.summarize()` / `AB_COLUMNS` / `_fmt_stat()` |
+| 标注 | 子图右键添加文字/箭头，可拖动；数据坐标随缩放；工程保存/复制子图保留 | `Annotation` / `PlotCanvas.add_annotation/annotation_state` |
+| 3D 按 Z 着色 | 三维折线按段均值 Z 用 turbo 色表着色，可随时开关 | `Curve3DView.set_color_by_z` |
+| 撤销/重做 | 快照式撤销：可见性、布局、筛选、显示方式、样式、标注、AB 模式；`Ctrl+Z` / `Ctrl+Shift+Z` | `_record_undo/_restore_ui` |
+| 工程重定位 | 载入工程时数据文件丢失，可按目录按文件名重新定位并替换路径 | `load_project(relocate_dir=)` / `_replace_paths` |
+| 延迟刷新 | 连续勾选合并到下一事件循环；曲线 >30 条时悬停读数限 ~60fps | `SubPlot.refresh_later` / `_hover_last` |
 | 3D 增强 | 视角预设 iso/XY/XZ/YZ、中键平移、双击复位；仍无 OpenGL 依赖 | `Curve3DView.set_view/pan_by/reset_view` |
 | 显示方式 | 每个子图可选原始值 / 归一化 0-1，可“堆叠显示”把曲线错开；堆叠时纵轴隐藏叠加坐标数字、轴名写“归一化（堆叠）”；只改显示，读数与 A/B 统计仍用原始值；随工程保存 | `SubPlot.set_view_mode/set_stack` / `_display_y` |
 | 子图布局 | 等分网格，或自定义每行/每列的格数（不规则）；**缩小行列只收起不删除**，恢复后对象/横轴/可见曲线/缩放都原样回来；拖子图右上角 ⠿ 或右键菜单交换两格 | `PlotArea.set_layout/set_row_counts/set_col_counts/_parked/swap_subplots` |
@@ -279,7 +284,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 700 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 710 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -290,7 +295,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 700）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 710）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -415,6 +420,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v57 A-B 竖线拖动吸附到实际数据点（时间轴按 x，非时间轴按时间列）
 → v58 宽表（>200 列）载入前按列裁剪：只解析勾选列，流式/整表都生效
 → v59 列选择改双栏（Shift/Ctrl/拖选 + 批量移动）；xlsx 表头只读前 80 行、载入按选中列流式解析；选列时不再显示等待光标
-→ **v60 频谱增强：窗函数、去趋势、Welch 分段平均、功率/PSD/dB 输出，设置随工程保存。**
+→ v60 频谱增强：窗函数、去趋势、Welch 分段平均、功率/PSD/dB 输出，设置随工程保存
+→ **v61 图上文字/箭头标注、3D 按 Z 着色、撤销/重做、工程路径重定位、延迟刷新/悬停帧率保护。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

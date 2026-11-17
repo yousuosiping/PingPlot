@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import time
 import itertools
 import cvstats
 from cvstream import (decode_bytes as _decode_bytes,
@@ -1884,6 +1885,17 @@ def _timeish(name: str) -> bool:
 
 
 @dataclass
+class Annotation:
+    """图内文字/箭头标注：位置用数据坐标，缩放跟着走。"""
+    kind: str = "text"          # text | arrow
+    text: str = ""
+    x: float = 0.0
+    y: float = 0.0
+    color: str = ACCENT
+    angle: float = -45.0
+
+
+@dataclass
 class PlotStyle:
     """一张子图的绘制属性。改样式不必重建窗口。"""
 
@@ -2120,6 +2132,8 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_points: list[tuple[float, float, str]] = []
         self._ab_mode = "two"       # one = 只有 A；two = A + B + 间隔
         self._hover_labels: dict[str, pg.TextItem] = {}   # 悬停读数（按曲线复用）
+        self._ann_items: list[tuple[Annotation, object]] = []
+        self._hover_last = 0.0
         self._ab_texts: list = []       # 图内的读数方框
         self._ab_axis_texts: list = []  # 轴刻度行的时间/间隔块（场景项）
         self._ab_axis_pos: list = []    # [(textitem, 数据 x)]
@@ -2917,6 +2931,9 @@ class PlotCanvas(pg.PlotWidget):
                 if k in self._indep_keys and it.isVisible()]
 
     def set_indep_keys(self, keys) -> None:
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
         """指定哪些曲线各用一条左侧独立 Y 轴；空集合就没有独立轴。"""
         keys = set(keys or ())
         if keys == self._indep_keys:
@@ -3188,6 +3205,59 @@ class PlotCanvas(pg.PlotWidget):
             return
         self._stacked = on
         self._refresh_labels()
+
+    def add_annotation(self, kind: str = "text", text: str = "",
+                       x: float | None = None, y: float | None = None,
+                       color: str | None = None, angle: float = -45.0) -> None:
+        """在当前视野中心加文字/箭头；加完可拖动。"""
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        if x is None:
+            x = (x0 + x1) / 2.0
+        if y is None:
+            y = (y0 + y1) / 2.0
+        col = color or ACCENT
+        if kind == "arrow":
+            item = pg.ArrowItem(angle=float(angle), tipAngle=30, headLen=18,
+                                brush=pg.mkBrush(col), pen=pg.mkPen(col, width=1.2))
+        else:
+            item = pg.TextItem(text or "标注", color=col, anchor=(0, 1))
+        item.setPos(float(x), float(y))
+        item.setZValue(30)
+        item.setFlag(QGraphicsItem.ItemIsMovable, True)
+        item.setFlag(QGraphicsItem.ItemIsSelectable, True)
+        self.addItem(item, ignoreBounds=True)
+        self._ann_items.append((Annotation(kind, text, float(x), float(y),
+                                           col, float(angle)), item))
+
+    def clear_annotations(self) -> None:
+        for _ann, item in self._ann_items:
+            try:
+                self.removeItem(item)
+            except RuntimeError:
+                pass
+        self._ann_items = []
+
+    def set_annotations(self, states: list[dict] | None) -> None:
+        self.clear_annotations()
+        for d in states or []:
+            self.add_annotation(str(d.get("kind", "text")),
+                                str(d.get("text", "")),
+                                float(d.get("x", 0.0)), float(d.get("y", 0.0)),
+                                str(d.get("color", ACCENT)),
+                                float(d.get("angle", -45.0)))
+
+    def annotation_state(self) -> list[dict]:
+        out: list[dict] = []
+        for ann, item in self._ann_items:
+            try:
+                pt = self._plot.vb.mapSceneToView(item.scenePos())
+                x, y = float(pt.x()), float(pt.y())
+            except RuntimeError:
+                x, y = ann.x, ann.y
+            out.append({"kind": ann.kind, "text": ann.text,
+                        "x": x, "y": y, "color": ann.color,
+                        "angle": ann.angle})
+        return out
 
     def set_highlight(self, key: str | None) -> None:
         """提亮一条、压暗其余。几十条曲线同图时靠这个看清单条。"""
@@ -3517,6 +3587,10 @@ class PlotCanvas(pg.PlotWidget):
 
     def _on_mouse_moved(self, pos) -> None:
         """十字光标与读数。鼠标事件本身走 viewport 的事件过滤器。"""
+        now = time.monotonic()
+        if len(self._curves) > 30 and now - self._hover_last < 0.012:
+            return
+        self._hover_last = now
         if getattr(self, "_ab_dragging", False):
             self._hide_cursor()
             return
@@ -4697,6 +4771,7 @@ class Curve3DView(pg.PlotWidget):
         self._yaw = 37.5
         self._pitch = 30.0
         self._zoom = 1.0
+        self._color_by_z = False
         self._panx = 0.0
         self._pany = 0.0
         self._pan_drag: tuple[float, float] | None = None
@@ -4733,6 +4808,15 @@ class Curve3DView(pg.PlotWidget):
 
     def reset_view(self) -> None:
         self.set_view("iso")
+
+    def set_color_by_z(self, on: bool) -> None:
+        """按归一化 Z 值给三维折线分段着色。"""
+        on = bool(on)
+        if on == self._color_by_z:
+            return
+        self._color_by_z = on
+        if self._curves:
+            self._redraw()
 
     def pan_by(self, dx: float, dy: float) -> None:
         self._panx += float(dx)
@@ -4839,10 +4923,30 @@ class Curve3DView(pg.PlotWidget):
         # 曲线：按平均深度从远到近画（近的压在上面）
         ordered = sorted(self._curves,
                          key=lambda c: float(np.mean(self._project(c[2])[2])))
+        table = None
+        if self._color_by_z:
+            try:
+                cmap = pg.colormap.get("turbo")
+                table = cmap.getLookupTable(nPts=256)
+            except Exception:      # noqa: BLE001
+                table = None
         for _label, color, P in ordered:
             sx, sy2, _d = self._project(P)
-            self._items.append(self._plot.plot(
-                sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width()))))
+            if table is None or len(P) < 3:
+                self._items.append(self._plot.plot(
+                    sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width()))))
+                continue
+            # 按段着色：段内均值 Z 取色，最多约 400 段
+            step = max(1, (len(P) - 1) // 400)
+            for st in range(0, len(P) - 1, step):
+                en = min(len(P), st + step + 1)
+                z = float(np.mean(P[st:en, 2]))
+                idx = max(0, min(255, int((z + 1.0) * 0.5 * 255)))
+                c = table[idx]
+                pen = pg.mkPen(QColor(int(c[0]), int(c[1]), int(c[2])),
+                               width=max(2.0, self.eff_line_width()))
+                self._items.append(self._plot.plot(
+                    sx[st:en], sy2[st:en], pen=pen))
         # A/B 对应的三维点（和 2D 的"非时间横轴"一个意思：标出这两个时刻）
         for pts, color in ((self._ab_pts[0], "#d93b3b"), (self._ab_pts[1], "#1f6fd0")):
             if not pts:
@@ -5322,6 +5426,7 @@ class SubPlot(QFrame):
         self._3d_curves: list = []
         self._ab3d: float | None = None
         self._ab3d_b: float | None = None
+        self._3d_color_z = False
         self._stack = QStackedWidget(self)
         self._stack.addWidget(self.canvas)
         self.canvas.owner_sub = self       # 状态栏读数要写"子图 N"（父级已是 stack）
@@ -5336,6 +5441,12 @@ class SubPlot(QFrame):
         self._restyle_timer.setSingleShot(True)
         self._restyle_timer.setInterval(150)
         self._restyle_timer.timeout.connect(self._restyle_after_resize)
+        # 连续勾选/批量改动时合并成一次刷新（0ms 合并同一事件循环里的多次调用）
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(0)
+        self._refresh_timer.timeout.connect(self._do_delayed_refresh)
+        self._refresh_pending = False
 
         self.canvas.activated.connect(lambda: self.activated.emit(self))
         # 右键出菜单：菜单是弹出窗口，永远不在渲染结果里
@@ -5426,6 +5537,33 @@ class SubPlot(QFrame):
         else:
             QMessageBox.information(self, "独立 Y 轴", text)
 
+    def refresh_later(self) -> None:
+        """把刷新合并到下一轮事件循环，避免快速勾选时每一下都重绘。"""
+        self._refresh_pending = True
+        if not self._refresh_timer.isActive():
+            self._refresh_timer.start()
+
+    def _do_delayed_refresh(self) -> None:
+        if self._refresh_pending:
+            self._refresh_pending = False
+            self.refresh()
+
+    def _add_text_annotation(self) -> None:
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
+        text, ok = QInputDialog.getText(self, "添加文字标注", "文字：")
+        if ok and text.strip():
+            self.canvas.add_annotation("text", text.strip())
+            self.changed.emit()
+
+    def _add_arrow_annotation(self) -> None:
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
+        self.canvas.add_annotation("arrow")
+        self.changed.emit()
+
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。"""
         m = QMenu(self)
@@ -5438,6 +5576,10 @@ class SubPlot(QFrame):
             view.addAction("XZ 平面", lambda: self.view3d.set_view("xz"))
             view.addAction("YZ 平面", lambda: self.view3d.set_view("yz"))
             view.addAction("复位视角", self.view3d.reset_view)
+            act_cz = m.addAction("按 Z 值着色")
+            act_cz.setCheckable(True)
+            act_cz.setChecked(self._3d_color_z)
+            act_cz.triggered.connect(self._toggle_3d_color)
             m.addAction("转为二维曲线（保留 X/Y 轴）", self._back_to_2d_keep_xy)
         else:
             m.addAction("3D 曲线（指定 X / Y / Z 列）…", self._ask_3d)
@@ -5453,6 +5595,9 @@ class SubPlot(QFrame):
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
         m.addSeparator()
+        m.addAction("添加文字标注…", self._add_text_annotation)
+        m.addAction("添加箭头标注", self._add_arrow_annotation)
+        m.addAction("清除本子图标注", self.canvas.clear_annotations)
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
         m.addAction("复制子图到剪贴板", self._copy_self)
@@ -5568,6 +5713,8 @@ class SubPlot(QFrame):
         self._3d_cols = (x_name, y_name, z_name)
         self._3d_curves = curves
         self.view3d.set_data(x_name, y_name, z_name, curves)
+        if self.view3d is not None:
+            self.view3d.set_color_by_z(self._3d_color_z)
         self._stack.setCurrentWidget(self.view3d)
         self._in_3d = True
         area = getattr(self, "owner_area", None)
@@ -5618,6 +5765,12 @@ class SubPlot(QFrame):
         win = self.window()
         if hasattr(win, "copy_subplot_to_new_area"):
             win.copy_subplot_to_new_area(self)
+
+    def _toggle_3d_color(self, on: bool) -> None:
+        self._3d_color_z = bool(on)
+        if self.view3d is not None:
+            self.view3d.set_color_by_z(self._3d_color_z)
+        self.changed.emit()
 
     def _back_to_2d(self) -> None:
         self._in_3d = False
@@ -5798,6 +5951,9 @@ class SubPlot(QFrame):
         return base + (index * 1.15 if self.stack else 0.0)
 
     def set_view_mode(self, mode: str) -> None:
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
         if mode not in ("raw", "norm") or mode == self.view_mode:
             return
         self.view_mode = mode
@@ -5806,6 +5962,9 @@ class SubPlot(QFrame):
         self.axes_dirty.emit()
 
     def set_stack(self, on: bool) -> None:
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
         on = bool(on)
         if on == self.stack:
             return
@@ -6203,6 +6362,9 @@ class PlotArea(QWidget):
         return sp
 
     def set_layout(self, rows: int, cols: int, confirm: bool = True) -> None:
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
         """等分网格。confirm 保留兼容：现在的多余子图只是收起，不删除。"""
         self.row_counts = None
         self.col_counts = None
@@ -6211,6 +6373,9 @@ class PlotArea(QWidget):
         self._apply_layout()
 
     def set_row_counts(self, counts: list[int]) -> None:
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
         """自定义每行的格数，如 [2, 3, 1]；行内等宽。"""
         vals = [max(1, min(MAX_COLS, int(c))) for c in counts if int(c) > 0][:MAX_ROWS]
         if not vals:
@@ -6221,6 +6386,9 @@ class PlotArea(QWidget):
         self._apply_layout()
 
     def set_col_counts(self, counts: list[int]) -> None:
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
         """自定义每列的格数，如 [1, 2]；列内等高。"""
         vals = [max(1, min(MAX_ROWS, int(c))) for c in counts if int(c) > 0][:MAX_COLS]
         if not vals:
@@ -6651,6 +6819,9 @@ class PlotArea(QWidget):
     def apply_filter_rules(self, rules: list[FilterRule],
                            source: Group | None = None) -> None:
         """整区一套规则：规则在 source 上算，转成横轴区间作用于所有数据源。"""
+        win = self.window()
+        if hasattr(win, "_record_undo") and (rules or self.filter_rules):
+            win._record_undo()
         rules = _dedupe_rules([r for r in rules if r.col])
         src = source or self.filter_source()
         self.filter_rules = rules
@@ -6695,6 +6866,9 @@ class PlotArea(QWidget):
     # -- AB 区间分析 ----------------------------------------------------
     def set_ab_mode(self, mode: str) -> None:
         """切换游标模式：off 无 / one 单线 A / two 双线 A-B。"""
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
         mode = mode if mode in ("off", "one", "two") else "off"
         if mode == self.ab_mode:
             return
@@ -7698,6 +7872,11 @@ class MainWindow(QMainWindow):
         self._autosave_timer.setSingleShot(True)
         self._autosave_timer.setInterval(8000)
         self._autosave_timer.timeout.connect(self._autosave)
+        self._undo_stack: list[dict] = []
+        self._redo_stack: list[dict] = []
+        self._undo_loading = False
+        self._undo_limit = 30
+        self._tree_rebuilding = False
 
         self._build_path_bar()
         self.tabs = QTabWidget()
@@ -7769,6 +7948,81 @@ class MainWindow(QMainWindow):
                     for ar in self.areas():
                         ar.clear_active_highlight()
         return super().eventFilter(obj, ev)
+
+    def _ui_snapshot(self) -> dict:
+        """只存界面/布局/筛选等状态，不重读数据；用于撤销。"""
+        series = []
+        for g in self._groups:
+            for s in g.series:
+                series.append({"group": os.path.abspath(g.path),
+                               "name": s.name, "color": s.color,
+                               "lstyle": s.lstyle})
+        return {"current": self.tabs.currentIndex(),
+                "areas": [self._area_dict(a) for a in self.areas()],
+                "series": series}
+
+    def _record_undo(self) -> None:
+        if (self._undo_loading or self._loading
+                or getattr(self, "_tree_rebuilding", False)):
+            return
+        snap = self._ui_snapshot()
+        if self._undo_stack and self._undo_stack[-1] == snap:
+            return
+        self._undo_stack.append(snap)
+        if len(self._undo_stack) > self._undo_limit:
+            self._undo_stack.pop(0)
+        self._redo_stack.clear()
+
+    def _restore_ui(self, snap: dict) -> bool:
+        if len(self.areas()) != len(snap.get("areas") or []):
+            return False
+        self._undo_loading = True
+        self._loading = True
+        try:
+            for idx, ad in enumerate(snap.get("areas") or []):
+                self._apply_area_dict(self.areas()[idx], idx, ad)
+            for rec in snap.get("series") or []:
+                ap = os.path.abspath(str(rec.get("group", "")))
+                for g in self._groups:
+                    if os.path.abspath(g.path) != ap:
+                        continue
+                    for s in g.series:
+                        if s.name == rec.get("name"):
+                            if rec.get("color"):
+                                s.color = str(rec["color"])
+                            if rec.get("lstyle") in _LS2QT:
+                                s.lstyle = str(rec["lstyle"])
+            cur = int(snap.get("current", 0))
+            self.tabs.setCurrentIndex(max(0, min(cur, self.tabs.count() - 1)))
+            for a in self.areas():
+                for sp in a.subplots:
+                    sp.refresh()
+            self._rebuild_tree()
+            self._mark_dirty()
+            return True
+        finally:
+            self._loading = False
+            self._undo_loading = False
+
+    def undo(self) -> None:
+        if not self._undo_stack:
+            self._flash("没有可撤销的操作", 3000)
+            return
+        snap = self._undo_stack.pop()
+        cur = self._ui_snapshot()
+        if self._restore_ui(snap):
+            self._redo_stack.append(cur)
+            self._flash("已撤销", 2000)
+
+    def redo(self) -> None:
+        if not self._redo_stack:
+            self._flash("没有可重做的操作", 3000)
+            return
+        snap = self._redo_stack.pop()
+        cur = self._ui_snapshot()
+        if self._restore_ui(snap):
+            self._undo_stack.append(cur)
+            self._flash("已重做", 2000)
 
     def _mark_dirty(self) -> None:
         if self._loading or not self._groups:
@@ -8127,6 +8381,15 @@ class MainWindow(QMainWindow):
         self.addAction(act_batch)
 
         m_view = mb.addMenu("视图")
+        act_undo = QAction("撤销", self)
+        act_undo.setShortcut(QKeySequence("Ctrl+Z"))
+        act_undo.triggered.connect(self.undo)
+        m_view.addAction(act_undo)
+        act_redo = QAction("重做", self)
+        act_redo.setShortcut(QKeySequence("Ctrl+Shift+Z"))
+        act_redo.triggered.connect(self.redo)
+        m_view.addAction(act_redo)
+        m_view.addSeparator()
         self.act_side = QAction("左栏（文件 / 工作区）", self)
         self.act_side.setCheckable(True)
         self.act_side.setChecked(True)
@@ -8445,6 +8708,7 @@ class MainWindow(QMainWindow):
         new_sp.stack = sp.stack
         new_sp.indep_keys = set(sp.indep_keys)
         new_sp.refresh()
+        new_sp.canvas.set_annotations(sp.canvas.annotation_state())
         # 纵向范围照搬，放大后一眼就是同一段数据
         (_x0, _x1), (y0, y1) = sp.canvas.getPlotItem().vb.viewRange()
         try:
@@ -8888,6 +9152,8 @@ class MainWindow(QMainWindow):
     # -- 工作区树 ------------------------------------------------------
     def _rebuild_tree(self) -> None:
         """树上的勾选状态始终等于「当前活动子图」的可见集合。"""
+        self._tree_rebuilding = True
+        QTimer.singleShot(0, lambda: setattr(self, "_tree_rebuilding", False))
         sp = self.subplot()
         vis = sp.visible if sp is not None else set()
         self._syncing = True
@@ -9026,6 +9292,9 @@ class MainWindow(QMainWindow):
         kind, ident = data
         if kind != "series":
             return
+        win = self.window()
+        if hasattr(win, "_record_undo"):
+            win._record_undo()
         self._syncing = True
         try:
             if item.checkState(0) == Qt.Checked:
@@ -9037,7 +9306,7 @@ class MainWindow(QMainWindow):
         # 勾选状态已经在树上改好了，refresh 引发的 changed 不必再把整棵树重建
         self._tree_dirty = True
         try:
-            sp.refresh()
+            sp.refresh_later()
         finally:
             self._tree_dirty = False
         # 刚点过树（在绘图区以外）→ 高亮已被收起。这一下改的正是这格的
@@ -9162,9 +9431,11 @@ class MainWindow(QMainWindow):
             "style": asdict(sp.pstyle),
             "indep": [ref for k in sp.indep_keys
                       if (ref := self._series_ref_of_key(k))],
+            "annotations": sp.canvas.annotation_state(),
             "view": sp.view_mode,
             "stack": bool(sp.stack),
             "3d": list(sp._3d_cols) if (sp._in_3d and sp._3d_cols) else None,
+            "3d_color": bool(sp._3d_color_z),
         }
 
     def _area_dict(self, a: "PlotArea") -> dict:
@@ -9192,6 +9463,18 @@ class MainWindow(QMainWindow):
             "active": (a.subplots.index(a.active)
                        if a.active in a.subplots else 0),
         }
+
+    @staticmethod
+    def _replace_paths(obj, mapping: dict[str, str]):
+        """递归把工程 JSON 里的旧绝对路径替换成新路径。"""
+        if isinstance(obj, str):
+            ap = os.path.normcase(os.path.abspath(obj)) if obj else obj
+            return mapping.get(ap, obj)
+        if isinstance(obj, list):
+            return [MainWindow._replace_paths(v, mapping) for v in obj]
+        if isinstance(obj, dict):
+            return {k: MainWindow._replace_paths(v, mapping) for k, v in obj.items()}
+        return obj
 
     def _project_dict(self) -> dict:
         # 逐条曲线的颜色/线型：键（uid/idx）每次载入都会变，只能按"文件+列名"记
@@ -9546,6 +9829,7 @@ class MainWindow(QMainWindow):
         x_sel = sd.get("x")
         if x_sel is not None:
             sp.set_x(x_sel)
+        sp.canvas.set_annotations(sd.get("annotations") or [])
         sp.view_mode = sd.get("view") if sd.get("view") in ("raw", "norm") else "raw"
         sp.stack = bool(sd.get("stack"))
         sp.indep_keys = {k for k in (self._key_for_ref(r)
@@ -9553,9 +9837,12 @@ class MainWindow(QMainWindow):
         keys = {self._key_for_ref(r) for r in sd.get("visible", [])}
         sp.visible = {k for k in keys if k}
         sp.refresh()
+        sp._3d_color_z = bool(sd.get("3d_color"))
         d3 = sd.get("3d")
         if d3 and len(d3) == 3:
             sp._show_3d(str(d3[0]), str(d3[1]), str(d3[2]))
+            if sp.view3d is not None:
+                sp.view3d.set_color_by_z(sp._3d_color_z)
         xr = sd.get("xrange")
         yr = sd.get("yrange")
         try:
@@ -9698,7 +9985,8 @@ class MainWindow(QMainWindow):
             self._bottom_hidden_by_user = False
             self.act_bottom.setChecked(True)
 
-    def load_project(self, path: str | None = None) -> bool:
+    def load_project(self, path: str | None = None,
+                     relocate_dir: str | None = None) -> bool:
         """载入工程：重新读数据文件，再把布局/范围/AB/颜色线型还原。"""
         if path is None:
             path, _ = QFileDialog.getOpenFileName(
@@ -9712,7 +10000,26 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as e:
             self._flash(f"载入失败：{e}", 8000)
             return False
-        files = [p for p in (data.get("files") or []) if p and os.path.exists(p)]
+        raw_files = [p for p in (data.get("files") or []) if p]
+        missing = [p for p in raw_files
+                   if not os.path.exists(p)]
+        if missing:
+            if relocate_dir is None:
+                relocate_dir = QFileDialog.getExistingDirectory(
+                    self, "数据文件已移动，请选择新的数据目录",
+                    os.path.dirname(path))
+            if relocate_dir and os.path.isdir(relocate_dir):
+                found = {}
+                for p in missing:
+                    cand = os.path.join(relocate_dir, os.path.basename(p))
+                    if os.path.exists(cand):
+                        found[os.path.normcase(os.path.abspath(p))] =                             os.path.abspath(cand)
+                if found:
+                    data = self._replace_paths(data, found)
+                    raw_files = [found.get(os.path.normcase(os.path.abspath(p)), p)
+                                 for p in raw_files]
+                    self._flash(f"已重新定位 {len(found)} 个数据文件", 6000)
+        files = [p for p in raw_files if p and os.path.exists(p)]
         if not files:
             self._flash("工程文件里记的数据文件都不在了", 9000)
             return False
