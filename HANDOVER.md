@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v54**（`curveview.py` 9488 行 + `cvstats.py` / `cvstream.py`，自测 681 条全通过）
+> 当前版本：**v55**（`curveview.py` 9367 行 + `cvstats.py` / `cvstream.py`，自测 678 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -51,9 +51,9 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 文件 | 作用 |
 |---|---|
 | `curveview.py` | **主程序**（UI、绘图、工程存取；统计/流式解析已拆模块） |
-| `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/过零/斜率），无 Qt |
+| `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，55 节 / 681 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，55 节 / 678 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -207,7 +207,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 自动保存 | 有改动 8s 后写 `recovery.json`；正常退出/保存工程时删除；下次启动询问恢复 | `_mark_dirty/_autosave/_maybe_recover` |
 | 多 Y 轴（左侧） | 子图右键“独立 Y 轴曲线…”勾选若干条；每条在左侧单独一条竖带，轴名/刻度/轴线用该曲线颜色；左主轴只按普通曲线定量程；独立轴曲线各自映射；读数仍原始值；随工程保存 | `PlotCanvas.set_indep_keys/apply_indep_axes/_paint_indep_strips` |
 | 大文件流式 | 文本 >1.5MB 走流式：样本判表头/分隔符，逐行只落数值/时间列，不再保留整份字符串；失败自动回退整表 | `_load_group_stream()` / `cvstream.py` |
-| 统计摘要 | 子图右键“统计摘要…”：点数/最小/最大/均值/中位数/标准差/RMS/峰峰值/过零/斜率/首末值/变化量；全部或 A-B，可导 CSV | `cvstats.summarize()` / `MainWindow.stats_rows()` / `StatsDialog` |
+| A-B 扩展统计 | 底部表格新增中位数/峰峰值/趋势斜率/变化量，删除过零次数；数值最多 2 位小数（极大/极小用 2 位小数科学计数）；导出同步 | `cvstats.summarize()` / `AB_COLUMNS` / `_fmt_stat()` |
 | 3D 增强 | 视角预设 iso/XY/XZ/YZ、中键平移、双击复位；仍无 OpenGL 依赖 | `Curve3DView.set_view/pan_by/reset_view` |
 | 显示方式 | 每个子图可选原始值 / 归一化 0-1，可“堆叠显示”把曲线错开；堆叠时纵轴隐藏叠加坐标数字、轴名写“归一化（堆叠）”；只改显示，读数与 A/B 统计仍用原始值；随工程保存 | `SubPlot.set_view_mode/set_stack` / `_display_y` |
 | 子图布局 | 等分网格，或自定义每行/每列的格数（不规则）；**缩小行列只收起不删除**，恢复后对象/横轴/可见曲线/缩放都原样回来；拖子图右上角 ⠿ 或右键菜单交换两格 | `PlotArea.set_layout/set_row_counts/set_col_counts/_parked/swap_subplots` |
@@ -276,7 +276,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 681 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 678 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -287,7 +287,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 681）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 678）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -406,6 +406,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v51 独立轴改用 1/2/5 规整刻度；名称不越出左边界；轴选择框统一行高
 → v52 独立轴名称改为竖排、居中放在轴带左侧，长名字不再横向溢出
 → v53 轴名动态贴近刻度左缘、左侧留 6px 安全边距，左端不再贴边
-→ **v54 大文件流式读取；统计摘要 + A-B 扩展列；3D 视角预设/平移/复位；统计与文本解析拆成 cvstats.py / cvstream.py**。
+→ v54 大文件流式读取；A-B 扩展列；3D 视角预设/平移/复位；统计与文本解析拆成 cvstats.py / cvstream.py
+→ **v55 删除独立“统计摘要”对话框（与底栏重复）；底栏加变化量、删过零、数值最多 2 位小数**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

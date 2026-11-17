@@ -352,9 +352,10 @@ AB_COLUMNS = (
     ("子图", "sub"), ("曲线", "name"),
     ("开始时间", "t0"), ("结束时间", "t1"), ("间隔时间", "span"),
     ("数据量", "n"), ("开始值", "y0"), ("结束值", "y1"),
+    ("变化量", "delta"),
     ("最大值", "vmax"), ("最小值", "vmin"),
     ("平均值", "mean"), ("中位数", "median"), ("标准差", "std"),
-    ("峰峰值", "p2p"), ("过零次数", "zc"), ("趋势斜率", "slope"),
+    ("峰峰值", "p2p"), ("趋势斜率", "slope"),
     ("均方根误差", "rmse"),
     ("主频", "fdom"), ("积分", "integ"),
 )
@@ -1567,6 +1568,17 @@ def _fmt_value(v: float, digits: int = 2) -> str:
         return _group4(f"{v:.{digits}f}")
     m, e = f"{v:.4e}".split("e")
     return f"{m}e{int(e)}"
+
+
+def _fmt_stat(v) -> str:
+    """底部统计的数值：最多 2 位小数；极端值用 2 位小数的科学计数。"""
+    if v is None or not np.isfinite(float(v)):
+        return "—"
+    v = float(v)
+    if v != 0 and (abs(v) >= 1e6 or abs(v) < 1e-3):
+        return f"{v:.2e}"
+    text = f"{v:.2f}".rstrip("0").rstrip(".")
+    return _group4(text if text else "0")
 
 
 def _fmt_small_at_least(v: float, digits: int = 2) -> str:
@@ -4789,7 +4801,6 @@ class SubPlot(QFrame):
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
         m.addSeparator()
-        m.addAction("统计摘要…", lambda: self.window().show_stats_dialog(self))
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
         m.addAction("复制子图到剪贴板", self._copy_self)
@@ -6140,9 +6151,9 @@ class PlotArea(QWidget):
                         "bj": _is_bj_time_col(sp.canvas._xlabel),
                         "date_only": bool(getattr(sp.canvas, "_x_date_only", False)),
                         "t0": float(self.ab_a), "t1": None, "span": None, "n": None,
-                        "y0": float(col[row]), "y1": None, "dt": None,
+                        "y0": float(col[row]), "y1": None, "delta": None, "dt": None,
                         "vmax": None, "vmin": None, "mean": None,
-                        "median": None, "std": None, "p2p": None, "zc": None,
+                        "median": None, "std": None, "p2p": None,
                         "slope": None, "rmse": None, "fdom": None, "integ": None,
                     })
                     continue
@@ -6184,11 +6195,12 @@ class PlotArea(QWidget):
                     "t0": float(self.ab_a), "t1": float(self.ab_b),
                     "span": float(abs(self.ab_b - self.ab_a)), "n": n,
                     "y0": float(y[0]), "y1": float(y[-1]),
+                    "delta": extra["delta"],
                     "dt": float(dx.mean()) if dx.size else 0.0,
                     "vmax": float(y.max()), "vmin": float(y.min()),
                     "mean": float(y.mean()),
                     "median": extra["median"], "p2p": extra["p2p"],
-                    "zc": extra["zc"], "slope": extra["slope"],
+                    "slope": extra["slope"],
                     "std": float(y.std(ddof=1)) if n > 1 else 0.0,
                     "rmse": self._rmse_for(g, key, m, order, y),
                     "fdom": fdom,
@@ -6714,81 +6726,6 @@ class DerivedDialog(QDialog):
     def accept(self) -> None:
         if self._validate():
             super().accept()
-
-_STAT_HEADERS = ("曲线", "区间", "点数", "最小", "最大", "均值", "中位数",
-                 "标准差", "RMS", "峰峰值", "过零", "斜率", "首值", "末值", "变化量")
-
-
-class StatsDialog(QDialog):
-    """多条曲线的统计摘要（全部数据或 A-B 区间），可导出 CSV。"""
-
-    def __init__(self, rows: list[dict], parent=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("统计摘要")
-        self.resize(1080, 420)
-        self._rows = list(rows)
-        lay = QVBoxLayout(self)
-        tip = QLabel("按当前子图可见曲线统计；斜率单位 = 值/横轴单位。"
-                     "A-B 区间需要先打开双游标。")
-        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
-        tip.setWordWrap(True)
-        lay.addWidget(tip)
-        table = QTableWidget(len(self._rows), len(_STAT_HEADERS))
-        table.setHorizontalHeaderLabels(list(_STAT_HEADERS))
-        table.verticalHeader().setVisible(False)
-        table.setEditTriggers(QTableWidget.NoEditTriggers)
-        table.setAlternatingRowColors(True)
-        table.horizontalHeader().setStretchLastSection(False)
-        for r, d in enumerate(self._rows):
-            vals = [d.get("name", ""), d.get("range", ""),
-                    d.get("n", ""), _fmt_value(d.get("ymin")),
-                    _fmt_value(d.get("ymax")), _fmt_value(d.get("mean")),
-                    _fmt_value(d.get("median")), _fmt_value(d.get("std")),
-                    _fmt_value(d.get("rms")), _fmt_value(d.get("p2p")),
-                    str(d.get("zc", "")), _fmt_value(d.get("slope"), 3),
-                    _fmt_value(d.get("first")), _fmt_value(d.get("last")),
-                    _fmt_value(d.get("delta"))]
-            for c, text in enumerate(vals):
-                item = QTableWidgetItem(str(text))
-                if c >= 2:
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                table.setItem(r, c, item)
-        table.resizeColumnsToContents()
-        self.table = table
-        lay.addWidget(table, 1)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        btn_csv = QPushButton("导出 CSV…")
-        btn_csv.clicked.connect(self._ask_export)
-        btn_close = QPushButton("关闭")
-        btn_close.clicked.connect(self.accept)
-        row.addWidget(btn_csv)
-        row.addWidget(btn_close)
-        lay.addLayout(row)
-
-    def _ask_export(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self, "导出统计摘要", "统计摘要.csv", "CSV (*.csv)")
-        if path:
-            self.export_to(path)
-
-    def export_to(self, path: str) -> str | None:
-        try:
-            with open(path, "w", encoding="utf-8-sig", newline="") as f:
-                w = csvmod.writer(f)
-                w.writerow(_STAT_HEADERS)
-                for d in self._rows:
-                    w.writerow([d.get("name", ""), d.get("range", ""),
-                                d.get("n", ""), d.get("ymin"), d.get("ymax"),
-                                d.get("mean"), d.get("median"), d.get("std"),
-                                d.get("rms"), d.get("p2p"), d.get("zc"),
-                                d.get("slope"), d.get("first"), d.get("last"),
-                                d.get("delta")])
-        except OSError as e:
-            QMessageBox.warning(self, "导出失败", str(e))
-            return None
-        return path
-
 
 class StyleDialog(QDialog):
     """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽。"""
@@ -7549,7 +7486,12 @@ class MainWindow(QMainWindow):
                 return None
             self._last_export_dir = os.path.dirname(path)
         def num(v):
-            return "" if v is None else f"{float(v):.10g}"
+            if v is None:
+                return ""
+            v = float(v)
+            if v != 0 and (abs(v) >= 1e6 or abs(v) < 1e-3):
+                return f"{v:.2e}"
+            return f"{v:.2f}".rstrip("0").rstrip(".") or "0"
         try:
             with open(path, "w", encoding="utf-8-sig", newline="") as f:
                 w = csvmod.writer(f)
@@ -7563,11 +7505,10 @@ class MainWindow(QMainWindow):
                         _fmt_ab_x(d["t1"], d["xkind"], bj, donly),
                         _fmt_ab_span(d["span"], d["xkind"]),
                         int(d["n"]) if d.get("n") is not None else "",
-                        num(d["y0"]), num(d["y1"]),
+                        num(d["y0"]), num(d["y1"]), num(d.get("delta")),
                         num(d["vmax"]), num(d["vmin"]),
                         num(d["mean"]), num(d.get("median")), num(d["std"]),
-                        num(d.get("p2p")), d.get("zc", ""),
-                        num(d.get("slope")),
+                        num(d.get("p2p")), num(d.get("slope")),
                         num(d.get("rmse")), num(d.get("fdom")),
                         num(d["integ"]),
                     ])
@@ -7597,20 +7538,19 @@ class MainWindow(QMainWindow):
                 "t1": cell(d["t1"], lambda v: _fmt_ab_x(v, kind, bj, donly)),
                 "span": cell(d["span"], lambda v: _fmt_ab_span(v, kind)),
                 "n": cell(d["n"], _fmt_count),
-                "y0": cell(d["y0"], _fmt_value),
-                "y1": cell(d["y1"], _fmt_value),
-                "vmax": cell(d["vmax"], _fmt_value),
-                "vmin": cell(d["vmin"], _fmt_value),
-                "mean": cell(d["mean"], _fmt_value),
-                "median": cell(d.get("median"), _fmt_value),
-                "std": cell(d["std"], _fmt_value),
-                "p2p": cell(d.get("p2p"), _fmt_value),
-                "zc": cell(d.get("zc"), lambda v: f"{int(v)}"),
-                "slope": cell(d.get("slope"), lambda v: _fmt_value(v, 3)),
-                "rmse": cell(d.get("rmse"), _fmt_value),
-                # 主频/积分：至少 2 位小数，不走科学计数（0.001 不该显示成 1.0e-3）
-                "fdom": cell(d.get("fdom"), lambda v: _fmt_small_at_least(v, 2) + " Hz"),
-                "integ": cell(d["integ"], lambda v: _fmt_small_at_least(v, 2)),
+                "y0": cell(d["y0"], _fmt_stat),
+                "y1": cell(d["y1"], _fmt_stat),
+                "delta": cell(d.get("delta"), _fmt_stat),
+                "vmax": cell(d["vmax"], _fmt_stat),
+                "vmin": cell(d["vmin"], _fmt_stat),
+                "mean": cell(d["mean"], _fmt_stat),
+                "median": cell(d.get("median"), _fmt_stat),
+                "std": cell(d["std"], _fmt_stat),
+                "p2p": cell(d.get("p2p"), _fmt_stat),
+                "slope": cell(d.get("slope"), _fmt_stat),
+                "rmse": cell(d.get("rmse"), _fmt_stat),
+                "fdom": cell(d.get("fdom"), lambda v: _fmt_stat(v) + " Hz"),
+                "integ": cell(d["integ"], _fmt_stat),
             }
             for c, (_title, key) in enumerate(AB_COLUMNS):
                 item = QTableWidgetItem(texts[key])
@@ -7691,67 +7631,6 @@ class MainWindow(QMainWindow):
                           lambda: self._close_area(self.tabs.indexOf(area)))
         act.setEnabled(self.tabs.count() > 1)
         return m
-
-    def stats_rows(self, sp, ab_only: bool = False) -> list[dict]:
-        """当前子图每条可见曲线的统计摘要（供表格/导出）。"""
-        out: list[dict] = []
-        area = getattr(sp, "owner_area", None) or self.area()
-        lo = hi = None
-        if ab_only and area is not None and area.ab_on and area.ab_mode == "two":
-            lo, hi = min(area.ab_a, area.ab_b), max(area.ab_a, area.ab_b)
-        else:
-            ab_only = False
-        for key in sp.canvas.visible_keys():
-            g = next((g for g in self._groups
-                      if any(s.key == key for s in g.series)), None)
-            if g is None:
-                continue
-            ser = next((s for s in g.series if s.key == key), None)
-            if ser is None or ser.y is None:
-                continue
-            name, tag = sp.canvas._meta.get(key, (key, ""))
-            label = f"{tag}/{name}" if tag else name
-            gxi = resolve_x(g, sp.x_sel)
-            x_all, _kind, _ = g.x_arr(gxi)
-            if ab_only:
-                # A-B 是时间区间：横轴不是时间时按该文件时间列选行
-                tsel = x_all if sp.canvas._ab_is_time_axis() else group_time_arr(g)[0]
-                m = np.isfinite(ser.y) & np.isfinite(tsel)
-                if sp.canvas._ab_is_time_axis():
-                    m &= np.isfinite(x_all)
-                fm = getattr(area, "_masks", {}).get(g.uid) if area else None
-                if fm is not None and fm.size == ser.y.size:
-                    m &= fm
-                m &= (tsel >= lo) & (tsel <= hi)
-                xs, ys = tsel[m], ser.y[m]
-            else:
-                m = np.isfinite(ser.y) & np.isfinite(x_all)
-                fm = getattr(area, "_masks", {}).get(g.uid) if area else None
-                if fm is not None and fm.size == ser.y.size:
-                    m &= fm
-                xs, ys = x_all[m], ser.y[m]
-            if not ys.size:
-                continue
-            d = cvstats.summarize(xs, ys)
-            d.update({"sub": sp.display_name(), "name": label,
-                      "range": "A-B" if ab_only else "全部"})
-            out.append(d)
-        return out
-
-    def show_stats_dialog(self, sp) -> None:
-        area = getattr(sp, "owner_area", None) or self.area()
-        ab_only = False
-        if area is not None and area.ab_on and area.ab_mode == "two":
-            mode, ok = QInputDialog.getItem(
-                self, "统计摘要", "范围：", ["全部数据", "A-B 区间"], 0, False)
-            if not ok:
-                return
-            ab_only = mode == "A-B 区间"
-        rows = self.stats_rows(sp, ab_only)
-        if not rows:
-            self._flash("当前子图没有可统计的曲线", 5000)
-            return
-        StatsDialog(rows, self).exec()
 
     def copy_subplot_to_new_area(self, sp) -> "PlotArea":
         """把某个子图（含勾选、横轴、样式、数据范围、筛选、游标、3D）复制成新绘图区。"""
