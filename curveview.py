@@ -120,6 +120,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from cvtheme import (PANEL_BG, BORDER, FG, FG_MUTED,
@@ -4821,11 +4822,12 @@ def _spectrum_compute(x, y, opt: SpectrumOptions):
 
 
 class CurveConfigDialog(QDialog):
-    """更改曲线：一扇窗分三页——X 轴 / Y 轴 / Z 轴。
+    """更改曲线：一扇窗分两页——X 轴 / Y 轴。
 
-    和 v77 那版被弃用的"一张表 + 位置下拉"不同：X/Y/Z 各占一页，职责清楚。
-    X 页与右键"设置横轴"是同一个候选列表；Y 页管曲线的增删与逐条样式；
-    Z 页管 3D 的 Z 变量（X 取 X 页、Y 默认第一条不隐藏曲线）。
+    和 v77 那版被弃用的"一张表 + 位置下拉"不同：X/Y 各占一页，职责清楚。
+    X 页与右键"设置横轴"是同一个候选列表；Y 页管曲线的增删与逐条样式。
+    三维设置留在原来的"3D 曲线"独立入口，不放进来——它的 Z 列本来就有
+    默认值，跟着"应用"一起落地会把 2D 图悄悄切成 3D。
     本对话框只收集意图，点确定后由 SubPlot.apply_curve_config 一次性落地，
     这样取消就是真的什么都没改，不必像 v77 那样做复杂的现场回滚。
     """
@@ -4844,7 +4846,6 @@ class CurveConfigDialog(QDialog):
         root.addWidget(self.tabs, 1)
         self._build_x()
         self._build_y()
-        self._build_z()
         box = _ok_cancel(self, "应用")
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
@@ -5015,18 +5016,43 @@ class CurveConfigDialog(QDialog):
                             s.color, s.lstyle, False, True)
             self._sync_y_count()
 
-    def _y_color(self, entry: dict, btn: QPushButton) -> None:
-        """预设色板点一下就换，和工作区右键那条曲线样式同一套颜色。"""
+    def _color_menu(self, entry: dict, btn: QPushButton) -> QMenu:
+        """色板：一格一色，点一下就换。
+
+        原来菜单里列的是 #rrggbb 代码，看不出实际颜色，等于没法选；
+        现在和工作区右键"曲线样式"用同一套预设色块。
+        """
         m = QMenu(self)
-        for hex_color in CurveStyleDialog.PRESET_COLORS:
-            act = m.addAction(f"  {hex_color}")
-            act.setData(hex_color)
-        chosen = m.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
-        if chosen is not None:
-            entry["color"] = str(chosen.data())
-            btn.setStyleSheet(
-                f"QPushButton {{ background:{entry['color']};"
-                f" border:1px solid {BORDER}; border-radius:4px; }}")
+        panel = QWidget(m)
+        grid = QGridLayout(panel)
+        grid.setSpacing(5)
+        for i, hex_color in enumerate(CurveStyleDialog.PRESET_COLORS):
+            sw = QPushButton()
+            sw.setFixedSize(26, 26)
+            sw.setCursor(Qt.PointingHandCursor)
+            sw.setToolTip(hex_color)
+            sw.setStyleSheet(
+                f"QPushButton {{ background:{hex_color};"
+                f" border:1px solid {BORDER}; border-radius:6px; }}")
+            sw.clicked.connect(
+                lambda _c=False, h=hex_color: self._y_set_color(entry, btn, h, m))
+            grid.addWidget(sw, i // 8, i % 8)
+        act = QWidgetAction(m)
+        act.setDefaultWidget(panel)
+        m.addAction(act)
+        return m
+
+    def _y_set_color(self, entry: dict, btn: QPushButton,
+                     hex_color: str, menu: QMenu) -> None:
+        entry["color"] = hex_color
+        btn.setStyleSheet(
+            f"QPushButton {{ background:{hex_color};"
+            f" border:1px solid {BORDER}; border-radius:4px; }}")
+        menu.hide()
+
+    def _y_color(self, entry: dict, btn: QPushButton) -> None:
+        m = self._color_menu(entry, btn)
+        m.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
 
     def _y_delete(self, entry: dict) -> None:
         entry["deleted"] = True
@@ -5046,60 +5072,6 @@ class CurveConfigDialog(QDialog):
                 "lstyle": str(e["lstyle"]),
             })
         return out
-
-    # -- Z 页：指定 Z 变量，X 取 X 页、Y 默认第一条不隐藏曲线 ---------
-    def _build_z(self) -> None:
-        page = QWidget(self)
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(8)
-        tip = QLabel("三维折线：X 轴取“X 轴”页的选择，Y 轴默认第一条未隐藏的曲线"
-                     "（下面可改），Z 轴在这里指定。", page)
-        tip.setWordWrap(True)
-        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
-        lay.addWidget(tip)
-
-        cols = self.sp._3d_columns()
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        form.setSpacing(8)
-        x_cur, y_cur, z_cur = self._z_defaults(cols)
-        self.z_pickers: list[ColumnPickerButton] = []
-        for title, val in (("X 轴列", x_cur), ("Y 轴列", y_cur), ("Z 轴列", z_cur)):
-            btn = ColumnPickerButton(cols, val, self, f"选择{title}")
-            form.addRow(title, btn)
-            self.z_pickers.append(btn)
-        lay.addLayout(form)
-
-        note = QLabel("点“应用”后，若三列都有可用数据就切到 3D 页；"
-                      "数据不够会给出提示并保持原样。", page)
-        note.setWordWrap(True)
-        note.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
-        lay.addWidget(note)
-        lay.addStretch(1)
-        self.tabs.addTab(page, "Z 轴")
-
-    def _z_defaults(self, cols: list[str]) -> tuple[str, str, str]:
-        existing = list(self.sp._3d_cols) if self.sp._3d_cols else []
-        x_cur = existing[0] if len(existing) == 3 else (
-            self.sp.canvas._xlabel if self.sp.canvas._xlabel in cols else
-            (cols[0] if cols else ""))
-        # Y 默认 = 第一条没隐藏（显示勾选）的曲线
-        y_name = ""
-        for e in self.y_entries:
-            if e["deleted"] or e["chk"].checkState() != Qt.Checked:
-                continue
-            y_name = e["name"].split("/")[-1]
-            break
-        y_cur = y_name if y_name in cols else (
-            existing[1] if len(existing) == 3 and existing[1] in cols else
-            (cols[1] if len(cols) > 1 else (cols[0] if cols else "")))
-        z_cur = existing[2] if len(existing) == 3 and existing[2] in cols else next(
-            (c for c in cols if c not in (x_cur, y_cur)), cols[0] if cols else "")
-        return x_cur, y_cur, z_cur
-
-    def z_result(self) -> tuple[str, str, str]:
-        return tuple(p.currentText() for p in self.z_pickers)  # type: ignore[return-value]
 
 
 class Plot3DDialog(QDialog):
@@ -5937,7 +5909,7 @@ class SubPlot(QFrame):
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。"""
         m = QMenu(self)
-        m.addAction("更改曲线…（X / Y / Z）", self._edit_curves)
+        m.addAction("更改曲线…（X / Y）", self._edit_curves)
         m.addSeparator()
         m.addAction(f"设置横轴…（当前：{self.x_label()}）", self._ask_x)
         m.addAction(f"独立 Y 轴曲线…（{len(self.indep_keys)} 条）", self._ask_indep_axes)
@@ -6153,15 +6125,14 @@ class SubPlot(QFrame):
         self._back_to_2d()
 
     def _edit_curves(self) -> None:
-        """打开三段式"更改曲线"窗口（X / Y / Z）。"""
+        """打开两段式"更改曲线"窗口（X / Y）。"""
         dlg = CurveConfigDialog(self, self)
         if dlg.exec() != QDialog.Accepted:
             return
-        self.apply_curve_config(dlg.selected_x(), dlg.y_result(), dlg.z_result())
+        self.apply_curve_config(dlg.selected_x(), dlg.y_result())
 
-    def apply_curve_config(self, x_sel: str, y_rows: list[dict],
-                           z_cols: tuple[str, str, str]) -> None:
-        """一次性落地"更改曲线"三页的意图；撤销只记一步。
+    def apply_curve_config(self, x_sel: str, y_rows: list[dict]) -> None:
+        """一次性落地"更改曲线"两页的意图；撤销只记一步。
 
         Y 页两条关键约定：
         - 取消显示 = 从 visible 移到 hidden_keys（还在这张表里，不是删除）；
@@ -6221,13 +6192,6 @@ class SubPlot(QFrame):
             win._rebuild_tree()
         self.changed.emit()
         self.axes_dirty.emit()
-
-        # Z 页：三列都指定且能取到数据就切 3D；否则保持原样并提示
-        zx, zy, zz = z_cols
-        if zx and zy and zz:
-            if not self._show_3d(zx, zy, zz):
-                if hasattr(win, "_flash"):
-                    win._flash("这三列没有可用数据，换 X/Y/Z 试试", 6000)
 
     def _ask_x(self) -> None:
         """挑横轴变量。列多的时候菜单会撑满整屏，所以改成"可筛选的列表"。"""

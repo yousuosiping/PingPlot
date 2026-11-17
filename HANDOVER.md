@@ -1,9 +1,9 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v78**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **752 条全通过**）
+> 当前版本：**v79**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **753 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v73（`eb93258`）之上叠加 v78 更改曲线改动（尚未提交）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v78（`e2f3663`）之上叠加 v79 修订（去 Z 页、颜色改色块）；实验分支：`backup/v77-curve-dialog`
 
 ---
 
@@ -11,28 +11,30 @@
 
 ### 当前状态
 
-- 工作树 = v73（`eb93258`）之上**新增 v78 更改曲线功能**（未提交，见下）。
-- 自测基线：**752 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
+- 工作树 = v78（`e2f3663`）之上**叠加 v79 修订**（见下）。
+- 自测基线：**753 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
 - 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 被放弃的曲线管理对话框实验；**不要默认切回去**。
 
-### v78：更改曲线（三段式，用户明确要求重做）
+### v78 → v79：更改曲线（两段式 X / Y）
 
-用户试用 v74~v77 那版（单表 + 每行"位置"下拉）后放弃；本次明确要求重做，形态改成
-**一个弹窗分 X / Y / Z 三页**。v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
+用户试用 v74~v77 那版（单表 + 每行"位置"下拉）后放弃；v78 重做成三页，
+但用户试用发现 **Z 页的默认 Z 列会让"应用"把 2D 图悄悄切成 3D**，故 v79 删掉 Z 页，
+**只保留 X / Y 两页**；三维设置继续走原有独立菜单"3D 曲线（指定 X / Y / Z 列）…"。
+v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
 
-- 子图右键首项新增 **"更改曲线…（X / Y / Z）"** → `SubPlot._edit_curves`。
+- 子图右键首项：**"更改曲线…（X / Y）"** → `SubPlot._edit_curves`。
 - 新对话框 `CurveConfigDialog`（`curveview.py`，`Plot3DDialog` 之前）：
   - **X 页**：复用 `AxisDialog` 的筛选框 + 列表（与"设置横轴…"同一套候选）；
   - **Y 页**：表格 显示/曲线/颜色/线型/独立Y/删除 + "＋添加曲线…"（可搜索列表）。
-    颜色开预设色板（QMenu）、线型 `QComboBox`；
-  - **Z 页**：三个 `ColumnPickerButton`（X/Y/Z），X 取 X 页选择、Y 默认第一条显示曲线、Z 指定。
-- 落地：`SubPlot.apply_curve_config(x_sel, y_rows, z_cols)` 一次性应用（撤销只记一步）。
-  **对话框只收集意图，取消即零改动**——v77 那种"实时生效 + 现场回滚"已弃用。
-- 新增 `SubPlot.hidden_keys`："属于本子图但隐藏"的曲线集。隐藏 = 移入 hidden_keys（仍在表里），
+    颜色点格子弹出 `QWidgetAction` 色板网格（24 格，和"曲线样式"同一套预设色），
+    线型 `QComboBox`；
+- 落地：`SubPlot.apply_curve_config(x_sel, y_rows)` 一次性应用（撤销只记一步），
+  **不碰 3D**。**对话框只收集意图，取消即零改动**——v77 那种"实时生效 + 现场回滚"已弃用。
+- `SubPlot.hidden_keys`："属于本子图但隐藏"的曲线集。隐藏 = 移入 hidden_keys（仍在表里），
   删除 = visible/hidden_keys/indep/真值全清。工程子图 JSON 增加 `hidden` 字段往返。
-- 详见 `.workbuddy/memory/2026-11-17.md`；截图 `shot_v78_menu/x/y/z.png`。
+- 详见 `.workbuddy/memory/2026-11-17.md`；截图 `shot_v79_menu/x/y/colors.png`。
 
 原有的"设置横轴…""独立 Y 轴曲线…""3D 曲线…"入口**仍保留**，未删除。
 
@@ -108,8 +110,8 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，63 节 / 752 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v78.py` 出更改曲线三页 + 菜单四张图 |
+| `selftest_curveview.py` | **自测**，63 节 / 753 条断言，offscreen 跑 |
+| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` / `shot_v79.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v79.py` 出更改曲线两页 + 菜单 + 色板四张图 |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
@@ -345,7 +347,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 752 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 753 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -356,7 +358,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 752）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 753）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -407,7 +409,7 @@ python shot_v36.py
 - **打包**：目前是源码 + `run_curveview.bat`，还没有 exe/安装器。
 - **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
   下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
-- **测试**：`selftest_curveview.py` 是 63 节 / 752 条，offscreen；Windows 退出阶段偶发
+- **测试**：`selftest_curveview.py` 是 63 节 / 753 条，offscreen；Windows 退出阶段偶发
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ---
@@ -417,14 +419,14 @@ python shot_v36.py
 ```bash
 cd C:\Users\zhouping\WorkBuddy\2026-11-15-10-37-18
 
-# 0) 确认当前基线：v73 = eb93258，其上有 v78 更改曲线改动
+# 0) 确认当前基线：v78 = e2f3663，其上有 v79 两段式修订
 git status --short
 git log --oneline -3
 
 # 1) 基线：编译、lint、自测
 python -m py_compile curveview.py selftest_curveview.py
 python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py
-python selftest_curveview.py        # 期望 752 条 PASS，最后一行“全部通过”
+python selftest_curveview.py        # 期望 753 条 PASS，最后一行“全部通过”
 
 # 2) 跑一个截图脚本看 UI（不要覆盖旧 shot 脚本）
 python shot_v36.py
@@ -446,7 +448,7 @@ python shot_v36.py
 | 载入数据 / 列裁剪 | `MainWindow.load_paths` / `peek_columns` / `ColumnSelectDialog` |
 | 图表区 / 子图 | `PlotArea` / `SubPlot` / `PlotCanvas` |
 | 子图右键菜单 | `SubPlot._build_menu` |
-| 更改曲线（X/Y/Z 三段式） | `SubPlot._edit_curves` → `CurveConfigDialog` → `SubPlot.apply_curve_config` |
+| 更改曲线（X/Y 两段式） | `SubPlot._edit_curves` → `CurveConfigDialog` → `SubPlot.apply_curve_config` |
 | 曲线隐藏/移除 | `SubPlot.clear_curves`；隐藏集 `SubPlot.hidden_keys`（隐藏≠删除） |
 | 横轴 / 独立轴 | `SubPlot._ask_x` / `_ask_indep_axes`；也在更改曲线对话框 X/Y 页里 |
 | 文字标注 | `PlotCanvas.add_annotation` / `delete_selected_annotation` |
@@ -516,5 +518,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v73 测量值最多 2 位小数；极值标签压成一行 `max (X, Y)` 并避开边界；移除“清除本子图标注”菜单，文字标注改用 Delete 删除。**
 → v74～v77 试验"子图右键隐藏/删除/更改曲线"对话框（勾选、位置列、颜色线型、删除）；用户试用后放弃，已整体回退到 v73。实验保留在 `backup/v77-curve-dialog`，**不要默认恢复**
 → **v78 按用户明确要求重做"更改曲线"：三段式对话框（X/Y/Z 三页）+ `hidden_keys`（隐藏≠删除），工程存 hidden 字段；selftest 735→752。**
+→ **v79 按用户反馈删掉更改曲线的 Z 页（默认 Z 列会把 2D 误切 3D），只留 X/Y 两页；颜色选择改成 24 格色块面板；selftest 752→753。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

@@ -4481,7 +4481,7 @@ finally:
     shutil.rmtree(_root62, ignore_errors=True)
     app.processEvents()
 
-# ---------------------------------------------------------------- 65. 更改曲线（X/Y/Z 三段式）
+# ---------------------------------------------------------------- 65. 更改曲线（X/Y 两段式）
 _root65 = tempfile.mkdtemp(prefix="cv65_")
 _src65 = os.path.join(_root65, "curves.csv")
 try:
@@ -4508,19 +4508,15 @@ try:
     check("子图右键有更改曲线入口", any("更改曲线" in t for t in _acts65), "")
 
     dlg65 = cv.CurveConfigDialog(sp65, w65)
-    check("更改曲线分 X/Y/Z 三页",
+    check("更改曲线分 X/Y 两页",
           [dlg65.tabs.tabText(i) for i in range(dlg65.tabs.count())]
-          == ["X 轴", "Y 轴", "Z 轴"], "")
+          == ["X 轴", "Y 轴"], "")
     check("X 页复用设置横轴的可筛选列表",
           dlg65.x_edit is not None and dlg65.x_list is not None
           and dlg65.x_list.count() >= 2, str(dlg65.x_list.count()))
     check("Y 页只列本子图已有曲线",
           [e["key"] for e in dlg65.y_entries] == [_k_alt],
           str([e["key"] for e in dlg65.y_entries]))
-    check("Z 页是三个选列按钮",
-          len(dlg65.z_pickers) == 3
-          and all(isinstance(p, cv.ColumnPickerButton) for p in dlg65.z_pickers), "")
-
     # X 页：选 Roll 作为横轴（列表里找 UserRole 为 Roll 的项）
     _xroll = next((i for i in range(dlg65.x_list.count())
                    if dlg65.x_list.item(i).data(Qt.UserRole) == "Roll"), -1)
@@ -4538,9 +4534,8 @@ try:
     _e_roll["indep"].setCheckState(Qt.Checked)
     _e_roll["color"] = "#abcdef"
     _e_roll["lstyle"] = "dash"
-    _z65 = ("SysTime", "Roll", "Pitch")
-    # 用 apply_curve_config 直接落地（不弹模态框），验证三段意图都生效
-    sp65.apply_curve_config(dlg65.selected_x(), dlg65.y_result(), _z65)
+    # 用 apply_curve_config 直接落地（不弹模态框），验证两页意图都生效
+    sp65.apply_curve_config(dlg65.selected_x(), dlg65.y_result())
     app.processEvents()
     check("X 页设置横轴生效", sp65.x_sel == "Roll", sp65.x_sel)
     check("Y 页隐藏=移入 hidden_keys 而非删除",
@@ -4551,12 +4546,24 @@ try:
     check("Y 页颜色/线型改到 Series",
           _s_roll.color == "#abcdef" and _s_roll.lstyle == "dash",
           f"{_s_roll.color},{_s_roll.lstyle}")
-    check("Z 页切到 3D 且三列正确",
-          sp65._in_3d and sp65._3d_cols == _z65, str(sp65._3d_cols))
+    check("应用更改曲线不会误切到 3D", not sp65._in_3d, str(sp65._3d_cols))
     # 隐藏的曲线下次打开对话框仍在表里
     dlg65b = cv.CurveConfigDialog(sp65, w65)
     check("隐藏曲线下次打开对话框仍在表内",
           any(e["key"] == _k_alt for e in dlg65b.y_entries), "")
+    # 颜色菜单：一格一色的色块网格，不再是 #rrggbb 文字列表
+    _e_sw = dlg65b.y_entries[0]
+    _cm65 = dlg65b._color_menu(_e_sw, _e_sw["btn"])
+    _acts65c = _cm65.actions()
+    _sw65 = [b for a in _acts65c if isinstance(a, cv.QWidgetAction)
+             for b in a.defaultWidget().findChildren(QPushButton)]
+    check("颜色面板是色块网格而非代码文字",
+          len(_sw65) >= 8 and not any(a.text().startswith("#") for a in _acts65c),
+          f"swatches={len(_sw65)}")
+    _pick65 = next((b for b in _sw65 if b.toolTip() == "#1b1f24"), None)
+    if _pick65 is not None:
+        _pick65.click()
+    check("点色块即改色", _e_sw["color"] == "#1b1f24", _e_sw["color"])
     dlg65b.deleteLater()
 
     # 删除：从可见与 hidden 里一并清掉，清掉独立轴引用
@@ -4564,7 +4571,7 @@ try:
     _e_del = next(e for e in dlg65c.y_entries if e["key"] == _k_alt)
     dlg65c._y_delete(_e_del)
     _rows_del = dlg65c.y_result()
-    sp65.apply_curve_config(sp65.x_sel, _rows_del, ("", "", ""))
+    sp65.apply_curve_config(sp65.x_sel, _rows_del)
     app.processEvents()
     check("删除曲线后可见与隐藏集合都无它",
           _k_alt not in sp65.visible and _k_alt not in sp65.hidden_keys, "")
