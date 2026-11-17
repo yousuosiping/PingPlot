@@ -4075,6 +4075,63 @@ finally:
     w57.deleteLater()
     app.processEvents()
 
+print("\n=== 58. v58：宽表按列裁剪 ===")
+_root58 = tempfile.mkdtemp()
+_wide58 = os.path.join(_root58, "wide.csv")
+_cols58 = ["SysTime"] + [f"C{i}" for i in range(1, 205)]
+with open(_wide58, "w", encoding="utf-8") as _f:
+    _f.write(",".join(_cols58) + "\n")
+    for _i in range(300):
+        _f.write(",".join([str(_i)] + [f"{_i + _j}" for _j in range(1, 205)]) + "\n")
+check("宽表列数超过阈值",
+      len(cv.peek_columns(_wide58)) == 205
+      and 205 > cv.COLUMN_PICK_THRESHOLD, "")
+_g58 = cv.load_group(_wide58, "g58", {"SysTime", "C1", "C2"})
+check("按列裁剪只保留选中列",
+      _g58.header == ["SysTime", "C1", "C2"] and _g58.rows == 300,
+      str(_g58.header))
+check("按列裁剪后数值正确",
+      abs(float(_g58.num[1][-1]) - (299 + 1)) < 1e-9, "")
+_wide58b = os.path.join(_root58, "wide_big.csv")
+with open(_wide58b, "w", encoding="utf-8") as _f:
+    _f.write(",".join(_cols58) + "\n")
+    for _i in range(5000):
+        _f.write(",".join([str(_i)] + [f"{_i + _j}" for _j in range(1, 205)]) + "\n")
+_g58b = cv.load_group(_wide58b, "g58b", {"SysTime", "C1"})
+check("大宽表流式读取也按列裁剪",
+      _g58b.streamed is True and _g58b.header == ["SysTime", "C1"],
+      f"{_g58b.streamed}/{_g58b.header}")
+_dlg58 = cv.ColumnSelectDialog(_cols58, _wide58)
+check("列选择框默认全选/可全不选",
+      len(_dlg58.selected_columns()) == 205, "")
+_dlg58._set_all(False)
+check("全不选后已选 0 列", _dlg58.selected_columns() == [], "")
+_dlg58._set_all(True)
+_dlg58.edit.setText("C20")
+check("列选择框支持关键字过滤",
+      sum(1 for i in range(_dlg58.listw.count())
+          if not _dlg58.listw.item(i).isHidden()) >= 1, "")
+_dlg58.deleteLater()
+
+_w58 = cv.MainWindow()
+_w58.resize(1000, 700)
+_w58.show()
+app.processEvents()
+_orig58 = cv.MainWindow._choose_columns
+cv.MainWindow._choose_columns = lambda self, path, header: (True, {"SysTime", "C3"})
+try:
+    _w58.load_paths([_wide58])
+    app.processEvents()
+    check("超过 200 列时自动进入列选择（mock）并裁剪",
+          _w58._groups and _w58._groups[0].header == ["SysTime", "C3"],
+          str(_w58._groups[0].header if _w58._groups else []))
+finally:
+    cv.MainWindow._choose_columns = _orig58
+    _w58.close()
+    _w58.deleteLater()
+    shutil.rmtree(_root58, ignore_errors=True)
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

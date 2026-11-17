@@ -1140,8 +1140,8 @@ def _looks_monotonic(a: np.ndarray | None) -> bool:
     return np.unique(a).size >= a.size * 0.9
 
 
-def _read_table(path: str) -> tuple[list[str], list[list[str]], str]:
-    """读任意支持的数据文件 → (表头, 数据行, 备注)；备注是 xlsx 的工作表名。"""
+def _read_table(path: str, keep: set[str] | None = None) -> tuple[list[str], list[list[str]], str]:
+    """读任意支持的数据文件 → (表头, 数据行, 备注)；keep 为列裁剪集合。"""
     ext = os.path.splitext(path)[1].lower()
     note = ""
     if ext in (".xlsx", ".xlsm"):
@@ -1154,12 +1154,36 @@ def _read_table(path: str) -> tuple[list[str], list[list[str]], str]:
         with open(path, "rb") as fh:
             rows = _split_text_rows(_decode_bytes(fh.read()))
     header, body = _finalize_table(rows)
+    if keep is not None:
+        idx = [i for i, n in enumerate(header) if n in keep]
+        if not idx:
+            raise ValueError("没有选择任何列")
+        header = [header[i] for i in idx]
+        body = [[row[i] if i < len(row) else "" for i in idx] for row in body]
     return header, body, note
 
 
 def available_columns(path: str) -> list[str]:
     header, _body, _note = _read_table(path)
     return header
+
+
+def peek_columns(path: str) -> list[str]:
+    """只读表头（文本读 128KB 样本；xlsx 仍走整表解析）。"""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".xlsx", ".xlsm", ".xls"):
+        return available_columns(path)
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(131072)
+        text, _enc = _guess_encoding(raw)
+        rows, _delim = _split_text_rows_ex(text)
+        if rows:
+            header, _body = _finalize_table(rows)
+            return header
+    except (OSError, ValueError, UnicodeError):
+        pass
+    return available_columns(path)
 
 
 def _color_for(name: str) -> str:
@@ -1371,9 +1395,10 @@ def _eval_derived(g: Group, expr: str) -> np.ndarray:
 
 
 STREAM_MIN_BYTES = 1_500_000
+COLUMN_PICK_THRESHOLD = 200
 
 
-def _load_group_stream(path: str, uid: str) -> Group | None:
+def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Group | None:
     """大文本文件的流式读取：样本判表头/分隔符，逐行只落数值/时间列。
 
     数值列不再保存整份字符串；解析失败（脏表头/多行引号等）返回 None，
@@ -1399,6 +1424,12 @@ def _load_group_stream(path: str, uid: str) -> Group | None:
         header, body = _finalize_table(rows)
     except ValueError:
         return None
+    all_header = list(header)
+    keep_idx = [i for i, n in enumerate(all_header)
+                if keep is None or n in keep]
+    if not keep_idx:
+        return None
+    header = [all_header[i] for i in keep_idx]
     ncol = len(header)
     if ncol < 1:
         return None
@@ -1406,7 +1437,7 @@ def _load_group_stream(path: str, uid: str) -> Group | None:
     if skip < 0:
         return None
     sample_cols = [[(r[i] if i < len(r) else "") for r in body[:200]]
-                   for i in range(ncol)]
+                   for i in keep_idx]
     num_flags = [_numeric_column(c) is not None for c in sample_cols]
     time_flags = [False if num_flags[i] else (_time_column(sample_cols[i]) is not None)
                   for i in range(ncol)]
@@ -1428,13 +1459,14 @@ def _load_group_stream(path: str, uid: str) -> Group | None:
                     continue
                 if len(cells) < ncol:
                     cells += [""] * (ncol - len(cells))
-                for i in range(ncol):
-                    if num_flags[i]:
-                        v = _as_float(cells[i])
-                        buckets[i].append(np.nan if v is None else float(v))
-                    elif time_flags[i]:
-                        v = _parse_time(cells[i])
-                        buckets[i].append(np.nan if v is None else float(v))
+                for j, i in enumerate(keep_idx):
+                    cell = cells[i] if i < len(cells) else ""
+                    if num_flags[j]:
+                        v = _as_float(cell)
+                        buckets[j].append(np.nan if v is None else float(v))
+                    elif time_flags[j]:
+                        v = _parse_time(cell)
+                        buckets[j].append(np.nan if v is None else float(v))
                 nrows += 1
     except (OSError, UnicodeError):
         return None
@@ -1479,12 +1511,12 @@ def _load_group_stream(path: str, uid: str) -> Group | None:
     return g
 
 
-def load_group(path: str, uid: str) -> Group:
+def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
     """读一个数据文件成一个组；大文本走流式，其余走整表解析。"""
-    gfast = _load_group_stream(path, uid)
+    gfast = _load_group_stream(path, uid, keep)
     if gfast is not None:
         return gfast
-    header, body, note = _read_table(path)
+    header, body, note = _read_table(path, keep)
     ncol = len(header)
     cols = [[row[i] for row in body] for i in range(ncol)]
     num = [_numeric_column(c) for c in cols]
@@ -3593,6 +3625,74 @@ def _dedupe_rules(rules: list[FilterRule]) -> list[FilterRule]:
         seen.add(k)
         out.append(r)
     return out
+
+
+class ColumnSelectDialog(QDialog):
+    """宽表载入前的列选择：只把勾选的列读进内存。"""
+
+    def __init__(self, header: list[str], path: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("选择要载入的列")
+        self.resize(520, 560)
+        self._all = list(header)
+        lay = QVBoxLayout(self)
+        tip = QLabel(f"{os.path.basename(path)} 共 {len(header)} 列（超过 "
+                     f"{COLUMN_PICK_THRESHOLD} 列），请勾选需要载入的列。\n"
+                     "未勾选的列不解析、不占内存；时间/横轴列如果要用请一并勾选。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(tip)
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("输入关键字筛选列…")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(self._refilter)
+        lay.addWidget(self.edit)
+        self.listw = QListWidget()
+        self.listw.setUniformItemSizes(True)
+        for name in self._all:
+            it = QListWidgetItem(name)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked)
+            it.setSizeHint(QSize(0, 22))
+            self.listw.addItem(it)
+        lay.addWidget(self.listw, 1)
+        self.count_label = QLabel()
+        lay.addWidget(self.count_label)
+        row = QHBoxLayout()
+        b_all = QPushButton("全选")
+        b_none = QPushButton("全不选")
+        b_all.clicked.connect(lambda: self._set_all(True))
+        b_none.clicked.connect(lambda: self._set_all(False))
+        row.addWidget(b_all)
+        row.addWidget(b_none)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self._update_count()
+        self.listw.itemChanged.connect(lambda _it: self._update_count())
+        box = _ok_cancel(self, "载入")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def _set_all(self, on: bool) -> None:
+        for i in range(self.listw.count()):
+            self.listw.item(i).setCheckState(Qt.Checked if on else Qt.Unchecked)
+        self._update_count()
+
+    def _update_count(self) -> None:
+        n = sum(1 for i in range(self.listw.count())
+                if self.listw.item(i).checkState() == Qt.Checked)
+        self.count_label.setText(f"已选 {n} / {len(self._all)} 列")
+
+    def _refilter(self, text: str) -> None:
+        key = text.strip().lower()
+        for i in range(self.listw.count()):
+            it = self.listw.item(i)
+            it.setHidden(bool(key) and key not in it.text().lower())
+
+    def selected_columns(self) -> list[str]:
+        return [self.listw.item(i).text() for i in range(self.listw.count())
+                if self.listw.item(i).checkState() == Qt.Checked]
 
 
 class FilterRuleDialog(QDialog):
@@ -8097,6 +8197,20 @@ class MainWindow(QMainWindow):
                 return
 
     # -- 载入 / 移除 ----------------------------------------------------
+    def _choose_columns(self, path: str,
+                        header: list[str]) -> tuple[bool, set[str] | None]:
+        """列数超过阈值时让用户选列；返回 (是否继续, keep)。"""
+        if len(header) <= COLUMN_PICK_THRESHOLD:
+            return True, None
+        dlg = ColumnSelectDialog(header, path, self)
+        if dlg.exec() != QDialog.Accepted:
+            return False, None
+        sel = set(dlg.selected_columns())
+        if not sel:
+            self._flash(f"{os.path.basename(path)}：没有选择任何列，已跳过", 6000)
+            return False, None
+        return True, sel
+
     def load_paths(self, paths: list[str]) -> None:
         """载入若干文件，追加到工作区（同名同路径的会替换，不产生重复）。"""
         ok, failed = 0, []
@@ -8106,7 +8220,12 @@ class MainWindow(QMainWindow):
         try:
             for p in paths:
                 try:
-                    g = load_group(p, self._next_uid())
+                    hdr = peek_columns(p)
+                    go_on, keep = self._choose_columns(p, hdr)
+                    if not go_on:
+                        failed.append(f"{os.path.basename(p)}：已取消列选择")
+                        continue
+                    g = load_group(p, self._next_uid(), keep)
                     for dname, dexpr in old_exprs.get(os.path.abspath(p), []):
                         try:
                             self._append_derived(g, dname, dexpr)

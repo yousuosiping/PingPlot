@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v57**（`curveview.py` 9534 行 + `cvstats.py` / `cvstream.py`，自测 683 条全通过）
+> 当前版本：**v58**（`curveview.py` 9653 行 + `cvstats.py` / `cvstream.py`，自测 691 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -53,7 +53,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | `curveview.py` | **主程序**（UI、绘图、工程存取；统计/流式解析已拆模块） |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，57 节 / 683 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，58 节 / 691 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -207,6 +207,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 批量出图 | 每个绘图区/子图各出一张 PNG/PDF/SVG，文件名带区名/子图名 | `batch_export_images()` |
 | 自动保存 | 有改动 8s 后写 `recovery.json`；正常退出/保存工程时删除；下次启动询问恢复 | `_mark_dirty/_autosave/_maybe_recover` |
 | 多 Y 轴（左侧） | 子图右键“独立 Y 轴曲线…”勾选若干条；每条在左侧单独一条竖带，轴名/刻度/轴线用该曲线颜色；左主轴只按普通曲线定量程；独立轴曲线各自映射；读数仍原始值；随工程保存 | `PlotCanvas.set_indep_keys/apply_indep_axes/_paint_indep_strips` |
+| 宽表按列裁剪 | 文本表头 >200 列时弹列选择（可搜索/全选/全不选）；只解析勾选列，流式/整表都支持；取消或全不选则跳过该文件 | `peek_columns()` / `ColumnSelectDialog` / `load_group(keep=)` |
 | 大文件流式 | 文本 >1.5MB 走流式：样本判表头/分隔符，逐行只落数值/时间列，不再保留整份字符串；失败自动回退整表 | `_load_group_stream()` / `cvstream.py` |
 | A-B 扩展统计 | 底部表格新增中位数/峰峰值/趋势斜率/变化量，删除过零次数；数值最多 2 位小数（极大/极小用 2 位小数科学计数）；导出同步 | `cvstats.summarize()` / `AB_COLUMNS` / `_fmt_stat()` |
 | 3D 增强 | 视角预设 iso/XY/XZ/YZ、中键平移、双击复位；仍无 OpenGL 依赖 | `Curve3DView.set_view/pan_by/reset_view` |
@@ -278,7 +279,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 683 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 691 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -289,7 +290,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 683）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 691）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -411,6 +412,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v54 大文件流式读取；A-B 扩展列；3D 视角预设/平移/复位；统计与文本解析拆成 cvstats.py / cvstream.py
 → v55 删除独立“统计摘要”对话框（与底栏重复）；底栏加变化量、删过零、数值最多 2 位小数
 → v56 筛选改为整区一套跨数据源规则：选依据源 → 横轴区间 → 所有源按横轴裁剪；缺横轴列的源跳过；3D 用 3D X 列；工程存 filter_source/filter_x
-→ **v57 A-B 竖线拖动吸附到实际数据点（时间轴按 x，非时间轴按时间列）。**
+→ v57 A-B 竖线拖动吸附到实际数据点（时间轴按 x，非时间轴按时间列）
+→ **v58 宽表（>200 列）载入前按列裁剪：只解析勾选列，流式/整表都生效。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
