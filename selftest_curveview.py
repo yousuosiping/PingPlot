@@ -4378,6 +4378,8 @@ try:
     check("更改曲线：删除同时清独立轴/真值",
           _key62 not in sp62.visible and _key62 not in sp62.indep_keys
           and _key62 not in a62.truth_modes, "")
+    sp62.visible.add(_key62)
+    sp62.refresh()
 
     _menu_txt = [a.text() for a in sp62._build_menu().actions()]
     check("子图右键已无设置横轴/独立Y轴入口",
@@ -4389,12 +4391,21 @@ try:
     sp62.visible = {_alt62}
     sp62.refresh()
     _dlg_pos = cv.CurveManageDialog(sp62, w62)
-    check("更改曲线只列当前已有曲线",
-          len(_dlg_pos.entries) == 1, str(len(_dlg_pos.entries)))
-    _epos = _dlg_pos.entries[0]
+    check("更改曲线只列当前曲线 + 默认 X 轴列",
+          len(_dlg_pos.entries) == 2
+          and any(e["pos"] == "x" and "SysTime" in e["name"]
+                  for e in _dlg_pos.entries), str(len(_dlg_pos.entries)))
+    _epos = next(e for e in _dlg_pos.entries if e["key"] == _alt62)
     _epos["pcombo"].setCurrentIndex(_epos["pcombo"].findData("indep"))
     _dlg_pos._apply()
     check("位置列可设为独立 Y 轴", _alt62 in sp62.indep_keys, "")
+
+    _dlg_live = cv.CurveManageDialog(sp62, w62)
+    _elive = next(e for e in _dlg_live.entries if e["key"] == _alt62)
+    _elive["chk"].setCheckState(Qt.Unchecked)
+    check("取消勾选立即隐藏曲线", _alt62 not in sp62.visible, "")
+    _dlg_live.reject()
+    check("取消对话框恢复勾选前状态", _alt62 in sp62.visible, "")
 
     sp62.visible = {_alt62, _roll62}
     sp62.refresh()

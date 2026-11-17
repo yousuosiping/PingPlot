@@ -3832,7 +3832,7 @@ class CurveManageDialog(QDialog):
         super().__init__(parent)
         self.sp = sp
         self.setWindowTitle(f"更改曲线 — {sp.display_name()}")
-        self.resize(680, 450)
+        self.resize(760, 470)
         lay = QVBoxLayout(self)
         search = QLineEdit()
         search.setPlaceholderText("搜索当前子图曲线…")
@@ -3844,7 +3844,7 @@ class CurveManageDialog(QDialog):
         self.table.setSelectionMode(QTableWidget.NoSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        for col, width in ((0, 44), (2, 92), (3, 56), (4, 104), (5, 52)):
+        for col, width in ((0, 46), (2, 100), (3, 58), (4, 112), (5, 72)):
             self.table.setColumnWidth(col, width)
         lay.addWidget(self.table, 1)
         tip = QLabel("只列出当前子图已有的曲线；X 轴列不在可见集合时也会列出。")
@@ -3857,12 +3857,22 @@ class CurveManageDialog(QDialog):
         for g in groups:
             for ser in g.series:
                 by_name.setdefault(ser.name, (g, ser))
-        keys: list[str] = list(sp.canvas.visible_keys())
-        # 当前 X 轴列即使不画成曲线，也要能在这里改回 Y/独立轴
-        if sp.x_sel not in ("", X_AUTO, X_INDEX) and sp.x_sel in by_name:
-            xser = by_name[sp.x_sel][1]
-            if xser.key not in keys:
-                keys.append(xser.key)
+        keys: list[str] = list(sp.visible)
+        # 当前 X 轴列必须一直在列表里：默认自动时间列也要能在这里设置/切换。
+        xkey = None
+        xlabel = ""
+        if sp.x_sel != X_INDEX:
+            used = [g for g in groups
+                    if any(s.key in sp.visible for s in g.series)] or groups
+            for g in used:
+                idx = resolve_x(g, sp.x_sel)
+                xser = next((s for s in g.series if s.idx == idx), None)
+                if xser is not None:
+                    xkey, xlabel = xser.key, xser.name
+                    break
+            if xkey is not None and xkey not in keys:
+                keys.append(xkey)
+        self._xlabel = xlabel
         for key in keys:
             hit = next(((g, ser) for g in groups for ser in g.series
                         if ser.key == key), None)
@@ -3877,7 +3887,7 @@ class CurveManageDialog(QDialog):
             self.table.setItem(row, 0, chk)
             name = f"{g.tag}/{ser.name}" if g.tag else ser.name
             self.table.setItem(row, 1, QTableWidgetItem(name))
-            pos = ("x" if sp.x_sel == ser.name
+            pos = ("x" if ser.name == self._xlabel
                    else "indep" if key in sp.indep_keys else "y")
             pcombo = QComboBox()
             for text, val in self.POSITIONS:
@@ -3886,7 +3896,7 @@ class CurveManageDialog(QDialog):
             entry = {"key": key, "series": ser, "name": name,
                      "color": ser.color, "lstyle": ser.lstyle, "pos": pos}
             pcombo.currentIndexChanged.connect(
-                lambda _i, e=entry, c=pcombo: e.update(pos=c.currentData()))
+                lambda _i, e=entry, c=pcombo: self._pos_changed(e, c))
             self.table.setCellWidget(row, 2, pcombo)
             btn = QPushButton()
             btn.setFixedSize(30, 22)
@@ -3910,6 +3920,15 @@ class CurveManageDialog(QDialog):
             self.table.setCellWidget(row, 5, delb)
             entry.update(chk=chk, pcombo=pcombo, btn=btn, combo=combo, row=row)
             self.entries.append(entry)
+        self._init_visible = set(sp.visible)
+        self._init_indep = set(sp.indep_keys)
+        self._init_x = sp.x_sel
+        area0 = getattr(sp, "owner_area", None)
+        self._init_truth = dict(area0.truth_modes) if area0 is not None else {}
+        self._init_styles = {e["key"]: (e["color"], e["lstyle"])
+                             for e in self.entries}
+        self._live_dirty = False
+        self.table.itemChanged.connect(self._on_item_changed)
         search.textChanged.connect(self._filter)
         bottom = QHBoxLayout()
         all_btn = QPushButton("全选")
@@ -3925,6 +3944,54 @@ class CurveManageDialog(QDialog):
         bottom.addWidget(box)
         lay.addLayout(bottom)
         self._filter("")
+
+    def _pos_changed(self, entry, combo) -> None:
+        entry["pos"] = combo.currentData()
+        if entry["pos"] != "x":
+            return
+        # 只能有一个 X 轴：其它行自动回到 Y
+        for e in self.entries:
+            if e is entry or e.get("deleted"):
+                continue
+            if e.get("pos") == "x":
+                e["pos"] = "y"
+                cb = e["pcombo"]
+                cb.blockSignals(True)
+                cb.setCurrentIndex(max(0, cb.findData("y")))
+                cb.blockSignals(False)
+
+    def _on_item_changed(self, item) -> None:
+        if item.column() == 0:
+            self._live_apply()
+
+    def _refresh_views(self) -> None:
+        win = self.window()
+        for a in (win.areas() if hasattr(win, "areas") else []):
+            for sp in a.subplots:
+                sp.refresh()
+        self.sp.changed.emit()
+        if hasattr(win, "_rebuild_tree"):
+            win._rebuild_tree()
+
+    def _live_apply(self) -> None:
+        """勾选/删除立即落到画布上，不用等“应用”。"""
+        if not self._live_dirty:
+            self.sp._curve_undo()
+            self._live_dirty = True
+        area = getattr(self.sp, "owner_area", None)
+        for e in self.entries:
+            key = e["key"]
+            if e.get("deleted") or key in self.deleted:
+                self.sp.visible.discard(key)
+                self.sp.indep_keys.discard(key)
+                if area is not None:
+                    area.truth_modes.pop(key, None)
+            elif e["chk"].checkState() == Qt.Checked:
+                self.sp.visible.add(key)
+            else:
+                self.sp.visible.discard(key)
+                self.sp.indep_keys.discard(key)
+        self._refresh_views()
 
     def _filter(self, text: str) -> None:
         key = text.strip().lower()
@@ -3951,9 +4018,11 @@ class CurveManageDialog(QDialog):
         for e in self.entries:
             if e["row"] > row:
                 e["row"] -= 1
+        self._live_apply()
 
     def _apply(self) -> None:
-        self.sp._curve_undo()
+        if not self._live_dirty:
+            self.sp._curve_undo()
         alive = [e for e in self.entries
                  if not e.get("deleted") and e["key"] not in self.deleted]
         xrow = next((e for e in alive if e.get("pos") == "x"), None)
@@ -3989,14 +4058,24 @@ class CurveManageDialog(QDialog):
                 self.sp.indep_keys.discard(key)
             e["series"].color = str(e["color"])
             e["series"].lstyle = str(e["lstyle"])
-        win = self.window()
-        for a in (win.areas() if hasattr(win, "areas") else []):
-            for sp in a.subplots:
-                sp.refresh()
-        self.sp.changed.emit()
-        if hasattr(win, "_rebuild_tree"):
-            win._rebuild_tree()
+        self._refresh_views()
         self.accept()
+
+    def reject(self) -> None:
+        sp = self.sp
+        sp.visible = set(self._init_visible)
+        sp.indep_keys = set(self._init_indep)
+        if sp.x_sel != self._init_x:
+            sp.set_x(self._init_x)
+        area = getattr(sp, "owner_area", None)
+        if area is not None:
+            area.truth_modes = dict(self._init_truth)
+        for e in self.entries:
+            old = self._init_styles.get(e["key"])
+            if old is not None:
+                e["series"].color, e["series"].lstyle = old
+        self._refresh_views()
+        super().reject()
 
 
 class CurveStyleDialog(QDialog):
