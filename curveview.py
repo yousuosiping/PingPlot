@@ -4820,6 +4820,288 @@ def _spectrum_compute(x, y, opt: SpectrumOptions):
 # ------------------------------------------------------------------ 3D 视图
 
 
+class CurveConfigDialog(QDialog):
+    """更改曲线：一扇窗分三页——X 轴 / Y 轴 / Z 轴。
+
+    和 v77 那版被弃用的"一张表 + 位置下拉"不同：X/Y/Z 各占一页，职责清楚。
+    X 页与右键"设置横轴"是同一个候选列表；Y 页管曲线的增删与逐条样式；
+    Z 页管 3D 的 Z 变量（X 取 X 页、Y 默认第一条不隐藏曲线）。
+    本对话框只收集意图，点确定后由 SubPlot.apply_curve_config 一次性落地，
+    这样取消就是真的什么都没改，不必像 v77 那样做复杂的现场回滚。
+    """
+
+    def __init__(self, sp: "SubPlot", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.sp = sp
+        self.setWindowTitle(f"更改曲线 — {sp.display_name()}")
+        self.resize(780, 540)
+        self.setMinimumSize(640, 440)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+        self.tabs = QTabWidget(self)
+        root.addWidget(self.tabs, 1)
+        self._build_x()
+        self._build_y()
+        self._build_z()
+        box = _ok_cancel(self, "应用")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        root.addWidget(box)
+
+    # -- X 页：和"设置横轴"同一个可筛选列表 --------------------------
+    def _build_x(self) -> None:
+        page = QWidget(self)
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+        tip = QLabel("横轴变量与右键菜单里的“设置横轴…”完全一致：可输入关键字筛选，"
+                     "回车选第一条。", page)
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(tip)
+        self.x_dialog = AxisDialog(self.sp.x_candidates(), self.sp.x_sel, self)
+        # 把 AxisDialog 的"筛选框 + 列表 + 计数"整套搬进这一页，去掉它自己的按钮盒
+        inner = self.x_dialog.layout()
+        while inner.count():
+            item = inner.takeAt(0)
+            w = item.widget()
+            if w is not None and isinstance(w, QDialogButtonBox):
+                w.deleteLater()
+                continue
+            if w is not None:
+                lay.addWidget(w)
+        self.x_edit = self.x_dialog.edit
+        self.x_list = self.x_dialog.listw
+        self.tabs.addTab(page, "X 轴")
+
+    def selected_x(self) -> str:
+        item = self.x_list.currentItem()
+        return item.data(Qt.UserRole) if item is not None else self.sp.x_sel
+
+    # -- Y 页：增删曲线 + 逐条颜色/线型/独立轴/隐藏 -------------------
+    def _build_y(self) -> None:
+        page = QWidget(self)
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+        self.y_table = QTableWidget(0, 6, self)
+        self.y_table.setHorizontalHeaderLabels(
+            ["显示", "曲线", "颜色", "线型", "独立Y", "删除"])
+        self.y_table.verticalHeader().setVisible(False)
+        self.y_table.setSelectionMode(QTableWidget.NoSelection)
+        self.y_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.y_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        for col, width in ((0, 50), (2, 56), (3, 108), (4, 58), (5, 60)):
+            self.y_table.setColumnWidth(col, width)
+        lay.addWidget(self.y_table, 1)
+
+        bar = QHBoxLayout()
+        add = QPushButton("＋ 添加曲线…", self)
+        add.setToolTip("从工作区已有数据里挑一条加到本子图")
+        add.clicked.connect(self._y_add)
+        bar.addWidget(add)
+        bar.addStretch(1)
+        self.y_count = QLabel("", self)
+        self.y_count.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        bar.addWidget(self.y_count)
+        lay.addLayout(bar)
+
+        tip = QLabel("“显示”取消勾选＝隐藏（曲线仍留在表里，可随时勾回）；"
+                     "“删除”才真正从本子图移除。颜色/线型是对整份数据的修改，"
+                     "其它子图里同一条曲线也会跟着变。", self)
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(tip)
+
+        self.y_entries: list[dict] = []
+        self._seed_y()
+        self.tabs.addTab(page, "Y 轴")
+
+    def _seed_y(self) -> None:
+        """表里列出"属于本子图"的曲线 = 现有可见 + 已隐藏的。"""
+        groups = list(getattr(self.sp, "_groups", []) or [])
+        by_key = {s.key: (g, s) for g in groups for s in g.series}
+        # 顺序：先当前可见，再隐藏的；多文件时按组里的列序，看着不乱
+        order: list[str] = []
+        for key in list(self.sp.visible) + [k for k in self.sp.hidden_keys
+                                            if k not in self.sp.visible]:
+            if key in by_key and key not in order:
+                order.append(key)
+        order.sort(key=lambda k: by_key[k][0].uid + f"/{by_key[k][1].idx:04d}")
+        for key in order:
+            g, s = by_key[key]
+            self._y_add_row(key, f"{g.tag}/{s.name}" if g.tag else s.name,
+                            s.color, s.lstyle, key in self.sp.indep_keys,
+                            key in self.sp.visible)
+        self._sync_y_count()
+
+    def _y_add_row(self, key: str, name: str, color: str, lstyle: str,
+                   indep: bool, shown: bool) -> None:
+        row = self.y_table.rowCount()
+        self.y_table.insertRow(row)
+        entry = {"key": key, "name": name, "row": row}
+
+        chk = QTableWidgetItem()
+        chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+        chk.setCheckState(Qt.Checked if shown else Qt.Unchecked)
+        self.y_table.setItem(row, 0, chk)
+        entry["chk"] = chk
+        self.y_table.setItem(row, 1, QTableWidgetItem(name))
+
+        btn = QPushButton()
+        btn.setFixedSize(26, 22)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setToolTip("改颜色")
+        btn.setStyleSheet(
+            f"QPushButton {{ background:{color}; border:1px solid {BORDER};"
+            " border-radius:4px; }")
+        btn.clicked.connect(lambda _c=False, e=entry, b=btn: self._y_color(e, b))
+        self.y_table.setCellWidget(row, 2, btn)
+        entry["color"] = color
+        entry["btn"] = btn
+
+        combo = QComboBox()
+        for text, val in LINE_STYLES:
+            combo.addItem(text, val)
+        combo.setCurrentIndex(max(0, combo.findData(lstyle)))
+        combo.currentIndexChanged.connect(
+            lambda _i, e=entry, c=combo: e.update(lstyle=c.currentData()))
+        self.y_table.setCellWidget(row, 3, combo)
+        entry["lstyle"] = lstyle
+
+        indep_chk = QTableWidgetItem()
+        indep_chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+        indep_chk.setCheckState(Qt.Checked if indep else Qt.Unchecked)
+        self.y_table.setItem(row, 4, indep_chk)
+        entry["indep"] = indep_chk
+
+        dele = QPushButton("删除")
+        dele.setFixedSize(46, 22)
+        dele.setToolTip("从本子图移除（工作区数据保留）")
+        dele.clicked.connect(lambda _c=False, e=entry: self._y_delete(e))
+        self.y_table.setCellWidget(row, 5, dele)
+        entry["deleted"] = False
+        self.y_entries.append(entry)
+
+    def _sync_y_count(self) -> None:
+        n = sum(1 for e in self.y_entries if not e["deleted"])
+        self.y_count.setText(f"共 {n} 条曲线")
+
+    def _y_add(self) -> None:
+        """从工作区已有曲线里挑一条加进来（可搜索列表，不用在长下拉里翻）。"""
+        existing = {e["key"] for e in self.y_entries if not e["deleted"]}
+        items: list[tuple[str, str]] = []
+        for g in self.sp._groups:
+            for s in g.series:
+                if s.key in existing or not s.name:
+                    continue
+                label = f"{g.tag}/{s.name}" if g.tag else s.name
+                items.append((label, s.key))
+        if not items:
+            QMessageBox.information(self, "添加曲线", "工作区里没有可添加的曲线了")
+            return
+        dlg = AxisDialog(items, "", self)
+        dlg.setWindowTitle("添加曲线")
+        if dlg.exec() == QDialog.Accepted and dlg.selected:
+            key = dlg.selected
+            hit = next(((g, s) for g in self.sp._groups for s in g.series
+                        if s.key == key), None)
+            if hit is None:
+                return
+            g, s = hit
+            self._y_add_row(key, f"{g.tag}/{s.name}" if g.tag else s.name,
+                            s.color, s.lstyle, False, True)
+            self._sync_y_count()
+
+    def _y_color(self, entry: dict, btn: QPushButton) -> None:
+        """预设色板点一下就换，和工作区右键那条曲线样式同一套颜色。"""
+        m = QMenu(self)
+        for hex_color in CurveStyleDialog.PRESET_COLORS:
+            act = m.addAction(f"  {hex_color}")
+            act.setData(hex_color)
+        chosen = m.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+        if chosen is not None:
+            entry["color"] = str(chosen.data())
+            btn.setStyleSheet(
+                f"QPushButton {{ background:{entry['color']};"
+                f" border:1px solid {BORDER}; border-radius:4px; }}")
+
+    def _y_delete(self, entry: dict) -> None:
+        entry["deleted"] = True
+        self.y_table.hideRow(entry["row"])
+        self._sync_y_count()
+
+    def y_result(self) -> list[dict]:
+        """读回每条曲线的最终意图（读控件现场值，不依赖信号是否触发过）。"""
+        out = []
+        for e in self.y_entries:
+            out.append({
+                "key": e["key"],
+                "deleted": bool(e["deleted"]),
+                "shown": e["chk"].checkState() == Qt.Checked,
+                "indep": e["indep"].checkState() == Qt.Checked,
+                "color": str(e["color"]),
+                "lstyle": str(e["lstyle"]),
+            })
+        return out
+
+    # -- Z 页：指定 Z 变量，X 取 X 页、Y 默认第一条不隐藏曲线 ---------
+    def _build_z(self) -> None:
+        page = QWidget(self)
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+        tip = QLabel("三维折线：X 轴取“X 轴”页的选择，Y 轴默认第一条未隐藏的曲线"
+                     "（下面可改），Z 轴在这里指定。", page)
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(tip)
+
+        cols = self.sp._3d_columns()
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+        x_cur, y_cur, z_cur = self._z_defaults(cols)
+        self.z_pickers: list[ColumnPickerButton] = []
+        for title, val in (("X 轴列", x_cur), ("Y 轴列", y_cur), ("Z 轴列", z_cur)):
+            btn = ColumnPickerButton(cols, val, self, f"选择{title}")
+            form.addRow(title, btn)
+            self.z_pickers.append(btn)
+        lay.addLayout(form)
+
+        note = QLabel("点“应用”后，若三列都有可用数据就切到 3D 页；"
+                      "数据不够会给出提示并保持原样。", page)
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(note)
+        lay.addStretch(1)
+        self.tabs.addTab(page, "Z 轴")
+
+    def _z_defaults(self, cols: list[str]) -> tuple[str, str, str]:
+        existing = list(self.sp._3d_cols) if self.sp._3d_cols else []
+        x_cur = existing[0] if len(existing) == 3 else (
+            self.sp.canvas._xlabel if self.sp.canvas._xlabel in cols else
+            (cols[0] if cols else ""))
+        # Y 默认 = 第一条没隐藏（显示勾选）的曲线
+        y_name = ""
+        for e in self.y_entries:
+            if e["deleted"] or e["chk"].checkState() != Qt.Checked:
+                continue
+            y_name = e["name"].split("/")[-1]
+            break
+        y_cur = y_name if y_name in cols else (
+            existing[1] if len(existing) == 3 and existing[1] in cols else
+            (cols[1] if len(cols) > 1 else (cols[0] if cols else "")))
+        z_cur = existing[2] if len(existing) == 3 and existing[2] in cols else next(
+            (c for c in cols if c not in (x_cur, y_cur)), cols[0] if cols else "")
+        return x_cur, y_cur, z_cur
+
+    def z_result(self) -> tuple[str, str, str]:
+        return tuple(p.currentText() for p in self.z_pickers)  # type: ignore[return-value]
+
+
 class Plot3DDialog(QDialog):
     """选 3D 曲线用的 X / Y / Z 三列（一条三维折线）。"""
 
@@ -5502,6 +5784,10 @@ class SubPlot(QFrame):
         self.view_mode: str = "raw"
         self.stack: bool = False
         self.indep_keys: set[str] = set()   # 走独立 Y 轴的曲线
+        # "属于本子图但暂时隐藏"的曲线：visible 只管画不画，hidden_keys 记住它还在
+        # 这张表里。没有它的话，隐藏=移出 visible，下次开对话框那条曲线就消失了，
+        # 和"删除"没区别（v77 被弃用的原因之一就是这两个概念混在一起）。
+        self.hidden_keys: set[str] = set()
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -5651,6 +5937,8 @@ class SubPlot(QFrame):
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。"""
         m = QMenu(self)
+        m.addAction("更改曲线…（X / Y / Z）", self._edit_curves)
+        m.addSeparator()
         m.addAction(f"设置横轴…（当前：{self.x_label()}）", self._ask_x)
         m.addAction(f"独立 Y 轴曲线…（{len(self.indep_keys)} 条）", self._ask_indep_axes)
         if self._in_3d:
@@ -5864,6 +6152,83 @@ class SubPlot(QFrame):
             self.canvas.auto_range()
         self._back_to_2d()
 
+    def _edit_curves(self) -> None:
+        """打开三段式"更改曲线"窗口（X / Y / Z）。"""
+        dlg = CurveConfigDialog(self, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.apply_curve_config(dlg.selected_x(), dlg.y_result(), dlg.z_result())
+
+    def apply_curve_config(self, x_sel: str, y_rows: list[dict],
+                           z_cols: tuple[str, str, str]) -> None:
+        """一次性落地"更改曲线"三页的意图；撤销只记一步。
+
+        Y 页两条关键约定：
+        - 取消显示 = 从 visible 移到 hidden_keys（还在这张表里，不是删除）；
+        - 删除 = visible / hidden_keys / indep / 真值引用全清掉。
+        改颜色/线型是 Series 级（全局），所以别的子图引用到的也要刷新。
+        """
+        win = self.window()
+        if hasattr(win, "_record_undo"):
+            win._record_undo()
+
+        old_visible = set(self.visible)
+        old_hidden = set(self.hidden_keys)
+        old_indep = set(self.indep_keys)
+        area = getattr(self, "owner_area", None)
+
+        new_visible: set[str] = set()
+        new_hidden: set[str] = set()
+        new_indep: set[str] = set()
+        touched_styles: set[str] = set()
+        for row in y_rows:
+            key = row["key"]
+            if row.get("deleted"):
+                continue
+            if row.get("shown"):
+                new_visible.add(key)
+            else:
+                new_hidden.add(key)
+            if row.get("shown") and row.get("indep"):
+                new_indep.add(key)
+            hit = next((s for g in self._groups for s in g.series if s.key == key), None)
+            if hit is not None:
+                color = str(row.get("color", hit.color))
+                lstyle = str(row.get("lstyle", hit.lstyle))
+                if color != hit.color or lstyle != hit.lstyle:
+                    hit.color, hit.lstyle = color, lstyle
+                    touched_styles.add(key)
+
+        self.visible = new_visible
+        self.hidden_keys = new_hidden
+        self.indep_keys = new_indep
+        if area is not None:
+            for key in old_visible | old_hidden | old_indep:
+                if key not in new_visible and key not in new_hidden:
+                    area.truth_modes.pop(key, None)
+
+        if x_sel != self.x_sel:
+            self.set_x(x_sel)
+        else:
+            self.refresh()
+        # 样式是 Series 全局的：别处引用到的同一条也要重喂，树上的色块也要换
+        for key in touched_styles:
+            for a in (win.areas() if hasattr(win, "areas") else []):
+                for sp in a.subplots:
+                    if key in sp.visible:
+                        sp.refresh()
+        if hasattr(win, "_rebuild_tree"):
+            win._rebuild_tree()
+        self.changed.emit()
+        self.axes_dirty.emit()
+
+        # Z 页：三列都指定且能取到数据就切 3D；否则保持原样并提示
+        zx, zy, zz = z_cols
+        if zx and zy and zz:
+            if not self._show_3d(zx, zy, zz):
+                if hasattr(win, "_flash"):
+                    win._flash("这三列没有可用数据，换 X/Y/Z 试试", 6000)
+
     def _ask_x(self) -> None:
         """挑横轴变量。列多的时候菜单会撑满整屏，所以改成"可筛选的列表"。"""
         dlg = AxisDialog(self.x_candidates(), self.x_sel, self)
@@ -6074,6 +6439,7 @@ class SubPlot(QFrame):
 
     def clear_curves(self) -> None:
         self.visible.clear()
+        self.hidden_keys.clear()
         # 3D 页是按列画的，不跟着勾选走；"清空本子图"至少要把它一起清掉，
         # 否则右键点了清空，画面上那根 3D 线还杵着，看着像没生效
         self._3d_curves = []
@@ -6739,6 +7105,7 @@ class PlotArea(QWidget):
                 sp.set_filter(masks, self._filter_ver)
                 sp._groups = groups
                 sp.visible &= alive
+                sp.hidden_keys &= alive
         self._sync_filter_btn()
         self._sync_analysis_buttons()
 
@@ -7531,6 +7898,7 @@ class PlotArea(QWidget):
             return
         for sp in self.subplots:
             sp.visible.clear()
+            sp.hidden_keys.clear()
             sp.refresh()
             if sp._in_3d:
                 sp._back_to_2d()      # 清空后不再停在空的 3D 页
@@ -8983,6 +9351,7 @@ class MainWindow(QMainWindow):
         if sp.x_sel:
             new_sp.set_x(sp.x_sel)
         new_sp.visible = set(sp.canvas.visible_keys())
+        new_sp.hidden_keys = set(sp.hidden_keys)
         new_sp.view_mode = sp.view_mode
         new_sp.stack = sp.stack
         new_sp.indep_keys = set(sp.indep_keys)
@@ -9335,6 +9704,7 @@ class MainWindow(QMainWindow):
                 a.set_groups(self._groups)
                 for sp in a.subplots:
                     sp.visible = {k for k in sp.visible if self._alive(k)}
+                    sp.hidden_keys &= {s.key for g in self._groups for s in g.series}
             self._rebuild_tree()
             self._refresh_files()
             self._sync_truth_ui(self.area())         # 新列可以当选真值
@@ -9402,6 +9772,7 @@ class MainWindow(QMainWindow):
             a.set_groups(self._groups)
             for sp in a.subplots:
                 sp.visible &= alive
+                sp.hidden_keys &= alive
                 sp.refresh()
         self._rebuild_tree()
         self._refresh_files()
@@ -9409,6 +9780,7 @@ class MainWindow(QMainWindow):
             for a in self.areas():
                 for sp in a.subplots:
                     sp.visible.clear()
+                    sp.hidden_keys.clear()
                     sp.canvas.clear_data()
                     sp.canvas.set_x_axis("index", "序号")
 
@@ -9421,6 +9793,7 @@ class MainWindow(QMainWindow):
             a.set_groups([])
             for sp in a.subplots:
                 sp.visible.clear()
+                sp.hidden_keys.clear()
                 sp.canvas.clear_data()
                 sp.canvas.set_x_axis("index", "序号")
         self.tree.clear()
@@ -9715,6 +10088,9 @@ class MainWindow(QMainWindow):
             "x": sp.x_sel,
             "visible": [r for k in sp.visible
                         if (r := self._series_ref_of_key(k))],
+            # 隐藏但仍属于本子图的曲线：不画，但下次开对话框还在表里
+            "hidden": [r for k in sp.hidden_keys
+                       if (r := self._series_ref_of_key(k))],
             "xrange": [float(x0), float(x1)],
             "yrange": [float(y0), float(y1)],
             "style": asdict(sp.pstyle),
@@ -10285,6 +10661,8 @@ class MainWindow(QMainWindow):
                                      for r in sd.get("indep", sd.get("right", []))) if k}
         keys = {self._key_for_ref(r) for r in sd.get("visible", [])}
         sp.visible = {k for k in keys if k}
+        hidden = {self._key_for_ref(r) for r in sd.get("hidden", [])}
+        sp.hidden_keys = {k for k in hidden if k} - sp.visible
         sp.refresh()
         d3 = sd.get("3d")
         if d3 and len(d3) == 3:

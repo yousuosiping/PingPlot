@@ -7,6 +7,7 @@
 运行：python selftest_curveview.py
 """
 
+import json
 import os
 import shutil
 import sys
@@ -4479,6 +4480,118 @@ finally:
     w62.deleteLater()
     shutil.rmtree(_root62, ignore_errors=True)
     app.processEvents()
+
+# ---------------------------------------------------------------- 65. 更改曲线（X/Y/Z 三段式）
+_root65 = tempfile.mkdtemp(prefix="cv65_")
+_src65 = os.path.join(_root65, "curves.csv")
+try:
+    with open(_src65, "w", encoding="utf-8") as _f:
+        _f.write("SysTime,Alt,Roll,Pitch\n")
+        for _i in range(120):
+            _f.write(f"{_i * 0.1},{1400 + _i},{_i % 7},{_i / 60:.4f}\n")
+    w65 = cv.MainWindow()
+    w65.load_paths([_src65])
+    app.processEvents()
+    a65 = w65.area()
+    sp65 = a65.active
+    g65 = w65._groups[0]
+    _k_alt = next(s.key for s in g65.series if s.name == "Alt")
+    _k_roll = next(s.key for s in g65.series if s.name == "Roll")
+    _k_pitch = next(s.key for s in g65.series if s.name == "Pitch")
+    sp65.visible = {_k_alt}
+    sp65.refresh()
+    app.processEvents()
+
+    # 右键菜单入口
+    _menu65 = sp65._build_menu()
+    _acts65 = [a.text() for a in _menu65.actions()]
+    check("子图右键有更改曲线入口", any("更改曲线" in t for t in _acts65), "")
+
+    dlg65 = cv.CurveConfigDialog(sp65, w65)
+    check("更改曲线分 X/Y/Z 三页",
+          [dlg65.tabs.tabText(i) for i in range(dlg65.tabs.count())]
+          == ["X 轴", "Y 轴", "Z 轴"], "")
+    check("X 页复用设置横轴的可筛选列表",
+          dlg65.x_edit is not None and dlg65.x_list is not None
+          and dlg65.x_list.count() >= 2, str(dlg65.x_list.count()))
+    check("Y 页只列本子图已有曲线",
+          [e["key"] for e in dlg65.y_entries] == [_k_alt],
+          str([e["key"] for e in dlg65.y_entries]))
+    check("Z 页是三个选列按钮",
+          len(dlg65.z_pickers) == 3
+          and all(isinstance(p, cv.ColumnPickerButton) for p in dlg65.z_pickers), "")
+
+    # X 页：选 Roll 作为横轴（列表里找 UserRole 为 Roll 的项）
+    _xroll = next((i for i in range(dlg65.x_list.count())
+                   if dlg65.x_list.item(i).data(Qt.UserRole) == "Roll"), -1)
+    check("X 候选含数据列名 Roll", _xroll >= 0, str(_xroll))
+    if _xroll >= 0:
+        dlg65.x_list.setCurrentRow(_xroll)
+
+    # Y 页：勾选 Roll（新增）、隐藏 Alt、把 Roll 设独立轴并改色/线型
+    dlg65._y_add_row(_k_roll, "Roll", "#123456", "solid", False, True)
+    _rows65 = dlg65.y_result()
+    check("Y 页新增曲线读回两条", len(_rows65) == 2, str(len(_rows65)))
+    _e_alt = next(e for e in dlg65.y_entries if e["key"] == _k_alt)
+    _e_roll = next(e for e in dlg65.y_entries if e["key"] == _k_roll)
+    _e_alt["chk"].setCheckState(Qt.Unchecked)      # Alt 隐藏但保留
+    _e_roll["indep"].setCheckState(Qt.Checked)
+    _e_roll["color"] = "#abcdef"
+    _e_roll["lstyle"] = "dash"
+    _z65 = ("SysTime", "Roll", "Pitch")
+    # 用 apply_curve_config 直接落地（不弹模态框），验证三段意图都生效
+    sp65.apply_curve_config(dlg65.selected_x(), dlg65.y_result(), _z65)
+    app.processEvents()
+    check("X 页设置横轴生效", sp65.x_sel == "Roll", sp65.x_sel)
+    check("Y 页隐藏=移入 hidden_keys 而非删除",
+          _k_alt not in sp65.visible and _k_alt in sp65.hidden_keys, "")
+    check("Y 页新增曲线进入可见集合", _k_roll in sp65.visible, "")
+    check("Y 页独立 Y 轴生效", _k_roll in sp65.indep_keys, str(sp65.indep_keys))
+    _s_roll = next(s for s in g65.series if s.key == _k_roll)
+    check("Y 页颜色/线型改到 Series",
+          _s_roll.color == "#abcdef" and _s_roll.lstyle == "dash",
+          f"{_s_roll.color},{_s_roll.lstyle}")
+    check("Z 页切到 3D 且三列正确",
+          sp65._in_3d and sp65._3d_cols == _z65, str(sp65._3d_cols))
+    # 隐藏的曲线下次打开对话框仍在表里
+    dlg65b = cv.CurveConfigDialog(sp65, w65)
+    check("隐藏曲线下次打开对话框仍在表内",
+          any(e["key"] == _k_alt for e in dlg65b.y_entries), "")
+    dlg65b.deleteLater()
+
+    # 删除：从可见与 hidden 里一并清掉，清掉独立轴引用
+    dlg65c = cv.CurveConfigDialog(sp65, w65)
+    _e_del = next(e for e in dlg65c.y_entries if e["key"] == _k_alt)
+    dlg65c._y_delete(_e_del)
+    _rows_del = dlg65c.y_result()
+    sp65.apply_curve_config(sp65.x_sel, _rows_del, ("", "", ""))
+    app.processEvents()
+    check("删除曲线后可见与隐藏集合都无它",
+          _k_alt not in sp65.visible and _k_alt not in sp65.hidden_keys, "")
+    dlg65c.deleteLater()
+
+    # 工程保存/载入：hidden 字段往返
+    _proj65 = os.path.join(_root65, "p.json")
+    sp65.visible = {_k_pitch}
+    sp65.hidden_keys = {_k_roll}
+    w65.save_project(_proj65)
+    with open(_proj65, encoding="utf-8") as _f:
+        _pd65 = json.load(_f)
+    _sd65 = _pd65["areas"][0]["subplots"][0]
+    check("工程子图写入 hidden 字段", "hidden" in _sd65 and len(_sd65["hidden"]) == 1,
+          str(_sd65.get("hidden")))
+    w65.load_project(_proj65)
+    app.processEvents()
+    _sp65r = w65.area().subplots[0]
+    check("载入工程恢复隐藏集合",
+          any(w65._key_for_ref(r) == _k_roll for r in _pd65["areas"][0]["subplots"][0]["hidden"])
+          and _sp65r.hidden_keys, str(_sp65r.hidden_keys))
+    dlg65.deleteLater()
+    w65.close()
+    w65.deleteLater()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root65, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
