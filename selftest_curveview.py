@@ -161,14 +161,25 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       str(menu_titles))
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 _view_actions = [a.text() for a in _view_menu.actions() if a.text()]
-check("视图菜单含左栏与底栏两项（以及撤销/重做）",
-      _view_actions[:2] == ["撤销", "重做"]
-      and "左栏（文件 / 工作区）" in _view_actions
-      and "底栏（AB 区间统计）" in _view_actions
-      and _view_actions.index("左栏（文件 / 工作区）")
-      < _view_actions.index("底栏（AB 区间统计）"),
+check("视图菜单只有左栏与底栏两项（撤销/重做已移出菜单）",
+      _view_actions == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）"],
       str(_view_actions))
+check("撤销/重做不在菜单里，但作为窗口动作保留",
+      not any(a.text() in ("撤销", "重做") for a in _view_menu.actions())
+      and {a.text(): a.shortcut().toString() for a in win.actions()
+           if a.text() in ("撤销", "重做")}
+      == {"撤销": "Ctrl+Z", "重做": "Ctrl+Shift+Z"},
+      str([(a.text(), a.shortcut().toString()) for a in win.actions()
+           if a.text() in ("撤销", "重做")]))
 check("菜单栏无 X 轴下拉", not hasattr(win, "x_combo"))
+_file_menu = next(m.menu() for m in mb.actions() if m.text() == "文件")
+_file_actions = [a.text() for a in _file_menu.actions() if a.text()]
+check("文件菜单已删重新定位/统计报告/独立曲线处理三项",
+      not any(k in "".join(_file_actions)
+              for k in ("重新定位", "统计报告", "曲线处理")),
+      str(_file_actions))
+check("自定义数据入口保留（曲线处理并入其中）",
+      "自定义数据…" in _file_actions, str(_file_actions))
 area_btns = [b.text() for b in win.area().header.findChildren(QPushButton)]
 check("绘图区无 全选/全不选/反选/清空",
       not any(t in ("全选", "全不选", "反选", "清空") for t in area_btns), str(area_btns))
@@ -3756,6 +3767,34 @@ try:
         bad_ok = True
     check("危险表达式被拒绝且不留下半截列",
           bad_ok and g50.header == before50, str(g50.header[-2:]))
+
+    # 统一对话框：表达式 + 曲线处理两页，共用数据组与验证栏
+    _dlg50 = cv.DerivedDialog(w50._groups, 0, w50)
+    check("自定义数据对话框有两页（表达式 / 曲线处理）",
+          _dlg50.tabs.count() == 2
+          and _dlg50.tabs.tabText(0) == "表达式"
+          and _dlg50.tabs.tabText(1) == "曲线处理",
+          str([_dlg50.tabs.tabText(i) for i in range(_dlg50.tabs.count())]))
+    check("默认打开表达式页", _dlg50.mode() == "expr", _dlg50.mode())
+    _dlg50.expr_edit.setText("Alt*2")
+    check("表达式页可验证", _dlg50._validate()
+          and "✓" in _dlg50.info.text(), _dlg50.info.text())
+    _dlg50.tabs.setCurrentIndex(1)
+    check("切到曲线处理页后 mode 正确", _dlg50.mode() == "process", _dlg50.mode())
+    _dlg50.method.setCurrentIndex(0)          # 低通：p1 必须 >0
+    _dlg50.p1.setValue(0.0)
+    check("处理页参数校验拦截非法值",
+          not _dlg50._validate() and "✗" in _dlg50.info.text(),
+          _dlg50.info.text())
+    _dlg50.p1.setValue(5.0)
+    check("处理页合法参数可验证", _dlg50._validate(), _dlg50.info.text())
+    _pv50 = _dlg50.process_values()
+    check("处理页给出 源列/名字/方法/两参数",
+          len(_pv50) == 5 and _pv50[2] == "lowpass"
+          and _pv50[0] == g50.header.index(g50.header[_pv50[0]]),
+          str(_pv50))
+    _dlg50.close()
+    _dlg50.deleteLater()
 
     proj50 = os.path.join(_root50, "p50.json")
     w50.save_project(proj50)

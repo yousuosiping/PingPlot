@@ -1825,8 +1825,6 @@ class PlotCanvas(pg.PlotWidget):
         self._selected_ann: dict | None = None
         self._ann_drag: dict | None = None
         self._ann_drag_off = None
-        self._measure_mode = False
-        self._measure_pts: list[tuple[float, float]] = []
         self._measure_items: list[object] = []
         self._extreme_items: list[object] = []
         self._extremes_on = False   # 峰谷值开关：开着时随缩放自动重标
@@ -2960,18 +2958,8 @@ class PlotCanvas(pg.PlotWidget):
         if ok and text.strip():
             self.set_annotation_text(entry, text)
 
-    def start_measure(self) -> None:
-        """进入两点测量：在曲线上点两下，显示 Δx/Δy。"""
-        self.clear_measure()
-        self._measure_mode = True
-        self._measure_pts = []
-        owner = getattr(self, "owner_sub", None)
-        if owner is not None:
-            owner.window()._flash("测量模式：在曲线上点击两个点", 5000)
-
     def clear_measure(self) -> None:
-        self._measure_mode = False
-        self._measure_pts = []
+        """清掉测量/峰谷值留下的图元。峰谷值开关复用本方法收尾。"""
         self._extremes_on = False
         self._extreme_timer.stop()
         for item in self._measure_items:
@@ -2981,57 +2969,6 @@ class PlotCanvas(pg.PlotWidget):
                 pass
         self._measure_items = []
         self._extreme_items = []
-
-    def _nearest_data_point(self, scene_pos):
-        p = self._plot.vb.mapSceneToView(scene_pos)
-        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
-        xw, yh = max(1e-12, x1 - x0), max(1e-12, y1 - y0)
-        best, bestd = None, 1e300
-        for key, item in self._curves.items():
-            if not item.isVisible():
-                continue
-            pair = self._data.get(key)
-            if pair is None or pair[0].size == 0:
-                continue
-            xs, ys = pair
-            dx = (xs - p.x()) / xw
-            dy = (ys - p.y()) / yh
-            j = int(np.argmin(dx * dx + dy * dy))
-            d = float(dx[j] ** 2 + dy[j] ** 2)
-            if d < bestd:
-                bestd, best = d, (float(xs[j]), float(ys[j]))
-        return best
-
-    def _measure_point(self, pos) -> None:
-        pt = self._nearest_data_point(self.mapToScene(pos))
-        if pt is None:
-            return
-        self._measure_pts.append(pt)
-        if len(self._measure_pts) < 2:
-            return
-        (xa, ya), (xb, yb) = self._measure_pts
-        self._measure_mode = False
-        for item in self._measure_items:
-            self.removeItem(item)
-        self._measure_items = []
-        dot = pg.ScatterPlotItem(
-            x=[xa, xb], y=[ya, yb], size=9, symbol="o",
-            brush=pg.mkBrush(ACCENT), pen=pg.mkPen("#ffffff", width=1.2))
-        line = pg.PlotDataItem([xa, xb], [ya, yb],
-                               pen=pg.mkPen(ACCENT, width=1.2, style=Qt.DashLine))
-        for item in (line, dot):
-            self._plot.vb.addItem(item, ignoreBounds=True)
-            self._measure_items.append(item)
-        dx, dy = xb - xa, yb - ya
-        mid = ((xa + xb) / 2.0, (ya + yb) / 2.0)
-        txt = pg.TextItem(f"Δx={_fmt_value(dx, 2)}  Δy={_fmt_value(dy, 2)}",
-                          color="#111111", anchor=(0, 1),
-                          fill=pg.mkBrush(250, 250, 250, 245),
-                          border=pg.mkPen("#555555"))
-        txt.setZValue(1000)
-        txt.setPos(*mid)
-        self._plot.vb.addItem(txt, ignoreBounds=True)
-        self._measure_items.append(txt)
 
     def _visible_range(self) -> tuple[float, float]:
         (x0, x1), _ = self._plot.vb.viewRange()
@@ -3117,33 +3054,6 @@ class PlotCanvas(pg.PlotWidget):
         else:
             self._extremes_on = True
             self.mark_extremes()
-
-    def zoom_to_extreme(self, want_max: bool = True) -> None:
-        """在当前可视 X 范围内快速定位最大/最小值，并标出坐标。"""
-        x0, x1 = self._visible_range()
-        lo, hi = (x0, x1) if x0 <= x1 else (x1, x0)
-        best = None
-        for key, item in self._curves.items():
-            if not item.isVisible():
-                continue
-            pair = self._data.get(key)
-            if pair is None or pair[0].size == 0:
-                continue
-            x, y = pair
-            m = (x >= lo) & (x <= hi) & np.isfinite(y)
-            if not m.any():
-                continue
-            yy = np.where(m, y, np.nan)
-            j = int(np.nanargmax(yy) if want_max else np.nanargmin(yy))
-            if best is None or ((y[j] > best[1]) if want_max else (y[j] < best[1])):
-                best = (float(x[j]), float(y[j]))
-        if best is None:
-            return
-        span = max(1e-9, (hi - lo) * 0.08)
-        self._plot.vb.setRange(xRange=(best[0] - span, best[0] + span),
-                               yRange=(best[1] - max(1e-9, abs(best[1]) * 0.1),
-                                       best[1] + max(1e-9, abs(best[1]) * 0.1)))
-        self.mark_extremes()
 
     def _ann_html(self, ann: Annotation) -> str:
         label = (ann.text or "标注").replace("\n", "<br>")
@@ -3250,10 +3160,6 @@ class PlotCanvas(pg.PlotWidget):
     def mousePressEvent(self, ev) -> None:    # noqa: N802
         self.setFocus()
         pos = ev.position().toPoint()
-        if self._measure_mode and ev.button() == Qt.LeftButton:
-            self._measure_point(pos)
-            ev.accept()
-            return
         entry = self._ann_at(pos)
         if entry is not None and ev.button() == Qt.LeftButton:
             self._select_annotation(entry)
@@ -4119,76 +4025,6 @@ class ColumnSelectDialog(QDialog):
 
     def selected_columns(self) -> list[str]:
         return [self.selected.item(i).text() for i in range(self.selected.count())]
-
-
-class ProcessDialog(QDialog):
-    """曲线处理：滤波/平滑/重采样。结果生成新的数据组，不覆盖原列。"""
-
-    METHODS = (("低通滤波", "lowpass"), ("高通滤波", "highpass"),
-               ("带通滤波", "bandpass"), ("滑动平均", "smooth"),
-               ("重采样", "resample"))
-
-    def __init__(self, group: Group, parent=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("曲线处理")
-        self.group = group
-        self.setMinimumWidth(380)
-        form = QFormLayout(self)
-        self.col = QComboBox()
-        for i, name in enumerate(group.header):
-            if group.num[i] is not None and name:
-                self.col.addItem(name, i)
-        form.addRow("源曲线", self.col)
-        self.method = QComboBox()
-        for name, key in self.METHODS:
-            self.method.addItem(name, key)
-        form.addRow("处理", self.method)
-        self.p1 = QDoubleSpinBox()
-        self.p1.setRange(0.0, 1e9)
-        self.p1.setDecimals(4)
-        self.p1.setValue(5.0)
-        self.p2 = QDoubleSpinBox()
-        self.p2.setRange(0.0, 1e9)
-        self.p2.setDecimals(4)
-        self.p2.setValue(20.0)
-        form.addRow("参数 1", self.p1)
-        form.addRow("参数 2（带通用）", self.p2)
-        self.name = QLineEdit("处理结果")
-        form.addRow("新曲线名", self.name)
-        self.hint = QLabel()
-        self.hint.setStyleSheet("color:#6b7280;font-size:11px;")
-        form.addRow("", self.hint)
-        box = _ok_cancel(self)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        form.addRow(box)
-        self.method.currentIndexChanged.connect(self._sync)
-        self.col.currentIndexChanged.connect(self._sync)
-        self._sync()
-
-    def _sync(self) -> None:
-        key = self.method.currentData()
-        if key in ("lowpass", "highpass"):
-            self.hint.setText("参数 1 = 截止频率 Hz")
-            self.p2.setEnabled(False)
-        elif key == "bandpass":
-            self.hint.setText("参数 1 = 低截止 Hz，参数 2 = 高截止 Hz")
-            self.p2.setEnabled(True)
-        elif key == "smooth":
-            self.hint.setText("参数 1 = 窗口点数（自动取奇数）")
-            self.p2.setEnabled(False)
-        else:
-            self.hint.setText("参数 1 = 重采样步长（与横轴同单位）")
-            self.p2.setEnabled(False)
-        idx = self.col.currentData()
-        base = self.group.header[idx] if idx is not None else "曲线"
-        key2 = self.method.currentText()
-        self.name.setText(f"{base} {key2}")
-
-    def result_values(self):
-        return (int(self.col.currentData() or 0), self.name.text().strip(),
-                str(self.method.currentData()), float(self.p1.value()),
-                float(self.p2.value()))
 
 
 class BookmarkDialog(QDialog):
@@ -5952,18 +5788,6 @@ class SubPlot(QFrame):
         self.changed.emit()
         self.axes_dirty.emit()
 
-    def _ask_indep_axes(self) -> None:
-        entries = []
-        for key in self.canvas.visible_keys():
-            name, tag = self.canvas._meta.get(key, (key, ""))
-            entries.append((key, f"{tag}/{name}" if tag else name))
-        if not entries:
-            self._notify("当前子图没有可见曲线")
-            return
-        dlg = IndepAxisDialog(entries, self.indep_keys, self)
-        if dlg.exec() == QDialog.Accepted:
-            self.set_indep_keys(dlg.keys())
-
     def _notify(self, text: str) -> None:
         """子图没有状态栏，借 owner_area 的提示；没有就弹一下。"""
         area = getattr(self, "owner_area", None)
@@ -6276,12 +6100,6 @@ class SubPlot(QFrame):
             win._rebuild_tree()
         self.changed.emit()
         self.axes_dirty.emit()
-
-    def _ask_x(self) -> None:
-        """挑横轴变量。列多的时候菜单会撑满整屏，所以改成"可筛选的列表"。"""
-        dlg = AxisDialog(self.x_candidates(), self.x_sel, self)
-        if dlg.exec() == QDialog.Accepted and dlg.selected:
-            self.set_x(dlg.selected)
 
     def set_x(self, sel: str) -> None:
         """设定本子图的横轴。只影响这一格，别的子图各用各的。"""
@@ -8204,38 +8022,88 @@ class IndepAxisDialog(QDialog):
 
 
 class DerivedDialog(QDialog):
-    """新建自定义数据：选数据组、起名、写表达式、验证。"""
+    """统一的新建数据对话框：表达式 / 曲线处理两页，共用数据组与验证栏。
 
-    def __init__(self, groups: list[Group], index: int = 0, parent=None) -> None:
+    两者本质都是"从已有列生成新数据"，只是算法不同；合成一个窗口后，
+    文件菜单和组右键都只留一个「自定义数据…」入口，不必记两个对话框。
+    """
+
+    METHODS = (("低通滤波", "lowpass"), ("高通滤波", "highpass"),
+               ("带通滤波", "bandpass"), ("滑动平均", "smooth"),
+               ("重采样", "resample"))
+
+    def __init__(self, groups: list[Group], index: int = 0, parent=None,
+                 tab: str = "expr") -> None:
         super().__init__(parent)
         self.groups = groups
-        self.setWindowTitle("自定义数据（表达式）")
-        self.setMinimumWidth(460)
-        form = QFormLayout(self)
-        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        form.setSpacing(8)
+        self.setWindowTitle("自定义数据")
+        self.setMinimumWidth(480)
+        root = QVBoxLayout(self)
+        root.setSpacing(8)
+
+        # 数据组两页共用：切组时表达式的可用列、处理的源曲线一起刷新
+        top = QFormLayout()
+        top.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.group_combo = QComboBox()
         for g in groups:
             self.group_combo.addItem(g.tag, g.uid)
         self.group_combo.setCurrentIndex(max(0, min(index, len(groups) - 1)))
-        form.addRow("数据组", self.group_combo)
+        top.addRow("数据组", self.group_combo)
+        root.addLayout(top)
+
+        self.tabs = QTabWidget()
+        root.addWidget(self.tabs, 1)
+
+        # -- 表达式页 --
+        expr_page = QWidget()
+        ef = QFormLayout(expr_page)
+        ef.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        ef.setSpacing(8)
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("新列名，如 Alt_ft")
-        form.addRow("列名", self.name_edit)
+        ef.addRow("列名", self.name_edit)
         self.expr_edit = QLineEdit()
         self.expr_edit.setPlaceholderText("如 Alt*3.28084 或 deriv(Alt)")
         self.expr_edit.textChanged.connect(lambda _t: self.info.setText(""))
-        form.addRow("表达式", self.expr_edit)
-        self.info = QLabel("")
-        self.info.setWordWrap(True)
-        self.info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
-        form.addRow("", self.info)
+        ef.addRow("表达式", self.expr_edit)
         tip = QLabel("可用：列名直接写；col(\"列名\") 取带空格/中文的列；"
                      "sin/cos/sqrt/abs/exp/log/where/clip；"
                      "deriv(y)/integ(y)/smooth(y,n) 默认用该组横轴。")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
-        form.addRow("", tip)
+        ef.addRow("", tip)
+        self.tabs.addTab(expr_page, "表达式")
+
+        # -- 曲线处理页 --
+        proc_page = QWidget()
+        pf = QFormLayout(proc_page)
+        pf.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        pf.setSpacing(8)
+        self.col = QComboBox()
+        pf.addRow("源曲线", self.col)
+        self.method = QComboBox()
+        for name, key in self.METHODS:
+            self.method.addItem(name, key)
+        pf.addRow("处理", self.method)
+        self.p1 = QDoubleSpinBox()
+        self.p1.setRange(0.0, 1e9)
+        self.p1.setDecimals(4)
+        self.p1.setValue(5.0)
+        self.p2 = QDoubleSpinBox()
+        self.p2.setRange(0.0, 1e9)
+        self.p2.setDecimals(4)
+        self.p2.setValue(20.0)
+        pf.addRow("参数 1", self.p1)
+        pf.addRow("参数 2（带通用）", self.p2)
+        self.proc_name = QLineEdit()
+        pf.addRow("新列名", self.proc_name)
+        self.tabs.addTab(proc_page, "曲线处理")
+
+        # 验证/确认栏两页共用，错误信息也落在同一处
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        self.info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        root.addWidget(self.info)
         row = QHBoxLayout()
         self.btn_test = QPushButton("验证")
         self.btn_test.clicked.connect(self._validate)
@@ -8245,15 +8113,24 @@ class DerivedDialog(QDialog):
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         row.addWidget(box)
-        form.addRow("", row)
+        root.addLayout(row)
+
         self.group_combo.currentIndexChanged.connect(self._sync_columns)
+        self.method.currentIndexChanged.connect(self._sync_proc)
+        self.col.currentIndexChanged.connect(self._sync_proc)
+        self.tabs.setCurrentIndex(1 if tab == "process" else 0)
         self._sync_columns()
 
     def group(self) -> Group | None:
         uid = self.group_combo.currentData()
         return next((g for g in self.groups if g.uid == uid), None)
 
+    def mode(self) -> str:
+        """当前页：expr=表达式，process=曲线处理。"""
+        return "process" if self.tabs.currentIndex() == 1 else "expr"
+
     def _sync_columns(self) -> None:
+        """切数据组：表达式提示可用列，处理页重建源曲线下拉。"""
         g = self.group()
         if g is None:
             return
@@ -8261,12 +8138,57 @@ class DerivedDialog(QDialog):
         self.info.setText("可用列：" + "、".join(names[:12])
                           + ("…" if len(names) > 12 else ""))
         self.info.setToolTip("、".join(names))
+        self.col.clear()
+        for i, h in enumerate(g.header):
+            if g.num[i] is not None and h:
+                self.col.addItem(h, i)
+        self._sync_proc()
+
+    def _sync_proc(self) -> None:
+        key = self.method.currentData()
+        if key in ("lowpass", "highpass"):
+            self.info.setText("参数 1 = 截止频率 Hz")
+            self.p2.setEnabled(False)
+        elif key == "bandpass":
+            self.info.setText("参数 1 = 低截止 Hz，参数 2 = 高截止 Hz")
+            self.p2.setEnabled(True)
+        elif key == "smooth":
+            self.info.setText("参数 1 = 窗口点数（自动取奇数）")
+            self.p2.setEnabled(False)
+        else:
+            self.info.setText("参数 1 = 重采样步长（与横轴同单位）")
+            self.p2.setEnabled(False)
+        idx = self.col.currentData()
+        base = self.group().header[idx] if (self.group() is not None
+                                            and idx is not None) else "曲线"
+        self.proc_name.setText(f"{base} {self.method.currentText()}")
+
+    def process_values(self):
+        """返回 (源列下标, 新列名, 方法, 参数1, 参数2)。"""
+        return (int(self.col.currentData() or 0), self.proc_name.text().strip(),
+                str(self.method.currentData()), float(self.p1.value()),
+                float(self.p2.value()))
 
     def _validate(self) -> bool:
         g = self.group()
         if g is None:
             self.info.setText("✗ 没有数据组")
             return False
+        if self.mode() == "process":
+            key = self.method.currentData()
+            p1 = self.p1.value()
+            if key in ("lowpass", "highpass", "resample") and p1 <= 0:
+                self.info.setText("✗ 参数 1 必须大于 0")
+                return False
+            if key == "bandpass" and not (0 < p1 < self.p2.value()):
+                self.info.setText("✗ 低截止须在 0 与高截止之间")
+                return False
+            idx = self.col.currentData()
+            if idx is None or g.num[idx] is None:
+                self.info.setText("✗ 请选择源曲线")
+                return False
+            self.info.setText(f"✓ 处理 {g.header[idx]}（{self.method.currentText()}）")
+            return True
         try:
             arr = _eval_derived(g, self.expr_edit.text())
         except ValueError as exc:
@@ -8281,6 +8203,7 @@ class DerivedDialog(QDialog):
     def accept(self) -> None:
         if self._validate():
             super().accept()
+
 
 class StyleDialog(QDialog):
     """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽。"""
@@ -8978,28 +8901,10 @@ class MainWindow(QMainWindow):
         m_file.addSeparator()
         act_der = QAction("自定义数据…", self)
         act_der.setShortcut(QKeySequence("Ctrl+Shift+D"))
-        act_der.setToolTip("用表达式从现有列生成新曲线（如 Alt*3.28084）")
+        act_der.setToolTip("生成新数据：表达式计算，或滤波/平滑/重采样")
         act_der.triggered.connect(lambda: self.open_derived_dialog())
         m_file.addAction(act_der)
         self.addAction(act_der)
-
-        act_reloc = QAction("重新定位数据文件…", self)
-        act_reloc.setToolTip("数据文件整体搬到别的目录后，按文件名重新指向")
-        act_reloc.triggered.connect(self.relocate_data)
-        m_file.addAction(act_reloc)
-        self.addAction(act_reloc)
-
-        act_report = QAction("导出统计报告…", self)
-        act_report.setToolTip("把各绘图区的 A-B 统计、区间书签和数据文件清单写成 Excel")
-        act_report.triggered.connect(lambda: self.export_report())
-        m_file.addAction(act_report)
-        self.addAction(act_report)
-
-        act_proc = QAction("曲线处理（滤波/平滑/重采样）…", self)
-        act_proc.setToolTip("低通/高通/带通/滑动平均/重采样，生成新的数据组")
-        act_proc.triggered.connect(lambda: self._ask_process())
-        m_file.addAction(act_proc)
-        self.addAction(act_proc)
 
         act_data = QAction("导出数据…", self)
         act_data.setShortcut(QKeySequence("Ctrl+Shift+E"))
@@ -9036,15 +8941,16 @@ class MainWindow(QMainWindow):
         self.addAction(act_batch)
 
         m_view = mb.addMenu("视图")
+        # 撤销/重做不进菜单，只靠快捷键：QAction 仍挂在窗口上，Ctrl+Z /
+        # Ctrl+Shift+Z 才能生效；菜单里不放，视图菜单就只剩两项显隐开关。
         act_undo = QAction("撤销", self)
         act_undo.setShortcut(QKeySequence("Ctrl+Z"))
         act_undo.triggered.connect(self.undo)
-        m_view.addAction(act_undo)
+        self.addAction(act_undo)
         act_redo = QAction("重做", self)
         act_redo.setShortcut(QKeySequence("Ctrl+Shift+Z"))
         act_redo.triggered.connect(self.redo)
-        m_view.addAction(act_redo)
-        m_view.addSeparator()
+        self.addAction(act_redo)
         self.act_side = QAction("左栏（文件 / 工作区）", self)
         self.act_side.setCheckable(True)
         self.act_side.setChecked(True)
@@ -10077,8 +9983,6 @@ class MainWindow(QMainWindow):
         if data and data[0] == "group":
             g = self._group_by_uid(data[1])
             menu.addAction("重新载入该文件", lambda: self.reload_group(g))
-            menu.addAction("曲线处理（滤波/平滑/重采样）…",
-                           lambda: self._ask_process(g))
             menu.addAction("自定义数据…", lambda: self.open_derived_dialog(g))
             menu.addAction("设置 X 轴数据列…", lambda: self._ask_group_x(data[1]))
             menu.addAction("从工作区移除该文件", lambda: self.remove_group(data[1]))
@@ -10615,23 +10519,6 @@ class MainWindow(QMainWindow):
         self._flash(f"已生成处理曲线：{g.series[0].name}", 6000)
         return g
 
-    def _ask_process(self, group: Group | None = None) -> None:
-        if not self._groups:
-            self._flash("先载入数据再做曲线处理", 5000)
-            return
-        if group is None:
-            a = self.area()
-            group = a.data_source_of(a.active) if a is not None else None
-        if group is None:
-            group = self._groups[0]
-        dlg = ProcessDialog(group, self)
-        if dlg.exec() == QDialog.Accepted:
-            col, name, method, p1, p2 = dlg.result_values()
-            if method in ("lowpass", "highpass", "resample") and p1 <= 0:
-                QMessageBox.warning(self, "曲线处理", "参数必须大于 0")
-                return
-            self.process_group_column(group, col, name, method, p1, p2)
-
     def _apply_processed(self, data: dict) -> None:
         for rec in data.get("processed") or []:
             ap = os.path.abspath(str(rec.get("group", "")))
@@ -10662,8 +10549,13 @@ class MainWindow(QMainWindow):
         dlg = DerivedDialog(self._groups, self._groups.index(group), self)
         if dlg.exec() != QDialog.Accepted:
             return
+        g = dlg.group()
+        if dlg.mode() == "process":
+            col, name, method, p1, p2 = dlg.process_values()
+            self.process_group_column(g, col, name, method, p1, p2)
+            return
         try:
-            self.add_derived_column(dlg.group(), dlg.name_edit.text(),
+            self.add_derived_column(g, dlg.name_edit.text(),
                                     dlg.expr_edit.text())
         except ValueError as exc:
             QMessageBox.warning(self, "自定义数据", str(exc))
