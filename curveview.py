@@ -1857,6 +1857,8 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_axis_pos: list = []    # [(textitem, 数据 x)]
         self._ab_on = False
         self._ab_sync = False       # 程序性 setPos 期间屏蔽拖动回调
+        self._ab_snap_key = None
+        self._ab_snap_xs: np.ndarray | None = None
         # 纵轴范围一变，贴在轴线上的时间标签就得跟着挪；拖动时每帧都重建太费
         self._ab_view_timer = QTimer(self)
         self._ab_view_timer.setSingleShot(True)
@@ -6182,11 +6184,72 @@ class PlotArea(QWidget):
                 out.append((float(xarr[row]), float(s.y[row]), color))
         return out
 
+    def _ab_snap_candidates(self) -> np.ndarray:
+        """当前区可见曲线实际的横轴取值（时间轴用时间；非时间轴用时间列）。"""
+        sp = self.active
+        if sp is None or not sp.canvas.visible_keys():
+            sp = next((q for q in self.subplots if q.canvas.visible_keys()), None)
+        if sp is None:
+            return np.empty(0)
+        keys = tuple(sorted(sp.canvas.visible_keys()))
+        key = (id(sp), sp.x_sel, self._filter_ver, keys)
+        if (key == getattr(self, "_ab_snap_key", None)
+                and getattr(self, "_ab_snap_xs", None) is not None):
+            return self._ab_snap_xs
+        vals: list[np.ndarray] = []
+        time_axis = sp.canvas._ab_is_time_axis()
+        for k in keys:
+            g = self._group_of_key(k)
+            if g is None:
+                continue
+            s = next((x for x in g.series if x.key == k), None)
+            if s is None or s.y is None:
+                continue
+            if time_axis:
+                xi = resolve_x(g, sp.x_sel)
+                xv = g.x_arr(xi)[0]
+            else:
+                xv = group_time_arr(g)[0]
+            m = np.isfinite(s.y) & np.isfinite(xv)
+            fm = self._masks.get(g.uid)
+            if fm is not None and fm.size == m.size:
+                m &= fm
+            if m.any():
+                vals.append(np.asarray(xv[m], dtype=float))
+        if not vals:
+            arr = np.empty(0)
+        else:
+            arr = np.unique(np.concatenate(vals))
+            arr = arr[np.isfinite(arr)]
+        self._ab_snap_key = key
+        self._ab_snap_xs = arr
+        return arr
+
+    def _snap_ab_drag(self, which: str, x: float) -> float:
+        """拖动时吸附到相邻数据点；没有候选或越界就保留原值。"""
+        xs = self._ab_snap_candidates()
+        if xs.size == 0:
+            return float(x)
+        if which == "a":
+            allowed = xs[xs < self.ab_b]
+        else:
+            allowed = xs[xs > self.ab_a]
+        if allowed.size == 0:
+            return float(x)
+        i = int(np.searchsorted(allowed, x))
+        if i <= 0:
+            return float(allowed[0])
+        if i >= allowed.size:
+            return float(allowed[-1])
+        left, right = allowed[i - 1], allowed[i]
+        return float(left if abs(x - left) <= abs(right - x) else right)
+
     def _on_ab_dragged(self, _canvas, which: str, x: float) -> None:
         """某一格的竖线被拖动：更新值，再把位置广播给所有格。"""
         if self._ab_sync or not self.ab_on or not np.isfinite(x):
             return
         eps = max(1e-9, abs(self.ab_b - self.ab_a) * 1e-6)
+        x = self._snap_ab_drag(which, float(x))
         if which == "a":
             self.ab_a = min(float(x), self.ab_b - eps)
         else:

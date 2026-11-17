@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v56**（`curveview.py` 9471 行 + `cvstats.py` / `cvstream.py`，自测 681 条全通过）
+> 当前版本：**v57**（`curveview.py` 9534 行 + `cvstats.py` / `cvstream.py`，自测 683 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -53,7 +53,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | `curveview.py` | **主程序**（UI、绘图、工程存取；统计/流式解析已拆模块） |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，55 节 / 681 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，57 节 / 683 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -198,6 +198,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | AB 读数 | **只写数字**；A 的读数在竖线**左侧**、B 的在**右侧**（锚点固定，不自动翻边） | `_refresh_ab_marks()` |
 | AB 时间块 | 与横轴刻度**同一行**、深灰底白字、**2 位小数**；三块允许重叠；中间块只写区间数字 | 场景项 `_ab_axis_texts` + `_place_ab_axis_texts()` |
 | AB 时间口径 | 底栏「开始/结束/间隔」= **游标位置**；「开始值/结束值/最大最小」= **最近采样点** | `_ab_rows()` |
+| A-B 吸附 | 拖动竖线时吸附到当前区可见曲线的实际横轴数据点（时间轴按 x，非时间轴按时间列），不再停在插值位置 | `_snap_ab_drag()` / `_ab_snap_candidates()` |
 | 单线模式 | 只画 A、只写一个时间块；**底栏整块收起**（没有区间统计） | `ab_mode == "one"` → `_emit_ab_stats()` 发 None |
 | 筛选 | **整区一套跨数据源规则**：在“筛选依据数据源”上算命中行，转成横轴区间，所有数据源按自己的横轴取值裁剪；没有该横轴列的数据源跳过；3D 按 3D 的 X 列算；删行后折线在断口处断开（NaN），分析数组保持紧凑 | `_compute_filter_masks()` + `Group.gap_positions()` + `set_curve(breaks=)` |
 | 横轴 | 子图 `x_sel=""` = 跟随该数据源的「X 轴数据列」；显式选过列 = 自定义，不跟着变；3D 的 X/Y/Z 独立 | `Group.x_col` / `resolve_x()` |
@@ -277,7 +278,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 681 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 683 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -288,7 +289,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 681）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 683）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -409,6 +410,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v53 轴名动态贴近刻度左缘、左侧留 6px 安全边距，左端不再贴边
 → v54 大文件流式读取；A-B 扩展列；3D 视角预设/平移/复位；统计与文本解析拆成 cvstats.py / cvstream.py
 → v55 删除独立“统计摘要”对话框（与底栏重复）；底栏加变化量、删过零、数值最多 2 位小数
-→ **v56 筛选改为整区一套跨数据源规则：选依据源 → 横轴区间 → 所有源按横轴裁剪；缺横轴列的源跳过；3D 用 3D X 列；工程存 filter_source/filter_x**。
+→ v56 筛选改为整区一套跨数据源规则：选依据源 → 横轴区间 → 所有源按横轴裁剪；缺横轴列的源跳过；3D 用 3D X 列；工程存 filter_source/filter_x
+→ **v57 A-B 竖线拖动吸附到实际数据点（时间轴按 x，非时间轴按时间列）。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

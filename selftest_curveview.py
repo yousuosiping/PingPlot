@@ -4045,6 +4045,36 @@ _small55 = cv.load_group(NUM, "g55s")
 check("小文件仍走整表解析", _small55.streamed is False, str(_small55.streamed))
 shutil.rmtree(_root55, ignore_errors=True)
 
+print("\n=== 57. v57：A-B 拖动吸附数据点 ===")
+w57 = cv.MainWindow()
+w57.resize(1000, 700)
+w57.show()
+app.processEvents()
+try:
+    w57.load_paths([NUM])
+    app.processEvents()
+    sp57 = w57.area().subplots[0]
+    g57 = w57._groups[0]
+    sp57.visible = {s.key for s in g57.series if s.name == "Alt"}
+    sp57.refresh()
+    w57.area().set_ab_mode("two")
+    w57.area().set_ab(210.0, 230.0)
+    app.processEvents()
+    xs57 = g57.x_arr(g57.x_idx)[0]
+    w57.area()._on_ab_dragged(sp57.canvas, "a", 210.07)
+    app.processEvents()
+    a57, b57 = w57.area().ab_a, w57.area().ab_b
+    check("拖动 A 吸附到真实数据点",
+          float(np.min(np.abs(xs57[np.isfinite(xs57)] - a57))) < 1e-9
+          and abs(a57 - 210.07) > 1e-9, str(a57))
+    check("吸附后 A/B 顺序仍正确且线位置一致",
+          a57 < b57 and abs(float(sp57.canvas._ab_a.value()) - a57) < 1e-9,
+          f"{a57}/{b57}")
+finally:
+    w57.close()
+    w57.deleteLater()
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
