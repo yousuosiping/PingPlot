@@ -4367,9 +4367,11 @@ try:
               and sum(n.startswith("xl/worksheets/sheet") for n in _names) >= 2, "")
 
     _ng62 = w62.process_group_column(g62, 1, "Alt 平滑", "smooth", 5.0)
-    check("曲线处理生成新组",
+    check("曲线处理生成新组（Y 指向处理列，不是 X）",
           _ng62 is not None and _ng62.rows == 100
-          and _ng62.series and _ng62.series[0].name == "Alt 平滑", "")
+          and _ng62.series and _ng62.series[0].name == "Alt 平滑"
+          and _ng62.series[0].idx == 1
+          and not np.allclose(_ng62.series[0].y, _ng62.num[0]), "")
     _proj62 = os.path.join(_root62, "p62.json")
     w62.save_project(_proj62)
     _w62b = cv.MainWindow()
@@ -4399,6 +4401,16 @@ try:
     sp62.canvas.zoom_to_extreme(True)
     _vr = sp62.canvas._plot.vb.viewRange()
     check("定位最大值改变视图", _vr[0][1] - _vr[0][0] < 100, "")
+    sp62.canvas._plot.vb.setRange(xRange=(10, 20), yRange=(1000, 1100))
+    sp62.canvas.mark_extremes()
+    _ext_x = [it.pos().x() for it in sp62.canvas._extreme_items
+              if isinstance(it, cv.pg.TextItem)]
+    check("极值标记限制在可视 X 范围内",
+          bool(_ext_x) and all(10 <= x <= 20 for x in _ext_x), str(_ext_x[:4]))
+    sp62.canvas.clear_measure()
+    check("清除测量标记后列表为空",
+          not sp62.canvas._measure_items
+          and not sp62.canvas._extreme_items, "")
 
     # 重新载入：行数变化、样式保留
     _old62 = next(x for x in g62.series if x.name == "Alt")

@@ -1827,6 +1827,7 @@ class PlotCanvas(pg.PlotWidget):
         self._measure_mode = False
         self._measure_pts: list[tuple[float, float]] = []
         self._measure_items: list[object] = []
+        self._extreme_items: list[object] = []
         self._hover_last = 0.0
         self._ab_texts: list = []       # 图内的读数方框
         self._ab_axis_texts: list = []  # 轴刻度行的时间/间隔块（场景项）
@@ -2954,10 +2955,11 @@ class PlotCanvas(pg.PlotWidget):
         self._measure_pts = []
         for item in self._measure_items:
             try:
-                self.removeItem(item) if item.scene() is self.scene() else None
+                self._plot.vb.removeItem(item)
             except RuntimeError:
                 pass
         self._measure_items = []
+        self._extreme_items = []
 
     def _nearest_data_point(self, scene_pos):
         p = self._plot.vb.mapSceneToView(scene_pos)
@@ -3010,9 +3012,27 @@ class PlotCanvas(pg.PlotWidget):
         self._plot.vb.addItem(txt, ignoreBounds=True)
         self._measure_items.append(txt)
 
+    def _visible_range(self) -> tuple[float, float]:
+        (x0, x1), _ = self._plot.vb.viewRange()
+        return float(x0), float(x1)
+
+    def _fmt_x_value(self, v: float) -> str:
+        return _fmt_ab_x(float(v), self._xkind,
+                         _is_bj_time_col(self._xlabel),
+                         bool(getattr(self, "_x_date_only", False)))
+
     def mark_extremes(self) -> None:
-        """给可见曲线标出最大值/最小值。"""
+        """在当前可视 X 范围内标出每条可见曲线的最大/最小值及坐标。"""
+        for item in self._extreme_items:
+            try:
+                self._plot.vb.removeItem(item)
+            except RuntimeError:
+                pass
+        self._extreme_items = []
+        x0, x1 = self._visible_range()
+        lo, hi = (x0, x1) if x0 <= x1 else (x1, x0)
         xs, ys, brushes = [], [], []
+        labels = []
         for key, item in self._curves.items():
             if not item.isVisible():
                 continue
@@ -3020,20 +3040,39 @@ class PlotCanvas(pg.PlotWidget):
             if pair is None or pair[0].size == 0:
                 continue
             x, y = pair
-            for arr, col in ((np.nanargmax(y), "#d93b3b"),
-                             (np.nanargmin(y), "#1f6fd0")):
-                xs.append(float(x[arr]))
-                ys.append(float(y[arr]))
+            m = (x >= lo) & (x <= hi) & np.isfinite(y)
+            if not m.any():
+                continue
+            for idx, col, tag in ((int(np.nanargmax(np.where(m, y, np.nan))), "#d93b3b", "max"),
+                                  (int(np.nanargmin(np.where(m, y, np.nan))), "#1f6fd0", "min")):
+                xv, yv = float(x[idx]), float(y[idx])
+                xs.append(xv)
+                ys.append(yv)
                 brushes.append(pg.mkBrush(col))
+                labels.append((xv, yv, col, tag))
         if not xs:
             return
         dot = pg.ScatterPlotItem(x=xs, y=ys, size=10, symbol="t",
                                  brush=brushes, pen=pg.mkPen("#ffffff", width=1.0))
         self._plot.vb.addItem(dot, ignoreBounds=True)
         self._measure_items.append(dot)
+        self._extreme_items.append(dot)
+        for xv, yv, col, tag in labels:
+            t = pg.TextItem(
+                f"{tag}  X {self._fmt_x_value(xv)}\nY {_fmt_value(yv, 3)}",
+                color="#111111", anchor=(0, 1),
+                fill=pg.mkBrush(250, 250, 250, 240),
+                border=pg.mkPen(col, width=1.2))
+            t.setZValue(1000)
+            t.setPos(xv, yv)
+            self._plot.vb.addItem(t, ignoreBounds=True)
+            self._measure_items.append(t)
+            self._extreme_items.append(t)
 
     def zoom_to_extreme(self, want_max: bool = True) -> None:
-        """快速定位当前子图可见曲线的全局最大/最小值。"""
+        """在当前可视 X 范围内快速定位最大/最小值，并标出坐标。"""
+        x0, x1 = self._visible_range()
+        lo, hi = (x0, x1) if x0 <= x1 else (x1, x0)
         best = None
         for key, item in self._curves.items():
             if not item.isVisible():
@@ -3042,16 +3081,20 @@ class PlotCanvas(pg.PlotWidget):
             if pair is None or pair[0].size == 0:
                 continue
             x, y = pair
-            j = int(np.nanargmax(y) if want_max else np.nanargmin(y))
+            m = (x >= lo) & (x <= hi) & np.isfinite(y)
+            if not m.any():
+                continue
+            yy = np.where(m, y, np.nan)
+            j = int(np.nanargmax(yy) if want_max else np.nanargmin(yy))
             if best is None or ((y[j] > best[1]) if want_max else (y[j] < best[1])):
                 best = (float(x[j]), float(y[j]))
         if best is None:
             return
-        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
-        span = max(1e-9, (x1 - x0) * 0.08)
+        span = max(1e-9, (hi - lo) * 0.08)
         self._plot.vb.setRange(xRange=(best[0] - span, best[0] + span),
-                               yRange=(best[1] - (y1 - y0) * 0.1,
-                                       best[1] + (y1 - y0) * 0.1))
+                               yRange=(best[1] - max(1e-9, abs(best[1]) * 0.1),
+                                       best[1] + max(1e-9, abs(best[1]) * 0.1)))
+        self.mark_extremes()
 
     def _ann_html(self, ann: Annotation) -> str:
         label = (ann.text or "标注").replace("\n", "<br>")
@@ -10056,7 +10099,9 @@ class MainWindow(QMainWindow):
                   x_any=[(0, xlabel)], x_idx=0, x_kind=kind,
                   x_label=xlabel, streamed=True)
         color = self._color_of.get(uniq.lower(), PALETTE[len(self._groups) % len(PALETTE)])
-        g.series = [Series(key=f"{uid}/0", uid=uid, idx=0, name=uniq, y=y2,
+        # num = [x, y]：Series.idx 必须指到 y（1），指到 0 会画成 x-x 的直线，
+        # 看起来就像"永远在处理 SysTime"。
+        g.series = [Series(key=f"{uid}/1", uid=uid, idx=1, name=uniq, y=y2,
                            color=color, lstyle="solid",
                            lo=float(np.nanmin(y2)), hi=float(np.nanmax(y2)))]
         g._xcache[0] = (x2, kind, xlabel)
