@@ -1,9 +1,9 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v79**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **755 条全通过**）
+> 当前版本：**v79**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **756 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v79（`0828f2c`）之上叠加 v80 修订（右键精简、删除列加宽）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v80（`bd635b2`）之上叠加 v81 修订（去主菜单分隔线）；实验分支：`backup/v77-curve-dialog`
 
 ---
 
@@ -11,13 +11,13 @@
 
 ### 当前状态
 
-- 工作树 = v79（`0828f2c`）之上**叠加 v80 修订**（见下）。
-- 自测基线：**755 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
+- 工作树 = v80（`bd635b2`）之上**叠加 v81 修订**（见下）。
+- 自测基线：**756 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
 - 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 被放弃的曲线管理对话框实验；**不要默认切回去**。
 
-### v78 → v80：更改曲线（两段式 X / Y）
+### v78 → v81：更改曲线（两段式 X / Y）
 
 用户试用 v74~v77 那版（单表 + 每行"位置"下拉）后放弃；v78 重做成三页，
 但用户试用发现 **Z 页的默认 Z 列会让"应用"把 2D 图悄悄切成 3D**，故 v79 删掉 Z 页，
@@ -34,7 +34,7 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
   **不碰 3D**。**对话框只收集意图，取消即零改动**——v77 那种"实时生效 + 现场回滚"已弃用。
 - `SubPlot.hidden_keys`："属于本子图但隐藏"的曲线集。隐藏 = 移入 hidden_keys（仍在表里），
   删除 = visible/hidden_keys/indep/真值全清。工程子图 JSON 增加 `hidden` 字段往返。
-- 详见 `.workbuddy/memory/2026-11-17.md`；截图 `shot_v79_menu/x/y/colors.png`、`shot_v80_menu/y.png`。
+- 详见 `.workbuddy/memory/2026-11-17.md`；截图 `shot_v79_menu/x/y/colors.png`、`shot_v80_menu/y.png`、`shot_v81_menu.png`。
 
 原右键"设置横轴…""独立 Y 轴曲线…"两项**已移除**（横轴在更改曲线 X 页、独立轴在 Y 页"独立Y"列）；"3D 曲线…"入口仍保留。底层 `_ask_x` / `_ask_indep_axes` 方法保留作编程入口，只是不再挂菜单。
 
@@ -110,8 +110,8 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，63 节 / 755 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` / `shot_v79.py` / `shot_v80.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v80.py` 出精简菜单 + Y 页两张图 |
+| `selftest_curveview.py` | **自测**，63 节 / 756 条断言，offscreen 跑 |
+| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` / `shot_v79.py` / `shot_v80.py` / `shot_v81.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v81.py` 出无分隔线的菜单截图 |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
@@ -181,7 +181,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
   3D 数据（若在 3D 页）。签名里带 `g.x_col`：工作组级换轴会自动重切"跟随自动"的格子。
 - 悬停：`canvas.mark_at_time(t)`（异横轴子图按时间行打点）、`clear_mark()`；
   3D 子图用 `view3d.set_hover_point()`。
-- 交互：`_build_menu()`（右键菜单：更改曲线 / 3D 曲线 / 清空 / 复制子图到剪贴板 /
+- 交互：`_build_menu()`（右键菜单各项连排、**无横分隔线**；只有"显示方式"子菜单内部保留一条：更改曲线 / 3D 曲线 / 清空 / 复制子图到剪贴板 /
   **复制到新绘图区（放大观察）** / 导出）、
   `_ask_3d()`、`_show_3d(x,y,z)`（3317）、`_back_to_2d()`、`set_ab3d(a,b)`、
   `_copy_to_new_area()`。
@@ -347,7 +347,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 755 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 756 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -358,7 +358,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 755）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 756）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -409,7 +409,7 @@ python shot_v36.py
 - **打包**：目前是源码 + `run_curveview.bat`，还没有 exe/安装器。
 - **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
   下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
-- **测试**：`selftest_curveview.py` 是 63 节 / 755 条，offscreen；Windows 退出阶段偶发
+- **测试**：`selftest_curveview.py` 是 63 节 / 756 条，offscreen；Windows 退出阶段偶发
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ---
@@ -419,14 +419,14 @@ python shot_v36.py
 ```bash
 cd C:\Users\zhouping\WorkBuddy\2026-11-15-10-37-18
 
-# 0) 确认当前基线：v79 = 0828f2c，其上有 v80 菜单精简修订
+# 0) 确认当前基线：v80 = bd635b2，其上有 v81 去分隔线修订
 git status --short
 git log --oneline -3
 
 # 1) 基线：编译、lint、自测
 python -m py_compile curveview.py selftest_curveview.py
 python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py
-python selftest_curveview.py        # 期望 755 条 PASS，最后一行“全部通过”
+python selftest_curveview.py        # 期望 756 条 PASS，最后一行“全部通过”
 
 # 2) 跑一个截图脚本看 UI（不要覆盖旧 shot 脚本）
 python shot_v36.py
@@ -520,5 +520,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v78 按用户明确要求重做"更改曲线"：三段式对话框（X/Y/Z 三页）+ `hidden_keys`（隐藏≠删除），工程存 hidden 字段；selftest 735→752。**
 → **v79 按用户反馈删掉更改曲线的 Z 页（默认 Z 列会把 2D 误切 3D），只留 X/Y 两页；颜色选择改成 24 格色块面板；selftest 752→753。**
 → **v80 右键精简：去掉"设置横轴…""独立 Y 轴曲线…"两项（并入更改曲线对话框）；Y 页删除列加宽到 82px、按钮 58×24，高分屏不截字；selftest 753→755。**
+→ **v81 去掉右键主菜单两条横分隔线（分组只剩一两项，横线反把菜单切碎）；"显示方式"子菜单内部那条保留；selftest 755→756。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

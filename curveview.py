@@ -5908,10 +5908,13 @@ class SubPlot(QFrame):
             self.changed.emit()
 
     def _build_menu(self) -> QMenu:
-        """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。"""
+        """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。
+
+        主菜单不画分隔线：去掉"设置横轴/独立 Y 轴"后各组只剩一两项，
+        横线反把菜单切得零碎。"显示方式"子菜单内部那条仍保留。
+        """
         m = QMenu(self)
         m.addAction("更改曲线…（X / Y）", self._edit_curves)
-        m.addSeparator()
         if self._in_3d:
             view = m.addMenu("3D 视角")
             view.addAction("等轴（iso）", lambda: self.view3d.set_view("iso"))
@@ -5933,7 +5936,6 @@ class SubPlot(QFrame):
         act_st.setCheckable(True)
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
-        m.addSeparator()
         mm = m.addMenu("测量")
         mm.addAction("两点差值…", self.canvas.start_measure)
         mm.addAction("标出峰值/谷值", self.canvas.mark_extremes)

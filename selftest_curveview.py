@@ -4509,6 +4509,9 @@ try:
     check("子图右键不再有设置横轴/独立 Y 轴两项",
           not any("设置横轴" in t or "独立 Y 轴曲线" in t for t in _acts65),
           str(_acts65))
+    check("右键主菜单没有横分隔线",
+          not any(a.isSeparator() for a in _menu65.actions()),
+          str([a.text() for a in _menu65.actions()]))
 
     dlg65 = cv.CurveConfigDialog(sp65, w65)
     check("更改曲线分 X/Y 两页",
