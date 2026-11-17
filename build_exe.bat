@@ -1,9 +1,12 @@
 @echo off
 chcp 65001 >nul
 rem ============================================================
-rem  curveview 一键打包脚本（生成绿色便携版）
-rem  产物：dist\curveview\  （curveview.exe + 依赖）
-rem  可选：把 dist\curveview 压缩成 curveview_portable.zip
+rem  PingPlot 一键打包脚本（生成绿色便携版）
+rem  产物：dist\PingPlot\  （PingPlot.exe + 依赖）
+rem  可选：压缩成 PingPlot_portable_<版本>.zip
+rem
+rem  应用名与版本号从 curveview.py 的 APP_NAME / APP_VERSION 读取，
+rem  本脚本不硬编码版本；发版只改源码那一处。
 rem ============================================================
 setlocal
 cd /d "%~dp0"
@@ -16,9 +19,26 @@ if not exist "%PY%" (
     exit /b 1
 )
 
+for /f "usebackq tokens=1,2,3 delims=|" %%a in (`"%PY%" tools\read_version.py`) do (
+    set "APPNAME=%%a"
+    set "APPVER=%%b"
+)
+if not defined APPNAME (
+    echo [ERROR] 读取版本信息失败（tools\read_version.py）
+    pause
+    exit /b 1
+)
+echo [*] 应用：%APPNAME%  版本：%APPVER%
+
+rem 图标：缺失时先从源码绘制逻辑生成
+if not exist "assets\pingplot.ico" (
+    echo [*] 生成图标 assets\pingplot.ico ...
+    "%PY%" tools\make_icon.py
+)
+
 echo [*] 清理旧的构建缓存...
 if exist build rmdir /s /q build
-if exist dist rmdir /s /q dist
+if exist "dist\%APPNAME%" rmdir /s /q "dist\%APPNAME%"
 
 echo [*] 开始打包（onedir，首次约 1-3 分钟）...
 "%PY%" -m PyInstaller curveview.spec --noconfirm --clean
@@ -28,25 +48,26 @@ if errorlevel 1 (
     exit /b 1
 )
 
-if not exist "dist\curveview\curveview.exe" (
-    echo [ERROR] 未找到产物 dist\curveview\curveview.exe
+if not exist "dist\%APPNAME%\%APPNAME%.exe" (
+    echo [ERROR] 未找到产物 dist\%APPNAME%\%APPNAME%.exe
     pause
     exit /b 1
 )
 
 echo.
-echo [OK] 打包完成：dist\curveview\curveview.exe
+echo [OK] 打包完成：dist\%APPNAME%\%APPNAME%.exe
 echo.
 
 rem 询问是否压成 zip 便携包
-set /p MKZIP="是否压缩成 curveview_portable.zip？(y/N): "
+set "ZIPNAME=%APPNAME%_portable_v%APPVER%.zip"
+set /p MKZIP="是否压缩成 %ZIPNAME%？(y/N): "
 if /i "%MKZIP%"=="y" (
     echo [*] 正在压缩...
-    powershell -NoProfile -Command "Compress-Archive -Path 'dist\curveview\*' -DestinationPath 'curveview_portable.zip' -Force"
-    if exist curveview_portable.zip echo [OK] 便携包：curveview_portable.zip
+    "%PY%" tools\make_zip.py "dist\%APPNAME%" "%ZIPNAME%"
+    if exist "%ZIPNAME%" echo [OK] 便携包：%ZIPNAME%
 )
 
 echo.
-echo 完成。双击 dist\curveview\curveview.exe 即可运行；
-echo 也可把整个 dist\curveview 文件夹拷到别的机器（无需装 Python）。
+echo 完成。双击 dist\%APPNAME%\%APPNAME%.exe 即可运行；
+echo 也可把整个 dist\%APPNAME% 文件夹拷到别的机器（无需装 Python）。
 pause

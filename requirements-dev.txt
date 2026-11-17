@@ -1,1 +1,5 @@
 ruff>=0.17
+# 打包辅助：tools/make_icon.py 用 Pillow 把多尺寸 PNG 合成 .ico
+pillow>=10.0
+# 打包器本身（绿色版 / 安装包）
+pyinstaller>=6.0

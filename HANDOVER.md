@@ -1,9 +1,10 @@
-# curveview 交接文档
+# PingPlot 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v90**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **800 条全通过**）
+> 当前版本：**PingPlot 1.0.0**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **802 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v88（`18891ca`）之上叠加 v89/v90 修订（v90 修复事件竖线拖动卡住 + 双箭头光标）；交付物已按 v90 重打（exe / 便携 zip / Inno Setup 安装包）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v88（`18891ca`）之上叠加 v89/v90 修订 + v92 产品化改名（**产品名 PingPlot、版本 1.0.0、统一版本源与图标**）；交付物已按 PingPlot 1.0.0 重打（exe / 便携 zip / Inno Setup 安装包）；实验分支：`backup/v77-curve-dialog`
+> **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 
 ---
@@ -13,7 +14,7 @@
 ### 当前状态
 
 - 工作树 = v88（`18891ca`）之上**叠加 v89/v90 修订**（见下）。
-- 自测基线：**800 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
+- 自测基线：**802 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
 - 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 被放弃的曲线管理对话框实验；**不要默认切回去**。
@@ -159,6 +160,52 @@ PyInstaller 继续用，外面套一层 Inno Setup 即可。
   （`timeout` 返回 124 即正常）→ 静默卸载退出 0，仅剩自删除中的 `unins000.exe`。
 - `.gitignore` 增 `/dist_installer/`；产物目录都不入库。
 
+### v92：产品化改名 PingPlot + 统一版本源 + 图标进 exe
+
+用户提出三点：「软件名不该叫 curveview」「桌面快捷方式图标没沿用之前的」「版本号管理是否合理」。
+前两条是真 bug，第三条是工程债，一并处理。
+
+**改名**：产品名定为 **PingPlot**，副标题「飞行试验曲线查看器」。
+`APP_NAME`/`APP_VERSION`/`APP_TAGLINE`/`APP_TITLE` 四个常量定义在 `curveview.py`
+`from cvmodel import ...` 之后（**不能放在 import 之前**，否则 ruff E402）。
+窗口标题、关于框、argparse 描述、exe 名、安装目录、开始菜单、zip 名全部跟这几个常量。
+`AppId` 保持不变——改名不改身份，否则控制面板会并存两个条目。
+
+**图标没进 exe 的根因**：`_app_icon()` 是运行时 QPainter 画的 QIcon，只作用于
+**窗口和任务栏**；`curveview.spec` 里从来没有 `icon=`，`[Icons]` 也没 `IconFilename`，
+所以 exe 文件本身没图标资源 → 桌面快捷方式只能拿 PyInstaller 默认图标。
+修法：
+- 把绘制逻辑抽成 `_app_icon_pixmap(px)`（`_app_icon()` 变成它的多尺寸包装），
+  保证窗口图标与文件图标出自同一份代码
+- `tools/make_icon.py` 逐尺寸渲染 PNG 再用 Pillow 合成 7 尺寸
+  `assets/pingplot.ico`（16/24/32/48/64/128/256；不是拿 256 缩，小尺寸重新算描边）
+- `curveview.spec`：`icon=assets/pingplot.ico`、`name=APP_NAME`
+- `.iss`：`SetupIconFile`（setup.exe 自身图标）+ `[Icons]` 显式
+  `IconFilename: "{app}\PingPlot.exe"`
+- 验证：`pefile` 读 exe 资源目录 → RT_ICON **7 个**、RT_GROUP_ICON 1、RT_VERSION 1；
+  解析安装后生成的 `.lnk` → `HasIconLocation=True` 且指向 `PingPlot.exe`
+
+**版本号单源化**：原来 `v90` 只活在 iss 的 `#define` 和文件名里，exe 属性查不到版本。
+现在：
+- `APP_VERSION = "1.0.0"` 是唯一来源（语义化三段式）
+- `curveview.spec` 正则读源码常量 → 生成 `version_info.txt` → `version=` 写进 exe 属性
+- `tools/read_version.py` 输出 `应用名|版本|四段版本`，两个 bat 用 `for /f` 读它，
+  `build_installer.bat` 再 `/D` 传给 ISCC（iss 里的 `#define` 降级为直接调 ISCC 的兜底）
+- 菜单新增 **帮助 → 关于 PingPlot**，显示 `v1.0.0`（与 exe 属性同源）
+- 验证：exe 属性 `FileVersion 1.0.0 / ProductName PingPlot / OriginalFilename PingPlot.exe`
+
+**顺带修的**：`curveview.py` 里 `self.        act_bottom.toggled.connect(...)`
+（`.` 后有 8 个空格，语法能过但很脏）已改正。
+
+**产物**：`dist/PingPlot/`（313 文件/154MB）、`PingPlot_portable_v1.0.0.zip`（61MB）、
+`dist_installer/PingPlot_setup_1.0.0.exe`（43MB）。旧命名的 `dist/curveview`、
+`curveview_portable_v90.zip`、`curveview_setup_v90.exe` 已删（被完整替代，避免发错包）。
+端到端验收：静默装 315 文件 → 桌面 lnk 指向 `PingPlot.exe` → 离屏启动 8 秒（124）→
+静默卸载 0、lnk 同步消失。
+
+**selftest 800 → 802**（+2：版本号三段式格式、帮助菜单里的「关于 应用名」；
+另把两处菜单栏断言补上「帮助」，标题断言从"不含 curveview"加强为"等于 APP_TITLE"）。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
@@ -183,9 +230,12 @@ commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容�
 
 1. **两文件对比**（按时间对齐叠加/差值）——用户之前明确说暂不需要，做前先确认。
 2. **大 xlsx 优化**——用户说不是重点，别主动做。
-3. ~~打包/安装包~~ —— **已完成**：绿色 exe + 便携 zip（v88 起）+ Inno Setup 安装包（v91）。
+3. ~~打包/安装包~~ —— **已完成**：绿色 exe + 便携 zip（v88 起）+ Inno Setup 安装包（v91）；
+   v92 起产品名统一为 PingPlot、版本单源化（改 `APP_VERSION` 一处即可发版）。
    若要 `.msi`（企业域部署 GPO/SCCM 需要）仍需另装 WiX；代码签名证书仍未办，
    对外分发会遇 SmartScreen。崩溃日志收集仍未做。
+   **发版检查清单**：改 `APP_VERSION` → `build_exe.bat` → `build_installer.bat`
+   → 三样产物（exe 目录 / 便携 zip / setup）版本号与文件名应自动一致。
 4. **UI 核心拆分**（`PlotCanvas/PlotArea/SubPlot`）——高回归风险，非必要不拆。
 5. 继续做用户逐条提出的 UI/交互小改动；保持小步提交、每步自测。
 
@@ -253,10 +303,12 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，64 节 / 800 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，64 节 / 802 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v89.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84.py` 出右键主菜单 / 峰谷标记开关，`shot_v85.py` 出极值标签错开 / 缩放重标 / 默认 Y 页，`shot_v86.py` 出自定义数据双页 / 精简后的文件与视图菜单，`shot_v87.py` 出改名后的「滤波与重采样」页签，`shot_v88.py` 出瞬时事件竖线 / 事件下拉，`shot_v89.py` 出改进后的疏虚线 + 下移标签 /「添加事件」菜单 |
-| `curveview.spec` / `build_exe.bat` | **打包（绿色版）**：PyInstaller 配置（onedir）+ 一键脚本；产物 `dist/curveview/curveview.exe`、`curveview_portable_v90.zip` |
-| `installer/curveview.iss` / `installer/ChineseSimplified.isl` / `build_installer.bat` | **打包（安装包）**：Inno Setup 脚本 + 简体中文消息 + 一键脚本；产物 `dist_installer/curveview_setup_v90.exe`（43MB，默认免管理员安装） |
+| `curveview.spec` / `build_exe.bat` | **打包（绿色版）**：PyInstaller 配置（onedir，应用名/版本/图标均从源码与 `assets/` 读）+ 一键脚本；产物 `dist/PingPlot/PingPlot.exe`、`PingPlot_portable_v<版本>.zip` |
+| `installer/curveview.iss` / `installer/ChineseSimplified.isl` / `build_installer.bat` | **打包（安装包）**：Inno Setup 脚本 + 简体中文消息 + 一键脚本；产物 `dist_installer/PingPlot_setup_<版本>.exe`（43MB，默认免管理员安装） |
+| `assets/pingplot.ico` / `tools/make_icon.py` | **图标**：从 `_app_icon_pixmap()` 逐尺寸渲染合成 7 尺寸 ico，供 exe 内嵌与 setup.exe 使用 |
+| `tools/read_version.py` / `tools/make_zip.py` | **发版辅助**：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
@@ -493,7 +545,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 800 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 802 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -552,13 +604,13 @@ python shot_v36.py
 - **撤销**：快照式，覆盖可见性/布局/筛选/样式/标注/AB/文件增删/派生/处理/绘图区增删；
   曲线数据本身（大数组）不做深拷贝，不要在撤销栈里放会修改原数组的操作。
 - **两文件对比**：尚未实现（用户之前明确说暂不需要）。
-- **打包**：绿色 exe（`dist/curveview/`）+ 便携 zip（`curveview_portable_v90.zip`）+
-  Inno Setup 安装包（`dist_installer/curveview_setup_v90.exe`），**均已含 v90 代码**。
+- **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip（`PingPlot_portable_v1.0.0.zip`）+
+  Inno Setup 安装包（`dist_installer/PingPlot_setup_1.0.0.exe`），均已含 PingPlot 1.0.0。
   发版流程：`build_exe.bat` → `build_installer.bat`；版本号改 `installer/curveview.iss`
   顶部的 `#define`。产物都不入 git。
 - **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
   下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
-- **测试**：`selftest_curveview.py` 是 64 节 / 800 条，offscreen；Windows 退出阶段偶发
+- **测试**：`selftest_curveview.py` 是 64 节 / 802 条，offscreen；Windows 退出阶段偶发
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ---
@@ -575,7 +627,7 @@ git log --oneline -3
 # 1) 基线：编译、lint、自测
 python -m py_compile curveview.py selftest_curveview.py
 python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py
-python selftest_curveview.py        # 期望 800 条 PASS，最后一行“全部通过”
+python selftest_curveview.py        # 期望 802 条 PASS，最后一行“全部通过”
 
 # 2) 跑一个截图脚本看 UI（不要覆盖旧 shot 脚本）
 python shot_v36.py
@@ -682,5 +734,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **仓库瘦身（非代码）：`git filter-repo` 清除 `samples/import/` 三个 240MB+ 数据快照（xlsx/csv/txt，同一批数据三格式，工作区早已删除）；`.git` 437MB → 25MB，commit 仍 77，内容零变化，37 个 hash 被改写（旧 hash 对照表在备份目录 `HASH_MAP_20261117.txt`）。**
 
 → **v91 打包与安装包（无代码改动）：按 v90 重打绿色 exe（`dist/curveview/`，313 文件/154MB）与便携 zip（`curveview_portable_v90.zip`，61MB，删除过时的 v88 命名）；新增 Inno Setup 安装包（`installer/curveview.iss` + 中文消息 + `build_installer.bat`），LZMA2 压到 43MB，默认"仅为我安装"免管理员，静默装卸冒烟全通过。**
+
+→ **v92 产品化改名 PingPlot：产品名/副标题/版本常量收敛到 curveview.py 的 APP_NAME/APP_VERSION/APP_TAGLINE；图标抽 _app_icon_pixmap 并由 tools/make_icon.py 生成 7 尺寸 ico 进 exe（此前只有运行时 QIcon，exe 无图标故快捷方式没图标）；spec 读源码常量生成 version_info.txt 写进 exe 属性，两个 bat 经 tools/read_version.py 取版本，iss 用 /D 注入；新增 帮助→关于；deliverable 全面改名并删旧产物；selftest 800→802。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

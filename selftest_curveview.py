@@ -9,6 +9,7 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -154,8 +155,8 @@ check("文件区无「载入所选」按钮", "载入所选" not in texts, str(t
 check("工作区有一键折叠按钮", win.btn_fold.text() in ("全部折叠", "全部展开"), win.btn_fold.text())
 mb = win.menuBar()
 menu_titles = [a.text() for a in mb.actions()]
-check("菜单栏在窗口最顶部：文件 / 绘图样式 / 导出图片 / 视图",
-      menu_titles == ["文件", "绘图样式", "导出图片", "视图"], str(menu_titles))
+check("菜单栏在窗口最顶部：文件 / 绘图样式 / 导出图片 / 视图 / 帮助",
+      menu_titles == ["文件", "绘图样式", "导出图片", "视图", "帮助"], str(menu_titles))
 check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       not any(k in "".join(menu_titles) for k in ("对数", "新建绘图区", "自动缩放")),
       str(menu_titles))
@@ -2830,11 +2831,24 @@ try:
           [sd30.grid.itemText(i) for i in range(sd30.grid.count())]
           == ["不显示", "显示主网格线", "显示主次网格线"], "")
 
-    check("窗口标题里不再有 curveview", "curveview" not in w28.windowTitle().lower(),
+    check("窗口标题是产品名 + 副标题，不再含 curveview",
+          w28.windowTitle() == cv.APP_TITLE
+          and cv.APP_NAME in w28.windowTitle()
+          and "curveview" not in w28.windowTitle().lower(),
           w28.windowTitle())
+    check("版本号是语义化的三段式",
+          re.fullmatch(r"\d+\.\d+\.\d+", cv.APP_VERSION) is not None,
+          cv.APP_VERSION)
+    check("帮助菜单里有「关于 应用名」",
+          "关于 " + cv.APP_NAME in [a.text() for a in
+                                    next(m.menu() for m in w28.menuBar().actions()
+                                         if m.text() == "帮助").actions()],
+          str([a.text() for a in next(m.menu() for m in w28.menuBar().actions()
+                                      if m.text() == "帮助").actions()]))
     check("应用图标已设置（矢量绘制，非空）", not w28.windowIcon().isNull(), "")
-    check("菜单栏在最顶部", [m.text() for m in w28.menuBar().actions()]
-          == ["文件", "绘图样式", "导出图片", "视图"],
+    check("菜单栏在最顶部（含帮助菜单）",
+          [m.text() for m in w28.menuBar().actions()]
+          == ["文件", "绘图样式", "导出图片", "视图", "帮助"],
           str([m.text() for m in w28.menuBar().actions()]))
 
     # 旧工程线宽迁移：version 1 的 300% 换成新口径 100%

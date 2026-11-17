@@ -1,4 +1,4 @@
-"""curveview — 基于 pyqtgraph 的飞行试验曲线查看器。
+"""PingPlot — 基于 pyqtgraph 的飞行试验曲线查看器（源码文件名沿用 curveview.py）。
 
 单文件应用：读 CSV/文本/Excel → 左栏勾列 → 多子图对比；支持 A/B 游标区间统计、
 频谱、3D 折线（自绘正交投影，不依赖 OpenGL）、筛选/真值、工程保存与图片导出。
@@ -127,6 +127,14 @@ from cvtheme import (PANEL_BG, BORDER, FG, FG_MUTED,
                     FG_FAINT, PLOT_BG, PLOT_FG, GRID, CURSOR,
                     ACCENT, PALETTE, QSS)
 from cvmodel import Annotation, PlotStyle
+
+# ---------------------------------------------------------------- 版本与标识
+# 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
+# 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
+APP_NAME = "PingPlot"
+APP_VERSION = "1.0.0"
+APP_TAGLINE = "飞行试验曲线查看器"
+APP_TITLE = f"{APP_NAME} — {APP_TAGLINE}"
 
 DATE_FORMATS = (
     "%Y-%m-%d", "%Y/%m/%d",
@@ -491,44 +499,56 @@ def _draw_glyph(p: QPainter, kind: str) -> None:
             p.drawLine(QPointF(5.6, y), QPointF(10.4, y))
 
 
+APP_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
+
+
+def _app_icon_pixmap(px: int) -> QPixmap:
+    """按像素尺寸绘制应用图标：深蓝圆角底 + 白色坐标轴 + 一条青蓝曲线。
+
+    窗口图标与 exe/快捷方式图标共用这一份绘制逻辑——打包用的 .ico 由
+    tools/make_icon.py 调本函数逐尺寸渲染后合成，保证两处完全一致。
+    """
+    pm = QPixmap(px, px)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    try:
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(px / 64.0, px / 64.0)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#1f4e79"))
+        p.drawRoundedRect(QRectF(2, 2, 60, 60), 14, 14)
+        pen = QPen(QColor("#ffffff"), 3.2)
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        # 坐标轴
+        p.drawLine(QPointF(15, 46), QPointF(49, 46))
+        p.drawLine(QPointF(15, 46), QPointF(15, 16))
+        # 曲线
+        curve = QPen(QColor("#7fd4ff"), 3.6)
+        curve.setCapStyle(Qt.RoundCap)
+        p.setPen(curve)
+        pts = []
+        for i in range(25):
+            t = i / 24.0
+            x = 15 + 34 * t
+            y = 40 - 16 * t - 7 * math.sin(t * 6.28)
+            pts.append(QPointF(x, y))
+        for a, b in zip(pts, pts[1:]):
+            p.drawLine(a, b)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#7fd4ff"))
+        p.drawEllipse(pts[-1], 2.6, 2.6)
+    finally:
+        p.end()
+    return pm
+
+
 def _app_icon() -> QIcon:
-    """应用图标：深蓝圆角底 + 白色坐标轴 + 一条青蓝曲线（矢量绘制，多尺寸）。"""
+    """应用图标（多尺寸 QIcon，供窗口/任务栏使用）。"""
     icon = QIcon()
-    for px in (16, 32, 48, 64, 128):
-        pm = QPixmap(px, px)
-        pm.fill(Qt.transparent)
-        p = QPainter(pm)
-        try:
-            p.setRenderHint(QPainter.Antialiasing)
-            p.scale(px / 64.0, px / 64.0)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#1f4e79"))
-            p.drawRoundedRect(QRectF(2, 2, 60, 60), 14, 14)
-            pen = QPen(QColor("#ffffff"), 3.2)
-            pen.setCapStyle(Qt.RoundCap)
-            p.setPen(pen)
-            p.setBrush(Qt.NoBrush)
-            # 坐标轴
-            p.drawLine(QPointF(15, 46), QPointF(49, 46))
-            p.drawLine(QPointF(15, 46), QPointF(15, 16))
-            # 曲线
-            curve = QPen(QColor("#7fd4ff"), 3.6)
-            curve.setCapStyle(Qt.RoundCap)
-            p.setPen(curve)
-            pts = []
-            for i in range(25):
-                t = i / 24.0
-                x = 15 + 34 * t
-                y = 40 - 16 * t - 7 * math.sin(t * 6.28)
-                pts.append(QPointF(x, y))
-            for a, b in zip(pts, pts[1:]):
-                p.drawLine(a, b)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#7fd4ff"))
-            p.drawEllipse(pts[-1], 2.6, 2.6)
-        finally:
-            p.end()
-        icon.addPixmap(pm)
+    for px in APP_ICON_SIZES:
+        icon.addPixmap(_app_icon_pixmap(px))
     return icon
 
 
@@ -8874,7 +8894,7 @@ class StyleDialog(QDialog):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("曲线查看器")
+        self.setWindowTitle(APP_TITLE)
         self.setWindowIcon(_app_icon())
         self._fit_screen()
 
@@ -9150,7 +9170,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, ev) -> None:      # noqa: N802
         if ASK_BEFORE_CLOSE and self._dirty and self._groups:
             r = QMessageBox.question(
-                self, "关闭曲线查看器",
+                self, f"关闭 {APP_NAME}",
                 "当前绘图设置还没保存，要先保存吗？",
                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
                 QMessageBox.Save)
@@ -9480,9 +9500,31 @@ class MainWindow(QMainWindow):
         self.act_bottom.setChecked(False)
         self.act_bottom.setShortcut(QKeySequence("F10"))
         self.act_bottom.setToolTip("显示/隐藏底部统计面板，快捷键 F10")
-        self.        act_bottom.toggled.connect(self._toggle_bottom_panel)
+        self.act_bottom.toggled.connect(self._toggle_bottom_panel)
         m_view.addAction(self.act_bottom)
         self.addAction(self.act_bottom)
+
+        m_help = mb.addMenu("帮助")
+        act_about = QAction(f"关于 {APP_NAME}", self)
+        act_about.triggered.connect(self._show_about)
+        m_help.addAction(act_about)
+
+    def _show_about(self) -> None:
+        """关于框：版本号取自 APP_VERSION，与 exe 属性、安装包同源。"""
+        box = QMessageBox(self)
+        box.setWindowTitle(f"关于 {APP_NAME}")
+        box.setIconPixmap(_app_icon().pixmap(64, 64))
+        box.setTextFormat(Qt.RichText)
+        box.setText(
+            f"<b style='font-size:15px'>{APP_NAME}</b> "
+            f"<span style='color:#888'>v{APP_VERSION}</span><br>"
+            f"{APP_TAGLINE}<br><br>"
+            "<span style='color:#888'>PySide6 + pyqtgraph 实现；"
+            "CSV / 文本 / Excel 导入，多子图对比、AB 游标统计、频谱、"
+            "3D 正交投影、事件与书签标记。</span>")
+        box.setStandardButtons(QMessageBox.Ok)
+        box.button(QMessageBox.Ok).setText("关闭")
+        box.exec()
 
     def _toggle_side_panel(self, on: bool) -> None:
         self.side_panel.setVisible(on)
@@ -10217,7 +10259,7 @@ class MainWindow(QMainWindow):
         if failed:
             self._flash("载入失败：" + "；".join(failed[:2]), 12000)
         if not self._groups:
-            self.setWindowTitle("曲线查看器")
+            self.setWindowTitle(APP_TITLE)
 
     def _alive(self, key: str) -> bool:
         return any(s.key == key for g in self._groups for s in g.series)
@@ -10297,7 +10339,7 @@ class MainWindow(QMainWindow):
         self.tree.clear()
         self.btn_fold.setEnabled(False)
         self._readout.setText("—")
-        self.setWindowTitle("曲线查看器")
+        self.setWindowTitle(APP_TITLE)
         self._refresh_files()
         self._mark_dirty()
         self._flash("工作区已清空", 4000)
@@ -11371,7 +11413,7 @@ class MainWindow(QMainWindow):
         if os.path.normpath(d) != self._workdir:
             self.set_workdir(d)
         self._select_file_in_tree(paths[-1])
-        self.setWindowTitle(f"曲线查看器 — {len(self._groups)} 组数据")
+        self.setWindowTitle(f"{APP_NAME} — {len(self._groups)} 组数据")
 
     def _render_widget(self, target: QWidget, scale: float = 2.0,
                        margin: int = 14) -> QImage | None:
@@ -11714,7 +11756,8 @@ def main(argv: list[str] | None = None) -> int:
         _install_log()
     except Exception:
         pass
-    ap = argparse.ArgumentParser(description="curveview — pyqtgraph 曲线查看器")
+    ap = argparse.ArgumentParser(
+        description=f"{APP_NAME} {APP_VERSION} — 试飞/遥测曲线查看器")
     ap.add_argument("--csv", action="append", metavar="文件",
                     help="载入数据文件（csv/txt/tsv/dat/xlsx），可重复给出多个")
     ap.add_argument("--x", dest="x_col", help="指定 X 轴列名；none 表示用序号")
