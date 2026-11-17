@@ -1829,6 +1829,7 @@ class PlotCanvas(pg.PlotWidget):
         self._measure_pts: list[tuple[float, float]] = []
         self._measure_items: list[object] = []
         self._extreme_items: list[object] = []
+        self._extremes_on = False   # 峰谷值开关：开着时随缩放自动重标
         self._hover_last = 0.0
         self._ab_texts: list = []       # 图内的读数方框
         self._ab_axis_texts: list = []  # 轴刻度行的时间/间隔块（场景项）
@@ -1933,6 +1934,11 @@ class PlotCanvas(pg.PlotWidget):
         self._yfit_timer.setInterval(60)
         self._yfit_timer.timeout.connect(self.fit_y_to_view)
         self._plot.vb.zoom_done.connect(self._arm_yfit)
+        # 峰谷值开着时随视野重标：拖动中先攒着，手停再算一趟（和 yfit 同节奏）
+        self._extreme_timer = QTimer(self)
+        self._extreme_timer.setSingleShot(True)
+        self._extreme_timer.setInterval(80)
+        self._extreme_timer.timeout.connect(self._re_mark_extremes)
         self._plot.vb.sigXRangeChanged.connect(self._on_x_range)
         self._plot.vb.sigYRangeChanged.connect(self._on_y_range)
         # 视窗变了（平移/缩放/改尺寸）→ 轴刻度行上的时间块要重新贴位。
@@ -1949,11 +1955,23 @@ class PlotCanvas(pg.PlotWidget):
         self.range_changed.emit(self, "x", float(rng[0]), float(rng[1]))
         self._sync_ticks("x")
         self._refresh_grids()
+        self._arm_extreme_remark()
 
     def _on_y_range(self, _vb, rng) -> None:
         self.range_changed.emit(self, "y", float(rng[0]), float(rng[1]))
         self._sync_ticks("y")
         self._refresh_grids()
+        self._arm_extreme_remark()
+
+    def _arm_extreme_remark(self) -> None:
+        """峰谷值开着 → 视野变了就排队重标；关着就不折腾。"""
+        if self._extremes_on:
+            self._extreme_timer.start()
+
+    def _re_mark_extremes(self) -> None:
+        """防抖到期：只重标、不切开关。"""
+        if self._extremes_on:
+            self.mark_extremes()
 
     def _mark_busy(self) -> None:
         """进入"正在缩放"状态：关抗锯齿（渲染快 3~4 倍），停掉参考线广播。"""
@@ -2954,6 +2972,8 @@ class PlotCanvas(pg.PlotWidget):
     def clear_measure(self) -> None:
         self._measure_mode = False
         self._measure_pts = []
+        self._extremes_on = False
+        self._extreme_timer.stop()
         for item in self._measure_items:
             try:
                 self._plot.vb.removeItem(item)
@@ -3024,11 +3044,15 @@ class PlotCanvas(pg.PlotWidget):
 
     def mark_extremes(self) -> None:
         """在当前可视 X 范围内标出每条可见曲线的最大/最小值及坐标。"""
+        # 重标先彻底清旧项：既要从画布移除，也要从 _measure_items 摘掉，
+        # 否则缩放式重复标记会让 _measure_items 越攒越多（内存泄漏）。
         for item in self._extreme_items:
             try:
                 self._plot.vb.removeItem(item)
             except RuntimeError:
                 pass
+            if item in self._measure_items:
+                self._measure_items.remove(item)
         self._extreme_items = []
         x0, x1 = self._visible_range()
         lo, hi = (x0, x1) if x0 <= x1 else (x1, x0)
@@ -3060,10 +3084,15 @@ class PlotCanvas(pg.PlotWidget):
         self._extreme_items.append(dot)
         (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
         xw, yh = max(1e-12, vx1 - vx0), max(1e-12, vy1 - vy0)
+        # 文本与三角标记之间留一点空隙，别让文本框压住箭头。
+        # 方向朝视野内侧（靠近右缘放左边、靠近左边放右边；y 同理）。
+        pad_x, pad_y = xw * 0.015, yh * 0.025
         for xv, yv, col, tag in labels:
             left = xv > vx0 + xw * 0.82
             low = yv > vy0 + yh * 0.82
             ax, ay = (1 if left else 0), (0 if low else 1)
+            tx = xv - pad_x if left else xv + pad_x
+            ty = yv - pad_y if low else yv + pad_y
             text = f"{tag} ({self._fmt_x_value(xv)}, {_fmt_value(yv, 2)})"
             size = max(7, int(round(self.eff_font_pt() - 2)))
             t = pg.TextItem(
@@ -3073,19 +3102,20 @@ class PlotCanvas(pg.PlotWidget):
                 fill=pg.mkBrush(250, 250, 250, 240),
                 border=pg.mkPen(col, width=1.0))
             t.setZValue(1000)
-            t.setPos(xv, yv)
+            t.setPos(tx, ty)
             self._plot.vb.addItem(t, ignoreBounds=True)
             self._measure_items.append(t)
             self._extreme_items.append(t)
 
     def toggle_extremes(self) -> None:
-        """峰谷值开关：已有标记则清除，否则在当前可视范围标出最大/最小值。
+        """峰谷值开关：已开则清除，否则标出可视范围峰谷并随缩放自动重标。
 
         右键主菜单「峰谷值」只暴露这一个开关；点一次出标记、再点一次收起。
         """
-        if self._extreme_items:
+        if self._extremes_on:
             self.clear_measure()
         else:
+            self._extremes_on = True
             self.mark_extremes()
 
     def zoom_to_extreme(self, want_max: bool = True) -> None:
@@ -4899,6 +4929,8 @@ class CurveConfigDialog(QDialog):
         root.addWidget(self.tabs, 1)
         self._build_x()
         self._build_y()
+        # 默认落在 Y 页：改曲线的增删/样式是最高频操作，X 轴很少动
+        self.tabs.setCurrentIndex(1)
         box = _ok_cancel(self, "应用")
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)

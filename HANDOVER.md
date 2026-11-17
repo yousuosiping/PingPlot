@@ -1,9 +1,9 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v84**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **762 条全通过**）
+> 当前版本：**v85**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **766 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v83（`e5ea297`）之上叠加 v84 修订（测量菜单简化）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v84（`9d5f419`）之上叠加 v85 修订（极值标签/随缩放重标/默认 Y 页）；实验分支：`backup/v77-curve-dialog`
 
 ---
 
@@ -11,13 +11,13 @@
 
 ### 当前状态
 
-- 工作树 = v83（`e5ea297`）之上**叠加 v84 修订**（见下）。
-- 自测基线：**762 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
+- 工作树 = v84（`9d5f419`）之上**叠加 v85 修订**（见下）。
+- 自测基线：**766 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
 - 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 被放弃的曲线管理对话框实验；**不要默认切回去**。
 
-### v78 → v84：更改曲线（两段式 X / Y）+ 书签 + 测量
+### v78 → v85：更改曲线（两段式 X / Y）+ 书签 + 测量
 
 用户试用 v74~v77 那版（单表 + 每行"位置"下拉）后放弃；v78 重做成三页，
 但用户试用发现 **Z 页的默认 Z 列会让"应用"把 2D 图悄悄切成 3D**，故 v79 删掉 Z 页，
@@ -34,7 +34,7 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
   **不碰 3D**。**对话框只收集意图，取消即零改动**——v77 那种"实时生效 + 现场回滚"已弃用。
 - `SubPlot.hidden_keys`："属于本子图但隐藏"的曲线集。隐藏 = 移入 hidden_keys（仍在表里），
   删除 = visible/hidden_keys/indep/真值全清。工程子图 JSON 增加 `hidden` 字段往返。
-- 详见 `.workbuddy/memory/2026-11-17.md`；截图 `shot_v79_menu/x/y/colors.png`、`shot_v80_menu/y.png`、`shot_v81_menu.png`、`shot_v82_bm/view/zoom.png`、`shot_v83_bm/mgr/renamed.png`、`shot_v84_menu/on/off.png`。
+- 详见 `.workbuddy/memory/2026-11-17.md`；截图 `shot_v79_menu/x/y/colors.png`、`shot_v80_menu/y.png`、`shot_v81_menu.png`、`shot_v82_bm/view/zoom.png`、`shot_v83_bm/mgr/renamed.png`、`shot_v84_menu/on/off.png`、`shot_v85_extremes/zoom/dialog.png`。
 
 原右键"设置横轴…""独立 Y 轴曲线…"两项**已移除**（横轴在更改曲线 X 页、独立轴在 Y 页"独立Y"列）；"3D 曲线…"入口仍保留。底层 `_ask_x` / `_ask_indep_axes` 方法保留作编程入口，只是不再挂菜单。
 
@@ -110,8 +110,8 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，63 节 / 762 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v84.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v83.py` 出精简书签下拉 / 管理窗 / 改名后下拉，`shot_v84.py` 出右键主菜单 / 峰谷标记开关 |
+| `selftest_curveview.py` | **自测**，63 节 / 766 条断言，offscreen 跑 |
+| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v85.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84.py` 出右键主菜单 / 峰谷标记开关，`shot_v85.py` 出极值标签错开 / 缩放重标 / 默认 Y 页 |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
@@ -274,7 +274,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | A-B 区间书签 | 保存/切换常用 A-B 区间；**切换时自动把视野缩到 A-B**（非时间横轴按对应点算）；书签下拉**只显示名字**（起止/时长在管理窗看）；管理窗可**重命名**（名称列双击/F2 或「重命名」按钮，空名回退）；视图菜单**不再有**快跳子菜单/Ctrl+1~9；随工程保存 | `PlotArea.goto_ab_bookmark/zoom_to_ab` / `BookmarkDialog._on_item_changed` |
 | 统计报告 | 一键导出 Excel：汇总、每区 A-B 统计、区间书签；批量图片功能已有 | `export_report()` / `cvxlsx` |
 | 曲线处理 | 低通/高通/带通、滑动平均、重采样；生成独立数据组，随工程恢复 | `cvprocess` / `ProcessDialog` / `_append_processed_group` |
-| 测量 | 右键主菜单「峰谷值」**单一开关**（无子菜单）：点一次在可视范围标出每条曲线的峰/谷，再点一次清除；数值最多 2 位小数，标签 `max (X, Y)` 避开边界。两点差值/定位最大最小等底层方法保留作编程入口，不再挂菜单 | `PlotCanvas.toggle_extremes/mark_extremes` |
+| 测量 | 右键主菜单「峰谷值」**单一开关**（无子菜单）：点一次在可视范围标出每条曲线的峰/谷，再点一次清除；**开着时随缩放自动重标**（80ms 防抖）；文本与三角箭头错开不遮挡，数值最多 2 位小数、标签 `max (X, Y)` 避开边界。两点差值/定位最大最小等底层方法保留作编程入口，不再挂菜单 | `PlotCanvas.toggle_extremes/mark_extremes/_arm_extreme_remark` |
 | 重载/重定位 | 重新载入文件保留颜色线型；数据目录搬家后按文件名重定位 | `reload_group()` / `relocate_data()` |
 | 工程重定位 | 载入工程时数据文件丢失，可按目录按文件名重新定位并替换路径 | `load_project(relocate_dir=)` / `_replace_paths` |
 | 延迟刷新 | 连续勾选合并到下一事件循环；曲线 >30 条时悬停读数限 ~60fps | `SubPlot.refresh_later` / `_hover_last` |
@@ -347,7 +347,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 762 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 766 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -358,7 +358,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 762）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 766）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -409,7 +409,7 @@ python shot_v36.py
 - **打包**：目前是源码 + `run_curveview.bat`，还没有 exe/安装器。
 - **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
   下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
-- **测试**：`selftest_curveview.py` 是 63 节 / 762 条，offscreen；Windows 退出阶段偶发
+- **测试**：`selftest_curveview.py` 是 63 节 / 766 条，offscreen；Windows 退出阶段偶发
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ---
@@ -419,14 +419,14 @@ python shot_v36.py
 ```bash
 cd C:\Users\zhouping\WorkBuddy\2026-11-15-10-37-18
 
-# 0) 确认当前基线：v83 = e5ea297，其上有 v84 测量菜单简化修订
+# 0) 确认当前基线：v84 = 9d5f419，其上有 v85 极值标签/随缩放重标/默认 Y 页修订
 git status --short
 git log --oneline -3
 
 # 1) 基线：编译、lint、自测
 python -m py_compile curveview.py selftest_curveview.py
 python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py
-python selftest_curveview.py        # 期望 762 条 PASS，最后一行“全部通过”
+python selftest_curveview.py        # 期望 766 条 PASS，最后一行“全部通过”
 
 # 2) 跑一个截图脚本看 UI（不要覆盖旧 shot 脚本）
 python shot_v36.py
@@ -448,7 +448,7 @@ python shot_v36.py
 | 载入数据 / 列裁剪 | `MainWindow.load_paths` / `peek_columns` / `ColumnSelectDialog` |
 | 图表区 / 子图 | `PlotArea` / `SubPlot` / `PlotCanvas` |
 | 子图右键菜单 | `SubPlot._build_menu` |
-| 更改曲线（X/Y 两段式） | `SubPlot._edit_curves` → `CurveConfigDialog` → `SubPlot.apply_curve_config` |
+| 更改曲线（X/Y 两段式，默认打开 Y 页） | `SubPlot._edit_curves` → `CurveConfigDialog` → `SubPlot.apply_curve_config` |
 | 曲线隐藏/移除 | `SubPlot.clear_curves`；隐藏集 `SubPlot.hidden_keys`（隐藏≠删除） |
 | 横轴 / 独立轴 | `SubPlot._ask_x` / `_ask_indep_axes`；也在更改曲线对话框 X/Y 页里 |
 | 文字标注 | `PlotCanvas.add_annotation` / `delete_selected_annotation` |
@@ -524,5 +524,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v82 书签"切换即定位"：切书签自动把视野缩到 A-B（非时间横轴按对应点算），菜单显示时长，Ctrl+1~9 快跳 + 视图菜单动态子菜单；selftest 756→762。**
 → **v83 书签精简：去掉视图菜单快跳子菜单/Ctrl+1~9（绘图区下拉已能切），下拉只显示书签名；管理窗加「重命名」（名称列可编辑、空名回退）；selftest 仍 762。**
 → **v84 测量简化：右键主菜单直接放「峰谷值」一项（无子菜单），toggle 点一次标记、再点清除；两点差值/定位最大最小从菜单删除、底层方法保留；selftest 仍 762。**
+→ **v85 三修：极值文本框按视野比例偏移、不压住三角标记；峰谷值开着时随缩放 80ms 防抖自动重标；更改曲线默认打开 Y 页；selftest 762→766。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

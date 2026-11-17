@@ -4459,13 +4459,34 @@ try:
     check("极值标签紧凑且数值最多 2 位小数",
           bool(_ext_txt) and all(("max (" in t or "min (" in t)
                                 and "\n" not in t for t in _ext_txt), str(_ext_txt[:2]))
+    # 文本框与三角标记之间留空隙：文本 pos 不等于被标注的数据点坐标
+    _dots62 = [it for it in sp62.canvas._extreme_items
+               if isinstance(it, cv.pg.ScatterPlotItem)]
+    check("极值文本与箭头标记错开不遮挡",
+          bool(_dots62) and bool(_ext_x)
+          and all(abs(tx - px) > 1e-6
+                  for tx in _ext_x for px in
+                  [float(v) for v in _dots62[0].getData()[0]]),
+          f"text={_ext_x[:3]} dots={list(_dots62[0].getData()[0])[:3]}")
+    # 开关开着时缩放 → 排队重标；手动触发防抖到期，标记随新视野移动
+    sp62.canvas._plot.vb.setRange(xRange=(30, 40), yRange=(1020, 1060))
+    app.processEvents()
+    check("峰谷值开着时随视野排队重标",
+          sp62.canvas._extremes_on
+          and sp62.canvas._extreme_timer.isActive(), "")
+    sp62.canvas._re_mark_extremes()
+    _re_x = [it.pos().x() for it in sp62.canvas._extreme_items
+             if isinstance(it, cv.pg.TextItem)]
+    check("缩放后峰谷值重标到新视野",
+          bool(_re_x) and all(30 <= x <= 40 for x in _re_x), str(_re_x[:4]))
     sp62.canvas.toggle_extremes()
     check("峰谷值：再点一次清除标记",
           not sp62.canvas._measure_items
-          and not sp62.canvas._extreme_items, "")
+          and not sp62.canvas._extreme_items
+          and not sp62.canvas._extremes_on, "")
     sp62.canvas.toggle_extremes()
     check("峰谷值：清除后可再次标出",
-          bool(sp62.canvas._extreme_items), "")
+          bool(sp62.canvas._extreme_items) and sp62.canvas._extremes_on, "")
     sp62.canvas.toggle_extremes()   # 收尾清掉，免得污染后续断言
 
     # 重新载入：行数变化、样式保留
@@ -4565,6 +4586,8 @@ try:
     check("更改曲线分 X/Y 两页",
           [dlg65.tabs.tabText(i) for i in range(dlg65.tabs.count())]
           == ["X 轴", "Y 轴"], "")
+    check("更改曲线默认打开 Y 页", dlg65.tabs.currentIndex() == 1,
+          str(dlg65.tabs.currentIndex()))
     check("X 页复用设置横轴的可筛选列表",
           dlg65.x_edit is not None and dlg65.x_list is not None
           and dlg65.x_list.count() >= 2, str(dlg65.x_list.count()))
