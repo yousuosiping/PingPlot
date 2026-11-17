@@ -4375,22 +4375,29 @@ try:
           abs(a62.ab_a - 30.0) < 1e-9 and abs(_vx0 - 29.2) < 0.5
           and abs(_vx1 - 50.8) < 0.5, f"{_vx0:.2f}..{_vx1:.2f}")
     a62._fill_bm_menu(a62._bm_menu)
-    check("书签菜单显示区间时长",
-          any("时长" in ac.text() for ac in a62._bm_menu.actions()),
-          str([ac.text() for ac in a62._bm_menu.actions()]))
-    check("Ctrl+1~9 快跳已注册",
-          len(w62._bm_shortcuts) == 9
-          and [a.shortcut().toString() for a in w62._bm_shortcuts[:2]]
-          == ["Ctrl+1", "Ctrl+2"],
-          str([a.shortcut().toString() for a in w62._bm_shortcuts[:2]]))
-    _goto62 = cv.QMenu(w62)
-    w62._fill_bm_goto_menu(_goto62)
-    check("快跳菜单列出当前区书签",
-          len(_goto62.actions()) == 2 and "低段" in _goto62.actions()[0].text(),
-          str([a.text() for a in _goto62.actions()]))
-    w62._goto_bookmark_n(0)
-    app.processEvents()
-    check("快跳槽切到书签并定位", abs(a62.ab_a - 10.0) < 1e-9, "")
+    _bm_acts = a62._bm_menu.actions()
+    _sep = next((i for i, ac in enumerate(_bm_acts) if ac.isSeparator()), -1)
+    _bm_texts = [ac.text() for ac in _bm_acts[_sep + 1:]]
+    check("书签下拉只显示名字，无起止/时长",
+          "低段" in _bm_texts and "高段" in _bm_texts
+          and not any("时长" in t or "…" in t for t in _bm_texts),
+          str(_bm_texts))
+    _view62 = next(m.menu() for m in w62.menuBar().actions()
+                   if m.text() == "视图")
+    check("视图菜单不再有书签快跳子菜单",
+          not any("切到书签" in a.text() for a in _view62.actions())
+          and not hasattr(w62, "_bm_shortcuts"), "")
+
+    # 管理窗可重命名：改第一行名字 → 写回书签
+    _bm_dlg = cv.BookmarkDialog(a62, w62)
+    _bm_dlg.table.item(0, 0).setText("低段改名")
+    check("书签可改名并写回", a62.ab_bookmarks[0]["name"] == "低段改名",
+          str([b["name"] for b in a62.ab_bookmarks]))
+    # 空名回退旧值
+    _bm_dlg.table.item(0, 0).setText("   ")
+    check("书签空名回退旧值", a62.ab_bookmarks[0]["name"] == "低段改名",
+          str([b["name"] for b in a62.ab_bookmarks]))
+    _bm_dlg.deleteLater()
     # 非时间横轴：按 A-B 时刻对应的数据点定位，而不是把时间当 x
     sp62.set_x("Roll")
     app.processEvents()

@@ -4152,29 +4152,36 @@ class ProcessDialog(QDialog):
 
 
 class BookmarkDialog(QDialog):
-    """A-B 区间书签：双击/应用切换，删除不需要的。"""
+    """A-B 区间书签：双击/应用切换，名称可改，删除不需要的。"""
 
     def __init__(self, area, parent=None) -> None:
         super().__init__(parent)
         self.area = area
         self.setWindowTitle("区间书签")
         self.resize(460, 300)
+        self._filling = False           # 屏蔽填表时触发的 itemChanged
         lay = QVBoxLayout(self)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["名称", "开始", "结束", "间隔"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        # 只有名称列可编辑；起止/间隔是只读快照，改了没有意义
+        self.table.setEditTriggers(QTableWidget.DoubleClicked
+                                   | QTableWidget.EditKeyPressed)
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.doubleClicked.connect(lambda _i: self._apply())
+        self.table.doubleClicked.connect(self._on_double)
+        self.table.itemChanged.connect(self._on_item_changed)
         lay.addWidget(self.table, 1)
         row = QHBoxLayout()
         b_apply = QPushButton("应用")
+        b_rename = QPushButton("重命名")
         b_del = QPushButton("删除")
         b_close = QPushButton("关闭")
         b_apply.clicked.connect(self._apply)
+        b_rename.clicked.connect(self._rename)
         b_del.clicked.connect(self._delete)
         b_close.clicked.connect(self.reject)
         row.addWidget(b_apply)
+        row.addWidget(b_rename)
         row.addWidget(b_del)
         row.addStretch(1)
         row.addWidget(b_close)
@@ -4183,19 +4190,55 @@ class BookmarkDialog(QDialog):
 
     def _fill(self) -> None:
         bms = self.area.ab_bookmarks
-        self.table.setRowCount(len(bms))
-        for i, bm in enumerate(bms):
-            self.table.setItem(i, 0, QTableWidgetItem(str(bm.get("name", ""))))
-            for j, v in enumerate((bm.get("a"), bm.get("b")), start=1):
-                item = QTableWidgetItem(_fmt_value(float(v), 2))
+        self._filling = True
+        try:
+            self.table.setRowCount(len(bms))
+            for i, bm in enumerate(bms):
+                self.table.setItem(i, 0, QTableWidgetItem(str(bm.get("name", ""))))
+                for j, v in enumerate((bm.get("a"), bm.get("b")), start=1):
+                    item = QTableWidgetItem(_fmt_value(float(v), 2))
+                    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                    self.table.setItem(i, j, item)
+                span = abs(float(bm.get("b", 0)) - float(bm.get("a", 0)))
+                item = QTableWidgetItem(_fmt_value(span, 3))
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-                self.table.setItem(i, j, item)
-            span = abs(float(bm.get("b", 0)) - float(bm.get("a", 0)))
-            self.table.setItem(i, 3, QTableWidgetItem(_fmt_value(span, 3)))
+                self.table.setItem(i, 3, item)
+        finally:
+            self._filling = False
 
     def _index(self) -> int:
         rows = self.table.selectionModel().selectedRows()
         return rows[0].row() if rows else -1
+
+    def _on_double(self, index) -> None:
+        # 名称列交给编辑器，其余列双击＝应用并定位
+        if index.column() == 0:
+            return
+        self._apply()
+
+    def _rename(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.table.setCurrentCell(i, 0)
+            self.table.editItem(self.table.item(i, 0))
+
+    def _on_item_changed(self, item) -> None:
+        """名称列编辑落定 → 写回书签并通知工程已改；空名回退旧值。"""
+        if self._filling or item.column() != 0:
+            return
+        i = item.row()
+        if not (0 <= i < len(self.area.ab_bookmarks)):
+            return
+        name = item.text().strip()
+        if not name:
+            self._filling = True
+            item.setText(str(self.area.ab_bookmarks[i].get("name", "")))
+            self._filling = False
+            return
+        if name == self.area.ab_bookmarks[i].get("name", ""):
+            return
+        self.area.ab_bookmarks[i]["name"] = name
+        self.area.changed.emit()
 
     def _apply(self) -> None:
         i = self._index()
@@ -7302,8 +7345,8 @@ class PlotArea(QWidget):
         while len(menu.actions()) > 3:
             menu.removeAction(menu.actions()[-1])
         for i, bm in enumerate(self.ab_bookmarks):
-            a, b = float(bm["a"]), float(bm["b"])
-            menu.addAction(f"{bm['name']}  [{a:.3g} … {b:.3g}]  时长 {abs(b - a):.3g}",
+            # 下拉只放名字：起止/时长在管理窗里看，菜单窄、放长了会被截掉
+            menu.addAction(str(bm.get("name", "")),
                            lambda _=False, k=i: self.goto_ab_bookmark(k))
 
     def save_ab_bookmark(self, name: str) -> None:
@@ -8979,36 +9022,6 @@ class MainWindow(QMainWindow):
         self.        act_bottom.toggled.connect(self._toggle_bottom_panel)
         m_view.addAction(self.act_bottom)
         self.addAction(self.act_bottom)
-
-        # 书签快跳：Ctrl+1~9。action 不进菜单，但必须挂到窗口上快捷键才生效；
-        # 菜单入口另做动态子菜单，只列当前绘图区真实存在的前 9 个书签。
-        self._bm_shortcuts: list[QAction] = []
-        for i in range(9):
-            act = QAction(self)
-            act.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
-            act.setShortcutContext(Qt.WindowShortcut)
-            act.triggered.connect(lambda _c=False, k=i: self._goto_bookmark_n(k))
-            self.addAction(act)
-            self._bm_shortcuts.append(act)
-        bm_view = m_view.addMenu("切到书签")
-        bm_view.aboutToShow.connect(lambda: self._fill_bm_goto_menu(bm_view))
-
-    def _goto_bookmark_n(self, index: int) -> None:
-        area = self.area()
-        if area is not None:
-            area.goto_ab_bookmark(index)
-
-    def _fill_bm_goto_menu(self, menu: QMenu) -> None:
-        while menu.actions():
-            menu.removeAction(menu.actions()[-1])
-        area = self.area()
-        bms = area.ab_bookmarks[:9] if area is not None else []
-        if not bms:
-            menu.addAction("（暂无书签）").setEnabled(False)
-            return
-        for i, bm in enumerate(bms):
-            act = menu.addAction(f"{i + 1}. {bm.get('name', '')}\tCtrl+{i + 1}")
-            act.triggered.connect(lambda _c=False, k=i: self._goto_bookmark_n(k))
 
     def _toggle_side_panel(self, on: bool) -> None:
         self.side_panel.setVisible(on)

@@ -1,9 +1,9 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v82**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **762 条全通过**）
+> 当前版本：**v83**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **762 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v81（`b12e82d`）之上叠加 v82 修订（书签切换即定位）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v82（`37c1dc6`）之上叠加 v83 修订（书签精简 + 重命名）；实验分支：`backup/v77-curve-dialog`
 
 ---
 
@@ -11,13 +11,13 @@
 
 ### 当前状态
 
-- 工作树 = v81（`b12e82d`）之上**叠加 v82 修订**（见下）。
+- 工作树 = v82（`37c1dc6`）之上**叠加 v83 修订**（见下）。
 - 自测基线：**762 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
 - 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 被放弃的曲线管理对话框实验；**不要默认切回去**。
 
-### v78 → v82：更改曲线（两段式 X / Y）
+### v78 → v83：更改曲线（两段式 X / Y）+ 书签
 
 用户试用 v74~v77 那版（单表 + 每行"位置"下拉）后放弃；v78 重做成三页，
 但用户试用发现 **Z 页的默认 Z 列会让"应用"把 2D 图悄悄切成 3D**，故 v79 删掉 Z 页，
@@ -34,7 +34,7 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
   **不碰 3D**。**对话框只收集意图，取消即零改动**——v77 那种"实时生效 + 现场回滚"已弃用。
 - `SubPlot.hidden_keys`："属于本子图但隐藏"的曲线集。隐藏 = 移入 hidden_keys（仍在表里），
   删除 = visible/hidden_keys/indep/真值全清。工程子图 JSON 增加 `hidden` 字段往返。
-- 详见 `.workbuddy/memory/2026-11-17.md`；截图 `shot_v79_menu/x/y/colors.png`、`shot_v80_menu/y.png`、`shot_v81_menu.png`、`shot_v82_bm/view/zoom.png`。
+- 详见 `.workbuddy/memory/2026-11-17.md`；截图 `shot_v79_menu/x/y/colors.png`、`shot_v80_menu/y.png`、`shot_v81_menu.png`、`shot_v82_bm/view/zoom.png`、`shot_v83_bm/mgr/renamed.png`。
 
 原右键"设置横轴…""独立 Y 轴曲线…"两项**已移除**（横轴在更改曲线 X 页、独立轴在 Y 页"独立Y"列）；"3D 曲线…"入口仍保留。底层 `_ask_x` / `_ask_indep_axes` 方法保留作编程入口，只是不再挂菜单。
 
@@ -111,7 +111,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
 | `selftest_curveview.py` | **自测**，63 节 / 762 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v82.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v82.py` 出书签菜单 / 快跳子菜单 / 定位后主窗口三张图 |
+| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v83.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v82.py` 出书签菜单 / 定位后主窗口，`shot_v83.py` 出精简书签下拉 / 管理窗 / 改名后下拉 |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
@@ -271,7 +271,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | AB 键盘微调 | 方向键微调 A（拖过 B 后/Shift+方向键微调 B），按真实数据点步进 | `PlotCanvas.keyPressEvent` / `PlotArea.move_ab_key` |
 
 | 撤销/重做 | 快照式撤销：可见性、布局、筛选、显示方式、样式、标注、AB 模式；**文件增删、派生列、曲线处理、绘图区增删**也已纳入；`Ctrl+Z` / `Ctrl+Shift+Z` | `_record_undo/_restore_ui` |
-| A-B 区间书签 | 保存/切换常用 A-B 区间，管理对话框可应用/删除；**切换时自动把视野缩到 A-B**（非时间横轴按对应数据点算），书签菜单显示区间时长；**Ctrl+1~9** 快跳（视图菜单也有「切到书签」入口）；随工程保存 | `PlotArea.goto_ab_bookmark/zoom_to_ab` / `BookmarkDialog` |
+| A-B 区间书签 | 保存/切换常用 A-B 区间；**切换时自动把视野缩到 A-B**（非时间横轴按对应点算）；书签下拉**只显示名字**（起止/时长在管理窗看）；管理窗可**重命名**（名称列双击/F2 或「重命名」按钮，空名回退）；视图菜单**不再有**快跳子菜单/Ctrl+1~9；随工程保存 | `PlotArea.goto_ab_bookmark/zoom_to_ab` / `BookmarkDialog._on_item_changed` |
 | 统计报告 | 一键导出 Excel：汇总、每区 A-B 统计、区间书签；批量图片功能已有 | `export_report()` / `cvxlsx` |
 | 曲线处理 | 低通/高通/带通、滑动平均、重采样；生成独立数据组，随工程恢复 | `cvprocess` / `ProcessDialog` / `_append_processed_group` |
 | 测量 | 两点 Δx/Δy、当前可视 X 范围内的峰/谷标记；数值最多 2 位小数，标签紧凑为 `max (X, Y)` 并自动避开边界；快速定位最大/最小 | `PlotCanvas.start_measure/mark_extremes/zoom_to_extreme` |
@@ -419,7 +419,7 @@ python shot_v36.py
 ```bash
 cd C:\Users\zhouping\WorkBuddy\2026-11-15-10-37-18
 
-# 0) 确认当前基线：v81 = b12e82d，其上有 v82 书签定位修订
+# 0) 确认当前基线：v82 = 37c1dc6，其上有 v83 书签精简 + 重命名修订
 git status --short
 git log --oneline -3
 
@@ -522,5 +522,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v80 右键精简：去掉"设置横轴…""独立 Y 轴曲线…"两项（并入更改曲线对话框）；Y 页删除列加宽到 82px、按钮 58×24，高分屏不截字；selftest 753→755。**
 → **v81 去掉右键主菜单两条横分隔线（分组只剩一两项，横线反把菜单切碎）；"显示方式"子菜单内部那条保留；selftest 755→756。**
 → **v82 书签"切换即定位"：切书签自动把视野缩到 A-B（非时间横轴按对应点算），菜单显示时长，Ctrl+1~9 快跳 + 视图菜单动态子菜单；selftest 756→762。**
+→ **v83 书签精简：去掉视图菜单快跳子菜单/Ctrl+1~9（绘图区下拉已能切），下拉只显示书签名；管理窗加「重命名」（名称列可编辑、空名回退）；selftest 仍 762。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
