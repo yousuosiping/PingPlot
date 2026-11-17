@@ -4445,20 +4445,11 @@ try:
         _w62b.deleteLater()
         app.processEvents()
 
-    sp62.canvas.start_measure()
-    for _x, _y in ((10, 1010), (20, 1020)):
-        _p = sp62.canvas._plot.vb.mapViewToScene(QPointF(float(_x), float(_y)))
-        sp62.canvas._measure_point(sp62.canvas.mapFromScene(_p))
-    check("两点测量生成标记/差值",
-          len(sp62.canvas._measure_items) >= 2, "")
-    sp62.canvas.mark_extremes()
-    check("峰值/谷值标记已生成",
-          len(sp62.canvas._measure_items) >= 3, "")
-    sp62.canvas.zoom_to_extreme(True)
-    _vr = sp62.canvas._plot.vb.viewRange()
-    check("定位最大值改变视图", _vr[0][1] - _vr[0][0] < 100, "")
+    # 测量菜单只暴露「峰谷值」开关：点一次出标记、再点一次清除
     sp62.canvas._plot.vb.setRange(xRange=(10, 20), yRange=(1000, 1100))
-    sp62.canvas.mark_extremes()
+    sp62.canvas.toggle_extremes()
+    check("峰谷值：点一次生成标记",
+          bool(sp62.canvas._extreme_items), "")
     _ext_x = [it.pos().x() for it in sp62.canvas._extreme_items
               if isinstance(it, cv.pg.TextItem)]
     check("极值标记限制在可视 X 范围内",
@@ -4468,10 +4459,14 @@ try:
     check("极值标签紧凑且数值最多 2 位小数",
           bool(_ext_txt) and all(("max (" in t or "min (" in t)
                                 and "\n" not in t for t in _ext_txt), str(_ext_txt[:2]))
-    sp62.canvas.clear_measure()
-    check("清除测量标记后列表为空",
+    sp62.canvas.toggle_extremes()
+    check("峰谷值：再点一次清除标记",
           not sp62.canvas._measure_items
           and not sp62.canvas._extreme_items, "")
+    sp62.canvas.toggle_extremes()
+    check("峰谷值：清除后可再次标出",
+          bool(sp62.canvas._extreme_items), "")
+    sp62.canvas.toggle_extremes()   # 收尾清掉，免得污染后续断言
 
     # 重新载入：行数变化、样式保留
     _old62 = next(x for x in g62.series if x.name == "Alt")
@@ -4560,6 +4555,11 @@ try:
     check("右键主菜单没有横分隔线",
           not any(a.isSeparator() for a in _menu65.actions()),
           str([a.text() for a in _menu65.actions()]))
+    check("峰谷值直接在主菜单、无测量子菜单",
+          "峰谷值" in _acts65
+          and not any(a.text() == "测量" and a.menu() is not None
+                      for a in _menu65.actions()),
+          str(_acts65))
 
     dlg65 = cv.CurveConfigDialog(sp65, w65)
     check("更改曲线分 X/Y 两页",

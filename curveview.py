@@ -3078,6 +3078,16 @@ class PlotCanvas(pg.PlotWidget):
             self._measure_items.append(t)
             self._extreme_items.append(t)
 
+    def toggle_extremes(self) -> None:
+        """峰谷值开关：已有标记则清除，否则在当前可视范围标出最大/最小值。
+
+        右键主菜单「峰谷值」只暴露这一个开关；点一次出标记、再点一次收起。
+        """
+        if self._extreme_items:
+            self.clear_measure()
+        else:
+            self.mark_extremes()
+
     def zoom_to_extreme(self, want_max: bool = True) -> None:
         """在当前可视 X 范围内快速定位最大/最小值，并标出坐标。"""
         x0, x1 = self._visible_range()
@@ -5979,12 +5989,10 @@ class SubPlot(QFrame):
         act_st.setCheckable(True)
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
-        mm = m.addMenu("测量")
-        mm.addAction("两点差值…", self.canvas.start_measure)
-        mm.addAction("标出峰值/谷值", self.canvas.mark_extremes)
-        mm.addAction("定位最大值", lambda: self.canvas.zoom_to_extreme(True))
-        mm.addAction("定位最小值", lambda: self.canvas.zoom_to_extreme(False))
-        mm.addAction("清除测量标记", self.canvas.clear_measure)
+        # 测量简化为「峰谷值」单一开关，直接放主菜单、不再套子菜单：
+        # 点一次标出峰谷值、再点一次清除。两点差值/定位最大最小等底层
+        # 方法保留作编程入口，但不再挂菜单。
+        m.addAction("峰谷值", self.canvas.toggle_extremes)
         m.addAction("添加文字标注…", self._add_text_annotation)
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
