@@ -4225,6 +4225,19 @@ try:
     sp60.canvas.add_annotation("text", "world", 20, 1001)
     check("文字标注已加入", len(sp60.canvas._ann_items) == 2
           and len(sp60.canvas.annotation_state()) == 2, "")
+    _e0_60 = sp60.canvas._ann_items[0]
+    sp60.canvas._select_annotation(_e0_60)
+    check("点击文字标注高亮",
+          sp60.canvas._selected_ann is _e0_60
+          and _e0_60["label"].border.color().name() == cv.ACCENT.lower(),
+          _e0_60["label"].border.color().name())
+    sp60.canvas.set_annotation_text(_e0_60, "修改后的文字")
+    check("编辑文字标注内容",
+          "修改后的文字" in sp60.canvas.annotation_state()[0]["text"], "")
+    sp60.canvas._select_annotation(None)
+    check("取消选中恢复普通边框",
+          _e0_60["label"].border.color().name() == "#555555",
+          _e0_60["label"].border.color().name())
     proj60 = os.path.join(_root60, "p60.json")
     w60.save_project(proj60)
     w60b = cv.MainWindow()

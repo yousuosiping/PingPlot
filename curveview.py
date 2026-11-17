@@ -1948,6 +1948,7 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_mode = "two"       # one = 只有 A；two = A + B + 间隔
         self._hover_labels: dict[str, pg.TextItem] = {}   # 悬停读数（按曲线复用）
         self._ann_items: list[dict] = []
+        self._selected_ann: dict | None = None
         self._hover_last = 0.0
         self._ab_texts: list = []       # 图内的读数方框
         self._ab_axis_texts: list = []  # 轴刻度行的时间/间隔块（场景项）
@@ -3019,6 +3020,50 @@ class PlotCanvas(pg.PlotWidget):
         self._stacked = on
         self._refresh_labels()
 
+    def _ann_for_item(self, item):
+        """从场景 item 向上找到对应的标注 entry。"""
+        node = item
+        while node is not None:
+            for entry in self._ann_items:
+                if entry["group"] is node:
+                    return entry
+            node = node.parentItem()
+        return None
+
+    def _select_annotation(self, entry) -> None:
+        if self._selected_ann is entry:
+            return
+        if self._selected_ann is not None:
+            old = self._selected_ann
+            old["label"].border = pg.mkPen("#555555", width=1.0)
+            old["label"].fill = pg.mkBrush(250, 250, 250, 245)
+            old["label"].update()
+        self._selected_ann = entry
+        if entry is not None:
+            entry["label"].border = pg.mkPen(ACCENT, width=2.0)
+            entry["label"].fill = pg.mkBrush(223, 233, 247, 245)
+            entry["label"].update()
+
+    def set_annotation_text(self, entry, text: str) -> None:
+        """改标注文字（双击编辑走这里，测试也可直接调用）。"""
+        text = (text or "").strip()
+        if not text:
+            return
+        entry["ann"].text = text
+        entry["label"].setHtml(self._ann_html(entry["ann"]))
+        owner = getattr(self, "owner_sub", None)
+        if owner is not None:
+            owner.changed.emit()
+
+    def _edit_annotation(self, entry) -> None:
+        w = self.window()
+        if hasattr(w, "_record_undo"):
+            w._record_undo()
+        text, ok = QInputDialog.getText(
+            w, "编辑文字标注", "文字：", text=entry["ann"].text)
+        if ok and text.strip():
+            self.set_annotation_text(entry, text)
+
     def _ann_html(self, ann: Annotation) -> str:
         label = (ann.text or "标注").replace("\n", "<br>")
         size = max(8, int(round(self.eff_font_pt() - 1)))
@@ -3055,7 +3100,9 @@ class PlotCanvas(pg.PlotWidget):
         ann = Annotation("text", text, float(x), float(y),
                          color or "#111111", float(angle), 0.0, 0.0)
         group, label = self._make_ann_group(ann)
-        self._ann_items.append({"ann": ann, "group": group, "label": label})
+        entry = {"ann": ann, "group": group, "label": label}
+        self._ann_items.append(entry)
+        self._select_annotation(entry)
         self.setFocus()
 
     def clear_annotations(self) -> None:
@@ -3065,6 +3112,7 @@ class PlotCanvas(pg.PlotWidget):
             except RuntimeError:
                 pass
         self._ann_items = []
+        self._selected_ann = None
 
     def set_annotations(self, states: list[dict] | None) -> None:
         self.clear_annotations()
@@ -3101,7 +3149,19 @@ class PlotCanvas(pg.PlotWidget):
 
     def mousePressEvent(self, ev) -> None:    # noqa: N802
         self.setFocus()
+        item = self.itemAt(ev.position().toPoint())
+        self._select_annotation(self._ann_for_item(item))
         super().mousePressEvent(ev)
+
+    def mouseDoubleClickEvent(self, ev) -> None:      # noqa: N802
+        item = self.itemAt(ev.position().toPoint())
+        entry = self._ann_for_item(item)
+        if entry is not None:
+            self._select_annotation(entry)
+            self._edit_annotation(entry)
+            ev.accept()
+            return
+        super().mouseDoubleClickEvent(ev)
 
     def set_highlight(self, key: str | None) -> None:
         """提亮一条、压暗其余。几十条曲线同图时靠这个看清单条。"""
