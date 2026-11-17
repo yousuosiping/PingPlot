@@ -17,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import (QColor, QDropEvent, QMouseEvent, QPainter,
+from PySide6.QtGui import (QColor, QDropEvent, QKeyEvent, QMouseEvent, QPainter,
                            QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QPushButton
 
@@ -4273,6 +4273,13 @@ try:
         sp60b = w60b.area().subplots[0]
         check("标注随工程恢复",
               len(sp60b.canvas.annotation_state()) == 2, "")
+        sp60.canvas.add_annotation("text", "to delete", 30, 1002)
+        _n_ann = len(sp60.canvas._ann_items)
+        sp60.canvas.keyPressEvent(QKeyEvent(
+            QEvent.KeyPress, Qt.Key_Delete, Qt.NoModifier))
+        check("Del 删除选中的文字标注",
+              len(sp60.canvas._ann_items) == _n_ann - 1
+              and sp60.canvas._selected_ann is None, "")
     finally:
         w60b.close()
         w60b.deleteLater()
@@ -4407,6 +4414,11 @@ try:
               if isinstance(it, cv.pg.TextItem)]
     check("极值标记限制在可视 X 范围内",
           bool(_ext_x) and all(10 <= x <= 20 for x in _ext_x), str(_ext_x[:4]))
+    _ext_txt = [it.toPlainText() for it in sp62.canvas._extreme_items
+                if isinstance(it, cv.pg.TextItem)]
+    check("极值标签紧凑且数值最多 2 位小数",
+          bool(_ext_txt) and all(("max (" in t or "min (" in t)
+                                and "\n" not in t for t in _ext_txt), str(_ext_txt[:2]))
     sp62.canvas.clear_measure()
     check("清除测量标记后列表为空",
           not sp62.canvas._measure_items

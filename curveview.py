@@ -3003,7 +3003,7 @@ class PlotCanvas(pg.PlotWidget):
             self._measure_items.append(item)
         dx, dy = xb - xa, yb - ya
         mid = ((xa + xb) / 2.0, (ya + yb) / 2.0)
-        txt = pg.TextItem(f"Δx={_fmt_value(dx, 4)}  Δy={_fmt_value(dy, 4)}",
+        txt = pg.TextItem(f"Δx={_fmt_value(dx, 2)}  Δy={_fmt_value(dy, 2)}",
                           color="#111111", anchor=(0, 1),
                           fill=pg.mkBrush(250, 250, 250, 245),
                           border=pg.mkPen("#555555"))
@@ -3057,12 +3057,20 @@ class PlotCanvas(pg.PlotWidget):
         self._plot.vb.addItem(dot, ignoreBounds=True)
         self._measure_items.append(dot)
         self._extreme_items.append(dot)
+        (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
+        xw, yh = max(1e-12, vx1 - vx0), max(1e-12, vy1 - vy0)
         for xv, yv, col, tag in labels:
+            left = xv > vx0 + xw * 0.82
+            low = yv > vy0 + yh * 0.82
+            ax, ay = (1 if left else 0), (0 if low else 1)
+            text = f"{tag} ({self._fmt_x_value(xv)}, {_fmt_value(yv, 2)})"
+            size = max(7, int(round(self.eff_font_pt() - 2)))
             t = pg.TextItem(
-                f"{tag}  X {self._fmt_x_value(xv)}\nY {_fmt_value(yv, 3)}",
-                color="#111111", anchor=(0, 1),
+                html=f"<span style='font-size:{size}pt'>{text}</span>",
+                color="#111111",
+                anchor=(ax, ay),
                 fill=pg.mkBrush(250, 250, 250, 240),
-                border=pg.mkPen(col, width=1.2))
+                border=pg.mkPen(col, width=1.0))
             t.setZValue(1000)
             t.setPos(xv, yv)
             self._plot.vb.addItem(t, ignoreBounds=True)
@@ -3165,7 +3173,29 @@ class PlotCanvas(pg.PlotWidget):
                         "x": x, "y": y, "color": ann.color})
         return out
 
+    def delete_selected_annotation(self) -> None:
+        entry = getattr(self, "_selected_ann", None)
+        if entry is None:
+            return
+        win = self.window()
+        if hasattr(win, "_record_undo"):
+            win._record_undo()
+        try:
+            self._plot.vb.removeItem(entry["group"])
+        except RuntimeError:
+            pass
+        if entry in self._ann_items:
+            self._ann_items.remove(entry)
+        self._selected_ann = None
+        owner = getattr(self, "owner_sub", None)
+        if owner is not None:
+            owner.changed.emit()
+
     def keyPressEvent(self, ev) -> None:      # noqa: N802
+        if ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self._selected_ann is not None:
+            self.delete_selected_annotation()
+            ev.accept()
+            return
         if ev.key() in (Qt.Key_Left, Qt.Key_Right):
             direction = -1 if ev.key() == Qt.Key_Left else 1
             area = getattr(getattr(self, "owner_sub", None), "owner_area", None)
@@ -5652,7 +5682,6 @@ class SubPlot(QFrame):
         mm.addAction("定位最小值", lambda: self.canvas.zoom_to_extreme(False))
         mm.addAction("清除测量标记", self.canvas.clear_measure)
         m.addAction("添加文字标注…", self._add_text_annotation)
-        m.addAction("清除本子图标注", self.canvas.clear_annotations)
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
         m.addAction("复制子图到剪贴板", self._copy_self)
