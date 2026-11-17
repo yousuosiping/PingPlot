@@ -1,8 +1,53 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v73**（`curveview.py` 10952 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 731 条全通过）
-> 最后更新：2026-11-16
+> 当前版本：**v73（回退后状态）**（`curveview.py` 10952 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **735 条全通过**）
+> 最后更新：**2026-11-17**
+> 当前提交：`eb93258`（revert 到 v73）；实验分支：`backup/v77-curve-dialog`
+
+---
+
+## 0. 交接摘要（先读这一节）
+
+### 当前状态
+
+- 工作树 = **v73**，最新提交 `eb93258`：从 v77 回退，**没有子图右键“更改曲线/子图曲线”功能**。
+- 自测基线：**735 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
+- 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
+- 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
+- 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 的曲线管理对话框实验；**不要默认切回去**。
+
+### 刚刚回退掉的东西
+
+用户试用后放弃的功能（v74～v77）：
+
+- 子图右键“子图曲线/更改曲线”；
+- 对话框里的勾选显示、位置列（X/Y/独立Y）、颜色/线型、删除；
+- 工作区右键列名的样式入口移除。
+
+回退后恢复 v73 行为：
+
+- 子图右键仍有“设置横轴…”“独立 Y 轴曲线…”；
+- 工作区右键列名仍打开 `CurveStyleDialog`。
+
+除非用户明确再次要求，**不要重新引入“更改曲线”对话框**。
+
+### 下一任最值得做的方向
+
+1. **两文件对比**（按时间对齐叠加/差值）——用户之前明确说暂不需要，做前先确认。
+2. **大 xlsx 优化**——用户说不是重点，别主动做。
+3. **打包/安装包**（PyInstaller 或类似）和崩溃日志收集。
+4. **UI 核心拆分**（`PlotCanvas/PlotArea/SubPlot`）——高回归风险，非必要不拆。
+5. 继续做用户逐条提出的 UI/交互小改动；保持小步提交、每步自测。
+
+### 用户偏好（很重要）
+
+- 一轮只做一条明确清单，按清单逐项验收；不要顺手重构无关代码。
+- 中文界面/注释/回复；注释要写“为什么”，不要只写“做了什么”。
+- 视觉改动要出截图（新建 `shot_vNN.py`，不覆盖旧脚本），用 `present_files` 展示。
+- 每次改动追加 `.workbuddy/memory/YYYY-MM-DD.md`，记录方法、坑、验证条数。
+- 不要申请 sandbox 权限升级；输出中文；提交信息中文，不要 Co-authored-by。
+- 测试偶尔在 Qt finalize 阶段返回 `0xC0000005`，但断言全绿；以 PASS/FAIL 和“全部通过”为准。
 
 ---
 
@@ -40,7 +85,7 @@ python curveview.py                       # 打开空窗
 python curveview.py --csv demo_flight.csv --select Alt,AirSpeed --rows 2 --cols 2
 ```
 
-CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--columns`、`--select`、
+CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--select`、
 `--rows`、`--cols`、`--keep-constant`、`--list-columns`、`--workdir`。
 `run_curveview.bat` 是双击启动器（支持把 CSV 拖上去）。
 
@@ -72,20 +117,20 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ## 4. 代码结构地图
 
-行号以 v26 为准（仅供定位，改动会漂移）。
+行号已严重漂移（原标注是 v26），**只用来找大致位置，实际请按符号搜索**。
 
 ### 4.1 数据层
 
 | 符号 | 行 | 说明 |
 |---|---|---|
-| `_read_table` | 1150 | 统一入口：按扩展名分流到文本 / xlsx，返回 header + 行 + 工作表备注 |
+| `_read_table` | — | 文本统一入口：解码 → 切行 → 清洗表头/数据行；xlsx 走独立流式路径 |
 | `_split_text_rows` | 892 | 编码、分隔符识别（逗号/分号/Tab/竖线/空白），跳过 `#` `//` 注释行 |
 | `_finalize_table` | 954 | 跳表头前杂行、判无表头、清洗/去重表头、补列裁空列 |
-| `_read_xlsx` | 1072 | 纯标准库解析 xlsx（zip+xml，含共享字符串/日期序列号/多工作表选数据最多的一张） |
+| `_xlsx_peek_header` / `_load_group_xlsx` | — | 标准库 xlsx：表头只读前 80 行；载入按选中列流式解析（旧整表 `_read_xlsx` 已在 v67 删除） |
 | `load_group` / `build_series` | 1274 / 1250 | 读成 `Group`；`build_series` 会**跳过常量列**（`CONST_UNIQUE_MAX`） |
 | `Group` | 684 | `uid / path / short / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")` |
 | `Series` | 663 | `key="uid/idx"`、`idx`、`name`、`y`、`color`、`lstyle`、`lo/hi` |
-| `PlotStyle` | 1397 | 字号(相对%)、线宽(相对%)、网格、边框、轴标题、logY、`legend_tag`、`y_label` |
+| `PlotStyle` | `cvmodel.py` | 字号(相对%)、线宽(相对%)、网格、边框、轴标题、logY、`legend_tag`、`y_label` |
 
 **列解析规则**：数值列进 `num`；能解析成时间的进 `times`（同时在 `x_any` 里带「（日期）」后缀）；
 `x_kind ∈ index/value/time`。横轴选择用**列名**（`x_sel`）而不是下标，跨文件通用。
@@ -303,7 +348,7 @@ python selftest_curveview.py      # 期望最后一行："全部通过"；正常
 python shot_v36.py
 ```
 
-- 断言写法：`check("描述", 条件, "失败时打印的值")`，按 `=== N. 标题 ===` 分节（1~39）。
+- 断言写法：`check("描述", 条件, "失败时打印的值")`，按 `=== N. 标题 ===` 分节（1~62）。
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
@@ -347,45 +392,63 @@ python shot_v36.py
 
 ## 9. 已知限制 / 可继续做的方向
 
-- **3D 无 OpenGL**：现在是正交投影自绘（旋转/缩放/网格/刻度都有），但没有光照、深度遮挡、
-  大数据量性能；若要 GL，建议做成「装了 PyOpenGL 才启用」的可选后端，别硬依赖。
-- **3D 无鼠标拾取**：悬停读数只在 2D 里有；3D 的 A/B 点能标，但不能拖。
-- **窄子图里 AB 三块会重叠**：按用户要求"允许重叠、不自动隐藏"，没有再压缩。
-- **3D 小尺寸时刻度会变少**：v26 起按格子大小每轴标 4~6 个，并用字体度量避让
-  （`_text_box`）；斜视角下会丢掉个别刻度数字，但不会再叠字。
-- **3D 视野留白**：盒外的刻度/轴名要求视野比盒子大一圈（`setRange(-2.1…2.1)`），
-  所以 3D 图比 2D 图显得"框小一点"；放大可用滚轮。
-- **工程文件不含窗口几何、列宽、缩放历史**；也不嵌入数据（依赖原 CSV 路径）。
-- **无 CI**：测试都靠本机 offscreen；建议接手后先跑一遍基线。
-- **性能**：10 万行以上未专门优化；`_read_table` 是逐行解析。
-- **无 undo/redo**，清空/删除类操作直接生效（有确认框的只有布局缩小）。
+- **无 OpenGL**：3D 是纯 Qt 正交投影，无光照/深度遮挡；不要 import pyqtgraph.opengl。
+- **3D 无鼠标拾取**：3D 的 A/B 点不能拖；大数据量 3D 未专门优化。
+- **xlsx 仍是标准库流式路径**：超大宽表（300MB+、上亿 XML）慢是预期行为，不是死循环；
+  用户明确说 xlsx 不是重点。
+- **工程不嵌数据**：只存文件路径；文件搬家时用“重新定位数据文件…”或载入工程时选目录。
+- **撤销**：快照式，覆盖可见性/布局/筛选/样式/标注/AB/文件增删/派生/处理/绘图区增删；
+  曲线数据本身（大数组）不做深拷贝，不要在撤销栈里放会修改原数组的操作。
+- **两文件对比**：尚未实现（用户之前明确说暂不需要）。
+- **打包**：目前是源码 + `run_curveview.bat`，还没有 exe/安装器。
+- **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
+  下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
+- **测试**：`selftest_curveview.py` 是 62 节 / 735 条，offscreen；Windows 退出阶段偶发
+  `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ---
 
 ## 10. 接手后的第一件事（建议流程）
 
 ```bash
-cd <项目目录>
+cd C:\Users\zhouping\WorkBuddy\2026-11-15-10-37-18
 
-# 0) 仓库已就绪（main 分支，基线 tag = v25-handover）；先确认工作区干净
-git status --short                  # 应无输出
+# 0) 确认工作区干净，当前应是 eb93258 / v73
+git status --short
 git log --oneline -3
 
-# 1) 基线：编译 + 自测
+# 1) 基线：编译、lint、自测
 python -m py_compile curveview.py selftest_curveview.py
-python selftest_curveview.py        # 记下 PASS 条数与"全部通过"，退出码应为 0
+python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py
+python selftest_curveview.py        # 期望 735 条 PASS，最后一行“全部通过”
 
-# 2) 看一眼现状
-python shot_v36.py                  # 出 2 张图：不规则布局/3D 长方体
+# 2) 跑一个截图脚本看 UI（不要覆盖旧 shot 脚本）
+python shot_v36.py
 ```
 
 改动时请遵守：
 
 1. **最小改动**：只碰被点名的行为，别顺手重构（用户会逐条验收）。
 2. **改完必跑自测**，并核对 PASS 条数只增不减（新功能请补 `check(...)`）。
-3. **涉及视觉的改动出截图**（`shot_vNN.py`，新建一个，别覆盖旧脚本），用 `present_files` 展示。
+3. **涉及视觉的改动出截图**（新建 `shot_vNN.py`，不要覆盖旧脚本），用 `present_files` 展示。
 4. **写日志**：每次改动追加到 `.workbuddy/memory/YYYY-MM-DD.md`（改了哪些方法、踩了什么坑、验证结果）。
-5. 界面文案、注释、回复一律**中文**；注释里保留"为什么这么做"的理由（现有代码风格如此）。
+5. 界面文案、注释、回复一律**中文**；注释里保留“为什么这么做”的理由。
+6. 文件统一 CRLF；不要申请 sandbox 权限升级；提交信息中文、不要 Co-authored-by。
+
+### 快速定位常用入口
+
+| 需求 | 入口 |
+|---|---|
+| 载入数据 / 列裁剪 | `MainWindow.load_paths` / `peek_columns` / `ColumnSelectDialog` |
+| 图表区 / 子图 | `PlotArea` / `SubPlot` / `PlotCanvas` |
+| 子图右键菜单 | `SubPlot._build_menu` |
+| 曲线隐藏/移除 | `SubPlot.clear_curves`（v73 没有“更改曲线”对话框） |
+| 横轴 / 独立轴 | `SubPlot._ask_x` / `_ask_indep_axes` |
+| 文字标注 | `PlotCanvas.add_annotation` / `delete_selected_annotation` |
+| A-B 统计 | `PlotArea._ab_rows` / `MainWindow._fill_ab_table` |
+| 曲线处理 | 文件菜单 / 组右键 `_ask_process` |
+| 工程存取 | `_project_dict` / `load_project` / `_apply_project` |
+| 撤销 | `_record_undo` / `_restore_ui` |
 
 ---
 
@@ -446,5 +509,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v71 补上曲线处理入口：文件菜单和工作区组右键都能打开对话框；组右键补“重新载入该文件”
 → v72 修复处理结果永远像 SysTime、清除测量标记、可视范围极值坐标
 → **v73 测量值最多 2 位小数；极值标签压成一行 `max (X, Y)` 并避开边界；移除“清除本子图标注”菜单，文字标注改用 Delete 删除。**
+→ v74～v77 试验“子图右键隐藏/删除/更改曲线”对话框（勾选、位置列、颜色线型、删除）；用户试用后放弃，已整体回退到 v73。实验保留在 `backup/v77-curve-dialog`，**不要默认恢复**。
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
