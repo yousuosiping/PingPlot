@@ -8478,6 +8478,12 @@ class MainWindow(QMainWindow):
         m_file.addAction(act_report)
         self.addAction(act_report)
 
+        act_proc = QAction("曲线处理（滤波/平滑/重采样）…", self)
+        act_proc.setToolTip("低通/高通/带通/滑动平均/重采样，生成新的数据组")
+        act_proc.triggered.connect(lambda: self._ask_process())
+        m_file.addAction(act_proc)
+        self.addAction(act_proc)
+
         act_data = QAction("导出数据…", self)
         act_data.setShortcut(QKeySequence("Ctrl+Shift+E"))
         act_data.setToolTip("导出勾选的曲线数据为 CSV（可选 A-B 区间）")
@@ -9548,6 +9554,9 @@ class MainWindow(QMainWindow):
             return menu
         if data and data[0] == "group":
             g = self._group_by_uid(data[1])
+            menu.addAction("重新载入该文件", lambda: self.reload_group(g))
+            menu.addAction("曲线处理（滤波/平滑/重采样）…",
+                           lambda: self._ask_process(g))
             menu.addAction("自定义数据…", lambda: self.open_derived_dialog(g))
             menu.addAction("设置 X 轴数据列…", lambda: self._ask_group_x(data[1]))
             menu.addAction("从工作区移除该文件", lambda: self.remove_group(data[1]))
@@ -10083,6 +10092,9 @@ class MainWindow(QMainWindow):
         if not self._groups:
             self._flash("先载入数据再做曲线处理", 5000)
             return
+        if group is None:
+            a = self.area()
+            group = a.data_source_of(a.active) if a is not None else None
         if group is None:
             group = self._groups[0]
         dlg = ProcessDialog(group, self)
