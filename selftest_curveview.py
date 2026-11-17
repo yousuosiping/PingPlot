@@ -2608,7 +2608,7 @@ try:
     w27.close()
     w27.deleteLater()
 
-    # --- 筛选按数据源：各存一套、互不误伤 ---
+    # --- 筛选整区跨数据源：按横轴区间同步裁剪 ---
     w27b = cv.MainWindow()
     w27b.resize(1100, 760)
     w27b.show()
@@ -2619,8 +2619,6 @@ try:
     app.processEvents()
     g_bj2, g_oth2 = w27b._groups
     sp_a, sp_b = a27b.subplots
-    # 每个格子只画自己那份数据的 Alt（select_columns 会把所有文件的同名列都勾上，
-    # 那样两格的数据源就分不清了）
     sp_a.visible = {s.key for s in g_bj2.series if s.name == "Alt"}
     sp_a.refresh()
     sp_b.visible = {s.key for s in g_oth2.series if s.name == "Alt"}
@@ -2633,40 +2631,74 @@ try:
     app.processEvents()
     m_bj = a27b._masks[g_bj2.uid]
     m_oth = a27b._masks[g_oth2.uid]
-    check("筛选只作用当前数据源", int(m_bj.sum()) < int(m_bj.size) and bool(m_oth.all()),
+    check("筛选同时作用两个数据源（横轴区间）",
+          0 < int(m_bj.sum()) < int(m_bj.size)
+          and 0 < int(m_oth.sum()) < int(m_oth.size),
           f"bj {int(m_bj.sum())}/{m_bj.size} other {int(m_oth.sum())}/{m_oth.size}")
-    check("异源子图数据行数不变",
-          len(a27b.subplots[1].canvas._data[sorted(a27b.subplots[1].canvas._data)[0]][0]) == n_oth,
+    check("异源子图数据行数跟着变少",
+          len(a27b.subplots[1].canvas._data[sorted(a27b.subplots[1].canvas._data)[0]][0]) < n_oth,
           str(len(a27b.subplots[1].canvas._data[sorted(a27b.subplots[1].canvas._data)[0]][0])))
-    check("筛选按钮说明带当前数据源的条件数", "1" in a27b.btn_filter.toolTip(),
-      a27b.btn_filter.toolTip()[:40])
-    # 切到另一个数据源：列名清单与条件都跟着换
+    check("筛选按钮说明带条件数和跨源提示",
+          "1" in a27b.btn_filter.toolTip()
+          and "跨数据源" in a27b.btn_filter.toolTip(),
+          a27b.btn_filter.toolTip()[:60])
+    # 切换活动子图，整区规则不跟着换
     a27b.set_active(a27b.subplots[1])
     app.processEvents()
-    check("切到异源子图：可筛选列换成那边的列",
-          a27b.filter_columns() == list(g_oth2.header),
-          str(a27b.filter_columns()))
-    check("切到异源子图：条件数是那边自己的（0）", a27b.filter_rules == [],
-          str(a27b.filter_rules))
-    check("切到异源子图：原数据源的筛选仍然生效",
-          int(a27b._masks[g_bj2.uid].sum()) < int(a27b._masks[g_bj2.uid].size), "")
+    check("换活动子图后整区规则仍在",
+          [r.col for r in a27b.filter_rules] == ["Mach"],
+          str([r.col for r in a27b.filter_rules]))
+    # 自定义横轴：另一源没有该列 → 跳过、不筛
+    sp_a.x_sel = "Mach"
+    sp_a.refresh()
+    a27b.set_active(sp_a)
+    app.processEvents()
+    a27b.apply_filter_rules([cv.FilterRule("Mach", "gt", 0.5)], source=g_bj2)
+    app.processEvents()
+    check("源没有当前横轴列时跳过该源",
+          bool(a27b._masks[g_oth2.uid].all()), "")
+    sp_a.x_sel = cv.X_AUTO
+    sp_a.refresh()
+    a27b.set_active(sp_a)
+    app.processEvents()
+    # 换成另一数据源作依据：规则/源路径切换
     a27b.apply_filter_rules([cv.FilterRule("Pitch", "gt", 0.0)], source=g_oth2)
     app.processEvents()
-    check("两边各有一套条件、各筛各的",
-          int(a27b._masks[g_bj2.uid].sum()) < int(a27b._masks[g_bj2.uid].size)
-          and int(a27b._masks[g_oth2.uid].sum()) < int(a27b._masks[g_oth2.uid].size),
-          f"bj {int(a27b._masks[g_bj2.uid].sum())} other {int(a27b._masks[g_oth2.uid].sum())}")
-    # 工程存取：按数据源恢复条件
+    check("筛选依据数据源可切换",
+          a27b._filter_source_path.endswith(os.path.basename(OTH))
+          and [r.col for r in a27b.filter_rules] == ["Pitch"], "")
+    # 筛选对话框里可直接选依据数据源
+    _fd27b = cv.FilterDialog(
+        ["Alt", "Mach"], [],
+        sources=[(g_bj2.uid, "bj", ["Alt", "Mach"]),
+                 (g_oth2.uid, "oth", ["Alt", "Pitch"])],
+        source_uid=g_oth2.uid)
+    check("筛选对话框默认依据数据源/列正确",
+          _fd27b.source_combo.currentText() == "oth"
+          and _fd27b.table.cellWidget(0, 1).currentText() in ("Alt", "Pitch"),
+          _fd27b.source_combo.currentText())
+    _fd27b.source_combo.setCurrentIndex(0)
+    app.processEvents()
+    check("切换依据数据源后列清单跟着换",
+          _fd27b.table.cellWidget(0, 1).currentText() in ("Alt", "Mach"),
+          _fd27b.table.cellWidget(0, 1).currentText())
+    _fd27b.deleteLater()
+
+    # 工程存取：整区一套规则 + 依据源 + 横轴
     proj27 = os.path.join(_root27, "p27.json")
-    check("带分源筛选的工程可保存", bool(w27b.save_project(proj27)), "")
+    check("带跨源筛选的工程可保存", bool(w27b.save_project(proj27)), "")
     w27c = cv.MainWindow()
     w27c.show()
     ok27 = w27c.load_project(proj27)
     app.processEvents()
     a27c = w27c.area()
-    check("工程载入后两套筛选都在",
-          ok27 and all(len(a27c._rules_of(g)) == 1 for g in w27c._groups),
-          str({g.tag: [r.describe() for r in a27c._rules_of(g)] for g in w27c._groups}))
+    check("工程载入后跨源规则/依据源恢复",
+          ok27 and [r.col for r in a27c.filter_rules] == ["Pitch"]
+          and a27c._filter_source_path.endswith(os.path.basename(OTH)),
+          f"{[r.col for r in a27c.filter_rules]}/{a27c._filter_source_path}")
+    check("工程载入后两个数据源都按横轴裁剪",
+          all(0 < int(a27c._masks[g.uid].sum()) < int(a27c._masks[g.uid].size)
+              for g in w27c._groups), "")
     w27c.close()
     w27c.deleteLater()
     w27b.close()
@@ -3976,6 +4008,16 @@ try:
     check("3D 右键有视角预设菜单",
           any(a.text() == "3D 视角" and a.menu() is not None
               for a in menu54.actions()), "")
+    sp54._show_3d("Roll", "Alt", "Pitch")
+    app.processEvents()
+    a54 = w54.area()
+    a54.apply_filter_rules([cv.FilterRule("Alt", "gt", 2000.0)], source=g54)
+    app.processEvents()
+    check("3D 筛选按 3D 的 X 列算横轴",
+          a54._filter_x_sel == "Roll"
+          and 0 < int(a54._masks[g54.uid].sum()) < int(a54._masks[g54.uid].size),
+          f"{a54._filter_x_sel}/{int(a54._masks[g54.uid].sum())}")
+    a54.apply_filter_rules([])
 finally:
     w54.close()
     w54.deleteLater()

@@ -3708,17 +3708,33 @@ class FilterDialog(QDialog):
     """数据筛选规则编辑器（条件之间是与的关系）。"""
 
     def __init__(self, columns: list[str], rules: list[FilterRule], parent=None,
-                 source_name: str = "") -> None:
+                 source_name: str = "",
+                 sources: list[tuple[str, str, list[str]]] | None = None,
+                 source_uid: str = "") -> None:
         super().__init__(parent)
-        self.setWindowTitle("数据筛选（只作用于同一数据源的子图）")
-        self.setMinimumSize(560, 360)
+        self.setWindowTitle("数据筛选（整区跨数据源，按横轴区间生效）")
+        self.setMinimumSize(560, 390)
         self._columns = list(columns)
         self._source_name = source_name
+        self._sources = list(sources or [])
+        self._source_uid = source_uid or (self._sources[0][0] if self._sources else "")
+        self._saved_rules: dict[str, list[FilterRule]] = {
+            self._source_uid: list(rules)}
 
         lay = QVBoxLayout(self)
-        who = f"当前数据源：{source_name}　" if source_name else ""
-        tip = QLabel(who + "条件只作用在和当前子图同一数据源的子图上；"
-                     "每个数据源各有一套条件，切到别的数据源时显示/编辑的是那一套。")
+        if self._sources:
+            row_src = QHBoxLayout()
+            row_src.addWidget(QLabel("筛选依据数据源："))
+            self.source_combo = QComboBox()
+            for uid, tag, _cols in self._sources:
+                self.source_combo.addItem(tag, uid)
+            at = max(0, self.source_combo.findData(self._source_uid))
+            self.source_combo.setCurrentIndex(at)
+            self.source_combo.currentIndexChanged.connect(self._switch_source)
+            row_src.addWidget(self.source_combo, 1)
+            lay.addLayout(row_src)
+        tip = QLabel("规则在所选数据源上计算，转成横轴区间后作用于整个绘图区的"
+                     "所有数据源；没有该横轴列的数据源会跳过、不筛选。")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(tip)
@@ -3755,10 +3771,28 @@ class FilterDialog(QDialog):
         box.rejected.connect(self.reject)
         lay.addWidget(box)
 
+        self._rebuild_rules(rules)
+
+    def _rebuild_rules(self, rules: list[FilterRule]) -> None:
+        self.table.setRowCount(0)
         for r in rules:
             self._add_rule(r)
         if self.table.rowCount() == 0 and self._columns:
             self._add_rule(FilterRule(self._columns[0], "between"))
+
+    def _switch_source(self, _idx: int) -> None:
+        """切换依据数据源：保存当前规则，换成该源的列和它自己的草稿。"""
+        if self._source_uid:
+            self._saved_rules[self._source_uid] = self.rules()
+        uid = self.source_combo.currentData()
+        self._source_uid = str(uid)
+        cols = next((c for u, _t, c in self._sources if u == uid), [])
+        self._columns = list(cols)
+        self._source_name = next((t for u, t, _c in self._sources if u == uid), "")
+        self._rebuild_rules(self._saved_rules.get(self._source_uid, []))
+
+    def selected_uid(self) -> str:
+        return self._source_uid
 
     def _add_rule(self, rule: FilterRule) -> None:
         r = self.table.rowCount()
@@ -5246,9 +5280,12 @@ class PlotArea(QWidget):
         self.default_style = PlotStyle()
 
         # 数据筛选：**按数据源各存一套规则**（列名跟着各自的文件走）。
-        # filter_rules 始终是"当前子图数据源"的那一套，外部读它即可。
+        # v56：整区一套跨数据源规则，作用在"筛选依据数据源"上，再转成横轴区间
         self.filter_rules: list[FilterRule] = []
-        self._rules_by_src: dict[str, list[FilterRule]] = {}   # 数据文件绝对路径 -> 规则
+        self._filter_source_path: str = ""
+        self._filter_x_sel: str = X_AUTO
+        # 旧工程兼容：每个数据源各一套（新逻辑不用它）
+        self._rules_by_src: dict[str, list[FilterRule]] = {}
         self._filter_ver = 0
         self._masks: dict[str, np.ndarray] = {}   # 最近一次算出的行掩码（按组）
 
@@ -5399,7 +5436,7 @@ class PlotArea(QWidget):
 
         # —— 数据分析：筛选 / 频谱 / 游标（小图标按钮，悬停看说明）——
         self.btn_filter = self._icon_btn(
-            "filter", "筛选数据（只作用于和当前子图同一数据源的子图）")
+            "filter", "筛选数据（整区跨数据源，按横轴区间生效）")
         self.btn_filter.clicked.connect(self._open_filter_dialog)
         h.addWidget(self.btn_filter)
 
@@ -5632,7 +5669,7 @@ class PlotArea(QWidget):
         self._sync_spins()
         self.sync_link_now()
         self._queue_align()     # 新的行列意味着新的列分组
-        if self._rules_by_src or self.filter_rules:
+        if self.filter_rules:
             self._push_filter()
         if self.ab_on:          # 新格子也要有线，且位置跟全区一致
             self._sync_ab_all()
@@ -5810,8 +5847,7 @@ class PlotArea(QWidget):
         self._groups = groups
         # 换了数据：掩码要按新的列/行重算，版本号也变（签名失效，曲线重切）
         self._filter_ver += 1
-        g = self.filter_source()
-        self.filter_rules = self._rules_of(g) if g is not None else []
+        # v56：整区一套规则，换数据源不重算/不清空；源路径仍在
         masks = self._compute_filter_masks()
         for sp in self.subplots:
             sp.set_filter(masks, self._filter_ver)
@@ -5878,22 +5914,91 @@ class PlotArea(QWidget):
         else:
             self._rules_by_src.pop(key, None)
 
+    @staticmethod
+    def _x_col_for(g: Group, sel: str) -> tuple[int | None, bool]:
+        """把横轴选择落到某组：返回 (列下标/None, 是否有这一列)。"""
+        if sel == X_INDEX:
+            return None, True
+        if sel in ("", X_AUTO):
+            return g.x_idx, True
+        for i, n in g.x_any:
+            if n == sel:
+                return i, True
+        return None, False
+
     def _compute_filter_masks(self) -> dict[str, np.ndarray]:
-        """给每个数据源算行掩码：**只用它自己那套规则**。"""
-        masks: dict[str, np.ndarray] = {}
+        """整区筛选：源数据规则 → 横轴区间 → 各源按自己的横轴取值裁剪。
+
+        没有当前横轴列的数据源跳过（全 True），不参与筛选。
+        """
+        masks = {g.uid: np.ones(g.rows, dtype=bool) for g in self._groups}
+        if not self.filter_rules or not self._filter_source_path:
+            self._masks = masks
+            return masks
+        src = next((g for g in self._groups
+                    if os.path.abspath(g.path) == self._filter_source_path), None)
+        if src is None:
+            self._masks = masks
+            return masks
+        # 1) 在源数据上算条件命中行；列不存在/非数值的规则跳过
+        hit = np.ones(src.rows, dtype=bool)
+        used = 0
+        for r in self.filter_rules:
+            idx = next((i for i, n in enumerate(src.header) if n == r.col), None)
+            if idx is None or src.num[idx] is None:
+                continue
+            hit &= r.apply(src.num[idx])
+            used += 1
+        if not used:
+            self._masks = masks
+            return masks
+        sel = self._filter_x_sel
+        xi, ok = self._x_col_for(src, sel)
+        if not ok:
+            self._masks = masks
+            return masks
+        xs, kind, _ = src.x_arr(xi)
+        hit &= np.isfinite(xs)
+        idx = np.flatnonzero(hit)
+        if idx.size == 0:
+            masks = {g.uid: np.zeros(g.rows, dtype=bool) for g in self._groups}
+            self._masks = masks
+            return masks
+        # 2) 命中行 → 连续 x 区间
+        splits = np.where(np.diff(idx) > 1)[0]
+        starts = np.r_[0, splits + 1]
+        ends = np.r_[splits, idx.size - 1]
+        intervals: list[tuple[float, float]] = []
+        for a, b in zip(starts, ends):
+            seg = xs[idx[a:b + 1]]
+            lo, hi = float(np.nanmin(seg)), float(np.nanmax(seg))
+            if np.isfinite(lo) and np.isfinite(hi):
+                intervals.append((min(lo, hi), max(lo, hi)))
+        intervals.sort()
+        merged: list[tuple[float, float]] = []
+        for lo, hi in intervals:
+            if merged and lo <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+            else:
+                merged.append((lo, hi))
+        if len(merged) > 2000:          # 极端碎片化：退化成整体范围，避免卡死
+            merged = [(min(lo for lo, _ in merged), max(hi for _, hi in merged))]
+        # 3) 每个数据源按自己的横轴裁
         for g in self._groups:
-            rules = self._rules_of(g)
-            m = np.ones(g.rows, dtype=bool)
-            for r in rules:
-                idx = next((i for i, n in enumerate(g.header) if n == r.col), None)
-                if idx is None:
-                    continue            # 该数据源没这一列：这条规则对它不生效
-                a = g.num[idx]
-                if a is None:
-                    continue            # 非数值列不能比大小
-                m &= r.apply(a)
+            gxi, has = self._x_col_for(g, sel)
+            if not has:
+                continue                    # 没有当前横轴列：跳过该源
+            gx, gkind, _ = g.x_arr(gxi)
+            if gkind != kind:
+                continue                    # 横轴类型不一致：跳过
+            m = np.zeros(g.rows, dtype=bool)
+            finite = np.isfinite(gx)
+            if merged:
+                m = finite & ((gx >= merged[0][0]) & (gx <= merged[0][1]))
+                for lo, hi in merged[1:]:
+                    m |= finite & (gx >= lo) & (gx <= hi)
             masks[g.uid] = m
-        self._masks = masks             # 统计行要按同一套掩码取真值列
+        self._masks = masks
         return masks
 
     def _push_filter(self, masks: dict[str, np.ndarray] | None = None) -> None:
@@ -5904,71 +6009,69 @@ class PlotArea(QWidget):
 
     def _open_filter_dialog(self) -> None:
         g = self.filter_source()
-        cols = self.filter_columns()
+        if self._filter_source_path:
+            hit = next((gr for gr in self._groups
+                        if os.path.abspath(gr.path) == self._filter_source_path), None)
+            if hit is not None:
+                g = hit
+        cols = [n for n in g.header if n] if g is not None else self.filter_columns()
         if not cols:
             self._notify("还没有可筛选的数据列，先载入数据")
             return
-        # 对话框改的是"当前数据源自己的那套规则"；别的数据源的规则原样保留
-        rules = self._rules_of(g) if g is not None else list(self.filter_rules)
-        dlg = FilterDialog(cols, rules, self, source_name=g.tag if g is not None else "")
+        sources = [(gr.uid, gr.tag, [n for n in gr.header if n])
+                   for gr in self._groups]
+        src_uid = g.uid if g is not None else (
+            sources[0][0] if sources else "")
+        dlg = FilterDialog(cols, list(self.filter_rules), self,
+                           source_name=g.tag if g is not None else "",
+                           sources=sources, source_uid=src_uid)
         if dlg.exec() != QDialog.Accepted:
             return
-        self.apply_filter_rules(dlg.rules(), source=g)
+        src = next((gr for gr in self._groups if gr.uid == dlg.selected_uid()), g)
+        self.apply_filter_rules(dlg.rules(), source=src)
 
     def apply_filter_rules(self, rules: list[FilterRule],
                            source: Group | None = None) -> None:
-        """设定某个数据源的筛选规则，并让全区按各自的规则重切数据。"""
-        rules = [r for r in rules if r.col]
+        """整区一套规则：规则在 source 上算，转成横轴区间作用于所有数据源。"""
+        rules = _dedupe_rules([r for r in rules if r.col])
         src = source or self.filter_source()
-        if source is None:
-            # 老调用没有数据源：每条规则挂到所有"有这一列"的数据源上
-            self.filter_rules = _dedupe_rules(rules)
-            self._rules_by_src.clear()
-            for g in self._groups:
-                hit = [replace(r, by_group={}) for r in self.filter_rules
-                       if r.col in g.header]
-                self._set_rules_of(g, _dedupe_rules(hit))
+        self.filter_rules = rules
+        self._filter_source_path = os.path.abspath(src.path) if src is not None else ""
+        sp = self.active or (self.subplots[0] if self.subplots else None)
+        if sp is not None and sp._in_3d and sp._3d_cols:
+            # 3D 页：横轴条件按 3D 的 X 列算，再按行掩码裁三维点
+            self._filter_x_sel = sp._3d_cols[0]
         else:
-            self._set_rules_of(src, _dedupe_rules(rules))
-            self.filter_rules = self._rules_of(src)
+            self._filter_x_sel = sp.x_sel if sp is not None else X_AUTO
         self._filter_ver += 1
         masks = self._compute_filter_masks()
         self._push_filter(masks)
         self._sync_filter_btn()
-        targets = self.source_subplots(src)
-        if src is not None and self.filter_rules:
-            kept = int(masks[src.uid].sum())
-            self._notify(f"筛选（{src.tag}）：{len(self.filter_rules)} 个条件，"
-                         f"作用 {len(targets)} 个子图，"
-                         f"保留 {_fmt_count(kept)}/{_fmt_count(src.rows)} 行")
-        elif self.filter_rules:
-            kept = sum(int(m.sum()) for m in masks.values())
-            total = sum(g.rows for g in self._groups)
-            self._notify(f"筛选：{len(self.filter_rules)} 个条件，"
-                         f"保留 {_fmt_count(kept)}/{_fmt_count(total)} 行")
-        else:
-            self._notify("已清除数据筛选")
+        if src is not None and rules:
+            kept = int(masks.get(src.uid, np.array([], dtype=bool)).sum())
+            self._notify(f"跨数据源筛选（依据 {src.tag}）：{len(rules)} 个条件，"
+                         f"{src.tag} 命中 {kept}/{src.rows} 行；"
+                         "其他数据源按横轴区间同步裁剪")
+        elif src is not None:
+            self._notify("已清除筛选")
         self.changed.emit()
-        self._ab_update()
 
     def on_active_source_changed(self) -> None:
-        """当前子图换到另一个数据源：按钮/条件换成那个数据源自己的一套。"""
-        g = self.filter_source()
-        self.filter_rules = self._rules_of(g) if g is not None else []
+        """换活动子图/数据源：筛选是整区一套，不跟着换，只刷新按钮和 AB。"""
         self._sync_filter_btn()
         self._ab_update()
 
     def _sync_filter_btn(self) -> None:
-        src = self.filter_source()
-        rules = self._rules_of(src) if src is not None else self.filter_rules
-        n = len(rules)
-        # 图标按钮不写文字：条件数放进 tooltip（原来"筛选 2…"会被按钮宽度截掉）
-        tip = ("筛选数据（只作用于和当前子图同一数据源的子图；"
-               "换到别的数据源时，显示/编辑的是那边自己的一套条件）")
+        src = next((g for g in self._groups
+                    if os.path.abspath(g.path) == self._filter_source_path), None)
+        n = len(self.filter_rules)
+        tip = ("整区跨数据源筛选：规则在“筛选依据数据源”上计算，转成横轴区间后"
+               "作用于本区所有数据源；没有该横轴列的数据源跳过。")
         if n:
             tip = f"已设 {n} 个筛选条件\n" + tip
-            tip += "\n当前数据源：" + (src.tag if src is not None else "—")
-            tip += "\n当前条件：\n" + "\n".join("· " + r.describe() for r in rules)
+            tip += "\n依据数据源：" + (src.tag if src is not None else "—")
+            tip += f"\n横轴：{self._filter_x_sel or '自动时间列'}"
+            tip += "\n条件：\n" + "\n".join("· " + r.describe() for r in self.filter_rules)
         self.btn_filter.setToolTip(tip)
 
     # -- AB 区间分析 ----------------------------------------------------
@@ -8354,15 +8457,11 @@ class MainWindow(QMainWindow):
             "name": a.area_name, "rows": a.rows, "cols": a.cols,
             "row_counts": a.row_counts, "col_counts": a.col_counts,
             "style": asdict(a.default_style),
-            # 筛选：每个数据源一套（键是文件绝对路径）；"filter" 保留当前数据源
-            # 的那一套，兼容旧工程文件
+            # v56：整区一套跨源规则 + 依据数据源 + 计算时的横轴
             "filter": [{"col": r.col, "op": r.op, "v1": r.v1, "v2": r.v2}
                        for r in a.filter_rules],
-            "filter_by_src": {
-                path: [{"col": r.col, "op": r.op, "v1": r.v1, "v2": r.v2}
-                       for r in rules]
-                for path, rules in a._rules_by_src.items() if rules
-            },
+            "filter_source": a._filter_source_path,
+            "filter_x": a._filter_x_sel,
             "ab": {"on": bool(a.ab_on), "mode": a.ab_mode,
                    "a": float(a.ab_a), "b": float(a.ab_b)},
             "truth": truth,
@@ -8765,24 +8864,7 @@ class MainWindow(QMainWindow):
         st = ad.get("style")
         if st:
             a.apply_style(PlotStyle(**self._style_kw(st)))
-        by_src = ad.get("filter_by_src") or {}
-        if by_src:
-            # 新格式：每个数据源各恢复各的规则（按绝对路径对回去）
-            for g in a._groups:
-                recs = by_src.get(os.path.abspath(g.path)) or []
-                rules = [FilterRule(str(r.get("col", "")), str(r.get("op", "between")),
-                                    float(r.get("v1", 0.0)), float(r.get("v2", 0.0)))
-                         for r in recs if r.get("col")]
-                if rules:
-                    a.apply_filter_rules(rules, source=g)
-            g0 = a.filter_source()
-            a.filter_rules = a._rules_of(g0) if g0 is not None else []
-            a._sync_filter_btn()
-        else:
-            rules = [FilterRule(r.get("col", ""), r.get("op", "between"),
-                                float(r.get("v1", 0.0)), float(r.get("v2", 0.0)))
-                     for r in (ad.get("filter") or []) if r.get("col")]
-            a.apply_filter_rules(rules)
+        # 筛选延后到子图状态恢复之后再算：x_sel 可能来自工程
         for sp, sd in zip(a.subplots, ad.get("subplots") or []):
             self._apply_subplot_state(sp, sd)
         for sd in (ad.get("parked") or []):
@@ -8796,6 +8878,28 @@ class MainWindow(QMainWindow):
             except (TypeError, ValueError):
                 ai = 0
             a.set_active(a.subplots[max(0, min(ai, len(a.subplots) - 1))])
+        # v56：整区跨源筛选。旧工程 filter_by_src 取第一份非空规则 + 对应源。
+        recs = ad.get("filter") or []
+        src_path = str(ad.get("filter_source") or "")
+        by_src = ad.get("filter_by_src") or {}
+        if not recs and by_src:
+            for path, rs in by_src.items():
+                if rs:
+                    recs, src_path = rs, path
+                    break
+        rules = [FilterRule(r.get("col", ""), r.get("op", "between"),
+                            float(r.get("v1", 0.0)), float(r.get("v2", 0.0)))
+                 for r in recs if r.get("col")]
+        if not src_path and a._groups:
+            src_path = os.path.abspath(a._groups[0].path)
+        a.filter_rules = _dedupe_rules(rules)
+        a._filter_source_path = src_path
+        a._filter_x_sel = str(ad.get("filter_x") or
+                              (a.subplots[0].x_sel if a.subplots else X_AUTO))
+        a._filter_ver += 1
+        a._push_filter(a._compute_filter_masks())
+        a._sync_filter_btn()
+
         ab = ad.get("ab") or {}
         if ab.get("on"):
             a.set_ab_mode(str(ab.get("mode") or "two"))
