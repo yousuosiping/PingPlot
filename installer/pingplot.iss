@@ -1,7 +1,7 @@
 ﻿; ============================================================
 ;  PingPlot 飞行试验曲线查看器 —— Inno Setup 安装包脚本
 ;  用法：build_installer.bat（会自动从 curveview.py 读取版本号并传参）
-;        或 "ISCC.exe" /DMyAppVersion=1.0.0 installer\curveview.iss
+;        或 "ISCC.exe" /DMyAppVersion=1.0.0 installer\pingplot.iss
 ;  前置：先跑 build_exe.bat 生成 ..\dist\PingPlot
 ;  产物：..\dist_installer\PingPlot_setup_<版本>.exe
 ;
