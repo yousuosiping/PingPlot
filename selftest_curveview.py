@@ -4468,10 +4468,51 @@ try:
     _ev_names = [ac.text() for ac in a62._ev_menu.actions()[_ev_sep + 1:]]
     check("事件下拉只显示名字", "抬轮" in _ev_names and "着陆" in _ev_names,
           str(_ev_names))
+    check("事件下拉首项文案为添加事件",
+          a62._ev_menu.actions()[0].text() == "添加事件",
+          a62._ev_menu.actions()[0].text())
     _spmenu62 = sp62._build_menu()
     check("2D 右键菜单有在此刻添加事件",
           any("在此刻添加事件" in ac.text() for ac in _spmenu62.actions()),
           str([ac.text() for ac in _spmenu62.actions()]))
+    # v89：事件竖线可拖动/方向键微调/线宽线型/标签位置
+    _evline = sp62.canvas._event_items[1]["line"]
+    check("事件竖线可拖动", _evline.movable is True, str(_evline.movable))
+    _dash = list(_evline.pen.dashPattern())
+    check("事件虚线间隔较大（dash 9/6）",
+          len(_dash) == 2 and 8 <= _dash[0] <= 10 and 5 <= _dash[1] <= 7,
+          str(_dash))
+    check("事件与 A/B 竖线宽一致且随子图尺寸",
+          abs(_evline.pen.widthF() - sp62.canvas._vline_lw()) < 1e-6
+          and sp62.canvas._vline_lw() >= 1.2,
+          f"{_evline.pen.widthF():.2f}/{sp62.canvas._vline_lw():.2f}")
+    # 标签不超出绘图区顶端：anchor=(0,0) 文字向下长，且 pos 在视野内
+    _vlo, _vhi = sp62.canvas.getPlotItem().vb.viewRange()[1]
+    _evlab = sp62.canvas._event_items[1]["label"]
+    check("事件标签贴顶端内侧不越界",
+          abs(_evlab.anchor.x()) < 1e-6 and abs(_evlab.anchor.y()) < 1e-6
+          and _vlo <= _evlab.pos().y() <= _vhi,
+          f"anchor=({_evlab.anchor.x():.1f},{_evlab.anchor.y():.1f}), "
+          f"y={_evlab.pos().y():.2f}, range={_vlo:.2f}..{_vhi:.2f}")
+    # 拖动某格的线 → 数据更新并广播到所有格
+    _evline.setPos(80.0)
+    app.processEvents()
+    check("拖动事件竖线同步到数据和所有格",
+          abs(a62.event_marks[1]["x"] - 80.0) < 1.0
+          and abs(sp62.canvas._event_items[1]["line"].value() - 80.0) < 1.0,
+          f"data={a62.event_marks[1]['x']:.2f}")
+    # 左右方向键微调：选中事件后按键，移到相邻数据点
+    sp62.canvas._selected_event = 1
+    _x_before = a62.event_marks[1]["x"]
+    sp62.canvas.keyPressEvent(QKeyEvent(
+        QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier))
+    app.processEvents()
+    check("方向键微调选中事件",
+          a62.event_marks[1]["x"] > _x_before,
+          f"{_x_before:.2f}→{a62.event_marks[1]['x']:.2f}")
+    # 恢复 x=90，避免干扰后面的工程往返断言
+    a62.event_marks[1]["x"] = 90.0
+    a62._sync_events_all()
     _ev_dlg = cv.EventDialog(a62, w62)
     _ev_dlg.table.item(1, 0).setText("接地")
     check("事件管理窗可改名", a62.event_marks[1]["name"] == "接地",

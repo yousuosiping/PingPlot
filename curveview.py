@@ -1764,6 +1764,8 @@ class PlotCanvas(pg.PlotWidget):
     activated = Signal(object)              # 本画布被点击（用于切换活动子图）
     range_changed = Signal(object, str, float, float)   # 本画布, "x"/"y", lo, hi
     ab_dragged = Signal(object, str, float)             # 本画布, "a"/"b", 新 x
+    event_dragged = Signal(object, int, float)          # 本画布, 事件索引, 新 x
+    event_selected = Signal(object, int)                # 本画布, 事件索引（方向键微调用）
 
     def __init__(self, parent: QWidget | None = None) -> None:
         # 用自定义 ViewBox：左键框选缩放、右键拖动平移（见 RubberViewBox）
@@ -1824,6 +1826,8 @@ class PlotCanvas(pg.PlotWidget):
         self._ann_items: list[dict] = []
         self._selected_ann: dict | None = None
         self._event_items: list[dict] = []   # 瞬时事件竖线（全区共享，各格各画一条）
+        self._selected_event: int | None = None   # 当前选中事件（方向键微调对象）
+        self._event_sync = False             # 广播同步时屏蔽 sigPositionChanged
         self._ann_drag: dict | None = None
         self._ann_drag_off = None
         self._measure_items: list[object] = []
@@ -2316,6 +2320,7 @@ class PlotCanvas(pg.PlotWidget):
         if log_now:
             self._plot.enableAutoRange(axis="y")
         self._apply_pens()
+        self._refresh_vline_pens()   # 标记竖线宽随子图尺寸/样式更新
 
     def _size_key(self) -> tuple[int, int]:
         return (self.width(), self.height())
@@ -2328,6 +2333,30 @@ class PlotCanvas(pg.PlotWidget):
             self._lw_key = key
             self._lw_val = max(1.0, min(2.6, 1.5 * (d / 500.0) ** 0.34))
         return self._lw_val
+
+    def _vline_lw(self) -> float:
+        """标记竖线统一线宽（px）：随子图大小相对调整，至少 1.2 保证可见。"""
+        return max(1.2, self._rel_lw())
+
+    def _refresh_vline_pens(self) -> None:
+        """子图尺寸/样式变化后，重设所有标记竖线的 pen（颜色不变，只调宽）。"""
+        lw = self._vline_lw()
+        # 十字光标（实时辅助线）与兄弟图参考线
+        for attr in ("_vline", "_guide"):
+            item = getattr(self, attr, None)
+            if item is not None:
+                col = CURSOR if attr == "_vline" else "#b9c0cb"
+                item.setPen(pg.mkPen(col, width=lw))
+        # A/B 游标记线：实线，hover 加粗
+        for attr, col in (("_ab_a", self.AB_COLOR_A), ("_ab_b", self.AB_COLOR_B)):
+            line = getattr(self, attr, None)
+            if line is not None:
+                line.setPen(pg.mkPen(col, width=lw, style=Qt.SolidLine))
+                line.setHoverPen(pg.mkPen(col, width=lw * 2.0))
+        # 事件竖线：间隔较大的虚线
+        for entry in self._event_items:
+            entry["line"].setPen(
+                pg.mkPen(entry["color"], width=lw, dash=[9, 6]))
 
     def _tick_len_px(self) -> int:
         """刻度线长度（px）：小格子短一点，单格长一点。"""
@@ -3141,9 +3170,13 @@ class PlotCanvas(pg.PlotWidget):
         self._event_items = []
 
     def set_events(self, states: list[dict] | None) -> None:
-        """按状态重建事件竖线：一条不可拖的竖线 + 顶端名字标签。"""
+        """按状态重建事件竖线：可拖动的竖线 + 顶端内侧的名字标签。
+
+        拖动走 sigPositionChanged → event_dragged 广播到全区；_event_sync
+        防止广播回来时再次触发（与 A/B 竖线同一套路）。
+        """
         self.clear_events()
-        for d in states or []:
+        for idx, d in enumerate(states or []):
             try:
                 x = float(d.get("x"))
             except (TypeError, ValueError):
@@ -3152,31 +3185,58 @@ class PlotCanvas(pg.PlotWidget):
                 continue
             name = str(d.get("name", ""))
             color = str(d.get("color") or self.EVENT_COLOR)
+            lw = self._vline_lw()
             line = pg.InfiniteLine(
-                pos=x, angle=90, movable=False,
-                pen=pg.mkPen(color, width=1.4, style=Qt.DashLine))
+                pos=x, angle=90, movable=True,
+                pen=pg.mkPen(color, width=lw, dash=[9, 6]),
+                hoverPen=pg.mkPen(color, width=lw * 1.8, dash=[9, 6]))
             line.setZValue(24)
             self.addItem(line, ignoreBounds=True)
+            line.sigPositionChanged.connect(
+                lambda _ln, k=idx: self._on_event_line_moved(k))
+            line.sigClicked.connect(
+                lambda _ln, _ev, k=idx: self._on_event_line_clicked(k))
             size = max(8, self.eff_font_pt() - 1)
             txt = pg.TextItem(
-                "", anchor=(0, 1), fill=pg.mkBrush(255, 255, 255, 235),
+                "", anchor=(0, 0), fill=pg.mkBrush(255, 255, 255, 235),
                 border=pg.mkPen(color, width=1.0))
             txt.setHtml(
                 f"<span style='color:{color};font-size:{size}pt'>{name}</span>")
             txt.setZValue(1001)
             (x0, x1), (y0, y1) = self._plot.vb.viewRange()
-            txt.setPos(x, y1 - (y1 - y0) * 0.02)
+            # anchor=(0,0) 文字顶端对齐 pos → 从顶端往下长，不会顶出绘图区
+            txt.setPos(x, y1 - (y1 - y0) * 0.04)
             self.addItem(txt, ignoreBounds=True)
             self._event_items.append({"line": line, "label": txt,
                                       "name": name, "x": x, "color": color})
 
+    def _on_event_line_moved(self, index: int) -> None:
+        if getattr(self, "_event_sync", False):
+            return
+        if not (0 <= index < len(self._event_items)):
+            return
+        entry = self._event_items[index]
+        x = float(entry["line"].value())
+        if not np.isfinite(x):
+            return
+        entry["x"] = x
+        entry["label"].setPos(x, entry["label"].pos().y())
+        self._selected_event = index
+        self.event_dragged.emit(self, index, x)
+
+    def _on_event_line_clicked(self, index: int) -> None:
+        """点中事件竖线 → 记为当前事件，左右方向键即可微调。"""
+        self._selected_event = index
+        if 0 <= index < len(self._event_items):
+            self.event_selected.emit(self, index)
+
     def _refresh_event_label_y(self) -> None:
-        """缩放后把事件名字标签贴回视野顶端（x 不动）。"""
+        """缩放后把事件名字标签贴回视野顶端内侧（x 不动）。"""
         if not self._event_items:
             return
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         for entry in self._event_items:
-            entry["label"].setPos(entry["x"], y1 - (y1 - y0) * 0.02)
+            entry["label"].setPos(entry["x"], y1 - (y1 - y0) * 0.04)
 
     def delete_selected_annotation(self) -> None:
         entry = getattr(self, "_selected_ann", None)
@@ -3204,6 +3264,12 @@ class PlotCanvas(pg.PlotWidget):
         if ev.key() in (Qt.Key_Left, Qt.Key_Right):
             direction = -1 if ev.key() == Qt.Key_Left else 1
             area = getattr(getattr(self, "owner_sub", None), "owner_area", None)
+            # 选中了事件竖线 → 左右键微调该事件；否则走 A/B 游标
+            sel = getattr(self, "_selected_event", None)
+            if area is not None and sel is not None and 0 <= sel < len(area.event_marks):
+                if area.move_event_key(direction, sel):
+                    ev.accept()
+                    return
             if area is not None and area.ab_on:
                 which = ("b" if ev.modifiers() & Qt.ShiftModifier
                          else getattr(self, "_ab_last", "a"))
@@ -6765,7 +6831,7 @@ class PlotArea(QWidget):
             f"QToolButton:hover {{ background:#eef1f6; color:{FG}; }}")
         self.btn_ev.setPopupMode(QToolButton.InstantPopup)
         ev_menu = QMenu(self.btn_ev)
-        ev_menu.addAction("在当前时刻添加事件…", self._add_event_here)
+        ev_menu.addAction("添加事件", self._add_event_here)
         ev_menu.addAction("管理事件…", self._manage_events)
         ev_menu.addSeparator()
         ev_menu.aboutToShow.connect(lambda: self._fill_event_menu(ev_menu))
@@ -6884,6 +6950,8 @@ class PlotArea(QWidget):
         sp.canvas.hovered.connect(self._on_hover)
         sp.canvas.range_changed.connect(self._on_canvas_range)
         sp.canvas.ab_dragged.connect(self._on_ab_dragged)
+        sp.canvas.event_dragged.connect(self._on_event_dragged)
+        sp.canvas.event_selected.connect(self._on_event_selected)
         sp.update_groups(self._groups)
         if self.event_marks and hasattr(sp.canvas, "set_events"):
             sp.canvas.set_events(self.event_marks)
@@ -7045,6 +7113,16 @@ class PlotArea(QWidget):
         super().resizeEvent(ev)
         # 轴的长度变了 → 刻度条数变了 → 最宽的那条可能也变了
         self._queue_align()
+        # 标记竖线宽随子图尺寸相对调整：等布局落定再刷（一次节流）
+        if not getattr(self, "_vline_lw_pending", False):
+            self._vline_lw_pending = True
+            QTimer.singleShot(0, self._refresh_vlines_after_resize)
+
+    def _refresh_vlines_after_resize(self) -> None:
+        self._vline_lw_pending = False
+        for sp in self.subplots:
+            if hasattr(sp.canvas, "_refresh_vline_pens"):
+                sp.canvas._refresh_vline_pens()
 
     def _sync_spins(self) -> None:
         for w, v in ((self.spin_rows, self.rows), (self.spin_cols, self.cols)):
@@ -7404,7 +7482,59 @@ class PlotArea(QWidget):
         """把全区事件竖线下发到每一格（2D 画布）。"""
         for sp in self.subplots:
             if hasattr(sp.canvas, "set_events"):
-                sp.canvas.set_events(self.event_marks)
+                sp.canvas._event_sync = True
+                try:
+                    sp.canvas.set_events(self.event_marks)
+                    # 保留选中态：重建后选中索引仍有效
+                    sp.canvas._selected_event = getattr(sp.canvas, "_selected_event", None)
+                finally:
+                    sp.canvas._event_sync = False
+
+    def _on_event_dragged(self, canvas, index: int, x: float) -> None:
+        """某一格的事件竖线被拖动：更新数据并广播给所有格。"""
+        if not (0 <= index < len(self.event_marks)) or not np.isfinite(x):
+            return
+        x = float(self._snap_event_x(x))
+        self.event_marks[index]["x"] = x
+        self._sync_events_all()
+        self.changed.emit()
+
+    def _on_event_selected(self, canvas, index: int) -> None:
+        """点中某格的事件竖线：把选中索引同步到所有格（供方向键微调）。"""
+        for sp in self.subplots:
+            if hasattr(sp.canvas, "_selected_event"):
+                sp.canvas._selected_event = index
+
+    def _snap_event_x(self, x: float) -> float:
+        """拖动/微调时吸附到最近的数据点，没有候选就保留原值。"""
+        xs = self._ab_snap_candidates()
+        if xs.size == 0:
+            return float(x)
+        i = int(np.searchsorted(xs, x))
+        i = min(max(i, 0), xs.size - 1)
+        if i > 0 and abs(xs[i - 1] - x) < abs(xs[i] - x):
+            i -= 1
+        return float(xs[i])
+
+    def move_event_key(self, direction: int, index: int) -> bool:
+        """左右方向键：把事件移到相邻真实数据点。返回是否移动成功。"""
+        if not (0 <= index < len(self.event_marks)):
+            return False
+        xs = self._ab_snap_candidates()
+        if xs.size == 0:
+            return False
+        cur = float(self.event_marks[index].get("x", 0.0))
+        i = int(np.searchsorted(xs, cur))
+        i = min(max(i, 0), xs.size - 1)
+        if i > 0 and abs(xs[i - 1] - cur) < abs(xs[i] - cur):
+            i -= 1
+        ni = max(0, min(xs.size - 1, i + (1 if direction > 0 else -1)))
+        if ni == i:
+            return False
+        self.event_marks[index]["x"] = float(xs[ni])
+        self._sync_events_all()
+        self.changed.emit()
+        return True
 
     def add_event(self, name: str, x: float, color: str = "") -> None:
         name = (name or "").strip()
