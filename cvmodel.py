@@ -15,6 +15,8 @@ class Annotation:
     y: float = 0.0
     color: str = ACCENT
     angle: float = -45.0
+    dx: float = 32.0
+    dy: float = -24.0
 
 
 @dataclass

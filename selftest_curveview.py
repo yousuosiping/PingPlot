@@ -4244,8 +4244,10 @@ try:
     check("进入 3D", sp60._show_3d("SysTime", "Alt", "Roll"), "")
     sp60._toggle_3d_color(True)
     app.processEvents()
-    check("3D 按 Z 着色为分段线",
-          sp60.view3d._color_by_z and len(sp60.view3d._items) > 10, "")
+    check("3D 按 Z 着色为轻量散点",
+          sp60.view3d._color_by_z
+          and any(isinstance(it, cv.pg.ScatterPlotItem)
+                  for it in sp60.view3d._items), "")
     sp60._toggle_3d_color(False)
     check("取消 3D 按 Z 着色", not sp60.view3d._color_by_z, "")
 
@@ -4293,6 +4295,55 @@ finally:
     w60.close()
     w60.deleteLater()
     shutil.rmtree(_root60, ignore_errors=True)
+    app.processEvents()
+
+print("\n=== 61. v63：数据点标注/方向键/箭头组 ===")
+w61 = cv.MainWindow()
+w61.resize(1000, 700)
+w61.show()
+app.processEvents()
+try:
+    w61.load_paths([NUM])
+    app.processEvents()
+    sp61 = w61.area().subplots[0]
+    g61 = w61._groups[0]
+    sp61.visible = {s.key for s in g61.series if s.name == "Alt"}
+    sp61.refresh()
+    app.processEvents()
+    _pt61 = sp61.canvas.nearest_point_to_center()
+    check("数据点标注可从中心最近点添加", _pt61 is not None, "")
+    sp61.canvas.add_annotation("point", "", _pt61[0], _pt61[1])
+    entry61 = sp61.canvas._ann_items[-1]
+    check("数据点标注是带文字的组",
+          isinstance(entry61["group"], cv.QGraphicsItemGroup)
+          and "x=" in entry61["label"].toPlainText()
+          and "y=" in entry61["label"].toPlainText(), "")
+    _x0_61 = sp61.canvas.annotation_state()[-1]["x"]
+    sp61.canvas.move_annotation(1)
+    _x1_61 = sp61.canvas.annotation_state()[-1]["x"]
+    check("方向键把数据点移到相邻采样点",
+          abs(_x1_61 - _x0_61) > 1e-9
+          and float(np.min(np.abs(g61.x_arr(g61.x_idx)[0] - _x1_61))) < 1e-9, "")
+    sp61.canvas.add_annotation("arrow", "目标")
+    ent_ar = sp61.canvas._ann_items[-1]
+    check("箭头标注含文字和引线",
+          len(ent_ar["group"].childItems()) >= 3
+          and "目标" in ent_ar["label"].toPlainText(), "")
+    w61.area().set_ab_mode("two")
+    w61.area().set_ab(210.0, 230.0)
+    _a0 = w61.area().ab_a
+    w61.area().move_ab_key(1, "a")
+    _a1 = w61.area().ab_a
+    check("A/B 支持方向键微调 A",
+          _a1 > _a0
+          and float(np.min(np.abs(g61.x_arr(g61.x_idx)[0] - _a1))) < 1e-9,
+          f"{_a0}/{_a1}")
+    _b0 = w61.area().ab_b
+    w61.area().move_ab_key(-1, "b")
+    check("A/B 支持方向键微调 B", w61.area().ab_b < _b0, "")
+finally:
+    w61.close()
+    w61.deleteLater()
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

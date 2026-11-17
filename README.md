@@ -9,10 +9,11 @@ python -m pip install -r requirements.txt
 python curveview.py
 ```
 
-## 自测
+## 自测与 lint
 
 ```powershell
 ./run_tests.ps1
+python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py
 ```
 
 `selftest_curveview.py` 为离屏自测（`QT_QPA_PLATFORM=offscreen`），CI 也在 Windows 上跑同一脚本。
