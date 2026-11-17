@@ -13,6 +13,12 @@ _t_*.png
 # 与 curveview 无关，不进本库；需要时单独看那边
 /PlotJuggler/
 
+# PyInstaller 构建产物（大文件：dist 约 154MB / zip 61MB，本地交付用，不进库）
+/build/
+/dist/
+curveview_portable*.zip
+*.spec.bak
+
 # Windows/macOS 垃圾文件
 Thumbs.db
 desktop.ini

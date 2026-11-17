@@ -4437,6 +4437,51 @@ try:
     check("书签空名回退旧值", a62.ab_bookmarks[0]["name"] == "低段改名",
           str([b["name"] for b in a62.ab_bookmarks]))
     _bm_dlg.deleteLater()
+
+    # v88：瞬时事件标记（全区共享的时刻竖线）
+    a62.add_event("起飞", 5.0)
+    a62.add_event("着陆", 90.0)
+    check("瞬时事件可添加（全区共享）",
+          len(a62.event_marks) == 2
+          and [e["name"] for e in a62.event_marks] == ["起飞", "着陆"],
+          str([e["name"] for e in a62.event_marks]))
+    check("事件竖线画到每个子图", len(sp62.canvas._event_items) == 2,
+          str(len(sp62.canvas._event_items)))
+    a62.rename_event(0, "抬轮")
+    check("事件可改名", a62.event_marks[0]["name"] == "抬轮",
+          a62.event_marks[0]["name"])
+    a62.add_event("抬轮", 7.0)                 # 同名覆盖、不重复
+    check("事件同名覆盖不重复",
+          len(a62.event_marks) == 2
+          and abs(a62.event_marks[0]["x"] - 7.0) < 1e-9,
+          str(a62.event_marks))
+    # 定位：各格视野中心移到该时刻
+    sp62.canvas.getPlotItem().vb.setXRange(40.0, 60.0, padding=0)
+    a62.goto_event(1)                          # 着陆 90
+    app.processEvents()
+    _evx0, _evx1 = sp62.canvas.getPlotItem().vb.viewRange()[0]
+    check("点击事件把视野定位到该时刻",
+          abs((_evx0 + _evx1) / 2.0 - 90.0) < 2.0, f"{_evx0:.1f}..{_evx1:.1f}")
+    a62._fill_event_menu(a62._ev_menu)
+    _ev_sep = next((i for i, ac in enumerate(a62._ev_menu.actions())
+                    if ac.isSeparator()), -1)
+    _ev_names = [ac.text() for ac in a62._ev_menu.actions()[_ev_sep + 1:]]
+    check("事件下拉只显示名字", "抬轮" in _ev_names and "着陆" in _ev_names,
+          str(_ev_names))
+    _spmenu62 = sp62._build_menu()
+    check("2D 右键菜单有在此刻添加事件",
+          any("在此刻添加事件" in ac.text() for ac in _spmenu62.actions()),
+          str([ac.text() for ac in _spmenu62.actions()]))
+    _ev_dlg = cv.EventDialog(a62, w62)
+    _ev_dlg.table.item(1, 0).setText("接地")
+    check("事件管理窗可改名", a62.event_marks[1]["name"] == "接地",
+          a62.event_marks[1]["name"])
+    _ev_dlg.deleteLater()
+    a62.delete_event(0)
+    check("事件可删除并同步竖线",
+          len(a62.event_marks) == 1 and len(sp62.canvas._event_items) == 1,
+          f"{len(a62.event_marks)}/{len(sp62.canvas._event_items)}")
+
     # 非时间横轴：按 A-B 时刻对应的数据点定位，而不是把时间当 x
     sp62.set_x("Roll")
     app.processEvents()
@@ -4476,6 +4521,14 @@ try:
         _w62b.load_project(_proj62)
         _a62b = _w62b.area()
         check("书签随工程恢复", len(_a62b.ab_bookmarks) == 2, "")
+        check("瞬时事件随工程恢复",
+              len(_a62b.event_marks) == 1
+              and _a62b.event_marks[0]["name"] == "接地"
+              and abs(_a62b.event_marks[0]["x"] - 90.0) < 1e-9,
+              str(_a62b.event_marks))
+        check("恢复的事件也画到子图",
+              all(len(sp.canvas._event_items) == 1 for sp in _a62b.subplots
+                  if hasattr(sp.canvas, "_event_items")), "")
         check("处理后曲线随工程恢复",
               any(s.name == "Alt 平滑"
                   for g in _w62b._groups for s in g.series), "")

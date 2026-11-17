@@ -1,9 +1,9 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v87**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **776 条全通过**）
+> 当前版本：**v88**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **787 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v86（`e72c775`）之上叠加 v87 修订（自定义数据第二页改名「滤波与重采样」）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v87（`0e08ced`）之上叠加 v88 修订（瞬时事件标记 + Windows exe 打包）；实验分支：`backup/v77-curve-dialog`
 
 ---
 
@@ -11,8 +11,8 @@
 
 ### 当前状态
 
-- 工作树 = v86（`e72c775`）之上**叠加 v87 修订**（见下）。
-- 自测基线：**776 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
+- 工作树 = v87（`0e08ced`）之上**叠加 v88 修订**（见下）。
+- 自测基线：**787 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
 - 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 被放弃的曲线管理对话框实验；**不要默认切回去**。
@@ -54,11 +54,37 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
   文件菜单与组右键都只有一个「自定义数据…」入口。
 - 截图 `shot_v86_expr/process/menu_file/menu_view.png`；详见当日 memory。
 
+### v88：瞬时事件标记 + Windows exe 打包
+
+- **瞬时事件标记**（区级，跨所有子图）：`PlotArea.event_marks: list[dict]`
+  每项 `{"name","x","color"}`。每个 2D 画布 `PlotCanvas.set_events()` 画一条
+  不可拖的紫色虚线竖线 + 顶端名字标签（y 随缩放重贴视野顶）。
+  入口：① 绘图区工具条「事件」按钮（添加在当前 A 时刻/视野中心、管理、点名字
+  定位）；② 子图右键「在此刻添加事件…」（右键落点的数据 x）。
+  管理窗 `EventDialog`（名称可改、定位、删除），与 `BookmarkDialog` 同构。
+  `add_event` **同名原地更新保留位置**（重新打点不跳到下拉末尾）；`goto_event`
+  把各格视野中心移到该时刻。`_sync_events_all()` 下发到所有子图，`_new_subplot`
+  也让新格带上事件。已入工程 JSON 的 `events` 字段（`_area_dict` 写 /
+  `_apply_area_dict` 读并同步），旧工程无此字段则返回空、兼容。
+  与区间书签的区别：书签是 A-B 区间（做统计），事件是单时刻点（打竖线）。
+- **Windows 打包**：`curveview.spec`（PyInstaller onedir，排除 QtWebEngine/Pdf
+  等未用模块）+ `build_exe.bat`（一键打包、可选压 zip）。产物
+  `dist/curveview/curveview.exe`（绿色版，双击即用、无需 Python），
+  `curveview_portable_v88.zip`（61MB 便携包）。冒烟测试：空启动与带 CSV 启动
+  均存活 8 秒无崩溃。环境：已在 Python 3.13 装 pyinstaller 6.22.3。
+  未做 .msi 安装包——机器无 Inno Setup，且绿色便携版已满足"换机器能跑"。
+- 截图 `shot_v88_events.png`（三条竖线）/ `shot_v88_menu.png`（事件下拉）。
+- selftest 776 → 787（+11 条：增/改名/同名覆盖/定位/下拉/管理窗/删除同步/
+  右键入口/工程往返/恢复后画竖线）。
+- **坑**：`pg.TextItem` 构造函数首参按纯文本处理，直接传 HTML 会显示标签源码，
+  必须先建空对象再 `setHtml()`（现有 `_make_ann_group` 就是这个写法）。
+
 ### 下一任最值得做的方向
 
 1. **两文件对比**（按时间对齐叠加/差值）——用户之前明确说暂不需要，做前先确认。
 2. **大 xlsx 优化**——用户说不是重点，别主动做。
-3. **打包/安装包**（PyInstaller 或类似）和崩溃日志收集。
+3. ~~打包/安装包~~ —— **v88 已完成**（绿色 exe + 便携 zip）。若还要 `.msi`/安装向导，
+   需另行安装 Inno Setup 打包 `dist/curveview`。崩溃日志收集仍未做。
 4. **UI 核心拆分**（`PlotCanvas/PlotArea/SubPlot`）——高回归风险，非必要不拆。
 5. 继续做用户逐条提出的 UI/交互小改动；保持小步提交、每步自测。
 
@@ -126,8 +152,9 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，63 节 / 776 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v87.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84.py` 出右键主菜单 / 峰谷标记开关，`shot_v85.py` 出极值标签错开 / 缩放重标 / 默认 Y 页，`shot_v86.py` 出自定义数据双页 / 精简后的文件与视图菜单，`shot_v87.py` 出改名后的「滤波与重采样」页签 |
+| `selftest_curveview.py` | **自测**，64 节 / 787 条断言，offscreen 跑 |
+| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v88.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84.py` 出右键主菜单 / 峰谷标记开关，`shot_v85.py` 出极值标签错开 / 缩放重标 / 默认 Y 页，`shot_v86.py` 出自定义数据双页 / 精简后的文件与视图菜单，`shot_v87.py` 出改名后的「滤波与重采样」页签，`shot_v88.py` 出瞬时事件竖线 / 事件下拉 |
+| `curveview.spec` / `build_exe.bat` | **v88 打包**：PyInstaller 配置（onedir）+ 一键打包脚本；产物 `dist/curveview/curveview.exe`、`curveview_portable_v88.zip` |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
@@ -288,6 +315,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 撤销/重做 | 快照式撤销：可见性、布局、筛选、显示方式、样式、标注、AB 模式；**文件增删、派生列、曲线处理、绘图区增删**也已纳入；**只在视图菜单外**，靠 `Ctrl+Z` / `Ctrl+Shift+Z` 快捷键（`self.addAction()` 挂窗口维持） | `_record_undo/_restore_ui` |
 | A-B 区间书签 | 保存/切换常用 A-B 区间；**切换时自动把视野缩到 A-B**（非时间横轴按对应点算）；书签下拉**只显示名字**（起止/时长在管理窗看）；管理窗可**重命名**（名称列双击/F2 或「重命名」按钮，空名回退）；视图菜单**不再有**快跳子菜单/Ctrl+1~9；随工程保存 | `PlotArea.goto_ab_bookmark/zoom_to_ab` / `BookmarkDialog._on_item_changed` |
+| 瞬时事件标记 | **v88**：区级时刻点打标（区别于区间书签），各 2D 子图画紫色虚线竖线+顶端名字。工具条「事件」按钮（当前 A 处添加/管理/点名字定位）+ 子图右键「在此刻添加事件…」；`EventDialog` 可改名/定位/删除；同名原地更新；随工程 `events` 字段保存 | `PlotArea.add_event/goto_event/_sync_events_all` / `PlotCanvas.set_events` / `EventDialog` |
 | 统计报告 | 一键导出 Excel：汇总、每区 A-B 统计、区间书签；批量图片功能已有。**菜单入口已删（v86），底层保留作编程入口** | `export_report()` / `cvxlsx` |
 | 曲线处理 | 低通/高通/带通、滑动平均、重采样；生成独立数据组，随工程恢复。**已并入「自定义数据」对话框的「滤波与重采样」页（v86 并入、v87 改名），无独立菜单/对话框** | `cvprocess` / `DerivedDialog` / `process_group_column` / `_append_processed_group` |
 | 测量 | 右键主菜单「峰谷值」**单一开关**（无子菜单）：点一次在可视范围标出每条曲线的峰/谷，再点一次清除；**开着时随缩放自动重标**（80ms 防抖）；文本与三角箭头错开不遮挡，数值最多 2 位小数、标签 `max (X, Y)` 避开边界。两点差值/定位最大最小等底层方法保留作编程入口，不再挂菜单 | `PlotCanvas.toggle_extremes/mark_extremes/_arm_extreme_remark` |
@@ -363,7 +391,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 776 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 787 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -374,7 +402,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 776）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 787）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -425,7 +453,7 @@ python shot_v36.py
 - **打包**：目前是源码 + `run_curveview.bat`，还没有 exe/安装器。
 - **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
   下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
-- **测试**：`selftest_curveview.py` 是 63 节 / 776 条，offscreen；Windows 退出阶段偶发
+- **测试**：`selftest_curveview.py` 是 64 节 / 787 条，offscreen；Windows 退出阶段偶发
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ---
@@ -442,7 +470,7 @@ git log --oneline -3
 # 1) 基线：编译、lint、自测
 python -m py_compile curveview.py selftest_curveview.py
 python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py
-python selftest_curveview.py        # 期望 776 条 PASS，最后一行“全部通过”
+python selftest_curveview.py        # 期望 787 条 PASS，最后一行“全部通过”
 
 # 2) 跑一个截图脚本看 UI（不要覆盖旧 shot 脚本）
 python shot_v36.py
@@ -543,5 +571,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v85 三修：极值文本框按视野比例偏移、不压住三角标记；峰谷值开着时随缩放 80ms 防抖自动重标；更改曲线默认打开 Y 页；selftest 762→766。**
 → **v86 减负：清孤儿方法（两点测量/定位极值/旧横轴与独立轴包装）；视图菜单撤撤销重做（留快捷键）、文件菜单删重新定位/统计报告；曲线处理并入自定义数据成双页统一对话框（删 ProcessDialog）；selftest 766→776。**
 → **v87 改名：自定义数据第二页「曲线处理」→「滤波与重采样」（仅显示名，内部 `process`/`process_group_column` 不变）；截图 shot_v87_tab.png；selftest 仍 776。**
+→ **v88 事件+打包：加瞬时事件标记（区级、各格画时刻竖线，工具条「事件」按钮+右键打点+管理窗，入工程 `events` 字段）；PyInstaller 打绿色 exe（`dist/curveview/`）与便携 zip，冒烟测试通过；selftest 776→787。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

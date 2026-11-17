@@ -1823,6 +1823,7 @@ class PlotCanvas(pg.PlotWidget):
         self._hover_labels: dict[str, pg.TextItem] = {}   # 悬停读数（按曲线复用）
         self._ann_items: list[dict] = []
         self._selected_ann: dict | None = None
+        self._event_items: list[dict] = []   # 瞬时事件竖线（全区共享，各格各画一条）
         self._ann_drag: dict | None = None
         self._ann_drag_off = None
         self._measure_items: list[object] = []
@@ -1960,6 +1961,7 @@ class PlotCanvas(pg.PlotWidget):
         self._sync_ticks("y")
         self._refresh_grids()
         self._arm_extreme_remark()
+        self._refresh_event_label_y()
 
     def _arm_extreme_remark(self) -> None:
         """峰谷值开着 → 视野变了就排队重标；关着就不折腾。"""
@@ -3124,6 +3126,58 @@ class PlotCanvas(pg.PlotWidget):
                         "x": x, "y": y, "color": ann.color})
         return out
 
+    # -- 瞬时事件标记（全区共享的时刻竖线）-----------------------------
+    EVENT_COLOR = "#8b5cf6"
+
+    def clear_events(self) -> None:
+        for entry in self._event_items:
+            for item in (entry.get("line"), entry.get("label")):
+                if item is None:
+                    continue
+                try:
+                    self.removeItem(item)
+                except RuntimeError:
+                    pass
+        self._event_items = []
+
+    def set_events(self, states: list[dict] | None) -> None:
+        """按状态重建事件竖线：一条不可拖的竖线 + 顶端名字标签。"""
+        self.clear_events()
+        for d in states or []:
+            try:
+                x = float(d.get("x"))
+            except (TypeError, ValueError):
+                continue
+            if not np.isfinite(x):
+                continue
+            name = str(d.get("name", ""))
+            color = str(d.get("color") or self.EVENT_COLOR)
+            line = pg.InfiniteLine(
+                pos=x, angle=90, movable=False,
+                pen=pg.mkPen(color, width=1.4, style=Qt.DashLine))
+            line.setZValue(24)
+            self.addItem(line, ignoreBounds=True)
+            size = max(8, self.eff_font_pt() - 1)
+            txt = pg.TextItem(
+                "", anchor=(0, 1), fill=pg.mkBrush(255, 255, 255, 235),
+                border=pg.mkPen(color, width=1.0))
+            txt.setHtml(
+                f"<span style='color:{color};font-size:{size}pt'>{name}</span>")
+            txt.setZValue(1001)
+            (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+            txt.setPos(x, y1 - (y1 - y0) * 0.02)
+            self.addItem(txt, ignoreBounds=True)
+            self._event_items.append({"line": line, "label": txt,
+                                      "name": name, "x": x, "color": color})
+
+    def _refresh_event_label_y(self) -> None:
+        """缩放后把事件名字标签贴回视野顶端（x 不动）。"""
+        if not self._event_items:
+            return
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        for entry in self._event_items:
+            entry["label"].setPos(entry["x"], y1 - (y1 - y0) * 0.02)
+
     def delete_selected_annotation(self) -> None:
         entry = getattr(self, "_selected_ann", None)
         if entry is None:
@@ -4126,6 +4180,102 @@ class BookmarkDialog(QDialog):
         i = self._index()
         if i >= 0:
             self.area.delete_ab_bookmark(i)
+            self._fill()
+
+
+class EventDialog(QDialog):
+    """瞬时事件管理：切换到时刻，改名字，删除。"""
+
+    def __init__(self, area, parent=None) -> None:
+        super().__init__(parent)
+        self.area = area
+        self.setWindowTitle("瞬时事件")
+        self.resize(440, 300)
+        self._filling = False
+        lay = QVBoxLayout(self)
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["名称", "时刻"])
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setEditTriggers(QTableWidget.DoubleClicked
+                                   | QTableWidget.EditKeyPressed)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.doubleClicked.connect(self._on_double)
+        self.table.itemChanged.connect(self._on_item_changed)
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        b_add = QPushButton("添加…")
+        b_goto = QPushButton("定位")
+        b_rename = QPushButton("重命名")
+        b_del = QPushButton("删除")
+        b_close = QPushButton("关闭")
+        b_add.clicked.connect(self._add)
+        b_goto.clicked.connect(self._goto)
+        b_rename.clicked.connect(self._rename)
+        b_del.clicked.connect(self._delete)
+        b_close.clicked.connect(self.reject)
+        for b in (b_add, b_goto, b_rename, b_del):
+            row.addWidget(b)
+        row.addStretch(1)
+        row.addWidget(b_close)
+        lay.addLayout(row)
+        self._fill()
+
+    def _fill(self) -> None:
+        self._filling = True
+        try:
+            self.table.setRowCount(len(self.area.event_marks))
+            for i, ev in enumerate(self.area.event_marks):
+                name_item = QTableWidgetItem(str(ev.get("name", "")))
+                self.table.setItem(i, 0, name_item)
+                x_item = QTableWidgetItem(_fmt_value(float(ev.get("x", 0.0)), 2))
+                x_item.setFlags(x_item.flags() & ~Qt.ItemIsEditable)
+                self.table.setItem(i, 1, x_item)
+        finally:
+            self._filling = False
+
+    def _index(self) -> int:
+        rows = self.table.selectionModel().selectedRows()
+        return rows[0].row() if rows else -1
+
+    def _on_double(self, index) -> None:
+        if index.column() == 0:
+            return
+        self._goto()
+
+    def _on_item_changed(self, item) -> None:
+        if self._filling or item.column() != 0:
+            return
+        i = item.row()
+        if not (0 <= i < len(self.area.event_marks)):
+            return
+        name = item.text().strip()
+        if not name:
+            self._filling = True
+            item.setText(str(self.area.event_marks[i].get("name", "")))
+            self._filling = False
+            return
+        if name != self.area.event_marks[i].get("name", ""):
+            self.area.rename_event(i, name)
+
+    def _add(self) -> None:
+        self.area._add_event_here()
+        self._fill()
+
+    def _goto(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.area.goto_event(i)
+
+    def _rename(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.table.setCurrentCell(i, 0)
+            self.table.editItem(self.table.item(i, 0))
+
+    def _delete(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.area.delete_event(i)
             self._fill()
 
 
@@ -5816,6 +5966,24 @@ class SubPlot(QFrame):
             self.canvas.add_annotation("text", text.strip())
             self.changed.emit()
 
+    def _add_event_at_cursor(self) -> None:
+        """在右键所指的时刻打点；取不到就用 A 游标/视野中心。"""
+        area = getattr(self, "owner_area", None)
+        if area is None:
+            return
+        x = getattr(self, "_ctx_x", None)
+        if x is None or not np.isfinite(x):
+            if area.ab_on and np.isfinite(area.ab_a):
+                x = float(area.ab_a)
+            else:
+                (x0, x1), _yr = self.canvas.getPlotItem().vb.viewRange()
+                x = (float(x0) + float(x1)) / 2.0
+        name, ok = QInputDialog.getText(
+            self, "添加瞬时事件", f"事件名称（{self.x_label()} ≈ {_fmt_value(x, 2)}）：",
+            text=f"事件 {len(area.event_marks) + 1}")
+        if ok and name.strip():
+            area.add_event(name.strip(), x)
+
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。
 
@@ -5850,6 +6018,8 @@ class SubPlot(QFrame):
         # 方法保留作编程入口，但不再挂菜单。
         m.addAction("峰谷值", self.canvas.toggle_extremes)
         m.addAction("添加文字标注…", self._add_text_annotation)
+        if not self._in_3d:
+            m.addAction("在此刻添加事件…", self._add_event_at_cursor)
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
         m.addAction("复制子图到剪贴板", self._copy_self)
@@ -5865,6 +6035,12 @@ class SubPlot(QFrame):
             return
         self.activated.emit(self)               # 右键即切换活动子图
         # pos 是 viewport 坐标（QAbstractScrollArea 把右键从 viewport 转发上来）
+        # 顺手记下右键处的数据 x，供「在此刻添加事件」用
+        try:
+            scene = self.canvas.viewport().mapToScene(pos)
+            self._ctx_x = float(self.canvas.getPlotItem().vb.mapSceneToView(scene).x())
+        except (AttributeError, TypeError, ValueError):
+            self._ctx_x = None
         self._build_menu().exec(self.canvas.viewport().mapToGlobal(pos))
 
     def x_label(self) -> str:
@@ -6375,6 +6551,8 @@ class PlotArea(QWidget):
         # AB 区间分析：全区共享一对位置，每格各画一对标记
         self.ab_mode = "off"       # off | one | two
         self.ab_bookmarks: list[dict] = []
+        # 瞬时事件标记：全区共享一批时刻点，每格画一条竖线（起飞/着陆/拉杆…）
+        self.event_marks: list[dict] = []
         self.ab_on = False
         self.ab_a, self.ab_b = 0.0, 1.0
         # 均方根误差的真值：**每条曲线各一套**（key -> ("const", 数值) /
@@ -6574,6 +6752,27 @@ class PlotArea(QWidget):
         self._bm_menu = bm_menu
         h.addWidget(self.btn_bm)
 
+        # 瞬时事件：添加（当前 A 处）/管理/点名字定位，跨所有子图画竖线
+        self.btn_ev = QToolButton()
+        self.btn_ev.setText("事件")
+        self.btn_ev.setAutoRaise(True)
+        self.btn_ev.setCursor(Qt.PointingHandCursor)
+        self.btn_ev.setFixedHeight(24)
+        self.btn_ev.setToolTip("在时刻点上打标记（起飞/着陆/拉杆…），各子图同步竖线")
+        self.btn_ev.setStyleSheet(
+            f"QToolButton {{ border:none; border-radius:5px; padding:0 6px;"
+            f" color:{FG_MUTED}; background:transparent; }}"
+            f"QToolButton:hover {{ background:#eef1f6; color:{FG}; }}")
+        self.btn_ev.setPopupMode(QToolButton.InstantPopup)
+        ev_menu = QMenu(self.btn_ev)
+        ev_menu.addAction("在当前时刻添加事件…", self._add_event_here)
+        ev_menu.addAction("管理事件…", self._manage_events)
+        ev_menu.addSeparator()
+        ev_menu.aboutToShow.connect(lambda: self._fill_event_menu(ev_menu))
+        self.btn_ev.setMenu(ev_menu)
+        self._ev_menu = ev_menu
+        h.addWidget(self.btn_ev)
+
         h.addStretch(1)
 
         self.btn_copy = self._icon_btn(
@@ -6686,6 +6885,8 @@ class PlotArea(QWidget):
         sp.canvas.range_changed.connect(self._on_canvas_range)
         sp.canvas.ab_dragged.connect(self._on_ab_dragged)
         sp.update_groups(self._groups)
+        if self.event_marks and hasattr(sp.canvas, "set_events"):
+            sp.canvas.set_events(self.event_marks)
         return sp
 
     def set_layout(self, rows: int, cols: int, confirm: bool = True) -> None:
@@ -7197,6 +7398,89 @@ class PlotArea(QWidget):
     def set_ab_enabled(self, on: bool) -> None:
         """兼容旧调用：开=双线模式，关=无游标。"""
         self.set_ab_mode("two" if on else "off")
+
+    # -- 瞬时事件标记 -------------------------------------------------
+    def _sync_events_all(self) -> None:
+        """把全区事件竖线下发到每一格（2D 画布）。"""
+        for sp in self.subplots:
+            if hasattr(sp.canvas, "set_events"):
+                sp.canvas.set_events(self.event_marks)
+
+    def add_event(self, name: str, x: float, color: str = "") -> None:
+        name = (name or "").strip()
+        if not name or not np.isfinite(float(x)):
+            return
+        # 同名原地更新（保留位置）：重新打点不该让事件在下拉里跳到末尾
+        for e in self.event_marks:
+            if e.get("name") == name:
+                e["x"] = float(x)
+                if color:
+                    e["color"] = str(color)
+                self._sync_events_all()
+                self.changed.emit()
+                return
+        self.event_marks.append({"name": name, "x": float(x),
+                                 "color": str(color) or PlotCanvas.EVENT_COLOR})
+        self._sync_events_all()
+        self.changed.emit()
+
+    def delete_event(self, index: int) -> None:
+        if 0 <= index < len(self.event_marks):
+            del self.event_marks[index]
+            self._sync_events_all()
+            self.changed.emit()
+
+    def rename_event(self, index: int, name: str) -> None:
+        name = (name or "").strip()
+        if 0 <= index < len(self.event_marks) and name:
+            self.event_marks[index]["name"] = name
+            self._sync_events_all()
+            self.changed.emit()
+
+    def goto_event(self, index: int) -> None:
+        """把各格视野移到该时刻（保持当前横轴跨度）。"""
+        if not (0 <= index < len(self.event_marks)):
+            return
+        x = float(self.event_marks[index].get("x", 0.0))
+        if not np.isfinite(x):
+            return
+        for sp in self.subplots:
+            vb = sp.canvas.getPlotItem().vb
+            (x0, x1), _yr = vb.viewRange()
+            span = abs(x1 - x0) if np.isfinite(x0) and np.isfinite(x1) else 0.0
+            if span < 1e-12:
+                span = max(abs(x), 1.0) * 0.2
+            pad = span * 0.06
+            vb.setXRange(x - span / 2 - pad, x + span / 2 + pad, padding=0)
+            sp.canvas._arm_yfit()
+
+    def _add_event_here(self) -> None:
+        """在当前 A 游标处打点；没开游标就用活动格的视野中心。"""
+        if self.ab_on and np.isfinite(self.ab_a):
+            x = float(self.ab_a)
+        elif self.active is not None:
+            (x0, x1), _yr = self.active.canvas.getPlotItem().vb.viewRange()
+            x = (float(x0) + float(x1)) / 2.0
+        else:
+            x = 0.0
+        name, ok = QInputDialog.getText(
+            self, "添加瞬时事件", f"事件名称（时刻 {self.active.x_label() if self.active else 'x'}"
+                                   f" ≈ {_fmt_value(x, 2)}）：",
+            text=f"事件 {len(self.event_marks) + 1}")
+        if ok:
+            self.add_event(name, x)
+
+    def _fill_event_menu(self, menu: QMenu) -> None:
+        """事件下拉：保留前 3 项（添加/管理/分隔），其后填各事件。"""
+        while len(menu.actions()) > 3:
+            menu.removeAction(menu.actions()[-1])
+        for i, ev in enumerate(self.event_marks):
+            menu.addAction(str(ev.get("name", "")),
+                           lambda _=False, k=i: self.goto_event(k))
+
+    def _manage_events(self) -> None:
+        dlg = EventDialog(self, self.window())
+        dlg.exec()
 
     def _fill_bm_menu(self, menu: QMenu) -> None:
         # 清掉旧的动态项（保留前 3 项和分隔符）
@@ -10101,6 +10385,7 @@ class MainWindow(QMainWindow):
             "ab": {"on": bool(a.ab_on), "mode": a.ab_mode,
                    "a": float(a.ab_a), "b": float(a.ab_b)},
             "bookmarks": [dict(b) for b in a.ab_bookmarks],
+            "events": [dict(e) for e in a.event_marks],
             "truth": truth,
             "derived": getattr(a, "derived", None),
             "subplots": [self._subplot_dict(sp) for sp in a.subplots],
@@ -10702,6 +10987,9 @@ class MainWindow(QMainWindow):
 
         a.ab_bookmarks = [dict(b) for b in (ad.get("bookmarks") or [])
                           if b.get("name")]
+        a.event_marks = [dict(e) for e in (ad.get("events") or [])
+                         if e.get("name") and np.isfinite(float(e.get("x", 0.0)))]
+        a._sync_events_all()
         ab = ad.get("ab") or {}
         if ab.get("on"):
             a.set_ab_mode(str(ab.get("mode") or "two"))
