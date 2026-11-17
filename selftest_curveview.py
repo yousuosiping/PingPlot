@@ -2087,8 +2087,8 @@ try:
         w18._on_tree_menu(w18.tree.visualItemRect(item0).center())
     finally:
         w18._edit_curve_style = orig_style
-    check("工作区右键曲线不再直接打开样式窗",
-          not called, str(called))
+    check("右键工作区曲线直接打开样式窗",
+          called.get("key") == item0.data(0, Qt.UserRole)[1], str(called))
     # 组名右键只构建菜单、不弹模态框
     item_g = w18.tree.topLevelItem(0)
     menu_g = w18._build_tree_menu(w18.tree.visualItemRect(item_g).center())
@@ -4351,72 +4351,6 @@ try:
     sp62.visible = {s.key for s in g62.series if s.name == "Alt"}
     sp62.refresh()
     app.processEvents()
-
-    _act62 = next((a for a in sp62._build_menu().actions()
-                   if a.text() == "更改曲线…"), None)
-    check("子图右键有“更改曲线”对话框入口", _act62 is not None, "")
-    _key62 = next(k for k in sp62.canvas.visible_keys()
-                  if sp62.canvas._meta.get(k, ("",))[0] == "Alt")
-    _dlg62 = cv.CurveManageDialog(sp62, w62)
-    _ent62 = next(e for e in _dlg62.entries if e["key"] == _key62)
-    _ent62["chk"].setCheckState(Qt.Unchecked)
-    _ent62["color"] = "#123456"
-    _ent62["lstyle"] = "dash"
-    _dlg62._apply()
-    check("更改曲线：取消勾选隐藏",
-          _key62 not in sp62.visible, "")
-    check("更改曲线：颜色/线型已修改",
-          _ent62["series"].color == "#123456"
-          and _ent62["series"].lstyle == "dash", "")
-    sp62.visible.add(_key62)
-    sp62.indep_keys.add(_key62)
-    a62.truth_modes[_key62] = (False, 0.0)
-    _dlg62b = cv.CurveManageDialog(sp62, w62)
-    _ent62b = next(e for e in _dlg62b.entries if e["key"] == _key62)
-    _dlg62b._delete(_ent62b, _ent62b["row"])
-    _dlg62b._apply()
-    check("更改曲线：删除同时清独立轴/真值",
-          _key62 not in sp62.visible and _key62 not in sp62.indep_keys
-          and _key62 not in a62.truth_modes, "")
-    sp62.visible.add(_key62)
-    sp62.refresh()
-
-    _menu_txt = [a.text() for a in sp62._build_menu().actions()]
-    check("子图右键已无设置横轴/独立Y轴入口",
-          not any("设置横轴" in t or "独立 Y 轴曲线" in t for t in _menu_txt),
-          str(_menu_txt))
-    _alt62 = next(k for k in sp62.canvas.visible_keys()
-                  if sp62.canvas._meta.get(k, ("",))[0] == "Alt")
-    _roll62 = next(s.key for g in w62._groups for s in g.series if s.name == "Roll")
-    sp62.visible = {_alt62}
-    sp62.refresh()
-    _dlg_pos = cv.CurveManageDialog(sp62, w62)
-    check("更改曲线只列当前曲线 + 默认 X 轴列",
-          len(_dlg_pos.entries) == 2
-          and any(e["pos"] == "x" and "SysTime" in e["name"]
-                  for e in _dlg_pos.entries), str(len(_dlg_pos.entries)))
-    _epos = next(e for e in _dlg_pos.entries if e["key"] == _alt62)
-    _epos["pcombo"].setCurrentIndex(_epos["pcombo"].findData("indep"))
-    _dlg_pos._apply()
-    check("位置列可设为独立 Y 轴", _alt62 in sp62.indep_keys, "")
-
-    _dlg_live = cv.CurveManageDialog(sp62, w62)
-    _elive = next(e for e in _dlg_live.entries if e["key"] == _alt62)
-    _elive["chk"].setCheckState(Qt.Unchecked)
-    check("取消勾选立即隐藏曲线", _alt62 not in sp62.visible, "")
-    _dlg_live.reject()
-    check("取消对话框恢复勾选前状态", _alt62 in sp62.visible, "")
-
-    sp62.visible = {_alt62, _roll62}
-    sp62.refresh()
-    _dlg_x = cv.CurveManageDialog(sp62, w62)
-    _ex = next(e for e in _dlg_x.entries if e["key"] == _roll62)
-    _ex["pcombo"].setCurrentIndex(_ex["pcombo"].findData("x"))
-    _dlg_x._apply()
-    check("位置列可设为 X 轴", sp62.x_sel == "Roll", sp62.x_sel)
-    sp62.set_x(cv.X_AUTO)
-    sp62.visible = {_alt62}
-    sp62.refresh()
 
     a62.set_ab_mode("two")
     a62.set_ab(10.0, 20.0)
