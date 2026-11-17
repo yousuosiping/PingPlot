@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v61**（`curveview.py` 10498 行 + `cvstats.py` / `cvstream.py`，自测 710 条全通过）
+> 当前版本：**v62**（`curveview.py` 10315 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog`，自测 710 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -50,7 +50,11 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 | 文件 | 作用 |
 |---|---|
-| `curveview.py` | **主程序**（UI、绘图、工程存取；统计/流式解析已拆模块） |
+| `curveview.py` | **主程序**（UI、绘图、工程存取；主题/模型/统计/流式已拆模块） |
+| `cvtheme.py` | 颜色、调色板、全局 QSS（无 Qt 依赖） |
+| `cvmodel.py` | `Annotation` / `PlotStyle` 轻量模型 |
+| `cvlog.py` | 运行日志与未捕获异常记录 |
+| `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
 | `selftest_curveview.py` | **自测**，60 节 / 710 条断言，offscreen 跑 |
@@ -421,6 +425,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v58 宽表（>200 列）载入前按列裁剪：只解析勾选列，流式/整表都生效
 → v59 列选择改双栏（Shift/Ctrl/拖选 + 批量移动）；xlsx 表头只读前 80 行、载入按选中列流式解析；选列时不再显示等待光标
 → v60 频谱增强：窗函数、去趋势、Welch 分段平均、功率/PSD/dB 输出，设置随工程保存
-→ **v61 图上文字/箭头标注、3D 按 Z 着色、撤销/重做、工程路径重定位、延迟刷新/悬停帧率保护。**
+→ v61 图上文字/箭头标注、3D 按 Z 着色、撤销/重做、工程路径重定位、延迟刷新/悬停帧率保护
+→ **v62 架构拆分第一轮：主题/QSS、Annotation/PlotStyle、日志拆成 cvtheme/cvmodel/cvlog；补 pyproject/requirements/CI/run_tests；主程序作为入口 re-export 保持兼容。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
