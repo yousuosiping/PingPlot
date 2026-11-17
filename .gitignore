@@ -16,6 +16,8 @@ _t_*.png
 # PyInstaller 构建产物（大文件：dist 约 154MB / zip 61MB，本地交付用，不进库）
 /build/
 /dist/
+# Inno Setup 安装包产物（约 43MB，本地交付用，不进库）
+/dist_installer/
 curveview_portable*.zip
 *.spec.bak
 

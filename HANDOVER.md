@@ -3,7 +3,7 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**v90**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **800 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v88（`18891ca`）之上叠加 v89/v90 修订（v90 修复事件竖线拖动卡住 + 双箭头光标；本次不打包）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v88（`18891ca`）之上叠加 v89/v90 修订（v90 修复事件竖线拖动卡住 + 双箭头光标）；交付物已按 v90 重打（exe / 便携 zip / Inno Setup 安装包）；实验分支：`backup/v77-curve-dialog`
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 
 ---
@@ -129,11 +129,35 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
   `_on_ab_view_change` 三处均触发重定位；`clear_events` 负责从 scene 移除时间块；
   `SubPlot.set_x` 后重建事件以刷新时间格式。
 - selftest 794 → 800（+6：拖动不重建、双箭头、时间块存在与样式、文本格式、贴轴、随竖线移动）。
-- **本次不打包**（用户要求）：`dist/` 与 `curveview_portable_v88.zip` 未重建，
-  exe 仍为 v89 代码；如需 v90 exe 须另跑 `build_exe.bat`。
+- **当时未打包**（用户要求）：`dist/` 与 portable zip 未重建，exe 仍为 v89 代码。
+  → 后续已按 v90 重打，并新增 Inno Setup 安装包，见「v91 打包与安装包」小节。
 - **工作目录清理**：删除 205 项 git 跟踪文件（历史截图 `shot_v*` 187、
   早期验证图/演示脚本 17、`__pycache__`/`.ruff_cache`/`build/` 约 49 个缓存文件），
   全部为 `D`（可 `git restore` 恢复）；交付物与所有核心源码保留。
+
+### v91：按 v90 重打交付物 + 新增 Inno Setup 安装包
+
+用户问「还有其他打包方法吗，比如安装包？」。结论：换的是**分发形态**，不是打包器——
+PyInstaller 继续用，外面套一层 Inno Setup 即可。
+
+- **重打绿色版**：`dist/curveview` 换成 v90 代码（含事件竖线拖动修复、双箭头、轴下时间标记），
+  313 文件 / 154MB。旧命名 `curveview_portable_v88.zip` 已过时，改出
+  `curveview_portable_v90.zip`（61MB，313 条，顶层 `curveview/` 保持旧惯例）并删旧包。
+- **安装包**：新增 `installer/curveview.iss`、`installer/ChineseSimplified.isl`、
+  根目录 `build_installer.bat`。Inno Setup 6.7.3（`winget install JRSoftware.InnoSetup`，
+  实际装到 `%LOCALAPPDATA%\Programs\Inno Setup 6`，**不在 Program Files**，脚本里两个路径都找）。
+  - LZMA2/ultra64：154MB → **43MB**，比 deflate 的 61MB 更小
+  - `PrivilegesRequired=lowest` + `OverridesAllowed=dialog`：默认**仅为我安装、免管理员**
+    （飞试现场机器常锁权限），安装时可切"为所有用户"
+  - `[InstallDelete]` 覆盖安装先删 `_internal`：PyInstaller 升级可能删减 DLL，残留会被误加载
+  - AppId 固定 GUID，升级是替换而不是并存
+  - 中文消息文件官方包**不含**，取自 jrsoftware/issrc 的
+    `Files/Languages/ChineseSimplified.isl`（不在 `Unofficial/` 子目录，直接放 `Languages/`）
+  - `.iss` 必须存成 **UTF-8 with BOM**，否则中文标识符乱码、编译报错
+  - 未做代码签名，首次运行会弹 SmartScreen"未知发布者"
+- **验收**：静默装到临时目录 → 315 文件（313 + unins000 两个）→ 离屏启动 8 秒不崩
+  （`timeout` 返回 124 即正常）→ 静默卸载退出 0，仅剩自删除中的 `unins000.exe`。
+- `.gitignore` 增 `/dist_installer/`；产物目录都不入库。
 
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
@@ -159,8 +183,9 @@ commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容�
 
 1. **两文件对比**（按时间对齐叠加/差值）——用户之前明确说暂不需要，做前先确认。
 2. **大 xlsx 优化**——用户说不是重点，别主动做。
-3. ~~打包/安装包~~ —— **v88 已完成**（绿色 exe + 便携 zip）。若还要 `.msi`/安装向导，
-   需另行安装 Inno Setup 打包 `dist/curveview`。崩溃日志收集仍未做。
+3. ~~打包/安装包~~ —— **已完成**：绿色 exe + 便携 zip（v88 起）+ Inno Setup 安装包（v91）。
+   若要 `.msi`（企业域部署 GPO/SCCM 需要）仍需另装 WiX；代码签名证书仍未办，
+   对外分发会遇 SmartScreen。崩溃日志收集仍未做。
 4. **UI 核心拆分**（`PlotCanvas/PlotArea/SubPlot`）——高回归风险，非必要不拆。
 5. 继续做用户逐条提出的 UI/交互小改动；保持小步提交、每步自测。
 
@@ -228,9 +253,10 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，64 节 / 794 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，64 节 / 800 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v89.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84.py` 出右键主菜单 / 峰谷标记开关，`shot_v85.py` 出极值标签错开 / 缩放重标 / 默认 Y 页，`shot_v86.py` 出自定义数据双页 / 精简后的文件与视图菜单，`shot_v87.py` 出改名后的「滤波与重采样」页签，`shot_v88.py` 出瞬时事件竖线 / 事件下拉，`shot_v89.py` 出改进后的疏虚线 + 下移标签 /「添加事件」菜单 |
-| `curveview.spec` / `build_exe.bat` | **v88 打包**：PyInstaller 配置（onedir）+ 一键打包脚本；产物 `dist/curveview/curveview.exe`、`curveview_portable_v88.zip` |
+| `curveview.spec` / `build_exe.bat` | **打包（绿色版）**：PyInstaller 配置（onedir）+ 一键脚本；产物 `dist/curveview/curveview.exe`、`curveview_portable_v90.zip` |
+| `installer/curveview.iss` / `installer/ChineseSimplified.isl` / `build_installer.bat` | **打包（安装包）**：Inno Setup 脚本 + 简体中文消息 + 一键脚本；产物 `dist_installer/curveview_setup_v90.exe`（43MB，默认免管理员安装） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
@@ -467,7 +493,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 794 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 800 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -526,12 +552,13 @@ python shot_v36.py
 - **撤销**：快照式，覆盖可见性/布局/筛选/样式/标注/AB/文件增删/派生/处理/绘图区增删；
   曲线数据本身（大数组）不做深拷贝，不要在撤销栈里放会修改原数组的操作。
 - **两文件对比**：尚未实现（用户之前明确说暂不需要）。
-- **打包**：v88 已完成——绿色 exe（`dist/curveview/`）+ 便携 zip，见第 6 节。
-  **注意 exe 仍为 v89 代码**：v89/v90 之后的源码改动（含 v90 拖动修复）未重新打包，
-  用户要求先不打包。需要新 exe 时跑 `build_exe.bat`。
+- **打包**：绿色 exe（`dist/curveview/`）+ 便携 zip（`curveview_portable_v90.zip`）+
+  Inno Setup 安装包（`dist_installer/curveview_setup_v90.exe`），**均已含 v90 代码**。
+  发版流程：`build_exe.bat` → `build_installer.bat`；版本号改 `installer/curveview.iss`
+  顶部的 `#define`。产物都不入 git。
 - **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
   下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
-- **测试**：`selftest_curveview.py` 是 64 节 / 794 条，offscreen；Windows 退出阶段偶发
+- **测试**：`selftest_curveview.py` 是 64 节 / 800 条，offscreen；Windows 退出阶段偶发
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ---
@@ -548,7 +575,7 @@ git log --oneline -3
 # 1) 基线：编译、lint、自测
 python -m py_compile curveview.py selftest_curveview.py
 python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py
-python selftest_curveview.py        # 期望 794 条 PASS，最后一行“全部通过”
+python selftest_curveview.py        # 期望 800 条 PASS，最后一行“全部通过”
 
 # 2) 跑一个截图脚本看 UI（不要覆盖旧 shot 脚本）
 python shot_v36.py
@@ -653,5 +680,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v89 事件竖线改进：可拖动（拖动吸附数据点并广播全区）+ 点选后左右键微调；所有标记竖线宽随子图尺寸（_vline_lw/_refresh_vline_pens）、事件虚线改疏 dash[9,6]；标签 anchor 改 (0,0) 下移不越界；下拉首项改名「添加事件」；exe 重新打包；selftest 787→794。**
 → **v90 修复拖动卡住+双箭头：根因是 `_on_event_dragged` 走 `_sync_events_all` 重建竖线，正在被 grab 的线被 removeItem 致 grab 断裂；改为 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（A/B 竖线套路）；`_update_ab_cursor` 兼检事件线显示 SplitHCursor；selftest 794→800（含后续轴下时间标记）。本次不打包（exe 仍 v89）。同轮清理工作目录 205 项临时文件（截图/演示脚本/缓存），全部 git 可恢复。**
 → **仓库瘦身（非代码）：`git filter-repo` 清除 `samples/import/` 三个 240MB+ 数据快照（xlsx/csv/txt，同一批数据三格式，工作区早已删除）；`.git` 437MB → 25MB，commit 仍 77，内容零变化，37 个 hash 被改写（旧 hash 对照表在备份目录 `HASH_MAP_20261117.txt`）。**
+
+→ **v91 打包与安装包（无代码改动）：按 v90 重打绿色 exe（`dist/curveview/`，313 文件/154MB）与便携 zip（`curveview_portable_v90.zip`，61MB，删除过时的 v88 命名）；新增 Inno Setup 安装包（`installer/curveview.iss` + 中文消息 + `build_installer.bat`），LZMA2 压到 43MB，默认"仅为我安装"免管理员，静默装卸冒烟全通过。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
