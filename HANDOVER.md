@@ -3,7 +3,8 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**v90**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **800 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v88（`76d88eb`）之上叠加 v89/v90 修订（v90 修复事件竖线拖动卡住 + 双箭头光标；本次不打包）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v88（`18891ca`）之上叠加 v89/v90 修订（v90 修复事件竖线拖动卡住 + 双箭头光标；本次不打包）；实验分支：`backup/v77-curve-dialog`
+> **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 
 ---
 
@@ -11,7 +12,7 @@
 
 ### 当前状态
 
-- 工作树 = v88（`76d88eb`）之上**叠加 v89/v90 修订**（见下）。
+- 工作树 = v88（`18891ca`）之上**叠加 v89/v90 修订**（见下）。
 - 自测基线：**800 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
@@ -133,6 +134,26 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
 - **工作目录清理**：删除 205 项 git 跟踪文件（历史截图 `shot_v*` 187、
   早期验证图/演示脚本 17、`__pycache__`/`.ruff_cache`/`build/` 约 49 个缓存文件），
   全部为 `D`（可 `git restore` 恢复）；交付物与所有核心源码保留。
+
+### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
+
+`.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
+`工作簿1.xlsx`（303.9MB，压缩后仍 253.7MB，因 xlsx 本身是 zip 压不动）、
+`DATATEST.txt` 与 `工作簿1.csv`（各 240.8MB，压缩后各 76.9MB）。
+它们是同一批数据的三个格式版本，工作区早已删除，只残留在历史里。
+
+用 `git filter-repo --path … --invert-paths` 清除这三个路径后：**437MB → 25MB**，
+commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容零变化，只改写了 hash**。
+
+**影响**：
+- 从 `72f1312`（旧）起的 **37 个 commit hash 全部变更**，更早的 36 个不变。
+- 本文档及旧日志里出现的旧 hash 一律失效；对照表见
+  `../2026-11-15-10-37-18_backup_20261117_before_filter/HASH_MAP_20261117.txt`
+  （该备份目录留存重写前的完整仓库，含 437MB `.git`，确认无碍后可删）。
+- 回退/查历史请以 `git log --oneline` 的实际输出为准，不要照抄文档里的旧 hash。
+
+**教训**：大二进制文件（xlsx/zip/视频）一旦提交就永久占用仓库体积，删文件不缩 `.git`。
+新增样本数据前先确认是否真的需要入库。
 
 ### 下一任最值得做的方向
 
@@ -520,7 +541,7 @@ python shot_v36.py
 ```bash
 cd C:\Users\zhouping\WorkBuddy\2026-11-15-10-37-18
 
-# 0) 确认当前基线：v84 = 9d5f419，其上有 v85 极值标签/随缩放重标/默认 Y 页修订
+# 0) 确认当前基线：v84 = 4feecd8，其上有 v85 极值标签/随缩放重标/默认 Y 页修订
 git status --short
 git log --oneline -3
 
@@ -631,5 +652,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v88 事件+打包：加瞬时事件标记（区级、各格画时刻竖线，工具条「事件」按钮+右键打点+管理窗，入工程 `events` 字段）；PyInstaller 打绿色 exe（`dist/curveview/`）与便携 zip，冒烟测试通过；selftest 776→787。**
 → **v89 事件竖线改进：可拖动（拖动吸附数据点并广播全区）+ 点选后左右键微调；所有标记竖线宽随子图尺寸（_vline_lw/_refresh_vline_pens）、事件虚线改疏 dash[9,6]；标签 anchor 改 (0,0) 下移不越界；下拉首项改名「添加事件」；exe 重新打包；selftest 787→794。**
 → **v90 修复拖动卡住+双箭头：根因是 `_on_event_dragged` 走 `_sync_events_all` 重建竖线，正在被 grab 的线被 removeItem 致 grab 断裂；改为 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（A/B 竖线套路）；`_update_ab_cursor` 兼检事件线显示 SplitHCursor；selftest 794→800（含后续轴下时间标记）。本次不打包（exe 仍 v89）。同轮清理工作目录 205 项临时文件（截图/演示脚本/缓存），全部 git 可恢复。**
+→ **仓库瘦身（非代码）：`git filter-repo` 清除 `samples/import/` 三个 240MB+ 数据快照（xlsx/csv/txt，同一批数据三格式，工作区早已删除）；`.git` 437MB → 25MB，commit 仍 77，内容零变化，37 个 hash 被改写（旧 hash 对照表在备份目录 `HASH_MAP_20261117.txt`）。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
