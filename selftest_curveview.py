@@ -4495,12 +4495,30 @@ try:
           f"anchor=({_evlab.anchor.x():.1f},{_evlab.anchor.y():.1f}), "
           f"y={_evlab.pos().y():.2f}, range={_vlo:.2f}..{_vhi:.2f}")
     # 拖动某格的线 → 数据更新并广播到所有格
-    _evline.setPos(80.0)
-    app.processEvents()
+    _evline = sp62.canvas._event_items[1]["line"]
+    _evline_id = id(_evline)
+    for _xv in (70.0, 75.0, 80.0):
+        _evline.setPos(_xv)          # 复刻 mouseDragEvent 内部的连续 setPos
+        app.processEvents()
     check("拖动事件竖线同步到数据和所有格",
           abs(a62.event_marks[1]["x"] - 80.0) < 1.0
           and abs(sp62.canvas._event_items[1]["line"].value() - 80.0) < 1.0,
           f"data={a62.event_marks[1]['x']:.2f}")
+    # v90：拖动时竖线不得重建——重建会让鼠标 grab 断掉，表现为"拖一下就卡住"
+    check("拖动事件竖线不重建（grab 不断）",
+          id(sp62.canvas._event_items[1]["line"]) == _evline_id)
+    # v90：鼠标靠近事件竖线显示左右双箭头（与 A/B 同一提示）
+    (_vx0, _vx1), (_vy0, _vy1) = sp62.canvas.getPlotItem().vb.viewRange()
+    _ecs = sp62.canvas.getPlotItem().vb.mapViewToScene(
+        QPointF(float(a62.event_marks[1]["x"]), (_vy0 + _vy1) / 2))
+    _enear = QPointF(sp62.canvas.mapFromScene(_ecs))
+    sp62.canvas._update_ab_cursor(_enear)
+    _cursor_near = sp62.canvas.cursor().shape()
+    sp62.canvas._update_ab_cursor(_enear + QPointF(200, 0))
+    _cursor_far = sp62.canvas.cursor().shape()
+    check("靠近事件竖线显示双箭头光标",
+          _cursor_near == Qt.SplitHCursor and _cursor_far != Qt.SplitHCursor,
+          f"near={_cursor_near}, far={_cursor_far}")
     # 左右方向键微调：选中事件后按键，移到相邻数据点
     sp62.canvas._selected_event = 1
     _x_before = a62.event_marks[1]["x"]

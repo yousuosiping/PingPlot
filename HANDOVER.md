@@ -1,9 +1,9 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v89**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **794 条全通过**）
+> 当前版本：**v90**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **796 条全通过**）
 > 最后更新：**2026-11-17**
-> 工作树：v88（`76d88eb`）之上叠加 v89 修订（事件竖线可拖动/方向键微调/线宽线型/标签位置）；实验分支：`backup/v77-curve-dialog`
+> 工作树：v88（`76d88eb`）之上叠加 v89/v90 修订（v90 修复事件竖线拖动卡住 + 双箭头光标；本次不打包）；实验分支：`backup/v77-curve-dialog`
 
 ---
 
@@ -11,8 +11,8 @@
 
 ### 当前状态
 
-- 工作树 = v88（`76d88eb`）之上**叠加 v89 修订**（见下）。
-- 自测基线：**794 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
+- 工作树 = v88（`76d88eb`）之上**叠加 v89/v90 修订**（见下）。
+- 自测基线：**796 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
 - 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 被放弃的曲线管理对话框实验；**不要默认切回去**。
@@ -102,6 +102,29 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
 - 截图 `shot_v89_events.png`（疏虚线+下移标签）/ `shot_v89_menu.png`（添加事件）。
 - selftest 787 → 794（+7 条：movable/dash 间隔/线宽一致/anchor 位置/拖动同步/
   方向键微调/菜单文案）。打包产物已随本轮重新构建（exe 含 v89 代码）。
+
+### v90：修复事件竖线"拖一下就卡住" + 双箭头光标
+
+用户反馈 v89 的事件竖线**实际拖不动、鼠标靠近也没有双箭头**。自测此前只验了
+`movable is True` 和一次 `setPos()`，没走真实连续拖动路径，故漏过。根因与修复：
+- **根因**：`_on_event_dragged` 收到拖动后调 `_sync_events_all()`，它对**每一格（含正在
+  拖的那格）`clear_events()` + 重建竖线**。正在被鼠标 grab 的那条线被 `removeItem`
+  后 grab 断裂，后续 mouseMove 全落空 → 手感"拖一下就卡住"。原生 `InfiniteLine`
+  在 offscreen 合成事件下也只走第一步，说明自测无法用合成鼠标复现，须从代码路径判定。
+- **修复**：新增 `PlotCanvas._move_event_line(index, x)`（就地 `setPos` 线+标签，包在
+  `_event_sync` 里防回触发，不重建）；`PlotArea._sync_event_pos(index, x)` 只广播位置
+  到各格（含 3D `move_event_3d`）；`_on_event_dragged` 改调它。`_sync_events_all()`
+  保留，仅供增/删/改名/改色/工程加载等需要重建的场合——与 A/B 竖线
+  `set_ab_pos`（只 setPos 不重建）同一套路。
+- **双箭头**：`_update_ab_cursor()` 扩展为同时检测 A/B 与事件竖线，靠近事件线同样
+  `setCursor(Qt.SplitHCursor)`（原函数开头有 A/B 未开启就 early-return 的分支，
+  现已改为 A/B 与事件各自判断，互不遮蔽）。
+- selftest 794 → 796（+2：拖动多步不重建/grab 不断、靠近事件线双箭头）。
+- **本次不打包**（用户要求）：`dist/` 与 `curveview_portable_v88.zip` 未重建，
+  exe 仍为 v89 代码；如需 v90 exe 须另跑 `build_exe.bat`。
+- **工作目录清理**：删除 205 项 git 跟踪文件（历史截图 `shot_v*` 187、
+  早期验证图/演示脚本 17、`__pycache__`/`.ruff_cache`/`build/` 约 49 个缓存文件），
+  全部为 `D`（可 `git restore` 恢复）；交付物与所有核心源码保留。
 
 ### 下一任最值得做的方向
 
@@ -339,7 +362,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 撤销/重做 | 快照式撤销：可见性、布局、筛选、显示方式、样式、标注、AB 模式；**文件增删、派生列、曲线处理、绘图区增删**也已纳入；**只在视图菜单外**，靠 `Ctrl+Z` / `Ctrl+Shift+Z` 快捷键（`self.addAction()` 挂窗口维持） | `_record_undo/_restore_ui` |
 | A-B 区间书签 | 保存/切换常用 A-B 区间；**切换时自动把视野缩到 A-B**（非时间横轴按对应点算）；书签下拉**只显示名字**（起止/时长在管理窗看）；管理窗可**重命名**（名称列双击/F2 或「重命名」按钮，空名回退）；视图菜单**不再有**快跳子菜单/Ctrl+1~9；随工程保存 | `PlotArea.goto_ab_bookmark/zoom_to_ab` / `BookmarkDialog._on_item_changed` |
-| 瞬时事件标记 | **v88**：区级时刻点打标（区别于区间书签），各 2D 子图画紫色虚线竖线+顶端名字。工具条「事件」按钮（当前 A 处添加/管理/点名字定位）+ 子图右键「在此刻添加事件…」；`EventDialog` 可改名/定位/删除；同名原地更新；随工程 `events` 字段保存 | `PlotArea.add_event/goto_event/_sync_events_all` / `PlotCanvas.set_events` / `EventDialog` |
+| 瞬时事件标记 | **v88**：区级时刻点打标（区别于区间书签），各 2D 子图画紫色虚线竖线+顶端名字。工具条「事件」按钮（当前 A 处添加/管理/点名字定位）+ 子图右键「在此刻添加事件…」；`EventDialog` 可改名/定位/删除；同名原地更新；随工程 `events` 字段保存。**v90**：拖动走 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（重建会断鼠标 grab 致卡住）；`_sync_events_all` 仅供增删/改名/加载；`_update_ab_cursor` 兼检事件线显示双箭头 | `PlotArea.add_event/goto_event/_sync_events_all/_sync_event_pos` / `PlotCanvas.set_events/_move_event_line` / `EventDialog` |
 | 统计报告 | 一键导出 Excel：汇总、每区 A-B 统计、区间书签；批量图片功能已有。**菜单入口已删（v86），底层保留作编程入口** | `export_report()` / `cvxlsx` |
 | 曲线处理 | 低通/高通/带通、滑动平均、重采样；生成独立数据组，随工程恢复。**已并入「自定义数据」对话框的「滤波与重采样」页（v86 并入、v87 改名），无独立菜单/对话框** | `cvprocess` / `DerivedDialog` / `process_group_column` / `_append_processed_group` |
 | 测量 | 右键主菜单「峰谷值」**单一开关**（无子菜单）：点一次在可视范围标出每条曲线的峰/谷，再点一次清除；**开着时随缩放自动重标**（80ms 防抖）；文本与三角箭头错开不遮挡，数值最多 2 位小数、标签 `max (X, Y)` 避开边界。两点差值/定位最大最小等底层方法保留作编程入口，不再挂菜单 | `PlotCanvas.toggle_extremes/mark_extremes/_arm_extreme_remark` |
@@ -426,7 +449,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 794）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 796）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -475,6 +498,8 @@ python shot_v36.py
   曲线数据本身（大数组）不做深拷贝，不要在撤销栈里放会修改原数组的操作。
 - **两文件对比**：尚未实现（用户之前明确说暂不需要）。
 - **打包**：v88 已完成——绿色 exe（`dist/curveview/`）+ 便携 zip，见第 6 节。
+  **注意 exe 仍为 v89 代码**：v89/v90 之后的源码改动（含 v90 拖动修复）未重新打包，
+  用户要求先不打包。需要新 exe 时跑 `build_exe.bat`。
 - **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
   下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
 - **测试**：`selftest_curveview.py` 是 64 节 / 794 条，offscreen；Windows 退出阶段偶发
@@ -597,5 +622,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v87 改名：自定义数据第二页「曲线处理」→「滤波与重采样」（仅显示名，内部 `process`/`process_group_column` 不变）；截图 shot_v87_tab.png；selftest 仍 776。**
 → **v88 事件+打包：加瞬时事件标记（区级、各格画时刻竖线，工具条「事件」按钮+右键打点+管理窗，入工程 `events` 字段）；PyInstaller 打绿色 exe（`dist/curveview/`）与便携 zip，冒烟测试通过；selftest 776→787。**
 → **v89 事件竖线改进：可拖动（拖动吸附数据点并广播全区）+ 点选后左右键微调；所有标记竖线宽随子图尺寸（_vline_lw/_refresh_vline_pens）、事件虚线改疏 dash[9,6]；标签 anchor 改 (0,0) 下移不越界；下拉首项改名「添加事件」；exe 重新打包；selftest 787→794。**
+→ **v90 修复拖动卡住+双箭头：根因是 `_on_event_dragged` 走 `_sync_events_all` 重建竖线，正在被 grab 的线被 removeItem 致 grab 断裂；改为 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（A/B 竖线套路）；`_update_ab_cursor` 兼检事件线显示 SplitHCursor；selftest 794→796。本次不打包（exe 仍 v89）。同轮清理工作目录 205 项临时文件（截图/演示脚本/缓存），全部 git 可恢复。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

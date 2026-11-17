@@ -3210,6 +3210,24 @@ class PlotCanvas(pg.PlotWidget):
             self._event_items.append({"line": line, "label": txt,
                                       "name": name, "x": x, "color": color})
 
+    def _move_event_line(self, index: int, x: float) -> None:
+        """就地移动某条事件竖线（不重建 item）。
+
+        拖动时必须走这里：若重建竖线，正在被鼠标 grab 的那条会被
+        removeItem，grab 立刻断掉，后续 mouseMove 全部落空——表现为
+        "拖一下就卡住"。A/B 竖线也是这个套路（只 setPos，不重建）。
+        """
+        if not (0 <= index < len(self._event_items)) or not np.isfinite(x):
+            return
+        entry = self._event_items[index]
+        self._event_sync = True
+        try:
+            entry["line"].setPos(float(x))
+            entry["label"].setPos(float(x), entry["label"].pos().y())
+            entry["x"] = float(x)
+        finally:
+            self._event_sync = False
+
     def _on_event_line_moved(self, index: int) -> None:
         if getattr(self, "_event_sync", False):
             return
@@ -3425,21 +3443,33 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_texts: list[pg.TextItem] = []
 
     def _update_ab_cursor(self, pos) -> None:
-        """鼠标靠近 A/B 竖线时换成左右双箭头：提示"这里可以拖"。"""
-        if not self._ab_on or self._ab_a is None or not self._ab_a.isVisible():
-            self.unsetCursor()
-            return
+        """鼠标靠近 A/B 或事件竖线时换成左右双箭头：提示"这里可以拖"。"""
         scene_pos = self.mapToScene(pos.toPoint())
         (x0, x1), (y0, _y1) = self._plot.vb.viewRange()
         if x1 <= x0:
             self.unsetCursor()
             return
         near = False
-        for line in (self._ab_a, self._ab_b):
-            p = self._plot.vb.mapViewToScene(QPointF(float(line.value()), y0))
-            if abs(p.x() - scene_pos.x()) <= 6:
-                near = True
-                break
+        # A/B 游标线（开启且可见才算）
+        if self._ab_on and self._ab_a is not None and self._ab_a.isVisible():
+            for line in (self._ab_a, self._ab_b):
+                if line is None or not line.isVisible():
+                    continue
+                p = self._plot.vb.mapViewToScene(QPointF(float(line.value()), y0))
+                if abs(p.x() - scene_pos.x()) <= 6:
+                    near = True
+                    break
+        # 事件竖线（全区共享，各格都画）
+        if not near:
+            for entry in self._event_items:
+                line = entry.get("line")
+                if line is None or not line.isVisible():
+                    continue
+                p = self._plot.vb.mapViewToScene(
+                    QPointF(float(line.value()), y0))
+                if abs(p.x() - scene_pos.x()) <= 6:
+                    near = True
+                    break
         if near:
             self.setCursor(Qt.SplitHCursor)
         else:
@@ -7479,7 +7509,11 @@ class PlotArea(QWidget):
 
     # -- 瞬时事件标记 -------------------------------------------------
     def _sync_events_all(self) -> None:
-        """把全区事件竖线下发到每一格（2D 画布）。"""
+        """把全区事件竖线下发到每一格（2D 画布）。
+
+        用于增/删/改名/改色/工程加载等需要重建 item 的场合。
+        拖动定位走 _sync_event_pos（只 setPos，不重建），否则 grab 会断。
+        """
         for sp in self.subplots:
             if hasattr(sp.canvas, "set_events"):
                 sp.canvas._event_sync = True
@@ -7490,13 +7524,26 @@ class PlotArea(QWidget):
                 finally:
                     sp.canvas._event_sync = False
 
+    def _sync_event_pos(self, index: int, x: float) -> None:
+        """拖动中只把某条事件竖线的位置广播到各格，不重建 item。"""
+        for sp in self.subplots:
+            canvas = sp.canvas
+            if hasattr(canvas, "_move_event_line"):
+                canvas._move_event_line(index, x)
+            if hasattr(sp, "move_event_3d"):
+                # 3D 子图没有竖线，但也把事件时刻同步过去（若实现了的话）
+                try:
+                    sp.move_event_3d(index, x)
+                except Exception:
+                    pass
+
     def _on_event_dragged(self, canvas, index: int, x: float) -> None:
-        """某一格的事件竖线被拖动：更新数据并广播给所有格。"""
+        """某一格的事件竖线被拖动：更新数据并广播位置给所有格。"""
         if not (0 <= index < len(self.event_marks)) or not np.isfinite(x):
             return
         x = float(self._snap_event_x(x))
         self.event_marks[index]["x"] = x
-        self._sync_events_all()
+        self._sync_event_pos(index, x)
         self.changed.emit()
 
     def _on_event_selected(self, canvas, index: int) -> None:
