@@ -4379,6 +4379,34 @@ try:
           _key62 not in sp62.visible and _key62 not in sp62.indep_keys
           and _key62 not in a62.truth_modes, "")
 
+    _menu_txt = [a.text() for a in sp62._build_menu().actions()]
+    check("子图右键已无设置横轴/独立Y轴入口",
+          not any("设置横轴" in t or "独立 Y 轴曲线" in t for t in _menu_txt),
+          str(_menu_txt))
+    _alt62 = next(k for k in sp62.canvas.visible_keys()
+                  if sp62.canvas._meta.get(k, ("",))[0] == "Alt")
+    _roll62 = next(s.key for g in w62._groups for s in g.series if s.name == "Roll")
+    sp62.visible = {_alt62}
+    sp62.refresh()
+    _dlg_pos = cv.CurveManageDialog(sp62, w62)
+    check("更改曲线只列当前已有曲线",
+          len(_dlg_pos.entries) == 1, str(len(_dlg_pos.entries)))
+    _epos = _dlg_pos.entries[0]
+    _epos["pcombo"].setCurrentIndex(_epos["pcombo"].findData("indep"))
+    _dlg_pos._apply()
+    check("位置列可设为独立 Y 轴", _alt62 in sp62.indep_keys, "")
+
+    sp62.visible = {_alt62, _roll62}
+    sp62.refresh()
+    _dlg_x = cv.CurveManageDialog(sp62, w62)
+    _ex = next(e for e in _dlg_x.entries if e["key"] == _roll62)
+    _ex["pcombo"].setCurrentIndex(_ex["pcombo"].findData("x"))
+    _dlg_x._apply()
+    check("位置列可设为 X 轴", sp62.x_sel == "Roll", sp62.x_sel)
+    sp62.set_x(cv.X_AUTO)
+    sp62.visible = {_alt62}
+    sp62.refresh()
+
     a62.set_ab_mode("two")
     a62.set_ab(10.0, 20.0)
     a62.save_ab_bookmark("低段")

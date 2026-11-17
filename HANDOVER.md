@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v75**（`curveview.py` 11111 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 731 条全通过）
+> 当前版本：**v76**（`curveview.py` 11154 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 731 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -59,7 +59,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，62 节 / 739 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，62 节 / 743 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -216,7 +216,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 宽表按列裁剪 | 表头 >200 列时弹**双栏**列选择（左候选/右已选，支持 Shift/Ctrl 与左键拖选、全部加入/移回）；只解析勾选列；文本流式、xlsx 流式都支持；取消或全不选则跳过该文件 | `peek_columns()` / `ColumnSelectDialog` / `load_group(keep=)` / `_load_group_xlsx()` |
 | 大文件流式 | 文本 >1.5MB 走流式：样本判表头/分隔符，逐行只落数值/时间列，不再保留整份字符串；失败自动回退整表 | `_load_group_stream()` / `cvstream.py` |
 | A-B 扩展统计 | 底部表格新增中位数/峰峰值/趋势斜率/变化量，删除过零次数；数值最多 2 位小数（极大/极小用 2 位小数科学计数）；导出同步 | `cvstats.summarize()` / `AB_COLUMNS` / `_fmt_stat()` |
-| 更改曲线 | 子图右键“更改曲线…”弹对话框：勾选显示、改颜色/线型、直接删除（仅本子图，数据保留）；工作区曲线右键不再弹样式窗 | `CurveManageDialog` |
+| 更改曲线 | 子图右键“更改曲线…”只列**当前已有曲线**：勾选显示、位置（X 轴/Y 轴/独立 Y 轴）、颜色/线型、删除（仅本子图）；工作区曲线右键不再弹样式窗；子图菜单的设置横轴/独立 Y 轴入口已移除 | `CurveManageDialog` |
 | 文字标注 | 子图右键添加白底灰框文字，可整体拖动；单击高亮、双击改文字；**Delete/Backspace 删除选中标注**；“清除本子图标注”菜单已移除；工程/复制保留 | `PlotCanvas._select_annotation/_edit_annotation/delete_selected_annotation` |
 | AB 键盘微调 | 方向键微调 A（拖过 B 后/Shift+方向键微调 B），按真实数据点步进 | `PlotCanvas.keyPressEvent` / `PlotArea.move_ab_key` |
 
@@ -297,7 +297,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 739 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 743 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -308,7 +308,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 739）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 743）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -448,6 +448,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v72 修复处理结果永远像 SysTime、清除测量标记、可视范围极值坐标
 → v73 测量值最多 2 位小数；极值标签压成一行；移除“清除本子图标注”，文字标注用 Delete 删除
 → v74 子图右键直接管理本格曲线：隐藏/删除（仅本子图）
-→ **v75 “更改曲线”对话框：勾选显示、颜色/线型、删除集中管理；工作区右键列名的样式入口取消。**
+→ v75 “更改曲线”对话框：勾选显示、颜色/线型、删除集中管理；工作区右键列名的样式入口取消
+→ **v76 对话框只列当前已有曲线；新增位置列（X轴/Y轴/独立Y轴）；子图右键的设置横轴、独立Y轴入口删除。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

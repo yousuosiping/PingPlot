@@ -3824,66 +3824,92 @@ class FilterRule:
 
 
 class CurveManageDialog(QDialog):
-    """本子图曲线管理：勾选显示、改颜色/线型、直接删除。"""
+    """当前子图已有曲线：勾选显示、位置、颜色/线型、删除。"""
+
+    POSITIONS = (("X 轴", "x"), ("Y 轴", "y"), ("独立 Y 轴", "indep"))
 
     def __init__(self, sp, parent=None) -> None:
         super().__init__(parent)
         self.sp = sp
         self.setWindowTitle(f"更改曲线 — {sp.display_name()}")
-        self.resize(620, 430)
+        self.resize(680, 450)
         lay = QVBoxLayout(self)
         search = QLineEdit()
-        search.setPlaceholderText("搜索曲线名…")
+        search.setPlaceholderText("搜索当前子图曲线…")
         lay.addWidget(search)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["显示", "曲线", "颜色", "线型", "删除"])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(
+            ["显示", "曲线", "位置", "颜色", "线型", "删除"])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionMode(QTableWidget.NoSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.horizontalHeader().setStretchLastSection(False)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.setColumnWidth(0, 46)
-        self.table.setColumnWidth(2, 58)
-        self.table.setColumnWidth(3, 110)
-        self.table.setColumnWidth(4, 52)
+        for col, width in ((0, 44), (2, 92), (3, 56), (4, 104), (5, 52)):
+            self.table.setColumnWidth(col, width)
         lay.addWidget(self.table, 1)
+        tip = QLabel("只列出当前子图已有的曲线；X 轴列不在可见集合时也会列出。")
+        tip.setStyleSheet("color:#6b7280;font-size:11px;")
+        lay.addWidget(tip)
         self.entries: list[dict] = []
         self.deleted: set[str] = set()
         groups = list(getattr(sp, "_groups", []) or [])
+        by_name: dict[str, tuple[Group, Series]] = {}
         for g in groups:
             for ser in g.series:
-                row = self.table.rowCount()
-                self.table.insertRow(row)
-                chk = QTableWidgetItem()
-                chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-                chk.setCheckState(Qt.Checked if ser.key in sp.visible else Qt.Unchecked)
-                self.table.setItem(row, 0, chk)
-                name = f"{g.tag}/{ser.name}" if g.tag else ser.name
-                self.table.setItem(row, 1, QTableWidgetItem(name))
-                btn = QPushButton()
-                btn.setFixedSize(30, 22)
-                btn.setToolTip("改颜色")
-                btn.setStyleSheet(
-                    f"QPushButton {{ background:{ser.color}; border:1px solid #666;"
-                    " border-radius:4px; }}")
-                entry = {"key": ser.key, "series": ser, "name": name,
-                         "color": ser.color, "lstyle": ser.lstyle}
-                btn.clicked.connect(lambda _=False, e=entry, b=btn: self._pick_color(e, b))
-                self.table.setCellWidget(row, 2, btn)
-                combo = QComboBox()
-                for text, key in LINE_STYLES:
-                    combo.addItem(text, key)
-                combo.setCurrentIndex(max(0, combo.findData(ser.lstyle)))
-                combo.currentIndexChanged.connect(
-                    lambda _i, e=entry, c=combo: e.update(lstyle=c.currentData()))
-                self.table.setCellWidget(row, 3, combo)
-                delb = QPushButton("删除")
-                delb.setFixedSize(44, 22)
-                delb.setToolTip("从本子图删除（工作区数据保留）")
-                delb.clicked.connect(lambda _=False, e=entry, r=row: self._delete(e, r))
-                self.table.setCellWidget(row, 4, delb)
-                entry.update(chk=chk, btn=btn, combo=combo, row=row)
-                self.entries.append(entry)
+                by_name.setdefault(ser.name, (g, ser))
+        keys: list[str] = list(sp.canvas.visible_keys())
+        # 当前 X 轴列即使不画成曲线，也要能在这里改回 Y/独立轴
+        if sp.x_sel not in ("", X_AUTO, X_INDEX) and sp.x_sel in by_name:
+            xser = by_name[sp.x_sel][1]
+            if xser.key not in keys:
+                keys.append(xser.key)
+        for key in keys:
+            hit = next(((g, ser) for g in groups for ser in g.series
+                        if ser.key == key), None)
+            if hit is None:
+                continue
+            g, ser = hit
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            chk = QTableWidgetItem()
+            chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            chk.setCheckState(Qt.Checked if key in sp.visible else Qt.Unchecked)
+            self.table.setItem(row, 0, chk)
+            name = f"{g.tag}/{ser.name}" if g.tag else ser.name
+            self.table.setItem(row, 1, QTableWidgetItem(name))
+            pos = ("x" if sp.x_sel == ser.name
+                   else "indep" if key in sp.indep_keys else "y")
+            pcombo = QComboBox()
+            for text, val in self.POSITIONS:
+                pcombo.addItem(text, val)
+            pcombo.setCurrentIndex(max(0, pcombo.findData(pos)))
+            entry = {"key": key, "series": ser, "name": name,
+                     "color": ser.color, "lstyle": ser.lstyle, "pos": pos}
+            pcombo.currentIndexChanged.connect(
+                lambda _i, e=entry, c=pcombo: e.update(pos=c.currentData()))
+            self.table.setCellWidget(row, 2, pcombo)
+            btn = QPushButton()
+            btn.setFixedSize(30, 22)
+            btn.setToolTip("改颜色")
+            btn.setStyleSheet(
+                f"QPushButton {{ background:{ser.color}; border:1px solid #666;"
+                " border-radius:4px; }}")
+            btn.clicked.connect(lambda _=False, e=entry, b=btn: self._pick_color(e, b))
+            self.table.setCellWidget(row, 3, btn)
+            combo = QComboBox()
+            for text, key2 in LINE_STYLES:
+                combo.addItem(text, key2)
+            combo.setCurrentIndex(max(0, combo.findData(ser.lstyle)))
+            combo.currentIndexChanged.connect(
+                lambda _i, e=entry, c=combo: e.update(lstyle=c.currentData()))
+            self.table.setCellWidget(row, 4, combo)
+            delb = QPushButton("删除")
+            delb.setFixedSize(44, 22)
+            delb.setToolTip("从本子图删除（工作区数据保留）")
+            delb.clicked.connect(lambda _=False, e=entry, r=row: self._delete(e, r))
+            self.table.setCellWidget(row, 5, delb)
+            entry.update(chk=chk, pcombo=pcombo, btn=btn, combo=combo, row=row)
+            self.entries.append(entry)
         search.textChanged.connect(self._filter)
         bottom = QHBoxLayout()
         all_btn = QPushButton("全选")
@@ -3919,7 +3945,6 @@ class CurveManageDialog(QDialog):
                 " border-radius:4px; }}")
 
     def _delete(self, entry, row: int) -> None:
-        # 立即从表里拿掉，应用时再从子图移除
         entry["deleted"] = True
         self.deleted.add(entry["key"])
         self.table.removeRow(row)
@@ -3929,19 +3954,39 @@ class CurveManageDialog(QDialog):
 
     def _apply(self) -> None:
         self.sp._curve_undo()
+        alive = [e for e in self.entries
+                 if not e.get("deleted") and e["key"] not in self.deleted]
+        xrow = next((e for e in alive if e.get("pos") == "x"), None)
+        if xrow is not None:
+            self.sp.set_x(xrow["series"].name)
+        elif self.sp.x_sel not in ("", X_AUTO, X_INDEX):
+            self.sp.set_x(X_AUTO)
         for e in self.entries:
             key = e["key"]
-            if e.get("deleted") or key in self.deleted:
+            deleted = e.get("deleted") or key in self.deleted
+            if deleted:
                 self.sp.visible.discard(key)
                 self.sp.indep_keys.discard(key)
                 area = getattr(self.sp, "owner_area", None)
                 if area is not None:
                     area.truth_modes.pop(key, None)
                 continue
-            if e["chk"].checkState() == Qt.Checked:
-                self.sp.visible.add(key)
-            else:
+            pos = e.get("pos") or "y"
+            if pos == "x":
                 self.sp.visible.discard(key)
+                self.sp.indep_keys.discard(key)
+            elif pos == "indep":
+                if e["chk"].checkState() == Qt.Checked:
+                    self.sp.visible.add(key)
+                else:
+                    self.sp.visible.discard(key)
+                self.sp.indep_keys.add(key)
+            else:
+                if e["chk"].checkState() == Qt.Checked:
+                    self.sp.visible.add(key)
+                else:
+                    self.sp.visible.discard(key)
+                self.sp.indep_keys.discard(key)
             e["series"].color = str(e["color"])
             e["series"].lstyle = str(e["lstyle"])
         win = self.window()
@@ -5783,8 +5828,6 @@ class SubPlot(QFrame):
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。"""
         m = QMenu(self)
-        m.addAction(f"设置横轴…（当前：{self.x_label()}）", self._ask_x)
-        m.addAction(f"独立 Y 轴曲线…（{len(self.indep_keys)} 条）", self._ask_indep_axes)
         if self._in_3d:
             view = m.addMenu("3D 视角")
             view.addAction("等轴（iso）", lambda: self.view3d.set_view("iso"))
