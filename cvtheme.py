@@ -1,157 +1,410 @@
-"""界面主题：颜色、调色板、全局 QSS。
+"""界面主题：多套预设配色，QSS 由同一份模板按主题生成。
 
-从 curveview.py 拆出；只依赖颜色常量，不依赖 Qt。
+本模块只做颜色运算与字符串模板，不依赖 Qt —— 运行时切换（应用到窗口、
+重绘已存在的图元）由 curveview 的 `apply_theme()` 驱动。
+
+每套主题只写 11 个基础色 + 曲线调色板 + 三个标记色，其余（悬停/选中/禁用/
+表头/图例底…）由 mix()/shade() 从基础色派生：亮色主题自动往深里走，暗色主题
+自动往亮里走，新增主题时不用手工凑二十多个色值。
+
+模块级常量（PLOT_BG / QSS …）是"默认主题"的快照，供 `from cvtheme import ...`
+的老代码与自测使用；切换主题时 curveview 会用 tokens() 的结果覆盖自己的全局名。
 """
 from __future__ import annotations
 
-# ------------------------------------------------------------------ 主题
-# 浅色主题（默认）。
+DEFAULT_THEME = "light"
 
-UI_BG = "#f6f7f9"
-PANEL_BG = "#ffffff"
-BORDER = "#e2e5eb"
-FG = "#1b1f24"
-FG_MUTED = "#6b7280"
-# 再淡一档：文件列表里"看见了但载不进来"的条目用这个色，比正文淡、仍能读清
-FG_FAINT = "#a3aab6"
-PLOT_BG = "#ffffff"
-# 图上的文字一律用近黑：白底图表要经得起打印/缩放，灰色刻度在报告里最先糊掉。
-PLOT_FG = "#111111"
-# 轴线与子图方框：同样是近黑（网格线由它按 alpha 变淡，学不到别处去）
-GRID = "#3f4653"
-CURSOR = "#9aa3af"
-ACCENT = "#3b7fd4"
+# 主题表。曲线调色板一律给足 20 色（每 4 条一个色系轮换），且与各自的画布底色
+# 成对挑选：浅色主题用压得住白底的深色，暗色主题整组提亮，换主题不出现"糊在底上"。
+THEMES: dict[str, dict] = {
+    "light": {
+        "label": "浅色",
+        "dark": False,
+        "ui_bg": "#f6f7f9",
+        "panel_bg": "#ffffff",
+        "border": "#e2e5eb",
+        "fg": "#1b1f24",
+        "fg_muted": "#6b7280",
+        "fg_faint": "#a3aab6",
+        "plot_bg": "#ffffff",
+        "plot_fg": "#111111",
+        "grid": "#3f4653",
+        "cursor": "#9aa3af",
+        "accent": "#3b7fd4",
+        "event_color": "#8b5cf6",
+        "ab_a": "#d93b3b",
+        "ab_b": "#1f6fd0",
+        "palette": [
+            "#d93b3b", "#1f6fd0", "#2f9e44", "#e08b00",
+            "#8f4fd1", "#0f9b9b", "#c93a7a", "#5c6b7a",
+            "#7a8b1f", "#4b5f8f", "#a35b2a", "#2d7d6e",
+            "#e2574c", "#3f8efc", "#6aa726", "#f2a20c",
+            "#a86ce0", "#14a3a3", "#d44f9b", "#8b95a3",
+        ],
+    },
+    "dark": {
+        "label": "暗黑",
+        "dark": True,
+        "ui_bg": "#16181c",
+        "panel_bg": "#1e2126",
+        "border": "#2f343d",
+        "fg": "#e6e9ef",
+        "fg_muted": "#9aa3b0",
+        "fg_faint": "#6b7480",
+        # 画布比面板再深一档：曲线是前景，底色要退到后面去
+        "plot_bg": "#17191d",
+        "plot_fg": "#e9edf2",
+        "grid": "#59616e",
+        "cursor": "#7d8796",
+        "accent": "#4d9bff",
+        "event_color": "#b197fc",
+        "ab_a": "#ff6b6b",
+        "ab_b": "#57a8ff",
+        "palette": [
+            "#ff6b6b", "#57a8ff", "#51cf66", "#ffc53d",
+            "#b197fc", "#38d9a9", "#f783ac", "#adb5bd",
+            "#c0ca33", "#8fa8e8", "#ffa94d", "#63d9cf",
+            "#ff8787", "#74c0fc", "#a9e34b", "#ffd43b",
+            "#d0bfff", "#66d9e8", "#faa2c1", "#ced4da",
+        ],
+    },
+    "midnight": {
+        "label": "午夜蓝",
+        "dark": True,
+        "ui_bg": "#0f1620",
+        "panel_bg": "#172232",
+        "border": "#27364a",
+        "fg": "#dbe6f2",
+        "fg_muted": "#8fa3bb",
+        "fg_faint": "#647890",
+        "plot_bg": "#111a26",
+        "plot_fg": "#e2ecf7",
+        "grid": "#55687f",
+        "cursor": "#6f88a3",
+        "accent": "#45b8e8",
+        "event_color": "#b49cff",
+        "ab_a": "#ff7b7b",
+        "ab_b": "#5eb0ff",
+        "palette": [
+            "#ff7b7b", "#5eb0ff", "#5ce08a", "#ffcb52",
+            "#b49cff", "#4be0c8", "#ff8fc0", "#9fb3c8",
+            "#c8d94f", "#8fb0f0", "#ffb066", "#5fd6c9",
+            "#ff9090", "#86c8ff", "#b6e35a", "#ffd966",
+            "#cdb8ff", "#7fe3ea", "#ffb3cf", "#c3d0dc",
+        ],
+    },
+    "warm": {
+        "label": "暖砂",
+        "dark": False,
+        "ui_bg": "#f4efe4",
+        "panel_bg": "#fbf7ee",
+        "border": "#e0d7c6",
+        "fg": "#2b241c",
+        "fg_muted": "#6f6353",
+        "fg_faint": "#a79a86",
+        "plot_bg": "#fdfaf3",
+        "plot_fg": "#1f1a14",
+        "grid": "#4a4238",
+        "cursor": "#a1957f",
+        "accent": "#b5651d",
+        "event_color": "#8f5cc4",
+        "ab_a": "#b83a2e",
+        "ab_b": "#20609e",
+        "palette": [
+            "#b83a2e", "#20609e", "#3d7a34", "#b57500",
+            "#6f45a3", "#157a72", "#a83863", "#5b5346",
+            "#6b7a1e", "#43567c", "#8a4a1f", "#2a6b5e",
+            "#c24639", "#2f76c8", "#5d8a26", "#c98500",
+            "#8f5cc4", "#1f8b8b", "#b84a7d", "#7a7266",
+        ],
+    },
+    "contrast": {
+        "label": "高对比",
+        "dark": True,
+        "ui_bg": "#000000",
+        "panel_bg": "#0d0d0d",
+        "border": "#4a4a4a",
+        "fg": "#ffffff",
+        "fg_muted": "#c9c9c9",
+        "fg_faint": "#8a8a8a",
+        "plot_bg": "#000000",
+        "plot_fg": "#ffffff",
+        "grid": "#8f8f8f",
+        "cursor": "#bfbfbf",
+        "accent": "#ffd400",
+        "event_color": "#e6a8ff",
+        "ab_a": "#ff2d2d",
+        "ab_b": "#2d8cff",
+        "palette": [
+            "#ff2d2d", "#2d8cff", "#22cc55", "#ffd000",
+            "#cc66ff", "#00cccc", "#ff4fa3", "#a0a0a0",
+            "#ccdd00", "#6f8fff", "#ff8c00", "#00e0b0",
+            "#ff6666", "#66baff", "#99e600", "#ffbb00",
+            "#dda0ff", "#40e0e0", "#ff99cc", "#d0d0d0",
+        ],
+    },
+}
 
-# 白底上能分辨的调色板（暗色那套的浅黄/浅青在白底会糊）
-PALETTE = [
-    "#d93b3b", "#1f6fd0", "#2f9e44", "#e08b00",
-    "#8f4fd1", "#0f9b9b", "#c93a7a", "#5c6b7a",
-    "#7a8b1f", "#4b5f8f", "#a35b2a", "#2d7d6e",
-    "#e2574c", "#3f8efc", "#6aa726", "#f2a20c",
-    "#a86ce0", "#14a3a3", "#d44f9b", "#8b95a3",
-]
 
-QSS = f"""
-QMainWindow {{ background: {UI_BG}; }}
-QWidget#sidePanel {{ background: {UI_BG}; }}
-QWidget#pathBar {{ background: {UI_BG}; }}
-/* 绘图区头部：白底 + 一条发丝线。按钮一律无边框（QPushButton#flatBtn）：
+def theme_names() -> list[str]:
+    """预设主题的内部名，顺序即菜单顺序（浅色在最前，作为默认）。"""
+    return list(THEMES)
+
+
+def theme_label(name: str) -> str:
+    return THEMES.get(name, THEMES[DEFAULT_THEME])["label"]
+
+
+# ---------------------------------------------------------------- 颜色运算
+def _rgb(color: str) -> tuple[int, int, int]:
+    c = color.lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+
+
+def _hex(rgb: tuple[float, float, float]) -> str:
+    return "#" + "".join(
+        f"{max(0, min(255, int(round(v)))):02x}" for v in rgb)
+
+
+def mix(a: str, b: str, t: float) -> str:
+    """a、b 之间的线性插值（t=0 → a，t=1 → b）。"""
+    t = max(0.0, min(1.0, float(t)))
+    ra, ga, ba = _rgb(a)
+    rb, gb, bb = _rgb(b)
+    return _hex((ra + (rb - ra) * t, ga + (gb - ga) * t, ba + (bb - ba) * t))
+
+
+def shade(color: str, amount: float) -> str:
+    """amount>0 往白提亮，<0 往黑压暗（绝对值 = 混合比例）。"""
+    amount = float(amount)
+    return mix(color, "#ffffff" if amount > 0 else "#000000", abs(amount))
+
+
+def _ink_on(bg: str) -> str:
+    """给定底色返回可读的正文色（相对亮度的粗判，用于输入框选中文字）。"""
+    r, g, b = _rgb(bg)
+    lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    return "#111111" if lum > 0.55 else "#f4f7fb"
+
+
+# ---------------------------------------------------------------- 主题 token
+def tokens(name: str = DEFAULT_THEME) -> dict:
+    """把一套主题展开成绘制/样式要用的全部颜色，键名即 curveview 的全局名。"""
+    key = name if name in THEMES else DEFAULT_THEME
+    t = THEMES[key]
+    dark = bool(t["dark"])
+    ui, panel, border = t["ui_bg"], t["panel_bg"], t["border"]
+    fg, muted, faint = t["fg"], t["fg_muted"], t["fg_faint"]
+    plot_bg, plot_fg = t["plot_bg"], t["plot_fg"]
+    accent = t["accent"]
+    # 悬停/按下：亮色底朝文字色走一点（变深），暗色底同理（变亮）
+    sel_text = mix(panel, accent, 0.45)
+    # 轴刻度行上的时间块（A/B 时刻、事件时刻）：亮色主题是深底白字，
+    # 暗色主题翻成浅一档的深灰底亮字，都靠"与画布底反向"来抢眼。
+    chip_bg = mix(plot_bg, plot_fg, 0.16 if dark else 0.78)
+    return {
+        "THEME_NAME": key,
+        "THEME_DARK": dark,
+        "UI_BG": ui,
+        "PANEL_BG": panel,
+        "BORDER": border,
+        "FG": fg,
+        "FG_MUTED": muted,
+        "FG_FAINT": faint,
+        "PLOT_BG": plot_bg,
+        "PLOT_FG": plot_fg,
+        "GRID": t["grid"],
+        "CURSOR": t["cursor"],
+        "ACCENT": accent,
+        "HOVER_BG": mix(panel, fg, 0.07),
+        "PRESS_BG": mix(panel, fg, 0.14),
+        "SEL_BG": mix(panel, accent, 0.30 if dark else 0.20),
+        "SEL_FG": shade(accent, 0.30) if dark else shade(accent, -0.42),
+        "SEL_TEXT": sel_text,
+        "SEL_INK": _ink_on(sel_text),
+        "ALT_ROW": mix(panel, ui, 0.55),
+        "HEADER_BG": mix(panel, fg, 0.05),
+        "HEADER_LINE": mix(border, fg, 0.06),
+        "HOVER_BORDER": mix(border, fg, 0.14),
+        "FOCUS_BORDER": mix(border, accent, 0.55),
+        "DISABLED_BG": mix(panel, ui, 0.70),
+        "DISABLED_BORDER": mix(border, panel, 0.45),
+        # 图上辅助线/标注框：从画布底色朝字色走，暗底自动变浅
+        "DIM_LINE": mix(plot_bg, plot_fg, 0.30),
+        "ANN_BORDER": mix(plot_bg, plot_fg, 0.45),
+        "MARKER_OUTLINE": plot_bg,
+        "AXIS_CHIP_BG": chip_bg,
+        "AXIS_CHIP_FG": _ink_on(chip_bg),
+        "LEGEND_BG": panel,
+        "LEGEND_ALPHA": 232 if dark else 218,
+        "EVENT_COLOR": t["event_color"],
+        "AB_A": t["ab_a"],
+        "AB_B": t["ab_b"],
+        "PALETTE": list(t["palette"]),
+    }
+
+
+# ---------------------------------------------------------------- 全局 QSS
+def qss(name: str = DEFAULT_THEME) -> str:
+    """整套控件样式表。所有颜色都从 token 来，模板结构与浅色版逐条对应。"""
+    c = tokens(name)
+    return f"""
+QMainWindow {{ background: {c['UI_BG']}; }}
+QWidget#sidePanel {{ background: {c['UI_BG']}; }}
+QWidget#pathBar {{ background: {c['UI_BG']}; }}
+/* 绘图区头部：画布底色 + 一条发丝线。按钮一律无边框（QPushButton#flatBtn）：
    带圆角的描边按钮贴在分隔线旁边，总要留出几像素空隙，看着像"没对齐"。 */
-QWidget#areaHeader {{ background: {PLOT_BG}; border-bottom: 1px solid {BORDER}; }}
-QWidget#areaBody {{ background: {PLOT_BG}; }}
+QWidget#areaHeader {{ background: {c['PLOT_BG']}; border-bottom: 1px solid {c['BORDER']}; }}
+QWidget#areaBody {{ background: {c['PLOT_BG']}; }}
 /* 活动子图：整格描一道 2px 强调色外框。
    非活动态用"2px 透明边"占位，切换时布局不动，子图不会跳一下。 */
 QFrame#subFrame {{
-    background: {PLOT_BG}; border: 2px solid transparent; border-radius: 0px;
+    background: {c['PLOT_BG']}; border: 2px solid transparent; border-radius: 0px;
 }}
 QFrame#subFrame[active="true"] {{
-    background: {PLOT_BG}; border: 2px solid {ACCENT}; border-radius: 0px;
+    background: {c['PLOT_BG']}; border: 2px solid {c['ACCENT']}; border-radius: 0px;
 }}
 QFrame#subFrame[dropTarget="true"] {{
-    background: {PLOT_BG}; border: 2px dashed {ACCENT}; border-radius: 0px;
+    background: {c['PLOT_BG']}; border: 2px dashed {c['ACCENT']}; border-radius: 0px;
 }}
 QToolButton#dragGrip {{
-    border: none; background: transparent; color: {FG_FAINT};
+    border: none; background: transparent; color: {c['FG_FAINT']};
     font-size: 13px; padding: 0px;
 }}
-QToolButton#dragGrip:hover {{ background: #e6e9ef; color: {FG}; border-radius: 4px; }}
+QToolButton#dragGrip:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; border-radius: 4px; }}
 QToolBar {{
-    background: {PANEL_BG}; border: none; border-bottom: 1px solid {BORDER};
+    background: {c['PANEL_BG']}; border: none; border-bottom: 1px solid {c['BORDER']};
     spacing: 3px; padding: 0px 8px;
 }}
-QToolButton {{ color: {FG}; padding: 4px 9px; border-radius: 6px; border: none; }}
-QToolButton:hover {{ background: #eef1f6; }}
-QToolButton:checked {{ background: #dfe9f7; color: #17539b; }}
-QToolButton:pressed {{ background: #e4e8ef; }}
+QToolButton {{ color: {c['FG']}; padding: 4px 9px; border-radius: 6px; border: none; }}
+QToolButton:hover {{ background: {c['HOVER_BG']}; }}
+QToolButton:checked {{ background: {c['SEL_BG']}; color: {c['SEL_FG']}; }}
+QToolButton:pressed {{ background: {c['PRESS_BG']}; }}
 QMenuBar {{
-    background: {PANEL_BG}; color: {FG};
-    border-bottom: 1px solid {BORDER}; padding: 1px 4px;
+    background: {c['PANEL_BG']}; color: {c['FG']};
+    border-bottom: 1px solid {c['BORDER']}; padding: 1px 4px;
 }}
 QMenuBar::item {{ padding: 4px 10px; border-radius: 5px; background: transparent; }}
-QMenuBar::item:selected {{ background: #eef1f6; }}
-QMenuBar::item:pressed {{ background: #e4e8ef; }}
+QMenuBar::item:selected {{ background: {c['HOVER_BG']}; }}
+QMenuBar::item:pressed {{ background: {c['PRESS_BG']}; }}
 QMenu {{
-    background: {PANEL_BG}; border: 1px solid {BORDER};
+    background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']};
     border-radius: 8px; padding: 4px;
 }}
-QMenu::item {{ padding: 4px 18px; border-radius: 4px; color: {FG}; }}
-QMenu::item:selected {{ background: #dfe9f7; }}
-QStatusBar {{ background: {UI_BG}; border-top: 1px solid {BORDER}; }}
-QStatusBar QLabel {{ color: {FG}; }}
+QMenu::item {{ padding: 4px 18px; border-radius: 4px; color: {c['FG']}; }}
+QMenu::item:selected {{ background: {c['SEL_BG']}; }}
+QStatusBar {{ background: {c['UI_BG']}; border-top: 1px solid {c['BORDER']}; }}
+QStatusBar QLabel {{ color: {c['FG']}; }}
 QTreeWidget {{
-    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 8px;
-    alternate-background-color: #fafbfc; outline: none;
+    background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']}; border-radius: 8px;
+    alternate-background-color: {c['ALT_ROW']}; outline: none;
 }}
-QTreeWidget::item {{ padding: 1px 0px; color: {FG}; border-radius: 4px; }}
-QTreeWidget::item:selected {{ background: #dfe9f7; color: {FG}; }}
+QTreeWidget::item {{ padding: 1px 0px; color: {c['FG']}; border-radius: 4px; }}
+QTreeWidget::item:selected {{ background: {c['SEL_BG']}; color: {c['FG']}; }}
 /* 分支/缩进那一格也要跟着选中色，否则选中行最左侧会多出一块"系统高亮"
    的小矩形（和行底不同色，看着像多画了个框） */
 QTreeWidget::branch {{ background: transparent; border: none; }}
-QTreeWidget::branch:selected {{ background: #dfe9f7; border: none; }}
-/* 底部 AB 统计面板：白底 + 一条发丝线，和绘图区头部对称 */
-QWidget#bottomPanel {{ background: {PLOT_BG}; border-top: 1px solid {BORDER}; }}
+QTreeWidget::branch:selected {{ background: {c['SEL_BG']}; border: none; }}
+/* 底部 AB 统计面板：画布底色 + 一条发丝线，和绘图区头部对称 */
+QWidget#bottomPanel {{ background: {c['PLOT_BG']}; border-top: 1px solid {c['BORDER']}; }}
 /* 分栏把手：平时透明，悬停才显出来，提示这里可以拖动 */
 QSplitter::handle {{ background: transparent; }}
-QSplitter::handle:hover {{ background: #dfe9f7; }}
+QSplitter::handle:hover {{ background: {c['SEL_BG']}; }}
 QTableWidget {{
-    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 8px;
-    gridline-color: #eef0f4;
+    background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']}; border-radius: 8px;
+    gridline-color: {c['HEADER_LINE']};
 }}
-QTableWidget::item {{ padding: 2px 6px; color: {FG}; }}
-QTableWidget::item:selected {{ background: #dfe9f7; color: {FG}; }}
-QDialog {{ background: {UI_BG}; }}
+QTableWidget::item {{ padding: 2px 6px; color: {c['FG']}; }}
+QTableWidget::item:selected {{ background: {c['SEL_BG']}; color: {c['FG']}; }}
+QDialog {{ background: {c['UI_BG']}; }}
 QListWidget {{
-    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 8px;
+    background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']}; border-radius: 8px;
     outline: none;
 }}
-QListWidget::item {{ padding: 4px 6px; color: {FG}; border-radius: 4px; }}
-QListWidget::item:selected {{ background: #dfe9f7; color: {FG}; }}
+QListWidget::item {{ padding: 4px 6px; color: {c['FG']}; border-radius: 4px; }}
+QListWidget::item:selected {{ background: {c['SEL_BG']}; color: {c['FG']}; }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
-    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 7px;
-    padding: 3px 7px; color: {FG}; selection-background-color: #bcd6f6;
+    background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']}; border-radius: 7px;
+    padding: 3px 7px; color: {c['FG']};
+    selection-background-color: {c['SEL_TEXT']}; selection-color: {c['SEL_INK']};
 }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
-    border: 1px solid #86aee2;
+    border: 1px solid {c['FOCUS_BORDER']};
 }}
 /* 不可编辑时明显淡下去：筛选里"仅介于需要值2"，值2 关掉时要看得出来 */
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
-    color: {FG_FAINT}; background: #f4f5f8; border-color: #eceef2;
+    color: {c['FG_FAINT']}; background: {c['DISABLED_BG']}; border-color: {c['DISABLED_BORDER']};
 }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
 QComboBox QAbstractItemView {{
-    border: 1px solid {BORDER}; background: {PANEL_BG};
-    selection-background-color: #dfe9f7; selection-color: {FG}; outline: none;
+    border: 1px solid {c['BORDER']}; background: {c['PANEL_BG']};
+    selection-background-color: {c['SEL_BG']}; selection-color: {c['FG']}; outline: none;
 }}
 QPushButton {{
-    background: {PANEL_BG}; border: 1px solid {BORDER}; border-radius: 7px;
-    padding: 4px 12px; color: {FG};
+    background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']}; border-radius: 7px;
+    padding: 4px 12px; color: {c['FG']};
 }}
-QPushButton:hover {{ background: #f1f3f7; border-color: #d3d8e0; }}
-QPushButton:pressed {{ background: #e6e9ef; }}
+QPushButton:hover {{ background: {c['HOVER_BG']}; border-color: {c['HOVER_BORDER']}; }}
+QPushButton:pressed {{ background: {c['PRESS_BG']}; }}
 /* 绘图区头部的按钮：默认完全透明（和 A / A-B 一致），只在悬停/按下时浮一层
-   浅底；不再用灰底方块，几个按钮看起来才是等距的一排。 */
+   底色；不再用灰底方块，几个按钮看起来才是等距的一排。 */
 QPushButton#flatBtn {{
     background: transparent; border: none; border-radius: 7px;
-    padding: 4px 7px; color: {FG};
+    padding: 4px 7px; color: {c['FG']};
 }}
-QPushButton#flatBtn:hover {{ background: #eef1f6; }}
-QPushButton#flatBtn:pressed {{ background: #e4e8ef; }}
+QPushButton#flatBtn:hover {{ background: {c['HOVER_BG']}; }}
+QPushButton#flatBtn:pressed {{ background: {c['PRESS_BG']}; }}
 /* 开关型头部按钮：开启时用强调色底 */
-QPushButton#flatBtn:checked {{ background: #dfe9f7; color: #17539b; }}
+QPushButton#flatBtn:checked {{ background: {c['SEL_BG']}; color: {c['SEL_FG']}; }}
 /* 不给 tab 部件的 pane 子控件写规则：只要写了（哪怕 border: none），Qt 就会在
    tab 栏最顶上多画一条 1px 的白线——页面本身有自己的白底，这条线纯属多余。 */
 QTabBar {{ background: transparent; }}
 QTabBar::tab {{
-    background: transparent; color: {FG_MUTED}; border: none;
+    background: transparent; color: {c['FG_MUTED']}; border: none;
     padding: 5px 14px; margin: 5px 3px 0px 3px; border-radius: 8px;
 }}
-QTabBar::tab:selected {{ background: {PANEL_BG}; color: {FG}; }}
-QTabBar::tab:hover {{ background: #eceff4; color: {FG}; }}
-QTabBar::tab:selected:hover {{ background: {PANEL_BG}; }}
+QTabBar::tab:selected {{ background: {c['PANEL_BG']}; color: {c['FG']}; }}
+QTabBar::tab:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}
+QTabBar::tab:selected:hover {{ background: {c['PANEL_BG']}; }}
 QHeaderView::section {{
-    background: #f2f4f7; border: none; border-right: 1px solid #e8ebf0;
-    padding: 4px 5px; color: {FG_MUTED};
+    background: {c['HEADER_BG']}; border: none; border-right: 1px solid {c['HEADER_LINE']};
+    padding: 4px 5px; color: {c['FG_MUTED']};
 }}
-QLabel {{ color: {FG}; }}
+QLabel {{ color: {c['FG']}; }}
+/* 小标题/提示文字：图注、字段名、"提示："这类说明性文字 */
+QLabel#capLabel {{ color: {c['FG_MUTED']}; font-size: 12px; }}
+QLabel#hintLabel {{ color: {c['FG_MUTED']}; }}
+/* 子图头部与绘图区头部的图标按钮：‹ › 翻页、书签、事件、A/A-B */
+QToolButton#arrowBtn {{
+    border: none; background: transparent; color: {c['FG_MUTED']}; padding: 0px;
+}}
+QToolButton#arrowBtn:hover {{
+    background: {c['HOVER_BG']}; color: {c['FG']}; border-radius: 4px;
+}}
+QToolButton#arrowBtn:pressed {{ background: {c['PRESS_BG']}; border-radius: 4px; }}
+QToolButton#arrowBtn:disabled {{ color: {c['FG_FAINT']}; }}
+QToolButton#chipBtn {{
+    border: none; border-radius: 5px; padding: 0 7px;
+    color: {c['FG']}; background: transparent;
+}}
+QToolButton#chipBtn:hover {{ background: {c['HOVER_BG']}; }}
+QToolButton#chipBtn:checked {{ background: {c['SEL_BG']}; color: {c['SEL_FG']}; }}
+QToolButton#chipMuted {{
+    border: none; border-radius: 5px; padding: 0 6px;
+    color: {c['FG_MUTED']}; background: transparent;
+}}
+QToolButton#chipMuted:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}
+QToolTip {{
+    background: {c['PANEL_BG']}; color: {c['FG']};
+    border: 1px solid {c['BORDER']}; padding: 3px 6px;
+}}
 """
 
+
+# ------------------------------------------------- 默认主题的模块级快照
+# 老代码 `from cvtheme import PLOT_BG, QSS, ...` 照旧可用；切换主题时
+# curveview.apply_theme() 会用自己的全局名覆盖，不依赖这里的快照。
+globals().update(tokens(DEFAULT_THEME))
+QSS = qss(DEFAULT_THEME)

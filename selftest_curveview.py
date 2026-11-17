@@ -162,8 +162,8 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       str(menu_titles))
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 _view_actions = [a.text() for a in _view_menu.actions() if a.text()]
-check("视图菜单只有左栏与底栏两项（撤销/重做已移出菜单）",
-      _view_actions == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）"],
+check("视图菜单是左栏/底栏/界面主题三项（撤销/重做已移出菜单）",
+      _view_actions == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）", "界面主题"],
       str(_view_actions))
 check("撤销/重做不在菜单里，但作为窗口动作保留",
       not any(a.text() in ("撤销", "重做") for a in _view_menu.actions())
@@ -1868,9 +1868,10 @@ try:
           "10.00" in axis_texts and not any("间隔" in s for s in axis_texts),
           str(axis_texts))
     check("三块允许重叠：窄区间也照画", len(axis_texts) == 3, str(len(axis_texts)))
-    check("轴下时间块是深灰底白字",
-          "color:#ffffff" in canvas18._ab_axis_texts[0].textItem.toHtml()
-          or "#ffffff" in canvas18._ab_axis_texts[0].textItem.toHtml(),
+    check("轴下时间块用主题的深底亮字（不再写死深灰）",
+          cv.AXIS_CHIP_FG in canvas18._ab_axis_texts[0].textItem.toHtml()
+          and canvas18._ab_axis_texts[0].fill.color().name()
+          == cv.QColor(cv.AXIS_CHIP_BG).name(),
           canvas18._ab_axis_texts[0].textItem.toHtml()[:80])
     # 时间块贴在轴线上（场景 y 在轴线附近，而不是画在坐标区里）
     ax_line = canvas18._plot.vb.mapViewToScene(
@@ -2850,6 +2851,54 @@ try:
           [m.text() for m in w28.menuBar().actions()]
           == ["文件", "绘图样式", "导出图片", "视图", "帮助"],
           str([m.text() for m in w28.menuBar().actions()]))
+
+    # ---- 界面主题：预设表、切换、持久化、调色板重映射 ------------------
+    def _lum(hexc: str) -> float:
+        return cv.QColor(hexc).lightnessF()
+
+    _theme_names = cv.cvtheme.theme_names()
+    check("预设主题不少于 4 套且含暗黑",
+          len(_theme_names) >= 4 and "dark" in _theme_names, str(_theme_names))
+    check("各主题的 token 键集合完全一致",
+          all(set(cv.cvtheme.tokens(n)) == set(cv.cvtheme.tokens("light"))
+              for n in _theme_names), "")
+    _tk_d, _tk_l = cv.cvtheme.tokens("dark"), cv.cvtheme.tokens("light")
+    check("暗色主题底暗字亮、浅色主题底亮字暗",
+          _lum(_tk_d["PLOT_FG"]) > _lum(_tk_d["PLOT_BG"])
+          and _lum(_tk_l["PLOT_FG"]) < _lum(_tk_l["PLOT_BG"]), "")
+    _orig_theme = cv.load_settings().get("theme") or cv.cvtheme.DEFAULT_THEME
+    w28.set_theme("dark")
+    app.processEvents()
+    _canvases = [sp.canvas for a in w28.areas() for sp in a.subplots]
+    check("切到暗黑：全局名与应用样式表同步变暗",
+          cv.THEME_NAME == "dark" and cv.THEME_DARK is True
+          and cv.PLOT_BG == _tk_d["PLOT_BG"]
+          and _tk_d["UI_BG"] in app.styleSheet(),
+          f"{cv.THEME_NAME} {cv.PLOT_BG}")
+    check("切到暗黑：已存在的画布底色跟着变",
+          not _canvases or all(c.backgroundBrush().color().name()
+                               == cv.QColor(cv.PLOT_BG).name() for c in _canvases),
+          str([c.backgroundBrush().color().name() for c in _canvases]))
+    check("切到暗黑：菜单里「暗黑」被勾选",
+          w28._theme_acts["dark"].isChecked()
+          and not w28._theme_acts["light"].isChecked(), "")
+    check("主题选择写入偏好文件",
+          cv.load_settings().get("theme") == "dark",
+          str(cv.load_settings().get("theme")))
+    _fake_win = type("W", (), {
+        "_color_of": {"a": _tk_l["PALETTE"][3], "b": "#123456"},
+        "_groups": [], "areas": lambda self: []})()
+    cv._remap_palette_colors(_fake_win, _tk_l["PALETTE"], _tk_d["PALETTE"])
+    check("切主题时调色板色按索引重映射、自定义色不动",
+          _fake_win._color_of["a"] == _tk_d["PALETTE"][3]
+          and _fake_win._color_of["b"] == "#123456", str(_fake_win._color_of))
+    check("暗底上的近黑标注自动改用前景色",
+          cv._readable_ink("#111111") == cv.PLOT_FG, cv._readable_ink("#111111"))
+    w28.set_theme(_orig_theme if _orig_theme in _theme_names else "light")
+    app.processEvents()
+    check("切回原主题后全局名复原",
+          cv.PLOT_BG == cv.cvtheme.tokens(cv.THEME_NAME)["PLOT_BG"],
+          cv.THEME_NAME)
 
     # 旧工程线宽迁移：version 1 的 300% 换成新口径 100%
     w28._proj_version = 1
@@ -4318,7 +4367,8 @@ try:
           "修改后的文字" in sp60.canvas.annotation_state()[0]["text"], "")
     sp60.canvas._select_annotation(None)
     check("取消选中恢复普通边框",
-          _e0_60["label"].border.color().name() == "#555555",
+          _e0_60["label"].border.color().name()
+          == cv.QColor(cv.ANN_BORDER).name(),
           _e0_60["label"].border.color().name())
     proj60 = os.path.join(_root60, "p60.json")
     w60.save_project(proj60)
@@ -4540,7 +4590,8 @@ try:
           _evax is not None
           and abs(_evax.anchor.x() - 0.5) < 1e-6
           and abs(_evax.anchor.y() - 0.0) < 1e-6
-          and _evax_rgb == (72, 76, 82, 245)
+          and _evax_rgb[:3] == cv.QColor(cv.AXIS_CHIP_BG).getRgb()[:3]
+          and _evax_rgb[3] == 245
           and abs(_evax.zValue() - 60) < 1e-6,
           f"anchor=({_evax.anchor.x():.1f},{_evax.anchor.y():.1f}), rgb={_evax_rgb}")
     check("事件时间块文本与单 A 同一格式",
@@ -4837,10 +4888,10 @@ try:
     check("颜色面板是色块网格而非代码文字",
           len(_sw65) >= 8 and not any(a.text().startswith("#") for a in _acts65c),
           f"swatches={len(_sw65)}")
-    _pick65 = next((b for b in _sw65 if b.toolTip() == "#1b1f24"), None)
+    _pick65 = next((b for b in _sw65 if b.toolTip() == cv.PLOT_FG), None)
     if _pick65 is not None:
         _pick65.click()
-    check("点色块即改色", _e_sw["color"] == "#1b1f24", _e_sw["color"])
+    check("点色块即改色", _e_sw["color"] == cv.PLOT_FG, _e_sw["color"])
     dlg65b.deleteLater()
 
     # 删除：从可见与 hidden 里一并清掉，清掉独立轴引用

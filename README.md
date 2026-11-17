@@ -22,6 +22,32 @@ python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py c
 
 `selftest_curveview.py` 为离屏自测（`QT_QPA_PLATFORM=offscreen`），CI 也在 Windows 上跑同一脚本。
 
+## 界面主题
+
+菜单 **视图 → 界面主题** 切换，立即生效并记住，下次启动沿用：
+
+| 主题 | 观感 | 适合 |
+|---|---|---|
+| 浅色（默认） | 白底、近黑字、蓝强调 | 打印、截图进报告 |
+| 暗黑 | 石墨灰底、亮字、亮蓝强调 | 长时间盯屏、暗光机房 |
+| 午夜蓝 | 深蓝底、青蓝强调 | 与深色桌面/开发环境协调 |
+| 暖砂 | 米色底、赭石强调 | 白天强光、少一点蓝光 |
+| 高对比 | 纯黑底、白字、黄强调 | 投影、现场强光 |
+
+实现要点：
+
+- `cvtheme.py` 里每套主题只写 11 个基础色 + 20 色调色板 + 3 个标记色；悬停/选中/
+  禁用/表头/图例底/轴下时间块等都由 `mix()`、`shade()` 从基础色派生，一套主题
+  二十多个色值不用手工凑。加主题只需在 `THEMES` 里加一段。
+- 切换时 `apply_theme()` 先更新 `curveview` 的主题全局名（之后新建的图元自动用新色），
+  再换全局 QSS 与 pyqtgraph 背景/前景，最后让每个画布 `refresh_theme()` 重刷已画出的
+  底色、坐标轴、图例、标注与 AB/事件读数框。
+- **曲线颜色属于数据身份，不会整体跟着换**：只有"当初由调色板自动分配"的颜色按索引
+  换成新主题同位置的色（暗色主题整组提亮），用户手动指定的颜色原样保留——来回切
+  主题不会把颜色越改越偏。
+- 偏好存在 `%LOCALAPPDATA%\curveview\settings.json` 的 `theme` 键里，不写注册表；
+  文件损坏或缺失就退回浅色，不影响启动。
+
 ## 版本号
 
 **唯一来源是 `curveview.py` 顶部的 `APP_VERSION`**，其余全部自动跟：
@@ -32,6 +58,9 @@ python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py c
 | exe 文件属性（右键 → 详细信息） | `curveview.spec` 按 `APP_VERSION` 生成 `version_info.txt` |
 | 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
 | 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
+
+> 当前源码版本是 **1.1.0**（新增界面主题）；下表里的打包产物还停在 v1.0.0，
+> 下次跑打包脚本时三样产物会一起变成 v1.1.0。
 
 发版只改一处：
 
@@ -84,7 +113,7 @@ python -m PyInstaller curveview.spec --noconfirm --clean
 ## 模块
 
 - `curveview.py`：主程序/入口、UI、绘图区
-- `cvtheme.py`：颜色、调色板、QSS
+- `cvtheme.py`：5 套预设主题（浅色/暗黑/午夜蓝/暖砂/高对比）、颜色派生、QSS 模板
 - `cvmodel.py`：Annotation / PlotStyle 轻量模型
 - `cvstats.py`：曲线统计纯函数
 - `cvstream.py`：文本解码/切行/流式解析

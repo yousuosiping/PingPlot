@@ -223,6 +223,70 @@ PyInstaller 继续用，外面套一层 Inno Setup 即可。
 端到端：静默装到临时目录 → 开始菜单「PingPlot.lnk」「卸载 PingPlot.lnk」→ 离屏 8 秒（124）
 → 静默卸载退出 0、安装目录与开始菜单均清空。
 
+### v93：界面主题（暗黑 + 4 套预设，可即时切换）
+
+用户要求「设计暗黑主题，及其他预设主题」。原来 `cvtheme.py` 是**一套写死的浅色常量**
+（`PLOT_BG = "#ffffff"` 这种），要换主题就得让颜色能变，但全工程有几百处
+`from cvtheme import PLOT_BG` 式的引用。
+
+**做法：三层解耦，不动那几百处引用。**
+
+1. `cvtheme.py` 重写为数据表：`THEMES` 存 5 套主题的内部名与中文名，每套只写
+   **11 个基础色 + 20 色调色板 + 3 个标记色**；悬停/按下/选中/禁用/表头/隔行/
+   图例底/轴下时间块/标注边框等二十多个色值由 `mix()`（线性插值）、`shade()`
+   （提亮压暗）、`_ink_on()`（按底选字色）派生出。亮色主题自动往深走、暗色往亮走，
+   加一套主题不用手工凑色。`tokens(name)` 输出"大写常量名 → 色值"的字典，
+   `qss(name)` 用同一份模板生成整张样式表。
+2. `curveview.py` 顶部把 token **逐个赋值成本模块的全局名**（`PLOT_BG = _T["PLOT_BG"]`…）。
+   于是绘制代码一个字都不用改，`apply_theme()` 里 `globals().update(...)` 之后，
+   **新建**的图元自动用新色。这里不能用 `globals().update()` 了事：linter 看不见
+   注入的名字，全文件几十处引用会被报成 F821 未定义（试过）。
+3. 已经画出来的图元由各层 `refresh_theme()` 逐级重刷：
+   `MainWindow → PlotArea → SubPlot → PlotCanvas / Curve3DView`。
+
+**PlotCanvas.refresh_theme() 刷什么**：画布底色、坐标轴笔与字色（复用 `apply_style`）、
+网格、坐标框、标题、图例（`setLabelTextColor` + `setBrush` + `setPen`）、十字光标点、
+事件竖线/参考线笔、事件名框与轴下时间块（重写 html）、文字标注（含选中态强调框）、
+悬停读数框、峰谷值标记（重建）、A/B 读数框与轴下时间块（`_refresh_ab_marks` 重建）。
+
+**曲线颜色刻意不整体换**：那是数据的身份，不是界面皮肤。规则是——颜色若是"旧调色板
+的成员"，按索引换成新调色板同位置的色（`_remap_palette_colors`）；用户手挑的颜色原样
+保留。这样浅色主题下自动分配的深色曲线切到暗色会整组提亮（不糊在底上），来回切也
+不会越改越偏。`_color_of` / `Series.color` / `canvas._color` / 3D `_curves` 四处同步。
+
+**顺手挖出来的坑**
+
+- 十来个常驻控件的颜色写在 `setStyleSheet` 内联串里（子图头部 `‹ ›`、书签/事件/A-B
+  按钮、状态栏提示、字段小标题），换主题根本不会刷新。改为 `setObjectName`
+  （`arrowBtn` / `chipBtn` / `chipMuted` / `capLabel` / `hintLabel`）交给 QSS，
+  以后加主题只改一处。
+- `_glyph_icon(kind, size, color=FG_MUTED)` 的默认参数在**导入时**就把浅色定死了：
+  暗色下文件夹/纸张图标几乎看不见。改成 `color=None` 再取当前全局。
+- 图内一堆半透明白底（读数框 `mkBrush(255,255,255,235)`、标注 `mkBrush(250,250,250,245)`、
+  轴下时间块 `mkBrush(72,76,82,245)`）在暗色下像补丁：统一走 `_label_brush()`
+  （画布色的半透明）/ `_sel_brush()` / `AXIS_CHIP_BG`；轴下块的文字色也由
+  `AXIS_CHIP_FG` 给（暗色主题是深灰底亮字，不再是深灰底白字）。
+- 近黑文字（标注默认色、极值标签 `#111111`）在暗底上消失：加 `_readable_ink()`，
+  与画布底亮度差 < 0.22 时自动换前景色。
+- `PlotCanvas.EVENT_COLOR` / `AB_COLOR_A/B` 原是类属性，切主题改不动。改为模块级
+  `EVENT_COLOR` / `AB_A` / `AB_B`（随 `globals().update` 更新），引用处一并改。
+- 3D 视图的 `C_BOX/C_GRID/C_TEXT` 同样改为实例属性，`refresh_theme()` 里重设并重画。
+
+**偏好持久化**：`%LOCALAPPDATA%\curveview\settings.json` 的 `theme` 键（和
+`recovery.json` 同目录，不碰注册表）。`main()` 里**先定主题再建窗口**，新窗口图元
+直接用目标色，不会先白后黑闪一下；文件缺失/损坏退回浅色。
+
+**selftest 802 → 812**（+10）：预设表 ≥4 套且含暗黑、各主题 token 键集合一致、
+暗底字亮/亮底字暗、切换后全局名+样式表+已存在画布同步变暗、菜单勾选、偏好写入、
+调色板按索引重映射且自定义色不动、暗底近黑标注自动换前景色、切回原主题复原。
+另有 5 条旧断言因设计变更同步更新（视图菜单多了「界面主题」；轴下时间块不再写死
+`(72,76,82,245)` 与 `#ffffff`；标注普通边框改用 `ANN_BORDER`；色板末尾四项改成
+当前主题的前景/灰阶/底色）。
+
+**验证**：五套主题各抓一张 1500×940 主窗口截图人工看配色（暗色下曲线、图例、
+坐标轴、左栏树、状态栏全部可读；高对比的黄色活动框、暖砂的赭石强调色都在）。
+本次按要求**未打包**，产物仍是 v92.1 那份。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
@@ -755,5 +819,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v92 产品化改名 PingPlot：产品名/副标题/版本常量收敛到 curveview.py 的 APP_NAME/APP_VERSION/APP_TAGLINE；图标抽 _app_icon_pixmap 并由 tools/make_icon.py 生成 7 尺寸 ico 进 exe（此前只有运行时 QIcon，exe 无图标故快捷方式没图标）；spec 读源码常量生成 version_info.txt 写进 exe 属性，两个 bat 经 tools/read_version.py 取版本，iss 用 /D 注入；新增 帮助→关于；deliverable 全面改名并删旧产物；selftest 800→802。**
 
 → **v92.1 去副标题：按「这是通用软件」的要求删掉 APP_TAGLINE（APP_TITLE = APP_NAME），关于框/argparse/spec 的 FileDescription/iss 的 MyAppFullName 同步去掉「飞行试验曲线查看器」；断言固化为标题等于产品名且不含「查看器」；未重新打包，selftest 仍 802。**
+
+→ **v93 界面主题：cvtheme 重写为 5 套预设（浅色/暗黑/午夜蓝/暖砂/高对比），每套只写 11 基础色+20 色调色板，其余由 mix/shade 派生；curveview 顶部把 token 赋成全局名，apply_theme 换 QSS+pyqtgraph 背景并逐级 refresh_theme 重刷已画图元；曲线色只对「调色板成员」按索引重映射（自定义色保留）；常驻内联样式改 objectName 交给 QSS，修掉图标默认参数定死浅色、暗底白底补丁、近黑标注消失三处坑；偏好存 %LOCALAPPDATA%\curveview\settings.json；selftest 802→812；按用户要求未打包。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

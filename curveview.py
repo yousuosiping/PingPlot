@@ -68,6 +68,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QBrush,
     QColor,
     QFont,
@@ -123,16 +124,60 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from cvtheme import (PANEL_BG, BORDER, FG, FG_MUTED,
-                    FG_FAINT, PLOT_BG, PLOT_FG, GRID, CURSOR,
-                    ACCENT, PALETTE, QSS)
+import cvtheme
 from cvmodel import Annotation, PlotStyle
+
+# 主题 token 逐个绑成本模块的全局名：绘制代码直接写 PLOT_BG / DIM_LINE。
+# 切主题时 apply_theme() 用 globals().update() 覆盖这些名字，**之后新建**的图元
+# 就自动用新颜色；已经画出来的旧图元由各画布的 refresh_theme() 重设。
+# （显式逐个赋值而不是 globals().update() 了事：这样 linter 能看见这些名字，
+#  否则全文件几十处引用都会被报成未定义。）
+_T = cvtheme.tokens(cvtheme.DEFAULT_THEME)
+THEME_NAME = _T["THEME_NAME"]
+THEME_DARK = _T["THEME_DARK"]
+UI_BG = _T["UI_BG"]
+PANEL_BG = _T["PANEL_BG"]
+BORDER = _T["BORDER"]
+FG = _T["FG"]
+FG_MUTED = _T["FG_MUTED"]
+FG_FAINT = _T["FG_FAINT"]
+PLOT_BG = _T["PLOT_BG"]
+PLOT_FG = _T["PLOT_FG"]
+GRID = _T["GRID"]
+CURSOR = _T["CURSOR"]
+ACCENT = _T["ACCENT"]
+HOVER_BG = _T["HOVER_BG"]
+PRESS_BG = _T["PRESS_BG"]
+SEL_BG = _T["SEL_BG"]
+SEL_FG = _T["SEL_FG"]
+SEL_TEXT = _T["SEL_TEXT"]
+SEL_INK = _T["SEL_INK"]
+ALT_ROW = _T["ALT_ROW"]
+HEADER_BG = _T["HEADER_BG"]
+HEADER_LINE = _T["HEADER_LINE"]
+HOVER_BORDER = _T["HOVER_BORDER"]
+FOCUS_BORDER = _T["FOCUS_BORDER"]
+DISABLED_BG = _T["DISABLED_BG"]
+DISABLED_BORDER = _T["DISABLED_BORDER"]
+DIM_LINE = _T["DIM_LINE"]
+ANN_BORDER = _T["ANN_BORDER"]
+MARKER_OUTLINE = _T["MARKER_OUTLINE"]
+AXIS_CHIP_BG = _T["AXIS_CHIP_BG"]
+AXIS_CHIP_FG = _T["AXIS_CHIP_FG"]
+LEGEND_BG = _T["LEGEND_BG"]
+LEGEND_ALPHA = _T["LEGEND_ALPHA"]
+EVENT_COLOR = _T["EVENT_COLOR"]
+AB_A = _T["AB_A"]
+AB_B = _T["AB_B"]
+PALETTE: list[str] = _T["PALETTE"]
+QSS = cvtheme.qss(cvtheme.DEFAULT_THEME)
+del _T
 
 # ---------------------------------------------------------------- 版本与标识
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"      # 1.1.0：新增界面主题（暗黑 + 4 套预设）
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -182,6 +227,107 @@ def _remove_recovery() -> None:
 def _recovery_path() -> str:
     base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
     return os.path.join(base, "curveview", "recovery.json")
+
+
+# ---------------------------------------------------------------- 界面偏好
+def _settings_path() -> str:
+    """界面偏好（主题等）存放位置：和崩溃恢复文件同一个目录，不进注册表。"""
+    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    return os.path.join(base, "curveview", "settings.json")
+
+
+def load_settings() -> dict:
+    """读偏好文件；文件缺失或损坏都当空配置，绝不让它拦住启动。"""
+    try:
+        with open(_settings_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(**kw) -> None:
+    """合并写入偏好文件（只覆盖本次给的键）。"""
+    data = load_settings()
+    data.update(kw)
+    try:
+        os.makedirs(os.path.dirname(_settings_path()), exist_ok=True)
+        with open(_settings_path(), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+def _remap_palette_colors(win, old: list[str], new: list[str]) -> None:
+    """把"取自旧调色板"的曲线色按索引换成新主题同位置的色。
+
+    只动调色板成员：用户自己挑的颜色（公司标准色、报告里指定的红）原样保留，
+    来回切主题也就不会把颜色越改越偏。暗色主题的调色板整组提亮，正是靠这一步
+    让浅色主题下分配的深色曲线在暗底上依然看得清。
+    """
+    if not old or not new:
+        return
+    lut = {c.lower(): new[i % len(new)] for i, c in enumerate(old)}
+
+    def conv(color: str) -> str:
+        return lut.get(str(color).lower(), color)
+
+    color_of = getattr(win, "_color_of", None)
+    if isinstance(color_of, dict):
+        for key, val in list(color_of.items()):
+            color_of[key] = conv(val)
+    for grp in getattr(win, "_groups", []) or []:
+        for ser in grp.series:
+            ser.color = conv(ser.color)
+    for area in win.areas():
+        for sp in area.subplots:
+            cmap = getattr(sp.canvas, "_color", None)
+            if isinstance(cmap, dict):
+                for key, val in list(cmap.items()):
+                    cmap[key] = conv(val)
+            view = sp.view3d
+            if view is not None:
+                view._curves = [(n, conv(c), pts) for n, c, pts in view._curves]
+
+
+def apply_theme(name: str, app: QApplication | None = None,
+                win: "MainWindow | None" = None) -> str:
+    """切换界面主题。
+
+    三步：①把新配色灌进本模块的全局名（之后新建的图元自动用新色）；
+    ②换掉整个应用的 QSS 与 pyqtgraph 的全局背景/前景；③让窗口把已经画出来的
+    旧图元刷一遍（底色、坐标轴、图例、标注……）。曲线颜色不在其中——那是数据
+    的身份，不属于主题，只有"当初从调色板自动分配的"才按索引跟着换一档明度。
+    """
+    global THEME_NAME, QSS
+    old_palette = list(PALETTE)
+    THEME_NAME = name if name in cvtheme.THEMES else cvtheme.DEFAULT_THEME
+    globals().update(cvtheme.tokens(THEME_NAME))
+    QSS = cvtheme.qss(THEME_NAME)
+    app = app if app is not None else QApplication.instance()
+    if app is not None:
+        app.setStyle("Fusion")      # 换主题时重设一次，避免沿用系统原生控件外观
+        app.setStyleSheet(QSS)
+    pg.setConfigOption("background", PLOT_BG)
+    pg.setConfigOption("foreground", PLOT_FG)
+    if win is not None:
+        _remap_palette_colors(win, old_palette, PALETTE)
+        win.refresh_theme()
+    return THEME_NAME
+
+
+def _restyle_glyph_buttons(root: QWidget, color: str) -> None:
+    """把 root 下所有自绘小图标的按钮按新前景色重画。
+
+    图标是 QPainter 画的位图，颜色在 setIcon 那一刻就固定了：浅色主题的近黑
+    箭头换到暗色主题上等于消失了，必须重画一遍。
+    """
+    for btn in root.findChildren(QPushButton):
+        kind = btn.property("glyphKind")
+        if not kind:
+            continue
+        size = btn.iconSize().width() or 16
+        btn.setIcon(_glyph_icon(str(kind), size, color))
 
 
 # 子图布局上限
@@ -560,8 +706,54 @@ def _ok_cancel(parent, ok_text: str = "确定") -> QDialogButtonBox:
     return box
 
 
-def _glyph_icon(kind: str, size: int = 16, color: str = FG_MUTED) -> QIcon:
-    """自绘的小图标：文件夹 / 表格 / 纸张 / 向上箭头。"""
+def _alpha_brush(color: str, alpha: int) -> QBrush:
+    """把某个主题色做成半透明填充（图内读数框、图例底）。"""
+    col = QColor(color)
+    col.setAlpha(int(alpha))
+    return pg.mkBrush(col)
+
+
+def _label_brush(alpha: int = 245) -> QBrush:
+    """图内文字块的底：跟随画布色，暗色主题自动变成半透明深底。"""
+    return _alpha_brush(PLOT_BG, alpha)
+
+
+def _preset_colors() -> tuple[str, ...]:
+    """预设色板：当前主题的调色板 + 前景/灰阶/底色（切主题后跟着变）。"""
+    return tuple(PALETTE) + (PLOT_FG, FG_MUTED, FG_FAINT, PLOT_BG)
+
+
+def _sel_brush(alpha: int = 245) -> QBrush:
+    """选中态文字块的底（事件标签被选中时）。"""
+    return _alpha_brush(SEL_BG, alpha)
+
+
+def _luma(color: str) -> float:
+    """0~1 的相对亮度（sRGB 加权），判断"这个色在底上还能不能看清"。"""
+    col = QColor(color)
+    if not col.isValid():
+        return 0.5
+    return (0.2126 * col.redF() + 0.7152 * col.greenF()
+            + 0.0722 * col.blueF())
+
+
+def _readable_ink(color: str) -> str:
+    """在画布底色上读不清的颜色（暗色主题下的近黑标注等）换成前景色。"""
+    try:
+        if abs(_luma(color) - _luma(PLOT_BG)) < 0.22:
+            return PLOT_FG
+    except (TypeError, ValueError):
+        return PLOT_FG
+    return color
+
+
+def _glyph_icon(kind: str, size: int = 16, color: str | None = None) -> QIcon:
+    """自绘的小图标：文件夹 / 表格 / 纸张 / 向上箭头。
+
+    color 默认取当前主题的 FG_MUTED —— 不能写成默认参数 FG_MUTED，那样会在
+    导入时就把浅色主题的颜色定死，切到暗色后图标几乎看不见。
+    """
+    color = color or FG_MUTED
     icon = QIcon()
     for px in (size, size * 2, size * 3):
         pm = QPixmap(px, px)
@@ -1898,7 +2090,7 @@ class PlotCanvas(pg.PlotWidget):
         self._tseries: dict[str, np.ndarray] = {}   # key -> 与 _data 逐行对齐的时间列
         # 兄弟子图的竖向参考线：光标联动用，自身的光标走 _vline
         self._guide = pg.InfiniteLine(
-            angle=90, movable=False, pen=pg.mkPen("#b9c0cb", width=1, style=Qt.DashLine)
+            angle=90, movable=False, pen=pg.mkPen(DIM_LINE, width=1, style=Qt.DashLine)
         )
         for item in (self._vline, self._dots, self._guide):
             item.setZValue(20)
@@ -1910,8 +2102,8 @@ class PlotCanvas(pg.PlotWidget):
         # 半透明白底 + 可拖动：图例挡曲线时直接拖走，比去改布局快。
         self._legend = self._plot.addLegend(
             offset=(10, 6), labelTextColor=QColor(PLOT_FG), labelTextSize="9pt",
-            brush=pg.mkBrush(255, 255, 255, 218),
-            pen=pg.mkPen("#c9ced8", width=1),
+            brush=_alpha_brush(LEGEND_BG, LEGEND_ALPHA),
+            pen=pg.mkPen(BORDER, width=1),
         )
         self._legend.setZValue(18)
         self._legend.setFlag(QGraphicsItem.ItemIsMovable, True)
@@ -2344,6 +2536,49 @@ class PlotCanvas(pg.PlotWidget):
         self._apply_pens()
         self._refresh_vline_pens()   # 标记竖线宽随子图尺寸/样式更新
 
+    def refresh_theme(self) -> None:
+        """切主题后就地重刷：底色、坐标轴、图例、标记、标注与读数框。
+
+        曲线颜色刻意不动——那是数据的身份，不属于界面主题；只有底色、文字、
+        辅助线与方框跟着换。否则每换一次主题，用户认曲线的颜色就全乱了。
+        """
+        self.setBackground(PLOT_BG)
+        self.apply_style(self._style)        # 轴笔/字色、网格、框线、标题、曲线笔
+        self._legend.setLabelTextColor(QColor(PLOT_FG))
+        self._legend.setBrush(_alpha_brush(LEGEND_BG, LEGEND_ALPHA))
+        self._legend.setPen(pg.mkPen(BORDER, width=1))
+        self._dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.5))
+        self._refresh_vline_pens()
+        # 事件竖线的名字框与轴下时间块
+        size = max(7, self.eff_font_pt() - 1)
+        for entry in self._event_items:
+            lab = entry.get("label")
+            if lab is not None:
+                lab.fill = _label_brush(235)
+                lab.update()
+            ax = entry.get("axis")
+            if ax is not None:
+                ax.setHtml(f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>"
+                           f"{self._ab_fmt_x(entry['x'])}</span>")
+                ax.fill = _alpha_brush(AXIS_CHIP_BG, 245)
+                ax.update()
+        # 文字标注：选中态保留强调色边框
+        for entry in self._ann_items:
+            sel = entry is self._selected_ann
+            lab = entry["label"]
+            lab.border = pg.mkPen(ACCENT if sel else ANN_BORDER,
+                                  width=2.0 if sel else 1.0)
+            lab.fill = _sel_brush(245) if sel else _label_brush(245)
+            lab.setHtml(self._ann_html(entry["ann"]))
+            lab.update()
+        for lab in self._hover_labels.values():
+            lab.fill = _label_brush(235)
+            lab.update()
+        if self._extremes_on:
+            self.mark_extremes()             # 峰谷值文字块按新底色重建
+        self._refresh_ab_marks()             # A/B 读数框、轴下时间块
+        self.update()
+
     def _size_key(self) -> tuple[int, int]:
         return (self.width(), self.height())
 
@@ -2367,10 +2602,10 @@ class PlotCanvas(pg.PlotWidget):
         for attr in ("_vline", "_guide"):
             item = getattr(self, attr, None)
             if item is not None:
-                col = CURSOR if attr == "_vline" else "#b9c0cb"
+                col = CURSOR if attr == "_vline" else DIM_LINE
                 item.setPen(pg.mkPen(col, width=lw))
         # A/B 游标记线：实线，hover 加粗
-        for attr, col in (("_ab_a", self.AB_COLOR_A), ("_ab_b", self.AB_COLOR_B)):
+        for attr, col in (("_ab_a", AB_A), ("_ab_b", AB_B)):
             line = getattr(self, attr, None)
             if line is not None:
                 line.setPen(pg.mkPen(col, width=lw, style=Qt.SolidLine))
@@ -2982,13 +3217,13 @@ class PlotCanvas(pg.PlotWidget):
             return
         if self._selected_ann is not None:
             old = self._selected_ann
-            old["label"].border = pg.mkPen("#555555", width=1.0)
-            old["label"].fill = pg.mkBrush(250, 250, 250, 245)
+            old["label"].border = pg.mkPen(ANN_BORDER, width=1.0)
+            old["label"].fill = _label_brush(245)
             old["label"].update()
         self._selected_ann = entry
         if entry is not None:
             entry["label"].border = pg.mkPen(ACCENT, width=2.0)
-            entry["label"].fill = pg.mkBrush(223, 233, 247, 245)
+            entry["label"].fill = _sel_brush(245)
             entry["label"].update()
 
     def set_annotation_text(self, entry, text: str) -> None:
@@ -3058,8 +3293,8 @@ class PlotCanvas(pg.PlotWidget):
             m = (x >= lo) & (x <= hi) & np.isfinite(y)
             if not m.any():
                 continue
-            for idx, col, tag in ((int(np.nanargmax(np.where(m, y, np.nan))), "#d93b3b", "max"),
-                                  (int(np.nanargmin(np.where(m, y, np.nan))), "#1f6fd0", "min")):
+            for idx, col, tag in ((int(np.nanargmax(np.where(m, y, np.nan))), AB_A, "max"),
+                                  (int(np.nanargmin(np.where(m, y, np.nan))), AB_B, "min")):
                 xv, yv = float(x[idx]), float(y[idx])
                 xs.append(xv)
                 ys.append(yv)
@@ -3068,7 +3303,7 @@ class PlotCanvas(pg.PlotWidget):
         if not xs:
             return
         dot = pg.ScatterPlotItem(x=xs, y=ys, size=10, symbol="t",
-                                 brush=brushes, pen=pg.mkPen("#ffffff", width=1.0))
+                                 brush=brushes, pen=pg.mkPen(MARKER_OUTLINE, width=1.0))
         self._plot.vb.addItem(dot, ignoreBounds=True)
         self._measure_items.append(dot)
         self._extreme_items.append(dot)
@@ -3087,9 +3322,9 @@ class PlotCanvas(pg.PlotWidget):
             size = max(7, int(round(self.eff_font_pt() - 2)))
             t = pg.TextItem(
                 html=f"<span style='font-size:{size}pt'>{text}</span>",
-                color="#111111",
+                color=PLOT_FG,
                 anchor=(ax, ay),
-                fill=pg.mkBrush(250, 250, 250, 240),
+                fill=_label_brush(240),
                 border=pg.mkPen(col, width=1.0))
             t.setZValue(1000)
             t.setPos(tx, ty)
@@ -3111,13 +3346,15 @@ class PlotCanvas(pg.PlotWidget):
     def _ann_html(self, ann: Annotation) -> str:
         label = (ann.text or "标注").replace("\n", "<br>")
         size = max(8, int(round(self.eff_font_pt() - 1)))
-        return f"<span style='color:#111111; font-size:{size}pt'>{label}</span>"
+        # 文字色若在当前画布底上读不清（暗色主题里的近黑标注），自动换成前景色
+        return (f"<span style='color:{_readable_ink(ann.color)}; "
+                f"font-size:{size}pt'>{label}</span>")
 
     def _make_ann_group(self, ann: Annotation):
-        """纯文字标注：白底灰框，可拖动。"""
-        text = pg.TextItem("", color="#111111", anchor=(0, 0.5),
-                           fill=pg.mkBrush(250, 250, 250, 245),
-                           border=pg.mkPen("#555555", width=1.0))
+        """纯文字标注：画布底色 + 细边框，可拖动。"""
+        text = pg.TextItem("", color=_readable_ink(ann.color), anchor=(0, 0.5),
+                           fill=_label_brush(245),
+                           border=pg.mkPen(ANN_BORDER, width=1.0))
         text.setHtml(self._ann_html(ann))
         text.setPos(ann.x, ann.y)
         text.setZValue(1000)
@@ -3139,7 +3376,7 @@ class PlotCanvas(pg.PlotWidget):
         if y is None:
             y = (y0 + y1) / 2.0
         ann = Annotation("text", text, float(x), float(y),
-                         color or "#111111", float(angle), 0.0, 0.0)
+                         color or PLOT_FG, float(angle), 0.0, 0.0)
         group, label = self._make_ann_group(ann)
         entry = {"ann": ann, "group": group, "label": label}
         self._ann_items.append(entry)
@@ -3162,7 +3399,7 @@ class PlotCanvas(pg.PlotWidget):
                 continue
             self.add_annotation("text", str(d.get("text", "")),
                                 float(d.get("x", 0.0)), float(d.get("y", 0.0)),
-                                str(d.get("color", "#111111")))
+                                str(d.get("color", PLOT_FG)))
 
     def annotation_state(self) -> list[dict]:
         out: list[dict] = []
@@ -3178,7 +3415,7 @@ class PlotCanvas(pg.PlotWidget):
         return out
 
     # -- 瞬时事件标记（全区共享的时刻竖线）-----------------------------
-    EVENT_COLOR = "#8b5cf6"
+    # 事件竖线颜色来自主题（模块级 EVENT_COLOR），切主题时随全局名更新
 
     def clear_events(self) -> None:
         for entry in self._event_items:
@@ -3213,7 +3450,7 @@ class PlotCanvas(pg.PlotWidget):
             if not np.isfinite(x):
                 continue
             name = str(d.get("name", ""))
-            color = str(d.get("color") or self.EVENT_COLOR)
+            color = str(d.get("color") or EVENT_COLOR)
             lw = self._vline_lw()
             line = pg.InfiniteLine(
                 pos=x, angle=90, movable=True,
@@ -3227,7 +3464,7 @@ class PlotCanvas(pg.PlotWidget):
                 lambda _ln, _ev, k=idx: self._on_event_line_clicked(k))
             size = max(8, self.eff_font_pt() - 1)
             txt = pg.TextItem(
-                "", anchor=(0, 0), fill=pg.mkBrush(255, 255, 255, 235),
+                "", anchor=(0, 0), fill=_label_brush(235),
                 border=pg.mkPen(color, width=1.0))
             txt.setHtml(
                 f"<span style='color:{color};font-size:{size}pt'>{name}</span>")
@@ -3246,8 +3483,8 @@ class PlotCanvas(pg.PlotWidget):
         """事件竖线下方、贴在横轴刻度行的时间块（对齐单 A 的标记）。"""
         size = max(7, self.eff_font_pt() - 1)
         t = pg.TextItem(
-            html=f"<span style='font-size:{size}pt; color:#ffffff'>{text}</span>",
-            anchor=(0.5, 0.0), fill=pg.mkBrush(72, 76, 82, 245))
+            html=f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>{text}</span>",
+            anchor=(0.5, 0.0), fill=_alpha_brush(AXIS_CHIP_BG, 245))
         t.setZValue(60)
         self.scene().addItem(t)
         return t
@@ -3472,14 +3709,13 @@ class PlotCanvas(pg.PlotWidget):
         self._guide.setVisible(True)
 
     # -- A/B 区间标记 ---------------------------------------------------
-    AB_COLOR_A = "#d93b3b"
-    AB_COLOR_B = "#1f6fd0"
+    # A/B 的颜色来自主题（模块级 AB_A / AB_B），切主题时随全局名一起更新
 
     def _ensure_ab(self) -> None:
         """懒建 A/B 标记：时间轴上是两条可拖动竖线，其它轴上换成两个点。"""
         if self._ab_a is not None:
             return
-        for which, color in (("a", self.AB_COLOR_A), ("b", self.AB_COLOR_B)):
+        for which, color in (("a", AB_A), ("b", AB_B)):
             # 实线：MATLAB 的区间标尺就是实线，虚线在密集振荡的数据上会被
             # 看成"数据本身的走势"
             line = pg.InfiniteLine(
@@ -3634,11 +3870,12 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_texts.append(t)
         return t
 
-    def _ab_axis_text(self, text: str, fill, color: str = "#ffffff") -> pg.TextItem:
+    def _ab_axis_text(self, text: str, fill, color: str | None = None) -> pg.TextItem:
         """贴在横轴刻度行的小方块（时间/间隔）。"""
         size = max(7, self.eff_font_pt() - 1)
+        ink = color or AXIS_CHIP_FG
         t = pg.TextItem(
-            html=f"<span style='font-size:{size}pt; color:{color}'>{text}</span>",
+            html=f"<span style='font-size:{size}pt; color:{ink}'>{text}</span>",
             anchor=(0.5, 0.0), fill=fill)
         t.setZValue(60)
         self.scene().addItem(t)
@@ -3707,7 +3944,7 @@ class PlotCanvas(pg.PlotWidget):
                     ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.16 else 0.5)
                     r = self._ab_text_item(
                         _fmt_label(py), color, anchor=(side, ax_y),
-                        fill=pg.mkBrush(255, 255, 255, 235),
+                        fill=_label_brush(235),
                         border=pg.mkPen(color, width=1.0), z=27)
                     off = -span * 0.006 if side else span * 0.006
                     r.setPos(px + off, dy + (vspan * 0.05 if fy < 0.16 else 0.0))
@@ -3715,11 +3952,11 @@ class PlotCanvas(pg.PlotWidget):
                 self._ab_dots.setData(
                     x=[d[0] for d in dots], y=[d[1] for d in dots],
                     brush=[pg.mkBrush(d[2]) for d in dots],
-                    pen=pg.mkPen("#ffffff", width=1.2),
+                    pen=pg.mkPen(MARKER_OUTLINE, width=1.2),
                 )
             self._ab_dots.setVisible(bool(dots))
             # 轴刻度行：A、B 的时间块，中间夹一个"间隔"块
-            style = pg.mkBrush(72, 76, 82, 245)
+            style = _alpha_brush(AXIS_CHIP_BG, 245)
             times = (a,) if single else (a, b)
             for x in times:
                 self._ab_axis_pos.append((self._ab_axis_text(self._ab_fmt_x(x), style), x))
@@ -3734,14 +3971,14 @@ class PlotCanvas(pg.PlotWidget):
             # 非时间横轴：不画竖线，只把 A/B 对应的数据点标出来
             self._ab_marks.setVisible(True)
             # 单线模式只留 A 的点（B 的点颜色是另一个）
-            pts = ([p for p in self._ab_points if p[2] == self.AB_COLOR_A]
+            pts = ([p for p in self._ab_points if p[2] == AB_A]
                    if single else list(self._ab_points))
             if pts:
                 self._ab_marks.setData(
                     x=[p[0] for p in pts],
                     y=[p[1] for p in pts],
                     brush=[pg.mkBrush(p[2]) for p in pts],
-                    pen=pg.mkPen("#ffffff", width=1.2),
+                    pen=pg.mkPen(MARKER_OUTLINE, width=1.2),
                 )
             else:
                 self._ab_marks.setData(x=[], y=[])
@@ -3823,7 +4060,7 @@ class PlotCanvas(pg.PlotWidget):
             lab = self._hover_labels.get(key)
             if lab is None:
                 lab = pg.TextItem("", anchor=(0, 0.5),
-                                  fill=pg.mkBrush(255, 255, 255, 235),
+                                  fill=_label_brush(235),
                                   border=pg.mkPen(color, width=1.0))
                 lab.setZValue(29)
                 self.addItem(lab, ignoreBounds=True)
@@ -3992,9 +4229,6 @@ class FilterRule:
 class CurveStyleDialog(QDialog):
     """单条曲线的颜色与线型：预设色板 + 预设线型，点一下就选。"""
 
-    # 预设色：默认调色板 + 黑/灰/白，够覆盖常规报表
-    PRESET_COLORS = tuple(PALETTE) + ("#1b1f24", "#6b7480", "#9aa3ae", "#ffffff")
-
     def __init__(self, name: str, color: str, lstyle: str, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"曲线样式 — {name}")
@@ -4013,7 +4247,7 @@ class CurveStyleDialog(QDialog):
 
         grid = QGridLayout()
         grid.setSpacing(6)
-        for i, hex_color in enumerate(self.PRESET_COLORS):
+        for i, hex_color in enumerate(_preset_colors()):
             b = QPushButton()
             b.setFixedSize(26, 26)
             b.setCursor(Qt.PointingHandCursor)
@@ -5264,7 +5498,7 @@ class CurveConfigDialog(QDialog):
         panel = QWidget(m)
         grid = QGridLayout(panel)
         grid.setSpacing(5)
-        for i, hex_color in enumerate(CurveStyleDialog.PRESET_COLORS):
+        for i, hex_color in enumerate(_preset_colors()):
             sw = QPushButton()
             sw.setFixedSize(26, 26)
             sw.setCursor(Qt.PointingHandCursor)
@@ -5357,7 +5591,7 @@ class Curve3DView(pg.PlotWidget):
     _EDGES = ((0, 1), (0, 2), (1, 3), (2, 3), (4, 5), (4, 6),
               (5, 7), (6, 7), (0, 4), (1, 5), (2, 6), (3, 7))
 
-    # MATLAB 默认三维框的配色：黑框、浅灰网格、近黑刻度字
+    # 三维框的配色：黑框、浅灰网格、刻度字。跟主题走，refresh_theme() 会更新
     C_BOX = "#1a1a1a"
     C_GRID = "#d0d0d0"
     C_TEXT = "#111111"
@@ -5365,6 +5599,7 @@ class Curve3DView(pg.PlotWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setBackground(PLOT_BG)
+        self._apply_theme_colors()
         self._plot = self.getPlotItem()
         self._plot.hideAxis("left")
         self._plot.hideAxis("bottom")
@@ -5402,6 +5637,19 @@ class Curve3DView(pg.PlotWidget):
         # 3D 页也要能弹子图菜单（清空/切回 2D/设置横轴都在里面）
         self.viewport().setContextMenuPolicy(Qt.CustomContextMenu)
         self.viewport().customContextMenuRequested.connect(self._on_context_menu)
+
+    def _apply_theme_colors(self) -> None:
+        """三维框三组颜色取当前主题：框=坐标框色，网格=淡线，字=前景。"""
+        self.C_BOX = GRID
+        self.C_GRID = DIM_LINE
+        self.C_TEXT = PLOT_FG
+
+    def refresh_theme(self) -> None:
+        """切主题后重设底色与框线，再整幅重画（曲线色不动，那是数据身份）。"""
+        self._apply_theme_colors()
+        self.setBackground(PLOT_BG)
+        if getattr(self, "_curves", None):
+            self._redraw()
 
     def set_view(self, preset: str) -> None:
         """三维视角预设：iso 等轴 / xy / xz / yz；顺手复位缩放和平移。"""
@@ -5529,14 +5777,14 @@ class Curve3DView(pg.PlotWidget):
             self._items.append(self._plot.plot(
                 sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width()))))
         # A/B 对应的三维点（和 2D 的"非时间横轴"一个意思：标出这两个时刻）
-        for pts, color in ((self._ab_pts[0], "#d93b3b"), (self._ab_pts[1], "#1f6fd0")):
+        for pts, color in ((self._ab_pts[0], AB_A), (self._ab_pts[1], AB_B)):
             if not pts:
                 continue
             P = self._norm_triples([p[:3] for p in pts])
             sx, sy2, _d = self._project(P)
             item = pg.ScatterPlotItem(
                 size=10, symbol="o", brush=pg.mkBrush(color),
-                pen=pg.mkPen("#ffffff", width=1.4))
+                pen=pg.mkPen(MARKER_OUTLINE, width=1.4))
             item.setData(x=sx, y=sy2)
             self._plot.addItem(item, ignoreBounds=True)
             self._items.append(item)
@@ -5547,7 +5795,7 @@ class Curve3DView(pg.PlotWidget):
             # 先建空点集再 setData：ScatterPlotItem 构造时就带 brush 列表会按
             # "点数为 0"校验，直接抛 Number of brushes does not match
             item = pg.ScatterPlotItem(size=9, symbol="o",
-                                      pen=pg.mkPen("#111111", width=1.0))
+                                      pen=pg.mkPen(MARKER_OUTLINE, width=1.0))
             item.setData(x=sx, y=sy2,
                          brush=[pg.mkBrush(p[3]) for p in self._hover_pts])
             item.setZValue(26)
@@ -6682,6 +6930,16 @@ class SubPlot(QFrame):
         self.style().unpolish(self)
         self.style().polish(self)
 
+    def refresh_theme(self) -> None:
+        """切主题：画布/3D 视图重刷，自绘图标按新前景色重画，外框重新配样式。"""
+        self.canvas.refresh_theme()
+        if self.view3d is not None:
+            self.view3d.refresh_theme()
+        _restyle_glyph_buttons(self, FG)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
 
 # ------------------------------------------------------------------ 绘图区
 
@@ -6794,7 +7052,7 @@ class PlotArea(QWidget):
 
         def cap(text: str) -> QLabel:
             lb = QLabel(text)
-            lb.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+            lb.setObjectName("capLabel")     # 颜色交给 QSS，切主题自动生效
             return lb
 
         # —— 绘图区选择：tab 栏已隐藏，切换/新增/关闭/改名都走这组控件 ——
@@ -6804,12 +7062,10 @@ class PlotArea(QWidget):
             b.setToolTip(tip)
             b.setCursor(Qt.PointingHandCursor)
             b.setFixedSize(w, 24)
-            b.setStyleSheet(
-                f"QToolButton {{ border:none; background:transparent; color:{FG_MUTED};"
-                f" font-size:{fs}px; padding:0px; }}"
-                f"QToolButton:hover {{ background:#e6e9ef; color:{FG}; border-radius:4px; }}"
-                f"QToolButton:pressed {{ background:#d2d7df; border-radius:4px; }}"
-                f"QToolButton:disabled {{ color:{FG_FAINT}; }}")
+            b.setObjectName("arrowBtn")
+            font = QFont(b.font())
+            font.setPixelSize(fs)
+            b.setFont(font)
             return b
 
         self.btn_prev_area = nav("‹", "上一个绘图区", 20, 14)
@@ -6893,12 +7149,7 @@ class PlotArea(QWidget):
             b.setFixedHeight(24)
             b.setToolTip(tip)
             b.clicked.connect(lambda _c=False, k=key: self._toggle_ab_mode(k))
-            b.setStyleSheet(
-                f"QToolButton {{ border: none; border-radius: 5px; padding: 0 7px;"
-                f" color: {FG}; background: transparent; }}"
-                f"QToolButton:hover {{ background: #eef1f6; }}"
-                f"QToolButton:checked {{ background: #dfe9f7; color: #17539b; }}"
-            )
+            b.setObjectName("chipBtn")       # 开关态配色在 QSS 里，跟主题走
             self._ab_btns[key] = b
             h.addWidget(b)
 
@@ -6908,10 +7159,7 @@ class PlotArea(QWidget):
         self.btn_bm.setCursor(Qt.PointingHandCursor)
         self.btn_bm.setFixedHeight(24)
         self.btn_bm.setToolTip("保存/切换常用的 A-B 区间")
-        self.btn_bm.setStyleSheet(
-            f"QToolButton {{ border:none; border-radius:5px; padding:0 6px;"
-            f" color:{FG_MUTED}; background:transparent; }}"
-            f"QToolButton:hover {{ background:#eef1f6; color:{FG}; }}")
+        self.btn_bm.setObjectName("chipMuted")
         self.btn_bm.setPopupMode(QToolButton.InstantPopup)
         bm_menu = QMenu(self.btn_bm)
         bm_menu.addAction("保存当前 A-B…", self._save_ab_bookmark)
@@ -6929,10 +7177,7 @@ class PlotArea(QWidget):
         self.btn_ev.setCursor(Qt.PointingHandCursor)
         self.btn_ev.setFixedHeight(24)
         self.btn_ev.setToolTip("在时刻点上打标记（起飞/着陆/拉杆…），各子图同步竖线")
-        self.btn_ev.setStyleSheet(
-            f"QToolButton {{ border:none; border-radius:5px; padding:0 6px;"
-            f" color:{FG_MUTED}; background:transparent; }}"
-            f"QToolButton:hover {{ background:#eef1f6; color:{FG}; }}")
+        self.btn_ev.setObjectName("chipMuted")
         self.btn_ev.setPopupMode(QToolButton.InstantPopup)
         ev_menu = QMenu(self.btn_ev)
         ev_menu.addAction("添加事件", self._add_event_here)
@@ -6969,6 +7214,7 @@ class PlotArea(QWidget):
         """头部/工具条的纯图标按钮：悬停给说明，不占文字宽。"""
         b = QPushButton()
         b.setObjectName("flatBtn")
+        b.setProperty("glyphKind", kind)    # 切主题时按新前景色重画图标
         b.setIcon(_glyph_icon(kind, 16, FG))
         b.setIconSize(QSize(16, 16))
         b.setFixedSize(26, 24)
@@ -6978,17 +7224,11 @@ class PlotArea(QWidget):
 
     @staticmethod
     def _arrow_style(btn: QToolButton) -> None:
-        """‹/› 循环切换按钮的样式：无底色，悬停浮浅底。"""
-        btn.setStyleSheet(
-            f"""
-            QToolButton {{
-                border: none; background: transparent; color: {FG_MUTED};
-                font-size: 15px; padding: 0px;
-            }}
-            QToolButton:hover {{ background: #e6e9ef; color: {FG}; border-radius: 4px; }}
-            QToolButton:pressed {{ background: #d2d7df; border-radius: 4px; }}
-            """
-        )
+        """‹/› 循环切换按钮：无底色，悬停浮浅底（配色在 QSS，跟主题走）。"""
+        btn.setObjectName("arrowBtn")
+        font = QFont(btn.font())
+        font.setPixelSize(15)
+        btn.setFont(font)
 
     # -- 布局 ----------------------------------------------------------
     @staticmethod
@@ -7308,6 +7548,13 @@ class PlotArea(QWidget):
     def _interacting(self) -> bool:
         """有没有子图正在缩放/拖动（它们会自己恢复）。"""
         return any(sp.canvas.is_busy() for sp in self.subplots)
+
+    def refresh_theme(self) -> None:
+        """切主题：本区每个子图逐个重刷，工具条图标也按新前景色重画。"""
+        for sp in self.subplots:
+            sp.refresh_theme()
+        _restyle_glyph_buttons(self, FG)
+        self.update()
 
     def set_active(self, sp: SubPlot | None) -> None:
         if sp is not None and sp not in self.subplots:
@@ -7671,7 +7918,7 @@ class PlotArea(QWidget):
                 self.changed.emit()
                 return
         self.event_marks.append({"name": name, "x": float(x),
-                                 "color": str(color) or PlotCanvas.EVENT_COLOR})
+                                 "color": str(color) or EVENT_COLOR})
         self._sync_events_all()
         self.changed.emit()
 
@@ -7873,8 +8120,8 @@ class PlotArea(QWidget):
             if not idx.size:
                 continue
             tvalid = tarr[idx]
-            for val, color in ((self.ab_a, PlotCanvas.AB_COLOR_A),
-                               (self.ab_b, PlotCanvas.AB_COLOR_B)):
+            for val, color in ((self.ab_a, AB_A),
+                               (self.ab_b, AB_B)):
                 if not np.isfinite(val):
                     continue
                 j = int(np.searchsorted(tvalid, val))
@@ -8967,7 +9214,7 @@ class MainWindow(QMainWindow):
         bar = QStatusBar()
         self._readout = QLabel("—")
         self._hint = QLabel("")
-        self._hint.setStyleSheet(f"color:{FG_MUTED};")
+        self._hint.setObjectName("hintLabel")    # 颜色由 QSS 给，切主题自动跟随
         bar.addWidget(self._readout, 1)
         bar.addPermanentWidget(self._hint)
         self.setStatusBar(bar)
@@ -9504,6 +9751,21 @@ class MainWindow(QMainWindow):
         m_view.addAction(self.act_bottom)
         self.addAction(self.act_bottom)
 
+        # 界面主题：互斥勾选，选完立即生效并写进偏好文件（下次启动沿用）
+        m_view.addSeparator()
+        m_theme = m_view.addMenu("界面主题")
+        self._theme_acts: dict[str, QAction] = {}
+        self._theme_group = QActionGroup(self)
+        self._theme_group.setExclusive(True)
+        for key in cvtheme.theme_names():
+            act = QAction(cvtheme.theme_label(key), self)
+            act.setCheckable(True)
+            act.setChecked(key == THEME_NAME)
+            act.triggered.connect(lambda _c=False, k=key: self.set_theme(k))
+            self._theme_group.addAction(act)
+            m_theme.addAction(act)
+            self._theme_acts[key] = act
+
         m_help = mb.addMenu("帮助")
         act_about = QAction(f"关于 {APP_NAME}", self)
         act_about.triggered.connect(self._show_about)
@@ -9524,6 +9786,28 @@ class MainWindow(QMainWindow):
         box.setStandardButtons(QMessageBox.Ok)
         box.button(QMessageBox.Ok).setText("关闭")
         box.exec()
+
+    def set_theme(self, name: str) -> None:
+        """切换界面主题：立即生效、写进偏好文件，下次启动沿用。"""
+        key = apply_theme(name, QApplication.instance(), self)
+        save_settings(theme=key)
+        act = self._theme_acts.get(key)
+        if act is not None:
+            act.setChecked(True)
+        self._hint.setText(f"界面主题：{cvtheme.theme_label(key)}")
+
+    def refresh_theme(self) -> None:
+        """把当前主题刷到窗口里所有常驻控件（画布、图标、文件树）。"""
+        for area in self.areas():
+            area.refresh_theme()
+        _restyle_glyph_buttons(self, FG)
+        self.btn_up.setIcon(_glyph_icon("up", 15, FG))
+        self.btn_browse.setIcon(_glyph_icon("folder", 15, FG))
+        try:
+            self._refresh_files()      # 文件树的文件夹/文件图标用当前灰阶重画
+        except Exception:
+            pass
+        self.update()
 
     def _toggle_side_panel(self, on: bool) -> None:
         self.side_panel.setVisible(on)
@@ -11778,8 +12062,8 @@ def main(argv: list[str] | None = None) -> int:
 
     pg.setConfigOptions(antialias=True, useOpenGL=False)
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    app.setStyle("Fusion")
-    app.setStyleSheet(QSS)
+    # 先定主题再建窗口：新窗口的所有图元直接用目标配色，不会先白后黑闪一下
+    apply_theme(str(load_settings().get("theme") or cvtheme.DEFAULT_THEME), app)
     app.setWindowIcon(_app_icon())
 
     win = MainWindow()
