@@ -87,6 +87,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -3822,6 +3823,137 @@ class FilterRule:
         return f"{col} {name} {_fmt_value(self.v1)}"
 
 
+class CurveManageDialog(QDialog):
+    """本子图曲线管理：勾选显示、改颜色/线型、直接删除。"""
+
+    def __init__(self, sp, parent=None) -> None:
+        super().__init__(parent)
+        self.sp = sp
+        self.setWindowTitle(f"更改曲线 — {sp.display_name()}")
+        self.resize(620, 430)
+        lay = QVBoxLayout(self)
+        search = QLineEdit()
+        search.setPlaceholderText("搜索曲线名…")
+        lay.addWidget(search)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["显示", "曲线", "颜色", "线型", "删除"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionMode(QTableWidget.NoSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.horizontalHeader().setStretchLastSection(False)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.setColumnWidth(0, 46)
+        self.table.setColumnWidth(2, 58)
+        self.table.setColumnWidth(3, 110)
+        self.table.setColumnWidth(4, 52)
+        lay.addWidget(self.table, 1)
+        self.entries: list[dict] = []
+        self.deleted: set[str] = set()
+        groups = list(getattr(sp, "_groups", []) or [])
+        for g in groups:
+            for ser in g.series:
+                row = self.table.rowCount()
+                self.table.insertRow(row)
+                chk = QTableWidgetItem()
+                chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                chk.setCheckState(Qt.Checked if ser.key in sp.visible else Qt.Unchecked)
+                self.table.setItem(row, 0, chk)
+                name = f"{g.tag}/{ser.name}" if g.tag else ser.name
+                self.table.setItem(row, 1, QTableWidgetItem(name))
+                btn = QPushButton()
+                btn.setFixedSize(30, 22)
+                btn.setToolTip("改颜色")
+                btn.setStyleSheet(
+                    f"QPushButton {{ background:{ser.color}; border:1px solid #666;"
+                    " border-radius:4px; }}")
+                entry = {"key": ser.key, "series": ser, "name": name,
+                         "color": ser.color, "lstyle": ser.lstyle}
+                btn.clicked.connect(lambda _=False, e=entry, b=btn: self._pick_color(e, b))
+                self.table.setCellWidget(row, 2, btn)
+                combo = QComboBox()
+                for text, key in LINE_STYLES:
+                    combo.addItem(text, key)
+                combo.setCurrentIndex(max(0, combo.findData(ser.lstyle)))
+                combo.currentIndexChanged.connect(
+                    lambda _i, e=entry, c=combo: e.update(lstyle=c.currentData()))
+                self.table.setCellWidget(row, 3, combo)
+                delb = QPushButton("删除")
+                delb.setFixedSize(44, 22)
+                delb.setToolTip("从本子图删除（工作区数据保留）")
+                delb.clicked.connect(lambda _=False, e=entry, r=row: self._delete(e, r))
+                self.table.setCellWidget(row, 4, delb)
+                entry.update(chk=chk, btn=btn, combo=combo, row=row)
+                self.entries.append(entry)
+        search.textChanged.connect(self._filter)
+        bottom = QHBoxLayout()
+        all_btn = QPushButton("全选")
+        none_btn = QPushButton("全不选")
+        all_btn.clicked.connect(lambda: self._check_all(True))
+        none_btn.clicked.connect(lambda: self._check_all(False))
+        bottom.addWidget(all_btn)
+        bottom.addWidget(none_btn)
+        bottom.addStretch(1)
+        box = _ok_cancel(self, "应用")
+        box.accepted.connect(self._apply)
+        box.rejected.connect(self.reject)
+        bottom.addWidget(box)
+        lay.addLayout(bottom)
+        self._filter("")
+
+    def _filter(self, text: str) -> None:
+        key = text.strip().lower()
+        for e in self.entries:
+            self.table.setRowHidden(e["row"], bool(key) and key not in e["name"].lower())
+
+    def _check_all(self, on: bool) -> None:
+        for e in self.entries:
+            if e["key"] not in self.deleted:
+                e["chk"].setCheckState(Qt.Checked if on else Qt.Unchecked)
+
+    def _pick_color(self, entry, button) -> None:
+        col = QColorDialog.getColor(QColor(entry["color"]), self, "曲线颜色")
+        if col.isValid():
+            entry["color"] = col.name()
+            button.setStyleSheet(
+                f"QPushButton {{ background:{entry['color']}; border:1px solid #666;"
+                " border-radius:4px; }}")
+
+    def _delete(self, entry, row: int) -> None:
+        # 立即从表里拿掉，应用时再从子图移除
+        entry["deleted"] = True
+        self.deleted.add(entry["key"])
+        self.table.removeRow(row)
+        for e in self.entries:
+            if e["row"] > row:
+                e["row"] -= 1
+
+    def _apply(self) -> None:
+        self.sp._curve_undo()
+        for e in self.entries:
+            key = e["key"]
+            if e.get("deleted") or key in self.deleted:
+                self.sp.visible.discard(key)
+                self.sp.indep_keys.discard(key)
+                area = getattr(self.sp, "owner_area", None)
+                if area is not None:
+                    area.truth_modes.pop(key, None)
+                continue
+            if e["chk"].checkState() == Qt.Checked:
+                self.sp.visible.add(key)
+            else:
+                self.sp.visible.discard(key)
+            e["series"].color = str(e["color"])
+            e["series"].lstyle = str(e["lstyle"])
+        win = self.window()
+        for a in (win.areas() if hasattr(win, "areas") else []):
+            for sp in a.subplots:
+                sp.refresh()
+        self.sp.changed.emit()
+        if hasattr(win, "_rebuild_tree"):
+            win._rebuild_tree()
+        self.accept()
+
+
 class CurveStyleDialog(QDialog):
     """单条曲线的颜色与线型：预设色板 + 预设线型，点一下就选。"""
 
@@ -5675,20 +5807,7 @@ class SubPlot(QFrame):
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
         m.addSeparator()
-        cm = m.addMenu("子图曲线")
-        hide = cm.addMenu("隐藏曲线")
-        dele = cm.addMenu("删除曲线（仅本子图）")
-        keys = self.canvas.visible_keys()
-        if not keys:
-            hide.addAction("（没有可见曲线）").setEnabled(False)
-            dele.addAction("（没有可见曲线）").setEnabled(False)
-        for key in keys:
-            name, tag = self.canvas._meta.get(key, (key, ""))
-            label = f"{tag}/{name}" if tag else name
-            hide.addAction(label, lambda _=False, k=key: self.hide_curve(k))
-            dele.addAction(label, lambda _=False, k=key: self.remove_curve(k))
-        cm.addSeparator()
-        cm.addAction("清空本子图曲线", self.clear_curves)
+        m.addAction("更改曲线…", self._edit_curves)
         mm = m.addMenu("测量")
         mm.addAction("两点差值…", self.canvas.start_measure)
         mm.addAction("标出峰值/谷值", self.canvas.mark_extremes)
@@ -6085,6 +6204,11 @@ class SubPlot(QFrame):
                     m &= mask
                 out[s.key] = tarr[m]
         return out
+
+    def _edit_curves(self) -> None:
+        """打开本子图曲线管理框：勾选显示、改颜色/线型、删除。"""
+        dlg = CurveManageDialog(self, self)
+        dlg.exec()
 
     def _curve_undo(self) -> None:
         w = self.window()
@@ -9688,12 +9812,6 @@ class MainWindow(QMainWindow):
             self.clear_all()
 
     def _on_tree_menu(self, pos) -> None:
-        item = self.tree.itemAt(pos)
-        data = item.data(0, Qt.UserRole) if item is not None else None
-        if data and data[0] == "series":
-            # 右键曲线直接弹样式窗（原来还要多点一次菜单项）
-            self._edit_curve_style(data[1])
-            return
         menu = self._build_tree_menu(pos)
         if menu is None:
             return

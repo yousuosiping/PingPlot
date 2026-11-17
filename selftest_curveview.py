@@ -2087,8 +2087,8 @@ try:
         w18._on_tree_menu(w18.tree.visualItemRect(item0).center())
     finally:
         w18._edit_curve_style = orig_style
-    check("右键工作区曲线直接打开样式窗",
-          called.get("key") == item0.data(0, Qt.UserRole)[1], str(called))
+    check("工作区右键曲线不再直接打开样式窗",
+          not called, str(called))
     # 组名右键只构建菜单、不弹模态框
     item_g = w18.tree.topLevelItem(0)
     menu_g = w18._build_tree_menu(w18.tree.visualItemRect(item_g).center())
@@ -4352,21 +4352,30 @@ try:
     sp62.refresh()
     app.processEvents()
 
-    _cm62 = next((a.menu() for a in sp62._build_menu().actions()
-                  if a.text() == "子图曲线"), None)
-    _hide_names = ([a.text() for a in _cm62.actions()[0].menu().actions()]
-                   if _cm62 is not None else [])
-    check("子图右键直接列曲线可隐藏/删除",
-          _cm62 is not None and any("Alt" in n for n in _hide_names), str(_hide_names))
+    _act62 = next((a for a in sp62._build_menu().actions()
+                   if a.text() == "更改曲线…"), None)
+    check("子图右键有“更改曲线”对话框入口", _act62 is not None, "")
     _key62 = next(k for k in sp62.canvas.visible_keys()
                   if sp62.canvas._meta.get(k, ("",))[0] == "Alt")
-    sp62.hide_curve(_key62)
-    check("隐藏曲线只影响子图可见集合", _key62 not in sp62.visible, "")
+    _dlg62 = cv.CurveManageDialog(sp62, w62)
+    _ent62 = next(e for e in _dlg62.entries if e["key"] == _key62)
+    _ent62["chk"].setCheckState(Qt.Unchecked)
+    _ent62["color"] = "#123456"
+    _ent62["lstyle"] = "dash"
+    _dlg62._apply()
+    check("更改曲线：取消勾选隐藏",
+          _key62 not in sp62.visible, "")
+    check("更改曲线：颜色/线型已修改",
+          _ent62["series"].color == "#123456"
+          and _ent62["series"].lstyle == "dash", "")
     sp62.visible.add(_key62)
     sp62.indep_keys.add(_key62)
     a62.truth_modes[_key62] = (False, 0.0)
-    sp62.remove_curve(_key62)
-    check("删除曲线同时清独立轴/真值",
+    _dlg62b = cv.CurveManageDialog(sp62, w62)
+    _ent62b = next(e for e in _dlg62b.entries if e["key"] == _key62)
+    _dlg62b._delete(_ent62b, _ent62b["row"])
+    _dlg62b._apply()
+    check("更改曲线：删除同时清独立轴/真值",
           _key62 not in sp62.visible and _key62 not in sp62.indep_keys
           and _key62 not in a62.truth_modes, "")
 
