@@ -218,7 +218,10 @@ PyInstaller 继续用，外面套一层 Inno Setup 即可。
   统一用 `MyAppName` = PingPlot
 - 断言固化：窗口标题 `== APP_TITLE == APP_NAME`，且不含「查看器」（selftest 仍 802）
 
-未重新打包；`dist/`、便携 zip、安装包里的旧标题仍在，下次发版时重打即同步。
+**已同步重打三样交付物**：exe 313 文件/153MB（`FileDescription=PingPlot`，图标 7 尺寸齐全）、
+便携 zip 61.2MB、安装包 42.6MB（`ProductName=PingPlot`、`Description=PingPlot 安装程序`）。
+端到端：静默装到临时目录 → 开始菜单「PingPlot.lnk」「卸载 PingPlot.lnk」→ 离屏 8 秒（124）
+→ 静默卸载退出 0、安装目录与开始菜单均清空。
 
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
