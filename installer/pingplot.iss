@@ -1,5 +1,5 @@
 ﻿; ============================================================
-;  PingPlot 飞行试验曲线查看器 —— Inno Setup 安装包脚本
+;  PingPlot —— Inno Setup 安装包脚本
 ;  用法：build_installer.bat（会自动从 curveview.py 读取版本号并传参）
 ;        或 "ISCC.exe" /DMyAppVersion=1.0.0 installer\pingplot.iss
 ;  前置：先跑 build_exe.bat 生成 ..\dist\PingPlot
@@ -17,7 +17,6 @@
 #endif
 
 #define MyAppName "PingPlot"
-#define MyAppFullName "PingPlot 飞行试验曲线查看器"
 #define MyAppExeName "PingPlot.exe"
 ; PyInstaller onedir 产物目录（相对本 .iss 所在目录）
 #define MySourceDir "..\dist\PingPlot"
@@ -26,9 +25,9 @@
 ; AppId 决定"同一个程序"的身份：改名字不改身份，升级时才会替换而不是并存。
 ; 一旦发布就不要再改，否则控制面板里会出现两个条目。
 AppId={{7C4E1B2A-9F3D-4A86-B5E1-2D6C8A0F4B73}
-AppName={#MyAppFullName}
+AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppFullName} {#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher=PingPlot
 DefaultDirName={autopf}\PingPlot
 DefaultGroupName={#MyAppName}
@@ -46,10 +45,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 UninstallDisplayIcon={app}\{#MyAppExeName}
-UninstallDisplayName={#MyAppFullName}
+UninstallDisplayName={#MyAppName}
 VersionInfoVersion={#MyAppVersion4}
-VersionInfoProductName={#MyAppFullName}
-VersionInfoDescription={#MyAppFullName} 安装程序
+VersionInfoProductName={#MyAppName}
+VersionInfoDescription={#MyAppName} 安装程序
 ; 安装程序自身的图标：与程序同源，任务栏/资源管理器里一眼认得
 SetupIconFile=..\assets\pingplot.ico
 

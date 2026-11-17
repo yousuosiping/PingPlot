@@ -2831,10 +2831,10 @@ try:
           [sd30.grid.itemText(i) for i in range(sd30.grid.count())]
           == ["不显示", "显示主网格线", "显示主次网格线"], "")
 
-    check("窗口标题是产品名 + 副标题，不再含 curveview",
-          w28.windowTitle() == cv.APP_TITLE
-          and cv.APP_NAME in w28.windowTitle()
-          and "curveview" not in w28.windowTitle().lower(),
+    check("窗口标题就是产品名，不带副标题、不含 curveview",
+          w28.windowTitle() == cv.APP_TITLE == cv.APP_NAME
+          and "curveview" not in w28.windowTitle().lower()
+          and "查看器" not in w28.windowTitle(),
           w28.windowTitle())
     check("版本号是语义化的三段式",
           re.fullmatch(r"\d+\.\d+\.\d+", cv.APP_VERSION) is not None,

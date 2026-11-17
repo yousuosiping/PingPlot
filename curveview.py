@@ -1,4 +1,4 @@
-"""PingPlot — 基于 pyqtgraph 的飞行试验曲线查看器（源码文件名沿用 curveview.py）。
+"""PingPlot — 基于 pyqtgraph 的通用曲线查看器（源码文件名沿用 curveview.py）。
 
 单文件应用：读 CSV/文本/Excel → 左栏勾列 → 多子图对比；支持 A/B 游标区间统计、
 频谱、3D 折线（自绘正交投影，不依赖 OpenGL）、筛选/真值、工程保存与图片导出。
@@ -133,8 +133,8 @@ from cvmodel import Annotation, PlotStyle
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
 APP_VERSION = "1.0.0"
-APP_TAGLINE = "飞行试验曲线查看器"
-APP_TITLE = f"{APP_NAME} — {APP_TAGLINE}"
+# 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
+APP_TITLE = APP_NAME
 
 DATE_FORMATS = (
     "%Y-%m-%d", "%Y/%m/%d",
@@ -9517,8 +9517,7 @@ class MainWindow(QMainWindow):
         box.setTextFormat(Qt.RichText)
         box.setText(
             f"<b style='font-size:15px'>{APP_NAME}</b> "
-            f"<span style='color:#888'>v{APP_VERSION}</span><br>"
-            f"{APP_TAGLINE}<br><br>"
+            f"<span style='color:#888'>v{APP_VERSION}</span><br><br>"
             "<span style='color:#888'>PySide6 + pyqtgraph 实现；"
             "CSV / 文本 / Excel 导入，多子图对比、AB 游标统计、频谱、"
             "3D 正交投影、事件与书签标记。</span>")
@@ -11757,7 +11756,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         pass
     ap = argparse.ArgumentParser(
-        description=f"{APP_NAME} {APP_VERSION} — 试飞/遥测曲线查看器")
+        description=f"{APP_NAME} {APP_VERSION} — 通用曲线查看器")
     ap.add_argument("--csv", action="append", metavar="文件",
                     help="载入数据文件（csv/txt/tsv/dat/xlsx），可重复给出多个")
     ap.add_argument("--x", dest="x_col", help="指定 X 轴列名；none 表示用序号")

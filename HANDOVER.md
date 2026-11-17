@@ -165,8 +165,9 @@ PyInstaller 继续用，外面套一层 Inno Setup 即可。
 用户提出三点：「软件名不该叫 curveview」「桌面快捷方式图标没沿用之前的」「版本号管理是否合理」。
 前两条是真 bug，第三条是工程债，一并处理。
 
-**改名**：产品名定为 **PingPlot**，副标题「飞行试验曲线查看器」。
-`APP_NAME`/`APP_VERSION`/`APP_TAGLINE`/`APP_TITLE` 四个常量定义在 `curveview.py`
+**改名**：产品名定为 **PingPlot**（当时带副标题「飞行试验曲线查看器」，
+次日按「这是通用软件」的要求去掉，见下条）。
+`APP_NAME`/`APP_VERSION`/`APP_TITLE` 三个常量定义在 `curveview.py`
 `from cvmodel import ...` 之后（**不能放在 import 之前**，否则 ruff E402）。
 窗口标题、关于框、argparse 描述、exe 名、安装目录、开始菜单、zip 名全部跟这几个常量。
 `AppId` 保持不变——改名不改身份，否则控制面板会并存两个条目。
@@ -205,6 +206,19 @@ PyInstaller 继续用，外面套一层 Inno Setup 即可。
 
 **selftest 800 → 802**（+2：版本号三段式格式、帮助菜单里的「关于 应用名」；
 另把两处菜单栏断言补上「帮助」，标题断言从"不含 curveview"加强为"等于 APP_TITLE"）。
+
+### v92.1：去掉副标题，产品名就是 PingPlot
+
+用户明确：「软件名就是 PingPlot，不要在后面加飞行试验曲线查看器，这是一个通用软件」。
+- `curveview.py`：删除 `APP_TAGLINE`，`APP_TITLE = APP_NAME`；关于框去掉副标题那行；
+  argparse `--help` 的描述改成「通用曲线查看器」
+- `curveview.spec`：删掉 `APP_TAGLINE` 正则，`FileDescription` 直接写 `APP_NAME`
+  （exe 属性页里不再出现行业限定词）
+- `installer/pingplot.iss`：删掉 `MyAppFullName`，控制面板/卸载列表/安装程序属性
+  统一用 `MyAppName` = PingPlot
+- 断言固化：窗口标题 `== APP_TITLE == APP_NAME`，且不含「查看器」（selftest 仍 802）
+
+未重新打包；`dist/`、便携 zip、安装包里的旧标题仍在，下次发版时重打即同步。
 
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
@@ -736,5 +750,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v91 打包与安装包（无代码改动）：按 v90 重打绿色 exe（`dist/curveview/`，313 文件/154MB）与便携 zip（`curveview_portable_v90.zip`，61MB，删除过时的 v88 命名）；新增 Inno Setup 安装包（`installer/pingplot.iss` + 中文消息 + `build_installer.bat`），LZMA2 压到 43MB，默认"仅为我安装"免管理员，静默装卸冒烟全通过。**
 
 → **v92 产品化改名 PingPlot：产品名/副标题/版本常量收敛到 curveview.py 的 APP_NAME/APP_VERSION/APP_TAGLINE；图标抽 _app_icon_pixmap 并由 tools/make_icon.py 生成 7 尺寸 ico 进 exe（此前只有运行时 QIcon，exe 无图标故快捷方式没图标）；spec 读源码常量生成 version_info.txt 写进 exe 属性，两个 bat 经 tools/read_version.py 取版本，iss 用 /D 注入；新增 帮助→关于；deliverable 全面改名并删旧产物；selftest 800→802。**
+
+→ **v92.1 去副标题：按「这是通用软件」的要求删掉 APP_TAGLINE（APP_TITLE = APP_NAME），关于框/argparse/spec 的 FileDescription/iss 的 MyAppFullName 同步去掉「飞行试验曲线查看器」；断言固化为标题等于产品名且不含「查看器」；未重新打包，selftest 仍 802。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

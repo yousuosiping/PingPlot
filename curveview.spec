@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 打包配置：PingPlot 飞行试验曲线查看器（onedir 绿色版）。
+"""PyInstaller 打包配置：PingPlot 曲线查看器（onedir 绿色版）。
 
 用法（在本目录）：
     python -m PyInstaller curveview.spec --noconfirm --clean
@@ -19,7 +19,6 @@ from PyInstaller.utils.hooks import collect_submodules
 _src = open("curveview.py", encoding="utf-8").read()
 APP_NAME = re.search(r'^APP_NAME = "(.+?)"', _src, re.M).group(1)
 APP_VERSION = re.search(r'^APP_VERSION = "(.+?)"', _src, re.M).group(1)
-APP_TAGLINE = re.search(r'^APP_TAGLINE = "(.+?)"', _src, re.M).group(1)
 
 # ---- 版本资源：写进 exe 属性页（右键属性→详细信息可查）---------------------
 _nums = [int(x) for x in re.findall(r"\d+", APP_VERSION)][:4]
@@ -35,7 +34,7 @@ with open(_version_file, "w", encoding="utf-8") as _f:
   kids=[
     StringFileInfo([StringTable('080404B0', [
       StringStruct('CompanyName', '{APP_NAME}'),
-      StringStruct('FileDescription', '{APP_NAME} — {APP_TAGLINE}'),
+      StringStruct('FileDescription', '{APP_NAME}'),
       StringStruct('FileVersion', '{APP_VERSION}'),
       StringStruct('InternalName', '{APP_NAME}'),
       StringStruct('OriginalFilename', '{APP_NAME}.exe'),

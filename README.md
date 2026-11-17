@@ -1,6 +1,7 @@
 # PingPlot
 
-飞行试验 / 遥测曲线的查看器（PySide6 + pyqtgraph）。
+通用曲线查看器（PySide6 + pyqtgraph）：CSV / 文本 / Excel 导入，多子图对比、
+AB 游标统计、频谱、3D 正交投影、事件与书签标记。
 
 > 源码主文件名仍是 `curveview.py`（历史延续，自测与打包脚本都引它），产品名与
 > 可执行文件名是 **PingPlot**。
