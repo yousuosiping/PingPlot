@@ -4405,6 +4405,213 @@ class TruthDialog(QDialog):
 # ------------------------------------------------------------------ 频谱辅助
 
 
+SPECTRUM_WINDOWS = (
+    ("矩形（无窗）", "rect"),
+    ("汉宁窗", "hann"),
+    ("汉明窗", "hamming"),
+    ("布莱克曼窗", "blackman"),
+    ("平顶窗", "flattop"),
+)
+SPECTRUM_DETRENDS = (("去线性趋势", "linear"), ("去均值", "mean"), ("不处理", "none"))
+SPECTRUM_OUTPUTS = (
+    ("幅值谱", "amp"),
+    ("功率谱", "power"),
+    ("功率谱密度 PSD", "psd"),
+    ("幅值 (dB)", "db"),
+)
+
+
+@dataclass
+class SpectrumOptions:
+    window: str = "hann"
+    detrend: str = "linear"
+    output: str = "amp"
+    segments: int = 1
+    overlap: float = 0.5
+
+    def to_dict(self) -> dict:
+        return {"window": self.window, "detrend": self.detrend,
+                "output": self.output, "segments": int(self.segments),
+                "overlap": float(self.overlap)}
+
+    @classmethod
+    def from_dict(cls, d: dict | None) -> "SpectrumOptions":
+        d = d or {}
+        o = cls()
+        if d.get("window") in {k for _t, k in SPECTRUM_WINDOWS}:
+            o.window = str(d["window"])
+        if d.get("detrend") in {k for _t, k in SPECTRUM_DETRENDS}:
+            o.detrend = str(d["detrend"])
+        if d.get("output") in {k for _t, k in SPECTRUM_OUTPUTS}:
+            o.output = str(d["output"])
+        try:
+            o.segments = max(1, min(32, int(d.get("segments", 1))))
+            o.overlap = max(0.0, min(0.9, float(d.get("overlap", 0.5))))
+        except (TypeError, ValueError):
+            pass
+        return o
+
+
+class SpectrumDialog(QDialog):
+    """频谱增强选项：窗、去趋势、输出类型、Welch 分段平均。"""
+
+    def __init__(self, opt: SpectrumOptions, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("频谱分析设置")
+        self.setMinimumWidth(380)
+        form = QFormLayout(self)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+        self.win = QComboBox()
+        for text, key in SPECTRUM_WINDOWS:
+            self.win.addItem(text, key)
+        self.win.setCurrentIndex(max(0, self.win.findData(opt.window)))
+        form.addRow("窗函数", self.win)
+        self.detr = QComboBox()
+        for text, key in SPECTRUM_DETRENDS:
+            self.detr.addItem(text, key)
+        self.detr.setCurrentIndex(max(0, self.detr.findData(opt.detrend)))
+        form.addRow("去趋势", self.detr)
+        self.out = QComboBox()
+        for text, key in SPECTRUM_OUTPUTS:
+            self.out.addItem(text, key)
+        self.out.setCurrentIndex(max(0, self.out.findData(opt.output)))
+        form.addRow("输出", self.out)
+        self.seg = QSpinBox()
+        self.seg.setRange(1, 32)
+        self.seg.setValue(max(1, int(opt.segments)))
+        self.seg.setToolTip("1 = 整段；>1 用 Welch 分段平均（重叠 50%）")
+        form.addRow("分段平均段数", self.seg)
+        self.ov = QComboBox()
+        for text, val in (("50%", 0.5), ("0%", 0.0), ("75%", 0.75)):
+            self.ov.addItem(text, val)
+        self.ov.setCurrentIndex(max(0, self.ov.findData(opt.overlap)))
+        form.addRow("分段重叠", self.ov)
+        tip = QLabel("分段 >1 时按 Welch 平均，频谱更平滑、频率分辨率下降。\n"
+                     "PSD 单位是 值²/Hz；dB 以 1 为参考。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        form.addRow("", tip)
+        box = _ok_cancel(self, "分析")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        form.addRow(box)
+        self.seg.valueChanged.connect(
+            lambda v: self.ov.setEnabled(int(v) > 1))
+        self.ov.setEnabled(self.seg.value() > 1)
+
+    def options(self) -> SpectrumOptions:
+        return SpectrumOptions(
+            window=self.win.currentData(),
+            detrend=self.detr.currentData(),
+            output=self.out.currentData(),
+            segments=self.seg.value(),
+            overlap=float(self.ov.currentData()),
+        )
+
+
+def _spectrum_window(name: str, n: int) -> np.ndarray:
+    n = max(2, int(n))
+    if name == "hann":
+        return np.hanning(n)
+    if name == "hamming":
+        return np.hamming(n)
+    if name == "blackman":
+        return np.blackman(n)
+    if name == "flattop":
+        k = np.arange(n)
+        a = (0.21557895, 0.41663158, 0.277263158,
+             0.083578947, 0.006947368)
+        w = np.full(n, a[0])
+        for j in range(1, 5):
+            w += (-1) ** j * a[j] * np.cos(2 * np.pi * j * k / (n - 1))
+        return w
+    return np.ones(n)
+
+
+def _spectrum_compute(x, y, opt: SpectrumOptions):
+    """返回 (freq, value, ylabel)；支持窗、去趋势、Welch 分段平均、PSD/dB。"""
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    m = np.isfinite(x) & np.isfinite(y)
+    x, y = x[m], y[m]
+    if x.size < 8:
+        return np.empty(0), np.empty(0), "幅值"
+    if not bool(np.all(np.diff(x) >= 0)):
+        o = np.argsort(x)
+        x, y = x[o], y[o]
+    dx = float(np.median(np.diff(x)))
+    if not np.isfinite(dx) or dx <= 0:
+        return np.empty(0), np.empty(0), "幅值"
+    fs = 1.0 / dx
+    n = int(y.size)
+    nseg = max(1, min(int(opt.segments), max(1, n // 32)))
+    ov = float(opt.overlap)
+    if nseg > 1:
+        seg_len = int(n / (1 + (nseg - 1) * (1 - ov)))
+        seg_len = max(32, min(seg_len, n))
+        step = max(1, int(seg_len * (1 - ov)))
+    else:
+        seg_len = n
+        step = n
+    if seg_len < 8:
+        return np.empty(0), np.empty(0), "幅值"
+    starts = []
+    pos = 0
+    while pos + seg_len <= n and len(starts) < nseg:
+        starts.append(pos)
+        pos += step
+    if not starts:
+        starts = [0]
+        seg_len = n
+    w = _spectrum_window(opt.window, seg_len)
+    cg = float(np.sum(w))
+    ps = float(np.sum(w * w))
+    freqs = np.fft.rfftfreq(seg_len, d=dx)
+    vals: list[np.ndarray] = []
+    for st in starts:
+        xs = x[st:st + seg_len]
+        ys = y[st:st + seg_len].astype(float)
+        if opt.detrend == "mean":
+            ys = ys - float(np.mean(ys))
+        elif opt.detrend == "linear" and ys.size > 2:
+            k, b = np.polyfit(xs, ys, 1)
+            ys = ys - (k * xs + b)
+        spec = np.fft.rfft(ys * w)
+        if opt.output == "amp":
+            v = np.abs(spec) / max(cg, 1e-12)
+            if seg_len % 2 == 0:
+                v[1:-1] *= 2.0
+            else:
+                v[1:] *= 2.0
+        elif opt.output == "power":
+            v = (np.abs(spec) ** 2) / max(cg * cg, 1e-12)
+            if seg_len % 2 == 0:
+                v[1:-1] *= 2.0
+            else:
+                v[1:] *= 2.0
+        elif opt.output == "psd":
+            v = 2.0 * (np.abs(spec) ** 2) / max(fs * ps, 1e-12)
+            if seg_len % 2 == 0:
+                v[0] *= 0.5
+                if seg_len % 2 == 0 and v.size > 1:
+                    v[-1] *= 0.5
+            else:
+                v[0] *= 0.5
+        else:
+            v = np.abs(spec) / max(cg, 1e-12)
+            if seg_len % 2 == 0:
+                v[1:-1] *= 2.0
+            else:
+                v[1:] *= 2.0
+            floor = max(float(np.max(v)) * 1e-6, 1e-15)
+            v = 20.0 * np.log10(np.maximum(v, floor))
+        vals.append(v)
+    out = np.mean(np.vstack(vals), axis=0)
+    label = {"amp": "幅值", "power": "功率", "psd": "功率谱密度", "db": "幅值 (dB)"}[opt.output]
+    return freqs, out, label
+
+
 def _single_sided_amp(y: np.ndarray) -> np.ndarray:
     """单边幅值谱（长度 n//2+1）。"""
     n = int(y.size)
@@ -5855,7 +6062,7 @@ class PlotArea(QWidget):
             "spectrum",
             "对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区\n"
             "AB 分析开启时只对 [A, B] 区间做谱")
-        self.btn_spec.clicked.connect(self.make_spectrum)
+        self.btn_spec.clicked.connect(self._ask_spectrum)
         h.addWidget(self.btn_spec)
 
         # 游标两档直接摊在外面：A / A-B。点一下开启，再点一下关闭（= 无游标）
@@ -6860,8 +7067,18 @@ class PlotArea(QWidget):
             return False
         return all(g.kind == "spectrum" for g in self._groups)
 
-    def make_spectrum(self) -> None:
-        """对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区。"""
+    def _ask_spectrum(self) -> None:
+        sp = self.active or next(
+            (s for s in self.subplots if s.canvas.visible_keys()), None)
+        if sp is None or not sp.canvas.visible_keys():
+            self._notify("当前子图没有曲线，无法做频谱")
+            return
+        dlg = SpectrumDialog(SpectrumOptions(), self)
+        if dlg.exec() == QDialog.Accepted:
+            self.make_spectrum(dlg.options())
+
+    def make_spectrum(self, options: SpectrumOptions | None = None) -> None:
+        """对当前子图的可见曲线做频谱，另开一个「频谱」绘图区。"""
         if self.is_spectrum_area():
             self._notify("这已经是频谱图，不能再做一次频谱分析")
             return
@@ -6870,6 +7087,7 @@ class PlotArea(QWidget):
         if sp is None or not sp.canvas.visible_keys():
             self._notify("当前子图没有曲线，无法做频谱")
             return
+        opt = options or SpectrumOptions()
         lo = hi = None
         if self.ab_on:
             lo, hi = min(self.ab_a, self.ab_b), max(self.ab_a, self.ab_b)
@@ -6905,11 +7123,9 @@ class PlotArea(QWidget):
                 continue
             # 先摘掉线性趋势：一段飞行数据里缓慢的漂移/斜坡会在 0 Hz 附近
             # 堆出一根几十倍于交流成分的巨柱，把真正关心的振荡峰压成一条平线
-            if x.size > 2:
-                k, b = np.polyfit(x, y, 1)
-                y = y - (k * x + b)
-            freqs = np.fft.rfftfreq(int(x.size), d=dx)
-            amp = _single_sided_amp(y)
+            freqs, amp, ylabel = _spectrum_compute(x, y, opt)
+            if freqs.size < 2 or amp.size != freqs.size:
+                continue
             name, tag = sp.canvas._meta.get(key, (key, ""))
             curves.append((name, tag, freqs, amp,
                            sp.canvas._color.get(key, PALETTE[0])))
@@ -6920,12 +7136,15 @@ class PlotArea(QWidget):
         # 图例只写列名；只有不同文件里同名时才补上文件名，谱图里没有"幅值/
         # 文件"这类前缀的分辨需求
         dup = {n for n, *_ in curves if [c[0] for c in curves].count(n) > 1}
+        y_label = {"amp": "幅值", "power": "功率",
+                   "psd": "功率谱密度", "db": "幅值 (dB)"}[opt.output]
+
         groups: list[Group] = []
         for name, tag, freqs, amp, color in curves:
             label = f"{tag}/{name}" if (tag and name in dup) else name
             uid = win._next_uid() if hasattr(win, "_next_uid") else f"spec{name}"
             g = Group(uid=uid, path="", short=label, rows=int(freqs.size),
-                      header=[freq_label, "幅值"], num=[freqs, amp],
+                      header=[freq_label, y_label], num=[freqs, amp],
                       tag="", series=[], kind="spectrum")
             g.x_idx = 0
             g.x_kind, g.x_label = "value", freq_label
@@ -6945,20 +7164,22 @@ class PlotArea(QWidget):
                 "sub": self.subplots.index(sp),
                 "x": sp.x_sel,
                 "ab": [lo, hi] if lo is not None else None,
+                "spectrum": opt.to_dict(),
             }
         except ValueError:
             area.derived = None
         area.set_groups(groups)
         # 图例只留曲线名；纵轴写上"幅值"——频谱图没有单位说明就基本没法读
         area.apply_style(replace(sp.pstyle, legend_tag=False, log_y=False,
-                                 y_label="幅值"))
+                                 y_label=y_label))
         for s2 in area.subplots:
             s2.x_sel = freq_label
             s2.visible = {s.key for g in groups for s in g.series}
             s2.refresh()
             s2.autoscale()
         span_note = "（取 A-B 区间）" if lo is not None else "（取全部数据）"
-        self._notify(f"已生成 {len(groups)} 条单边谱{span_note}，见新绘图区")
+        seg_note = f"，{opt.segments} 段平均" if opt.segments > 1 else ""
+        self._notify(f"已生成 {len(groups)} 条频谱{span_note}{seg_note}，见新绘图区")
 
 
     # -- 工具条动作 ----------------------------------------------------
@@ -9434,7 +9655,7 @@ class MainWindow(QMainWindow):
             src.set_ab_mode("two")
             src.set_ab(float(ab[0]), float(ab[1]))
         before = len(self.areas())
-        src.make_spectrum()
+        src.make_spectrum(SpectrumOptions.from_dict(d.get("spectrum")))
         if len(self.areas()) <= before:
             return
         newa = self.areas()[-1]

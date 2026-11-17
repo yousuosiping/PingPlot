@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v59**（`curveview.py` 9970 行 + `cvstats.py` / `cvstream.py`，自测 694 条全通过）
+> 当前版本：**v60**（`curveview.py` 10191 行 + `cvstats.py` / `cvstream.py`，自测 700 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -53,7 +53,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | `curveview.py` | **主程序**（UI、绘图、工程存取；统计/流式解析已拆模块） |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，58 节 / 694 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，59 节 / 700 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -217,7 +217,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 日期列 | 形如 `2026/08/05`、`2026-08-05` 的列解析成 UTC 零点，横轴用 pyqtgraph 日期轴：跨度大显示月/日，缩小后显示 `周几 日` 与小时；**多级文字要保留（maxTextLevel=2）**，否则日期轴一个字都不显示。`PlotCanvas._x_date_only` 记住"这列只到日期"（A/B 线可以落在两个日期之间），A/B、状态栏、统计表/CSV 对任意位置都写 `YYYY-MM-DD`；A-B 间隔跨天写 `8 天`（非整天 `1.50 天`），一天以内仍是 `10.000 s` / `1:30.000` | `_DateAxisItem` + `x_date_only()` + `_fmt_ab_x()` + `_fmt_ab_span()` |
 | 北京时间 | 列名含 BJ/北京/localtime 的列做横轴时按 **hh:mm:ss** 显示。认得三种写法：打包时刻 `55246050`=5:52:46.050（遥测 BJTimeInt 实际写法）、打包日期 `20260805054937123`、epoch 秒/毫秒；状态栏与 AB 表也用北京时间 | `_is_bj_time_col()` / `_packed_sod()` / `_bj_time_array()` / `_ClockAxisItem` |
 | 主频/积分 | 底栏至少 **2 位小数**，不用科学计数（0.001234 → 0.0012） | `_fmt_small_at_least()` |
-| 频谱 | 单边幅值谱；**先去线性趋势**；每条曲线单独成组；Y 轴写「幅值」；X 轴「频率 (Hz)」；频谱区禁止再做频谱 | `make_spectrum()` / `_single_sided_amp()` |
+| 频谱增强 | 频谱设置对话框：窗函数（矩形/汉宁/汉明/布莱克曼/平顶）、去趋势（不处理/去均值/去线性）、输出（幅值/功率/PSD/幅值 dB）、Welch 分段平均（段数/重叠）；每条曲线成组，Y 轴按输出写；频谱区禁止再做频谱；工程按 `derived.spectrum` 重建 | `SpectrumDialog` / `_spectrum_compute()` / `make_spectrum(options)` |
 | 3D | 一条 X/Y/Z 折线；AB 在 3D 里是**点**（单线只标 A） | `_show_3d` / `set_ab3d` |
 
 ---
@@ -242,7 +242,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
       "filter_x": "SysTime",                   // 转区间用的横轴选择
       "ab": {"on": true, "mode": "two", "a": 800.0, "b": 1600.0},
       "truth": [[["C:/data/flight.csv", "Alt"], ["col", "Roll"]]],  // 逐曲线真值
-      "derived": null,                       // 频谱区：{"kind":"spectrum","source":0,"sub":0,"x":"","ab":[a,b]}
+      "derived": null,                       // 频谱区：{"kind":"spectrum","source":0,"sub":0,"x":"","ab":[a,b],"spectrum":{...}}
       "subplots": [
         {
           "x": "",                           // "" = 跟随该数据源的统一横轴；否则是自定义列名
@@ -279,7 +279,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 694 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 700 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -290,7 +290,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 694）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 700）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -414,6 +414,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v56 筛选改为整区一套跨数据源规则：选依据源 → 横轴区间 → 所有源按横轴裁剪；缺横轴列的源跳过；3D 用 3D X 列；工程存 filter_source/filter_x
 → v57 A-B 竖线拖动吸附到实际数据点（时间轴按 x，非时间轴按时间列）
 → v58 宽表（>200 列）载入前按列裁剪：只解析勾选列，流式/整表都生效
-→ **v59 列选择改双栏（Shift/Ctrl/拖选 + 批量移动）；xlsx 表头只读前 80 行、载入按选中列流式解析；选列时不再显示等待光标。**
+→ v59 列选择改双栏（Shift/Ctrl/拖选 + 批量移动）；xlsx 表头只读前 80 行、载入按选中列流式解析；选列时不再显示等待光标
+→ **v60 频谱增强：窗函数、去趋势、Welch 分段平均、功率/PSD/dB 输出，设置随工程保存。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

@@ -4143,6 +4143,62 @@ finally:
     shutil.rmtree(_root58, ignore_errors=True)
     app.processEvents()
 
+print("\n=== 59. v60：频谱增强（窗/去趋势/分段/PSD/dB） ===")
+_fs59 = 100.0
+_t59 = np.arange(0, 10, 1.0 / _fs59)
+_y59 = 2.0 * np.sin(2 * np.pi * 5.0 * _t59) + 0.05 * _t59
+_f59, _a59, _lab59 = cv._spectrum_compute(
+    _t59, _y59, cv.SpectrumOptions(window="hann", detrend="linear"))
+_pk59 = int(np.argmax(_a59))
+check("汉宁窗幅值谱峰值频率/幅值正确",
+      abs(float(_f59[_pk59]) - 5.0) < 0.2 and abs(float(_a59[_pk59]) - 2.0) < 0.2,
+      f"{_f59[_pk59]:.3f} Hz / {_a59[_pk59]:.3f}")
+_fp59, _p59, _labp59 = cv._spectrum_compute(
+    _t59, _y59, cv.SpectrumOptions(window="hann", detrend="linear",
+                                   output="psd", segments=3, overlap=0.5))
+check("PSD/分段平均输出",
+      _labp59 == "功率谱密度" and _fp59.size > 5
+      and np.isfinite(_p59).all() and float(_p59.max()) > 0, _labp59)
+_fd59, _d59, _labd59 = cv._spectrum_compute(
+    _t59, _y59, cv.SpectrumOptions(window="hann", detrend="linear",
+                                   output="db"))
+check("dB 输出峰值约 6 dB",
+      _labd59 == "幅值 (dB)" and abs(float(_d59.max()) - 6.02) < 0.5,
+      str(float(_d59.max())))
+_sd59 = cv.SpectrumDialog(cv.SpectrumOptions())
+_sd59.seg.setValue(4)
+_o59 = _sd59.options()
+check("频谱设置对话框读回选项", _o59.segments == 4
+      and _o59.window == "hann" and _o59.output == "amp", str(_o59))
+_sd59.deleteLater()
+
+w59 = cv.MainWindow()
+w59.resize(1000, 700)
+w59.show()
+app.processEvents()
+try:
+    w59.load_paths([NUM])
+    app.processEvents()
+    sp59 = w59.area().subplots[0]
+    g59 = w59._groups[0]
+    sp59.visible = {s.key for s in g59.series if s.name == "Alt"}
+    sp59.refresh()
+    before59 = len(w59.areas())
+    w59.area().make_spectrum(cv.SpectrumOptions(
+        window="hamming", detrend="mean", output="psd", segments=1))
+    app.processEvents()
+    spec59 = w59.areas()[-1]
+    check("频谱区按设置写纵轴（PSD）",
+          len(w59.areas()) == before59 + 1
+          and spec59.subplots[0].canvas._style.y_label == "功率谱密度",
+          spec59.subplots[0].canvas._style.y_label)
+    check("频谱区 derived 保存设置",
+          spec59.derived and spec59.derived.get("spectrum", {}).get("output") == "psd", "")
+finally:
+    w59.close()
+    w59.deleteLater()
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
