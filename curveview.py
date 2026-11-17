@@ -94,7 +94,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGraphicsItem,
     QGraphicsItemGroup,
-    QGraphicsLineItem,
     QGraphicsView,
     QGridLayout,
     QHBoxLayout,
@@ -3020,49 +3019,20 @@ class PlotCanvas(pg.PlotWidget):
         self._stacked = on
         self._refresh_labels()
 
-    def _ann_label(self, ann: Annotation) -> str:
-        if ann.kind == "point":
-            x = _fmt_ab_x(ann.x, self._xkind,
-                          _is_bj_time_col(self._xlabel),
-                          bool(getattr(self, "_x_date_only", False)))
-            return f"X {x}\nY {_fmt_value(ann.y, 2)}"
-        return ann.text or ("标注" if ann.kind == "text" else "箭头")
-
     def _ann_html(self, ann: Annotation) -> str:
-        label = self._ann_label(ann).replace("\n", "<br>")
+        label = (ann.text or "标注").replace("\n", "<br>")
         size = max(8, int(round(self.eff_font_pt() - 1)))
         return f"<span style='color:#111111; font-size:{size}pt'>{label}</span>"
 
     def _make_ann_group(self, ann: Annotation):
-        """MATLAB 风格：点=黑点+两行坐标框；箭头=文字+引线+箭头；文字=边框框。"""
+        """纯文字标注：白底灰框，可整体拖动。"""
         group = QGraphicsItemGroup()
-        boxed = ann.kind in ("point", "text")
-        anchor = (1, 0.5) if ann.kind == "point" else (0, 0.5)
-        text = pg.TextItem("", color="#111111", anchor=anchor,
-                           fill=pg.mkBrush(250, 250, 250, 245) if boxed else None,
-                           border=pg.mkPen("#555555", width=1.0) if boxed else None)
+        text = pg.TextItem("", color="#111111", anchor=(0, 0.5),
+                           fill=pg.mkBrush(250, 250, 250, 245),
+                           border=pg.mkPen("#555555", width=1.0))
         text.setParentItem(group)
         text.setHtml(self._ann_html(ann))
-        if ann.kind == "point":
-            dot = pg.ScatterPlotItem(size=6, symbol="o",
-                                     brush=pg.mkBrush("#111111"),
-                                     pen=pg.mkPen("#111111", width=0.5))
-            dot.setParentItem(group)
-            dot.setPos(0, 0)
-            text.setPos(ann.dx, ann.dy)
-        elif ann.kind == "arrow":
-            line = QGraphicsLineItem(ann.dx, ann.dy, 0, 0)
-            line.setPen(pg.mkPen("#111111", width=1.2))
-            line.setParentItem(group)
-            ang = float(np.degrees(np.arctan2(-ann.dy, -ann.dx)))
-            arrow = pg.ArrowItem(angle=ang, tipAngle=24, headLen=11,
-                                 brush=pg.mkBrush("#111111"),
-                                 pen=pg.mkPen("#111111", width=1.0))
-            arrow.setParentItem(group)
-            arrow.setPos(0, 0)
-            text.setPos(ann.dx, ann.dy)
-        else:
-            text.setPos(0, 0)
+        text.setPos(0, 0)
         group.setPos(ann.x, ann.y)
         group.setZValue(30)
         group.setFlag(QGraphicsItem.ItemIsMovable, True)
@@ -3074,21 +3044,18 @@ class PlotCanvas(pg.PlotWidget):
                        x: float | None = None, y: float | None = None,
                        color: str | None = None, angle: float = -45.0,
                        dx: float | None = None, dy: float | None = None) -> None:
-        """加文字/数据点/箭头标注；点/箭头带文字，可拖动或用方向键微调。"""
+        """加文字标注；kind 只为兼容旧调用，非 text 一律忽略。"""
+        if kind != "text":
+            return
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         if x is None:
             x = (x0 + x1) / 2.0
         if y is None:
             y = (y0 + y1) / 2.0
-        if dx is None:
-            dx = 55.0 if kind == "arrow" else (-12.0 if kind == "point" else 0.0)
-        if dy is None:
-            dy = -35.0 if kind == "arrow" else (24.0 if kind == "point" else 0.0)
-        ann = Annotation(kind, text, float(x), float(y), color or "#111111",
-                         float(angle), float(dx), float(dy))
+        ann = Annotation("text", text, float(x), float(y),
+                         color or "#111111", float(angle), 0.0, 0.0)
         group, label = self._make_ann_group(ann)
         self._ann_items.append({"ann": ann, "group": group, "label": label})
-        self._active_ann = self._ann_items[-1]
         self.setFocus()
 
     def clear_annotations(self) -> None:
@@ -3098,20 +3065,15 @@ class PlotCanvas(pg.PlotWidget):
             except RuntimeError:
                 pass
         self._ann_items = []
-        self._active_ann = None
 
     def set_annotations(self, states: list[dict] | None) -> None:
         self.clear_annotations()
         for d in states or []:
-            self.add_annotation(str(d.get("kind", "text")),
-                                str(d.get("text", "")),
+            if str(d.get("kind", "text")) != "text":
+                continue
+            self.add_annotation("text", str(d.get("text", "")),
                                 float(d.get("x", 0.0)), float(d.get("y", 0.0)),
-                                str(d.get("color", ACCENT)),
-                                float(d.get("angle", -45.0)),
-                                float(d.get("dx", 55.0 if d.get("kind") == "arrow"
-                                            else (-12.0 if d.get("kind") == "point" else 0.0))),
-                                float(d.get("dy", -35.0 if d.get("kind") == "arrow"
-                                            else (24.0 if d.get("kind") == "point" else 0.0))))
+                                str(d.get("color", "#111111")))
 
     def annotation_state(self) -> list[dict]:
         out: list[dict] = []
@@ -3122,76 +3084,13 @@ class PlotCanvas(pg.PlotWidget):
                 x, y = float(pt.x()), float(pt.y())
             except RuntimeError:
                 x, y = ann.x, ann.y
-            out.append({"kind": ann.kind, "text": ann.text,
-                        "x": x, "y": y, "color": ann.color,
-                        "angle": ann.angle, "dx": ann.dx, "dy": ann.dy})
+            out.append({"kind": "text", "text": ann.text,
+                        "x": x, "y": y, "color": ann.color})
         return out
-
-    def _ann_candidates(self) -> tuple[np.ndarray, np.ndarray]:
-        xs, ys = [], []
-        for key, item in self._curves.items():
-            if not item.isVisible():
-                continue
-            pair = self._data.get(key)
-            if pair is None or pair[0].size == 0:
-                continue
-            x, y = pair
-            if x.size > 2000:
-                step = max(1, x.size // 2000)
-                x, y = x[::step], y[::step]
-            xs.append(np.asarray(x, float))
-            ys.append(np.asarray(y, float))
-        if not xs:
-            return np.empty(0), np.empty(0)
-        return np.concatenate(xs), np.concatenate(ys)
-
-    def move_annotation(self, direction: int) -> None:
-        entry = getattr(self, "_active_ann", None)
-        if entry is None:
-            return
-        ann, group = entry["ann"], entry["group"]
-        xs, _ys = self._ann_candidates()
-        if xs.size == 0:
-            return
-        order = np.argsort(xs)
-        sx = xs[order]
-        i = int(np.searchsorted(sx, ann.x))
-        i = min(max(i, 0), sx.size - 1)
-        if i > 0 and abs(sx[i - 1] - ann.x) < abs(sx[i] - ann.x):
-            i -= 1
-        i = max(0, min(sx.size - 1, i + (1 if direction > 0 else -1)))
-        nx = float(sx[i])
-        _allx, ally = self._ann_candidates()
-        # y 取同一 x 附近最近点的值
-        j = int(np.argmin(np.abs(_allx - nx)))
-        ny = float(ally[j])
-        ann.x, ann.y = nx, ny
-        group.setPos(nx, ny)
-        if ann.kind == "point":
-            entry["label"].setHtml(self._ann_html(ann))
-        owner = getattr(self, "owner_sub", None)
-        if owner is not None:
-            owner.changed.emit()
-
-    def nearest_point_to_center(self) -> tuple[float, float] | None:
-        xs, ys = self._ann_candidates()
-        if xs.size == 0:
-            return None
-        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
-        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
-        # 归一化到屏幕比例，避免 x/y 量级差太大
-        dx = (xs - cx) / max(1e-9, x1 - x0)
-        dy = (ys - cy) / max(1e-9, y1 - y0)
-        j = int(np.argmin(dx * dx + dy * dy))
-        return float(xs[j]), float(ys[j])
 
     def keyPressEvent(self, ev) -> None:      # noqa: N802
         if ev.key() in (Qt.Key_Left, Qt.Key_Right):
             direction = -1 if ev.key() == Qt.Key_Left else 1
-            entry = getattr(self, "_active_ann", None)
-            if entry is not None:
-                self.move_annotation(direction)
-                return
             area = getattr(getattr(self, "owner_sub", None), "owner_area", None)
             if area is not None and area.ab_on:
                 which = ("b" if ev.modifiers() & Qt.ShiftModifier
@@ -3202,13 +3101,6 @@ class PlotCanvas(pg.PlotWidget):
 
     def mousePressEvent(self, ev) -> None:    # noqa: N802
         self.setFocus()
-        pos = ev.position().toPoint()
-        sp = self.mapToScene(pos)
-        entry = getattr(self, "_active_ann", None)
-        if entry is not None:
-            grp = entry.get("group")
-            if grp is not None and not grp.sceneBoundingRect().contains(sp):
-                self._active_ann = None
         super().mousePressEvent(ev)
 
     def set_highlight(self, key: str | None) -> None:
@@ -5482,26 +5374,6 @@ class SubPlot(QFrame):
             self.canvas.add_annotation("text", text.strip())
             self.changed.emit()
 
-    def _add_arrow_annotation(self) -> None:
-        _w = self.window()
-        if hasattr(_w, "_record_undo"):
-            _w._record_undo()
-        text, ok = QInputDialog.getText(self, "添加箭头标注", "文字：",
-                                        text="标注")
-        if ok:
-            self.canvas.add_annotation("arrow", text.strip() or "标注")
-            self.changed.emit()
-
-    def _add_point_annotation(self) -> None:
-        _w = self.window()
-        if hasattr(_w, "_record_undo"):
-            _w._record_undo()
-        pt = self.canvas.nearest_point_to_center()
-        if pt is None:
-            return
-        self.canvas.add_annotation("point", "", pt[0], pt[1])
-        self.changed.emit()
-
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。"""
         m = QMenu(self)
@@ -5530,8 +5402,6 @@ class SubPlot(QFrame):
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
         m.addSeparator()
         m.addAction("添加文字标注…", self._add_text_annotation)
-        m.addAction("添加数据点标注", self._add_point_annotation)
-        m.addAction("添加箭头标注…", self._add_arrow_annotation)
         m.addAction("清除本子图标注", self.canvas.clear_annotations)
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)

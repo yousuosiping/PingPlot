@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v64**（`curveview.py` 10455 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog`，自测 713 条全通过）
+> 当前版本：**v65**（`curveview.py` 10325 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog`，自测 707 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -57,7 +57,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，61 节 / 713 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，60 节 / 707 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -214,7 +214,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | 宽表按列裁剪 | 表头 >200 列时弹**双栏**列选择（左候选/右已选，支持 Shift/Ctrl 与左键拖选、全部加入/移回）；只解析勾选列；文本流式、xlsx 流式都支持；取消或全不选则跳过该文件 | `peek_columns()` / `ColumnSelectDialog` / `load_group(keep=)` / `_load_group_xlsx()` |
 | 大文件流式 | 文本 >1.5MB 走流式：样本判表头/分隔符，逐行只落数值/时间列，不再保留整份字符串；失败自动回退整表 | `_load_group_stream()` / `cvstream.py` |
 | A-B 扩展统计 | 底部表格新增中位数/峰峰值/趋势斜率/变化量，删除过零次数；数值最多 2 位小数（极大/极小用 2 位小数科学计数）；导出同步 | `cvstats.summarize()` / `AB_COLUMNS` / `_fmt_stat()` |
-| 标注 | MATLAB 风格：数据点=黑点+白底灰框双行 `X/Y` 坐标；文字=带边框文本框；箭头=文字+引线+箭头头，拖动整体跟随；方向键把点移到相邻采样点并刷新坐标；工程/复制保留 | `Annotation` / `PlotCanvas.add_annotation/move_annotation` |
+| 文字标注 | 子图右键添加白底灰框文字，可整体拖动；工程/复制保留；箭头和数据点标注已按反馈移除 | `Annotation` / `PlotCanvas.add_annotation` |
 | AB 键盘微调 | 方向键微调 A（拖过 B 后/Shift+方向键微调 B），按真实数据点步进 | `PlotCanvas.keyPressEvent` / `PlotArea.move_ab_key` |
 
 | 撤销/重做 | 快照式撤销：可见性、布局、筛选、显示方式、样式、标注、AB 模式；`Ctrl+Z` / `Ctrl+Shift+Z` | `_record_undo/_restore_ui` |
@@ -289,7 +289,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 713 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 707 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -300,7 +300,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 713）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 707）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -429,6 +429,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v61 图上文字/箭头标注、3D 按 Z 着色、撤销/重做、工程路径重定位、延迟刷新/悬停帧率保护
 → v62 架构拆分第一轮：主题/QSS、Annotation/PlotStyle、日志拆成 cvtheme/cvmodel/cvlog；补 pyproject/requirements/CI/run_tests；主程序作为入口 re-export 保持兼容
 → v63 数据点/箭头标注（文字跟随、引线）、AB/标注方向键微调；安装 ruff 0.17.5、加 requirements-dev 和 CI lint
-→ **v64 取消 3D 按 Z 着色（仍卡）；标注改 MATLAB 风格：点=黑点+坐标框、文字=边框框、箭头=文字+引线；修复撤销被刷新误记的假快照。**
+→ v64 取消 3D 按 Z 着色（仍卡）；标注改 MATLAB 风格；修复撤销假快照
+→ **v65 移除箭头标注和数据点标注（实现效果不理想），只保留文字标注；AB 方向键微调保留。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
