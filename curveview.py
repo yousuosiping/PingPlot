@@ -93,7 +93,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGraphicsItem,
-    QGraphicsItemGroup,
     QGraphicsView,
     QGridLayout,
     QHBoxLayout,
@@ -870,56 +869,6 @@ def _col_index(ref: str) -> int:
     return n - 1
 
 
-def _xlsx_sheet_rows(xml_root, shared: list[str], date_styles: set[int]) -> list[list[str]]:
-    """解析一张 worksheet 的 XML → 行列表（空格补空串，保留列位置）。"""
-    def local(tag: str) -> str:
-        return tag.rsplit("}", 1)[-1]
-
-    rows: list[list[str]] = []
-    for row in xml_root.iter():
-        if local(row.tag) != "row":
-            continue
-        cells: dict[int, str] = {}
-        for c in row:
-            if local(c.tag) != "c":
-                continue
-            idx = _col_index(c.get("r", ""))
-            if idx < 0:
-                idx = len(cells)
-            typ = c.get("t", "n")
-            text = ""
-            if typ == "inlineStr":
-                text = "".join(t.text or "" for t in c.iter() if local(t.tag) == "t")
-            else:
-                v = next((x for x in c if local(x.tag) == "v"), None)
-                raw = (v.text if v is not None else "") or ""
-                if typ == "s":
-                    try:
-                        text = shared[int(raw)]
-                    except (ValueError, IndexError):
-                        text = ""
-                elif typ == "b":
-                    text = "1" if raw == "1" else "0"
-                elif typ == "str":
-                    text = raw
-                elif typ == "e":
-                    text = raw
-                else:
-                    text = raw
-                    try:
-                        style = int(c.get("s", "0"))
-                    except ValueError:
-                        style = 0
-                    if style in date_styles and raw:
-                        text = _excel_date_text(raw)
-            if text:
-                cells[idx] = text
-        if cells:
-            width = max(cells) + 1
-            rows.append([cells.get(i, "") for i in range(width)])
-    return rows
-
-
 def _xlsx_row_cells(row, shared: list[str], date_styles: set[int]) -> list[str]:
     """一行 XML → 字符串列表（按列号补空）。"""
     def local(tag: str) -> str:
@@ -1053,59 +1002,6 @@ def _xlsx_peek_header(path: str) -> tuple[list[str], str, int]:
     raise ValueError(f"{os.path.basename(path)}：工作簿里没有数据")
 
 
-def _read_xlsx(path: str) -> tuple[list[list[str]], str, int]:
-    """读 .xlsx：返回 (行, 选中工作表名, 有数据的工作表数)。"""
-    import zipfile
-    from xml.etree import ElementTree as ET
-
-    def local(tag: str) -> str:
-        return tag.rsplit("}", 1)[-1]
-
-    with zipfile.ZipFile(path) as z:
-        names = set(z.namelist())
-        if "xl/workbook.xml" not in names:
-            raise ValueError(f"{os.path.basename(path)}：不是有效的 xlsx")
-        wb = ET.fromstring(z.read("xl/workbook.xml"))
-        rels: dict[str, str] = {}
-        rel_path = "xl/_rels/workbook.xml.rels"
-        if rel_path in names:
-            for r in ET.fromstring(z.read(rel_path)):
-                rels[r.get("Id", "")] = r.get("Target", "")
-        shared: list[str] = []
-        if "xl/sharedStrings.xml" in names:
-            for si in ET.fromstring(z.read("xl/sharedStrings.xml")):
-                shared.append("".join(t.text or "" for t in si.iter()
-                                      if local(t.tag) == "t"))
-        date_styles: set[int] = set()
-        if "xl/styles.xml" in names:
-            st = ET.fromstring(z.read("xl/styles.xml"))
-            custom = {nf.get("numFmtId", ""): nf.get("formatCode", "")
-                      for nf in st.iter() if local(nf.tag) == "numFmt"}
-            cellxfs = next((e for e in st.iter() if local(e.tag) == "cellXfs"), None)
-            xfs = list(cellxfs) if cellxfs is not None else []
-            for idx, xf in enumerate(xfs):
-                fid = xf.get("numFmtId", "0")
-                if fid in {str(i) for i in _DATE_FMT_IDS} or _is_date_code(custom.get(fid, "")):
-                    date_styles.add(idx)
-        sheets: list[tuple[str, list[list[str]]]] = []
-        for sh in wb.iter():
-            if local(sh.tag) != "sheet":
-                continue
-            rid = sh.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id", "")
-            target = rels.get(rid, "").lstrip("/")
-            if target and not target.startswith("xl/"):
-                target = "xl/" + target
-            if target not in names:
-                continue
-            rows = _xlsx_sheet_rows(ET.fromstring(z.read(target)), shared, date_styles)
-            if any(any(c for c in r) for r in rows):
-                sheets.append((sh.get("name", ""), rows))
-        if not sheets:
-            raise ValueError(f"{os.path.basename(path)}：工作簿里没有数据")
-        name, rows = max(sheets, key=lambda s: len(s[1]))
-        return rows, name, len(sheets)
-
-
 def _time_column(cells: list[str]) -> np.ndarray | None:
     """整列按日期解析；成功比例够高才认，否则 None。"""
     probe = [c for c in cells[:60] if c.strip()]
@@ -1134,16 +1030,11 @@ def _looks_monotonic(a: np.ndarray | None) -> bool:
 def _read_table(path: str, keep: set[str] | None = None) -> tuple[list[str], list[list[str]], str]:
     """读任意支持的数据文件 → (表头, 数据行, 备注)；keep 为列裁剪集合。"""
     ext = os.path.splitext(path)[1].lower()
-    note = ""
-    if ext in (".xlsx", ".xlsm"):
-        rows, name, count = _read_xlsx(path)
-        note = name if count > 1 else ""
-    elif ext == ".xls":
+    if ext == ".xls":
         raise ValueError(f"{os.path.basename(path)}：旧版 .xls 不支持，"
                          "请另存为 .xlsx 或 CSV")
-    else:
-        with open(path, "rb") as fh:
-            rows = _split_text_rows(_decode_bytes(fh.read()))
+    with open(path, "rb") as fh:
+        rows = _split_text_rows(_decode_bytes(fh.read()))
     header, body = _finalize_table(rows)
     if keep is not None:
         idx = [i for i, n in enumerate(header) if n in keep]
@@ -1151,7 +1042,7 @@ def _read_table(path: str, keep: set[str] | None = None) -> tuple[list[str], lis
             raise ValueError("没有选择任何列")
         header = [header[i] for i in idx]
         body = [[row[i] if i < len(row) else "" for i in idx] for row in body]
-    return header, body, note
+    return header, body, ""
 
 
 def available_columns(path: str) -> list[str]:
@@ -1394,6 +1285,48 @@ STREAM_MIN_BYTES = 1_500_000
 COLUMN_PICK_THRESHOLD = 200
 
 
+def _assemble_group(uid: str, path: str, short: str, header: list[str],
+                    num_flags: list[bool], time_flags: list[bool],
+                    buckets: list[list[float]], nrows: int) -> Group | None:
+    """把逐列解析结果组装成 Group，并选默认 X。流式/文本/xlsx 共用。"""
+    ncol = len(header)
+    num: list[np.ndarray | None] = [None] * ncol
+    times: dict[int, np.ndarray] = {}
+    for i in range(ncol):
+        if num_flags[i]:
+            arr = np.asarray(buckets[i], dtype=float)
+            if arr.size == nrows:
+                num[i] = arr
+        elif time_flags[i]:
+            arr = np.asarray(buckets[i], dtype=float)
+            if arr.size == nrows:
+                times[i] = arr
+    if not any(a is not None for a in num):
+        return None
+    g = Group(uid=uid, path=path, short=short, rows=nrows,
+              header=header, num=num, times=times, streamed=True)
+    for i in range(ncol):
+        if num[i] is not None:
+            if _looks_monotonic(num[i]):
+                g.candidates.append((i, header[i]))
+        elif i in times:
+            g.candidates.append((i, f"{header[i]}（日期）"))
+    g.x_idx = _pick_default_x(g.candidates, header)
+    date_label = {i: n for i, n in g.candidates if i in g.times}
+    for i in range(ncol):
+        if i in g.times:
+            g.x_any.append((i, date_label.get(i, f"{header[i]}（日期）")))
+        elif num[i] is not None:
+            g.x_any.append((i, header[i]))
+    build_series(g)
+    if not g.series:
+        return None
+    g._xcache[g.x_idx] = x_values(g, g.x_idx)
+    g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
+    g.x_col = X_AUTO
+    return g
+
+
 def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Group | None:
     """大文本文件的流式读取：样本判表头/分隔符，逐行只落数值/时间列。
 
@@ -1470,41 +1403,8 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Gro
         return None
     base = os.path.basename(path)
     short = os.path.splitext(base)[0]
-    num: list[np.ndarray | None] = [None] * ncol
-    times: dict[int, np.ndarray] = {}
-    for i in range(ncol):
-        if num_flags[i]:
-            arr = np.asarray(buckets[i], dtype=float)
-            if arr.size == nrows:
-                num[i] = arr
-        elif time_flags[i]:
-            arr = np.asarray(buckets[i], dtype=float)
-            if arr.size == nrows:
-                times[i] = arr
-    if not any(a is not None for a in num):
-        return None
-    g = Group(uid=uid, path=path, short=short, rows=nrows,
-              header=header, num=num, times=times, streamed=True)
-    for i in range(ncol):
-        if num[i] is not None:
-            if _looks_monotonic(num[i]):
-                g.candidates.append((i, header[i]))
-        elif i in times:
-            g.candidates.append((i, f"{header[i]}（日期）"))
-    g.x_idx = _pick_default_x(g.candidates, header)
-    date_label = {i: n for i, n in g.candidates if i in g.times}
-    for i in range(ncol):
-        if i in g.times:
-            g.x_any.append((i, date_label.get(i, f"{header[i]}（日期）")))
-        elif num[i] is not None:
-            g.x_any.append((i, header[i]))
-    build_series(g)
-    if not g.series:
-        return None
-    g._xcache[g.x_idx] = x_values(g, g.x_idx)
-    g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
-    g.x_col = X_AUTO
-    return g
+    return _assemble_group(uid, path, short, header, num_flags,
+                           time_flags, buckets, nrows)
 
 
 def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None) -> Group:
@@ -1560,44 +1460,13 @@ def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None) -> Group
                 nrows += 1
             if nrows < 2:
                 continue
-            num: list[np.ndarray | None] = [None] * ncol
-            times: dict[int, np.ndarray] = {}
-            for i in range(ncol):
-                if num_flags[i]:
-                    arr = np.asarray(buckets[i], dtype=float)
-                    if arr.size == nrows:
-                        num[i] = arr
-                elif time_flags[i]:
-                    arr = np.asarray(buckets[i], dtype=float)
-                    if arr.size == nrows:
-                        times[i] = arr
-            if not any(a is not None for a in num):
-                continue
             short = os.path.splitext(os.path.basename(path))[0]
             if len(sheets) > 1:
                 short += f" [{sheet_name}]"
-            g = Group(uid=uid, path=path, short=short, rows=nrows,
-                      header=header, num=num, times=times, streamed=True)
-            for i in range(ncol):
-                if num[i] is not None:
-                    if _looks_monotonic(num[i]):
-                        g.candidates.append((i, header[i]))
-                elif i in times:
-                    g.candidates.append((i, f"{header[i]}（日期）"))
-            g.x_idx = _pick_default_x(g.candidates, header)
-            date_label = {i: n for i, n in g.candidates if i in g.times}
-            for i in range(ncol):
-                if i in g.times:
-                    g.x_any.append((i, date_label.get(i, f"{header[i]}（日期）")))
-                elif num[i] is not None:
-                    g.x_any.append((i, header[i]))
-            build_series(g)
-            if not g.series:
-                continue
-            g._xcache[g.x_idx] = x_values(g, g.x_idx)
-            g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
-            g.x_col = X_AUTO
-            return g
+            g = _assemble_group(uid, path, short, header, num_flags,
+                                time_flags, buckets, nrows)
+            if g is not None:
+                return g
     raise ValueError(f"{os.path.basename(path)}：没有找到可用的数值列")
 
 
@@ -3070,20 +2939,17 @@ class PlotCanvas(pg.PlotWidget):
         return f"<span style='color:#111111; font-size:{size}pt'>{label}</span>"
 
     def _make_ann_group(self, ann: Annotation):
-        """纯文字标注：白底灰框，可整体拖动。"""
-        group = QGraphicsItemGroup()
+        """纯文字标注：白底灰框，可拖动。"""
         text = pg.TextItem("", color="#111111", anchor=(0, 0.5),
                            fill=pg.mkBrush(250, 250, 250, 245),
                            border=pg.mkPen("#555555", width=1.0))
-        text.setParentItem(group)
         text.setHtml(self._ann_html(ann))
-        text.setPos(0, 0)
-        group.setPos(ann.x, ann.y)
-        group.setZValue(30)
-        group.setFlag(QGraphicsItem.ItemIsMovable, True)
-        group.setFlag(QGraphicsItem.ItemIsSelectable, True)
-        self.addItem(group, ignoreBounds=True)
-        return group, text
+        text.setPos(ann.x, ann.y)
+        text.setZValue(30)
+        text.setFlag(QGraphicsItem.ItemIsMovable, True)
+        text.setFlag(QGraphicsItem.ItemIsSelectable, True)
+        self.addItem(text, ignoreBounds=True)
+        return text, text
 
     def add_annotation(self, kind: str = "text", text: str = "",
                        x: float | None = None, y: float | None = None,
@@ -4591,18 +4457,6 @@ def _spectrum_compute(x, y, opt: SpectrumOptions):
     return freqs, out, label
 
 
-def _single_sided_amp(y: np.ndarray) -> np.ndarray:
-    """单边幅值谱（长度 n//2+1）。"""
-    n = int(y.size)
-    seg = y - float(np.mean(y))
-    amp = np.abs(np.fft.rfft(seg)) / n
-    if n % 2 == 0:
-        amp[1:-1] *= 2.0
-    else:
-        amp[1:] *= 2.0
-    return amp
-
-
 # ------------------------------------------------------------------ 3D 视图
 
 
@@ -5918,8 +5772,6 @@ class PlotArea(QWidget):
         self.filter_rules: list[FilterRule] = []
         self._filter_source_path: str = ""
         self._filter_x_sel: str = X_AUTO
-        # 旧工程兼容：每个数据源各一套（新逻辑不用它）
-        self._rules_by_src: dict[str, list[FilterRule]] = {}
         self._filter_ver = 0
         self._masks: dict[str, np.ndarray] = {}   # 最近一次算出的行掩码（按组）
 
@@ -6515,19 +6367,13 @@ class PlotArea(QWidget):
                 return g
         return self._groups[0] if self._groups else None
 
-    def source_subplots(self, src: Group | None) -> list[SubPlot]:
-        """同一份数据源的子图：筛选只作用在这些格子上，别的数据源不受牵连。"""
-        if src is None:
-            return []
-        return [sp for sp in self.subplots if self.data_source_of(sp) is src]
-
     def filter_source(self) -> Group | None:
-        """当前子图的数据源（筛选条件随它换列名）。"""
+        """当前子图的数据源（筛选对话框的默认依据源）。"""
         return self.data_source_of(self.active) if self.active is not None \
             else (self._groups[0] if self._groups else None)
 
     def filter_columns(self) -> list[str]:
-        """可筛选的列名：**当前子图数据源**的列（换数据源就换这一份清单）。"""
+        """当前子图数据源的列名（筛选/真值对话框的候选）。"""
         g = self.filter_source()
         if g is not None:
             return [n for n in g.header if n]
@@ -6537,25 +6383,6 @@ class PlotArea(QWidget):
                 if n and n not in cols:
                     cols.append(n)
         return cols
-
-    @staticmethod
-    def _src_key(g: Group) -> str:
-        """数据源的键：绝对路径（同一文件只读一次，路径稳定；uid 每次载入都变）。"""
-        try:
-            return os.path.abspath(g.path) if g.path else g.uid
-        except (TypeError, ValueError):
-            return g.uid
-
-    def _rules_of(self, g: Group) -> list[FilterRule]:
-        """该数据源自己的筛选规则（没有就是空表）。"""
-        return self._rules_by_src.get(self._src_key(g), [])
-
-    def _set_rules_of(self, g: Group, rules: list[FilterRule]) -> None:
-        key = self._src_key(g)
-        if rules:
-            self._rules_by_src[key] = list(rules)
-        else:
-            self._rules_by_src.pop(key, None)
 
     @staticmethod
     def _x_col_for(g: Group, sel: str) -> tuple[int | None, bool]:

@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v66**（`curveview.py` 10386 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog`，自测 710 条全通过）
+> 当前版本：**v67**（`curveview.py` 10212 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog`，自测 710 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -431,6 +431,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v63 数据点/箭头标注（文字跟随、引线）、AB/标注方向键微调；安装 ruff 0.17.5、加 requirements-dev 和 CI lint
 → v64 取消 3D 按 Z 着色（仍卡）；标注改 MATLAB 风格；修复撤销假快照
 → v65 移除箭头标注和数据点标注（实现效果不理想），只保留文字标注；AB 方向键微调保留
-→ **v66 文字标注支持单击高亮（强调色边框/浅蓝底）和双击编辑内容。**
+→ v66 文字标注支持单击高亮（强调色边框/浅蓝底）和双击编辑内容
+→ **v67 简化/减量：删除旧 xlsx 整表解析、旧按源筛选残余、未用振幅函数；流式/xlsx 共用 `_assemble_group`；文字标注由 group 简化为单个 TextItem；主程序 10386 → 10212 行。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
