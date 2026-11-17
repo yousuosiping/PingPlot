@@ -4324,6 +4324,138 @@ finally:
     shutil.rmtree(_root60, ignore_errors=True)
     app.processEvents()
 
+print("\n=== 62. v70：区间书签/报告/处理/测量/重载/撤销 ===")
+_root62 = tempfile.mkdtemp()
+_src62 = os.path.join(_root62, "proc.csv")
+with open(_src62, "w", encoding="utf-8") as _f:
+    _f.write("SysTime,Alt,Roll\n")
+    for _i in range(100):
+        _f.write(f"{_i},{1000 + _i},{_i % 5}\n")
+w62 = cv.MainWindow()
+w62.resize(1100, 760)
+w62.show()
+app.processEvents()
+try:
+    w62.load_paths([_src62])
+    app.processEvents()
+    a62 = w62.area()
+    sp62 = a62.subplots[0]
+    g62 = w62._groups[0]
+    sp62.visible = {s.key for s in g62.series if s.name == "Alt"}
+    sp62.refresh()
+    app.processEvents()
+
+    a62.set_ab_mode("two")
+    a62.set_ab(10.0, 20.0)
+    a62.save_ab_bookmark("低段")
+    a62.set_ab(30.0, 50.0)
+    a62.save_ab_bookmark("高段")
+    check("区间书签可保存", len(a62.ab_bookmarks) == 2, "")
+    a62.apply_ab_bookmark(0)
+    check("区间书签可切换", abs(a62.ab_a - 10.0) < 1e-9
+          and abs(a62.ab_b - 20.0) < 1e-9, "")
+
+    _rep62 = os.path.join(_root62, "report.xlsx")
+    w62.export_report(_rep62)
+    check("统计报告写出 xlsx", os.path.exists(_rep62), "")
+    if os.path.exists(_rep62):
+        import zipfile
+        with zipfile.ZipFile(_rep62) as _z:
+            _names = set(_z.namelist())
+        check("报告含 workbook/工作表",
+              "xl/workbook.xml" in _names
+              and sum(n.startswith("xl/worksheets/sheet") for n in _names) >= 2, "")
+
+    _ng62 = w62.process_group_column(g62, 1, "Alt 平滑", "smooth", 5.0)
+    check("曲线处理生成新组",
+          _ng62 is not None and _ng62.rows == 100
+          and _ng62.series and _ng62.series[0].name == "Alt 平滑", "")
+    _proj62 = os.path.join(_root62, "p62.json")
+    w62.save_project(_proj62)
+    _w62b = cv.MainWindow()
+    _w62b.show()
+    app.processEvents()
+    try:
+        _w62b.load_project(_proj62)
+        _a62b = _w62b.area()
+        check("书签随工程恢复", len(_a62b.ab_bookmarks) == 2, "")
+        check("处理后曲线随工程恢复",
+              any(s.name == "Alt 平滑"
+                  for g in _w62b._groups for s in g.series), "")
+    finally:
+        _w62b.close()
+        _w62b.deleteLater()
+        app.processEvents()
+
+    sp62.canvas.start_measure()
+    for _x, _y in ((10, 1010), (20, 1020)):
+        _p = sp62.canvas._plot.vb.mapViewToScene(QPointF(float(_x), float(_y)))
+        sp62.canvas._measure_point(sp62.canvas.mapFromScene(_p))
+    check("两点测量生成标记/差值",
+          len(sp62.canvas._measure_items) >= 2, "")
+    sp62.canvas.mark_extremes()
+    check("峰值/谷值标记已生成",
+          len(sp62.canvas._measure_items) >= 3, "")
+    sp62.canvas.zoom_to_extreme(True)
+    _vr = sp62.canvas._plot.vb.viewRange()
+    check("定位最大值改变视图", _vr[0][1] - _vr[0][0] < 100, "")
+
+    # 重新载入：行数变化、样式保留
+    _old62 = next(x for x in g62.series if x.name == "Alt")
+    _old62.color = "#ff0000"
+    _old62.lstyle = "dash"
+    with open(_src62, "w", encoding="utf-8") as _f:
+        _f.write("SysTime,Alt,Roll\n")
+        for _i in range(150):
+            _f.write(f"{_i},{1000 + _i},{_i % 5}\n")
+    w62.reload_group(g62)
+    app.processEvents()
+    _rg62 = w62._groups[0]
+    _s62 = next((x for x in _rg62.series if x.name == "Alt"), None)
+    check("重新载入文件并保留颜色/线型",
+          _rg62.rows == 150 and _s62 is not None
+          and _s62.color == "#ff0000" and _s62.lstyle == "dash", "")
+
+    # 路径重定位
+    _new62 = os.path.join(_root62, "moved")
+    os.makedirs(_new62)
+    _moved62 = os.path.join(_new62, "proc.csv")
+    os.replace(_src62, _moved62)
+    w62.relocate_data(_new62)
+    check("数据文件可重新定位",
+          os.path.abspath(w62._groups[0].path) == os.path.abspath(_moved62), "")
+
+    _na62 = len(w62.areas())
+    w62.add_area()
+    check("新增绘图区", len(w62.areas()) == _na62 + 1, "")
+    w62.undo()
+    check("撤销新增绘图区", len(w62.areas()) == _na62, "")
+    w62.add_area()
+    _na2 = len(w62.areas())
+    w62._close_area(_na2 - 1)
+    check("关闭绘图区", len(w62.areas()) == _na2 - 1, "")
+    w62.undo()
+    check("撤销关闭绘图区", len(w62.areas()) == _na2, "")
+
+    _n62 = len(w62._groups)
+    _uid62 = w62._groups[0].uid
+    w62.remove_group(_uid62)
+    check("移除数据组", len(w62._groups) == _n62 - 1, "")
+    w62.undo()
+    check("撤销移除数据组", len(w62._groups) == _n62, "")
+    _g62u = w62._groups[0]
+    w62.add_derived_column(_g62u, "Alt2", "SysTime*2")
+    _had_derived = "Alt2" in _g62u.header
+    w62.undo()
+    check("撤销新增派生列",
+          _had_derived and "Alt2" not in w62._groups[0].header, "")
+
+finally:
+    w62.close()
+    w62.deleteLater()
+    shutil.rmtree(_root62, ignore_errors=True)
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

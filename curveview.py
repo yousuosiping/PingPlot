@@ -18,6 +18,8 @@ import ast
 import time
 import itertools
 import cvstats
+import cvxlsx
+import cvprocess
 from cvstream import (decode_bytes as _decode_bytes,
                       split_line as _split_line,
                       split_text_rows as _split_text_rows,
@@ -618,6 +620,7 @@ class Group:
     x_col: str = X_AUTO
     # 用户新增的自定义数据：(列名, 表达式)，工程文件里按这个顺序重算
     exprs: list[tuple[str, str]] = field(default_factory=list)
+    processed: list[dict] = field(default_factory=list)
     streamed: bool = False      # 是否走了流式读取
     _xcache: dict = field(default_factory=dict, repr=False)
 
@@ -1821,6 +1824,9 @@ class PlotCanvas(pg.PlotWidget):
         self._selected_ann: dict | None = None
         self._ann_drag: dict | None = None
         self._ann_drag_off = None
+        self._measure_mode = False
+        self._measure_pts: list[tuple[float, float]] = []
+        self._measure_items: list[object] = []
         self._hover_last = 0.0
         self._ab_texts: list = []       # 图内的读数方框
         self._ab_axis_texts: list = []  # 轴刻度行的时间/间隔块（场景项）
@@ -2934,6 +2940,119 @@ class PlotCanvas(pg.PlotWidget):
         if ok and text.strip():
             self.set_annotation_text(entry, text)
 
+    def start_measure(self) -> None:
+        """进入两点测量：在曲线上点两下，显示 Δx/Δy。"""
+        self.clear_measure()
+        self._measure_mode = True
+        self._measure_pts = []
+        owner = getattr(self, "owner_sub", None)
+        if owner is not None:
+            owner.window()._flash("测量模式：在曲线上点击两个点", 5000)
+
+    def clear_measure(self) -> None:
+        self._measure_mode = False
+        self._measure_pts = []
+        for item in self._measure_items:
+            try:
+                self.removeItem(item) if item.scene() is self.scene() else None
+            except RuntimeError:
+                pass
+        self._measure_items = []
+
+    def _nearest_data_point(self, scene_pos):
+        p = self._plot.vb.mapSceneToView(scene_pos)
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        xw, yh = max(1e-12, x1 - x0), max(1e-12, y1 - y0)
+        best, bestd = None, 1e300
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            xs, ys = pair
+            dx = (xs - p.x()) / xw
+            dy = (ys - p.y()) / yh
+            j = int(np.argmin(dx * dx + dy * dy))
+            d = float(dx[j] ** 2 + dy[j] ** 2)
+            if d < bestd:
+                bestd, best = d, (float(xs[j]), float(ys[j]))
+        return best
+
+    def _measure_point(self, pos) -> None:
+        pt = self._nearest_data_point(self.mapToScene(pos))
+        if pt is None:
+            return
+        self._measure_pts.append(pt)
+        if len(self._measure_pts) < 2:
+            return
+        (xa, ya), (xb, yb) = self._measure_pts
+        self._measure_mode = False
+        for item in self._measure_items:
+            self.removeItem(item)
+        self._measure_items = []
+        dot = pg.ScatterPlotItem(
+            x=[xa, xb], y=[ya, yb], size=9, symbol="o",
+            brush=pg.mkBrush(ACCENT), pen=pg.mkPen("#ffffff", width=1.2))
+        line = pg.PlotDataItem([xa, xb], [ya, yb],
+                               pen=pg.mkPen(ACCENT, width=1.2, style=Qt.DashLine))
+        for item in (line, dot):
+            self._plot.vb.addItem(item, ignoreBounds=True)
+            self._measure_items.append(item)
+        dx, dy = xb - xa, yb - ya
+        mid = ((xa + xb) / 2.0, (ya + yb) / 2.0)
+        txt = pg.TextItem(f"Δx={_fmt_value(dx, 4)}  Δy={_fmt_value(dy, 4)}",
+                          color="#111111", anchor=(0, 1),
+                          fill=pg.mkBrush(250, 250, 250, 245),
+                          border=pg.mkPen("#555555"))
+        txt.setZValue(1000)
+        txt.setPos(*mid)
+        self._plot.vb.addItem(txt, ignoreBounds=True)
+        self._measure_items.append(txt)
+
+    def mark_extremes(self) -> None:
+        """给可见曲线标出最大值/最小值。"""
+        xs, ys, brushes = [], [], []
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            x, y = pair
+            for arr, col in ((np.nanargmax(y), "#d93b3b"),
+                             (np.nanargmin(y), "#1f6fd0")):
+                xs.append(float(x[arr]))
+                ys.append(float(y[arr]))
+                brushes.append(pg.mkBrush(col))
+        if not xs:
+            return
+        dot = pg.ScatterPlotItem(x=xs, y=ys, size=10, symbol="t",
+                                 brush=brushes, pen=pg.mkPen("#ffffff", width=1.0))
+        self._plot.vb.addItem(dot, ignoreBounds=True)
+        self._measure_items.append(dot)
+
+    def zoom_to_extreme(self, want_max: bool = True) -> None:
+        """快速定位当前子图可见曲线的全局最大/最小值。"""
+        best = None
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            x, y = pair
+            j = int(np.nanargmax(y) if want_max else np.nanargmin(y))
+            if best is None or ((y[j] > best[1]) if want_max else (y[j] < best[1])):
+                best = (float(x[j]), float(y[j]))
+        if best is None:
+            return
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        span = max(1e-9, (x1 - x0) * 0.08)
+        self._plot.vb.setRange(xRange=(best[0] - span, best[0] + span),
+                               yRange=(best[1] - (y1 - y0) * 0.1,
+                                       best[1] + (y1 - y0) * 0.1))
+
     def _ann_html(self, ann: Annotation) -> str:
         label = (ann.text or "标注").replace("\n", "<br>")
         size = max(8, int(round(self.eff_font_pt() - 1)))
@@ -3017,6 +3136,10 @@ class PlotCanvas(pg.PlotWidget):
     def mousePressEvent(self, ev) -> None:    # noqa: N802
         self.setFocus()
         pos = ev.position().toPoint()
+        if self._measure_mode and ev.button() == Qt.LeftButton:
+            self._measure_point(pos)
+            ev.accept()
+            return
         entry = self._ann_at(pos)
         if entry is not None and ev.button() == Qt.LeftButton:
             self._select_annotation(entry)
@@ -3882,6 +4005,135 @@ class ColumnSelectDialog(QDialog):
 
     def selected_columns(self) -> list[str]:
         return [self.selected.item(i).text() for i in range(self.selected.count())]
+
+
+class ProcessDialog(QDialog):
+    """曲线处理：滤波/平滑/重采样。结果生成新的数据组，不覆盖原列。"""
+
+    METHODS = (("低通滤波", "lowpass"), ("高通滤波", "highpass"),
+               ("带通滤波", "bandpass"), ("滑动平均", "smooth"),
+               ("重采样", "resample"))
+
+    def __init__(self, group: Group, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("曲线处理")
+        self.group = group
+        self.setMinimumWidth(380)
+        form = QFormLayout(self)
+        self.col = QComboBox()
+        for i, name in enumerate(group.header):
+            if group.num[i] is not None and name:
+                self.col.addItem(name, i)
+        form.addRow("源曲线", self.col)
+        self.method = QComboBox()
+        for name, key in self.METHODS:
+            self.method.addItem(name, key)
+        form.addRow("处理", self.method)
+        self.p1 = QDoubleSpinBox()
+        self.p1.setRange(0.0, 1e9)
+        self.p1.setDecimals(4)
+        self.p1.setValue(5.0)
+        self.p2 = QDoubleSpinBox()
+        self.p2.setRange(0.0, 1e9)
+        self.p2.setDecimals(4)
+        self.p2.setValue(20.0)
+        form.addRow("参数 1", self.p1)
+        form.addRow("参数 2（带通用）", self.p2)
+        self.name = QLineEdit("处理结果")
+        form.addRow("新曲线名", self.name)
+        self.hint = QLabel()
+        self.hint.setStyleSheet("color:#6b7280;font-size:11px;")
+        form.addRow("", self.hint)
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        form.addRow(box)
+        self.method.currentIndexChanged.connect(self._sync)
+        self.col.currentIndexChanged.connect(self._sync)
+        self._sync()
+
+    def _sync(self) -> None:
+        key = self.method.currentData()
+        if key in ("lowpass", "highpass"):
+            self.hint.setText("参数 1 = 截止频率 Hz")
+            self.p2.setEnabled(False)
+        elif key == "bandpass":
+            self.hint.setText("参数 1 = 低截止 Hz，参数 2 = 高截止 Hz")
+            self.p2.setEnabled(True)
+        elif key == "smooth":
+            self.hint.setText("参数 1 = 窗口点数（自动取奇数）")
+            self.p2.setEnabled(False)
+        else:
+            self.hint.setText("参数 1 = 重采样步长（与横轴同单位）")
+            self.p2.setEnabled(False)
+        idx = self.col.currentData()
+        base = self.group.header[idx] if idx is not None else "曲线"
+        key2 = self.method.currentText()
+        self.name.setText(f"{base} {key2}")
+
+    def result_values(self):
+        return (int(self.col.currentData() or 0), self.name.text().strip(),
+                str(self.method.currentData()), float(self.p1.value()),
+                float(self.p2.value()))
+
+
+class BookmarkDialog(QDialog):
+    """A-B 区间书签：双击/应用切换，删除不需要的。"""
+
+    def __init__(self, area, parent=None) -> None:
+        super().__init__(parent)
+        self.area = area
+        self.setWindowTitle("区间书签")
+        self.resize(460, 300)
+        lay = QVBoxLayout(self)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["名称", "开始", "结束", "间隔"])
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.doubleClicked.connect(lambda _i: self._apply())
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        b_apply = QPushButton("应用")
+        b_del = QPushButton("删除")
+        b_close = QPushButton("关闭")
+        b_apply.clicked.connect(self._apply)
+        b_del.clicked.connect(self._delete)
+        b_close.clicked.connect(self.reject)
+        row.addWidget(b_apply)
+        row.addWidget(b_del)
+        row.addStretch(1)
+        row.addWidget(b_close)
+        lay.addLayout(row)
+        self._fill()
+
+    def _fill(self) -> None:
+        bms = self.area.ab_bookmarks
+        self.table.setRowCount(len(bms))
+        for i, bm in enumerate(bms):
+            self.table.setItem(i, 0, QTableWidgetItem(str(bm.get("name", ""))))
+            for j, v in enumerate((bm.get("a"), bm.get("b")), start=1):
+                item = QTableWidgetItem(_fmt_value(float(v), 2))
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                self.table.setItem(i, j, item)
+            span = abs(float(bm.get("b", 0)) - float(bm.get("a", 0)))
+            self.table.setItem(i, 3, QTableWidgetItem(_fmt_value(span, 3)))
+
+    def _index(self) -> int:
+        rows = self.table.selectionModel().selectedRows()
+        return rows[0].row() if rows else -1
+
+    def _apply(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.area.apply_ab_bookmark(i)
+            self.accept()
+
+    def _delete(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.area.delete_ab_bookmark(i)
+            self._fill()
 
 
 class FilterRuleDialog(QDialog):
@@ -5350,6 +5602,12 @@ class SubPlot(QFrame):
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
         m.addSeparator()
+        mm = m.addMenu("测量")
+        mm.addAction("两点差值…", self.canvas.start_measure)
+        mm.addAction("标出峰值/谷值", self.canvas.mark_extremes)
+        mm.addAction("定位最大值", lambda: self.canvas.zoom_to_extreme(True))
+        mm.addAction("定位最小值", lambda: self.canvas.zoom_to_extreme(False))
+        mm.addAction("清除测量标记", self.canvas.clear_measure)
         m.addAction("添加文字标注…", self._add_text_annotation)
         m.addAction("清除本子图标注", self.canvas.clear_annotations)
         m.addAction("重命名子图…", self._ask_rename)
@@ -5812,6 +6070,7 @@ class PlotArea(QWidget):
 
         # AB 区间分析：全区共享一对位置，每格各画一对标记
         self.ab_mode = "off"       # off | one | two
+        self.ab_bookmarks: list[dict] = []
         self.ab_on = False
         self.ab_a, self.ab_b = 0.0, 1.0
         # 均方根误差的真值：**每条曲线各一套**（key -> ("const", 数值) /
@@ -5990,6 +6249,26 @@ class PlotArea(QWidget):
             )
             self._ab_btns[key] = b
             h.addWidget(b)
+
+        self.btn_bm = QToolButton()
+        self.btn_bm.setText("书签")
+        self.btn_bm.setAutoRaise(True)
+        self.btn_bm.setCursor(Qt.PointingHandCursor)
+        self.btn_bm.setFixedHeight(24)
+        self.btn_bm.setToolTip("保存/切换常用的 A-B 区间")
+        self.btn_bm.setStyleSheet(
+            f"QToolButton {{ border:none; border-radius:5px; padding:0 6px;"
+            f" color:{FG_MUTED}; background:transparent; }}"
+            f"QToolButton:hover {{ background:#eef1f6; color:{FG}; }}")
+        self.btn_bm.setPopupMode(QToolButton.InstantPopup)
+        bm_menu = QMenu(self.btn_bm)
+        bm_menu.addAction("保存当前 A-B…", self._save_ab_bookmark)
+        bm_menu.addAction("管理书签…", self._manage_ab_bookmarks)
+        bm_menu.addSeparator()
+        bm_menu.aboutToShow.connect(lambda: self._fill_bm_menu(bm_menu))
+        self.btn_bm.setMenu(bm_menu)
+        self._bm_menu = bm_menu
+        h.addWidget(self.btn_bm)
 
         h.addStretch(1)
 
@@ -6613,6 +6892,50 @@ class PlotArea(QWidget):
     def set_ab_enabled(self, on: bool) -> None:
         """兼容旧调用：开=双线模式，关=无游标。"""
         self.set_ab_mode("two" if on else "off")
+
+    def _fill_bm_menu(self, menu: QMenu) -> None:
+        # 清掉旧的动态项（保留前 3 项和分隔符）
+        while len(menu.actions()) > 3:
+            menu.removeAction(menu.actions()[-1])
+        for i, bm in enumerate(self.ab_bookmarks):
+            menu.addAction(f"{bm['name']}  [{bm['a']:.3g} … {bm['b']:.3g}]",
+                           lambda _=False, k=i: self.apply_ab_bookmark(k))
+
+    def save_ab_bookmark(self, name: str) -> None:
+        name = (name or "").strip()
+        if not name:
+            return
+        self.ab_bookmarks = [b for b in self.ab_bookmarks if b.get("name") != name]
+        self.ab_bookmarks.append({"name": name, "a": float(min(self.ab_a, self.ab_b)),
+                                  "b": float(max(self.ab_a, self.ab_b))})
+        self.changed.emit()
+        self._notify(f"已保存区间书签：{name}")
+
+    def apply_ab_bookmark(self, index: int) -> None:
+        if not (0 <= index < len(self.ab_bookmarks)):
+            return
+        bm = self.ab_bookmarks[index]
+        self.set_ab_mode("two")
+        self.set_ab(float(bm["a"]), float(bm["b"]))
+        self._notify(f"已切换到书签：{bm['name']}")
+
+    def delete_ab_bookmark(self, index: int) -> None:
+        if 0 <= index < len(self.ab_bookmarks):
+            del self.ab_bookmarks[index]
+            self.changed.emit()
+
+    def _save_ab_bookmark(self) -> None:
+        if not self.ab_on or self.ab_mode != "two":
+            self._notify("先打开 A-B 双游标，再保存区间书签")
+            return
+        name, ok = QInputDialog.getText(self, "保存区间书签", "名称：",
+                                        text=f"区间 {len(self.ab_bookmarks) + 1}")
+        if ok:
+            self.save_ab_bookmark(name)
+
+    def _manage_ab_bookmarks(self) -> None:
+        dlg = BookmarkDialog(self, self)
+        dlg.exec()
 
     def _toggle_ab_mode(self, key: str) -> None:
         """A / A-B 都是开关：再点一次当前档就回到"无游标"。"""
@@ -7695,6 +8018,27 @@ class MainWindow(QMainWindow):
                         ar.clear_active_highlight()
         return super().eventFilter(obj, ev)
 
+    @staticmethod
+    def _group_state(g: Group) -> dict:
+        """组状态快照：只存引用/列表副本，不复制数据数组。"""
+        return {"ref": g, "path": g.path, "short": g.short,
+                "header": list(g.header), "num": list(g.num),
+                "series": list(g.series), "exprs": list(g.exprs),
+                "processed": list(g.processed), "times": dict(g.times),
+                "candidates": list(g.candidates), "x_any": list(g.x_any),
+                "x_idx": g.x_idx, "x_kind": g.x_kind, "x_label": g.x_label,
+                "x_col": g.x_col}
+
+    @staticmethod
+    def _group_state(g: Group) -> dict:
+        return {"ref": g, "path": g.path, "short": g.short,
+                "header": list(g.header), "num": list(g.num),
+                "series": list(g.series), "exprs": list(g.exprs),
+                "processed": list(g.processed), "times": dict(g.times),
+                "candidates": list(g.candidates), "x_any": list(g.x_any),
+                "x_idx": g.x_idx, "x_kind": g.x_kind, "x_label": g.x_label,
+                "x_col": g.x_col}
+
     def _ui_snapshot(self) -> dict:
         """只存界面/布局/筛选等状态，不重读数据；用于撤销。"""
         series = []
@@ -7705,15 +8049,18 @@ class MainWindow(QMainWindow):
                                "lstyle": s.lstyle})
         return {"current": self.tabs.currentIndex(),
                 "areas": [self._area_dict(a) for a in self.areas()],
+                "groups": [self._group_state(g) for g in self._groups],
                 "series": series}
 
     def _record_undo(self) -> None:
-        if (self._undo_loading or self._loading
-                or getattr(self, "_tree_rebuilding", False)
-                or time.monotonic() < getattr(self, "_tree_rebuild_until", 0.0)):
+        if self._undo_loading or self._loading or getattr(self, "_tree_rebuilding", False):
             return
         snap = self._ui_snapshot()
-        if self._undo_stack and self._undo_stack[-1] == snap:
+        try:
+            same = bool(self._undo_stack and self._undo_stack[-1] == snap)
+        except (ValueError, TypeError):
+            same = False
+        if same:
             return
         self._undo_stack.append(snap)
         if len(self._undo_stack) > self._undo_limit:
@@ -7721,11 +8068,37 @@ class MainWindow(QMainWindow):
         self._redo_stack.clear()
 
     def _restore_ui(self, snap: dict) -> bool:
-        if len(self.areas()) != len(snap.get("areas") or []):
-            return False
         self._undo_loading = True
         self._loading = True
         try:
+            recs = list(snap.get("groups") or [])
+            if recs:
+                groups: list[Group] = []
+                for rec in recs:
+                    g = rec["ref"]
+                    g.path = rec.get("path", g.path)
+                    g.short = rec.get("short", g.short)
+                    g.header = list(rec.get("header") or [])
+                    g.num = list(rec.get("num") or [])
+                    g.series = list(rec.get("series") or [])
+                    g.exprs = list(rec.get("exprs") or [])
+                    g.processed = list(rec.get("processed") or [])
+                    g.times = dict(rec.get("times") or {})
+                    g.candidates = list(rec.get("candidates") or [])
+                    g.x_any = list(rec.get("x_any") or [])
+                    g.x_idx, g.x_kind = rec.get("x_idx"), rec.get("x_kind", "index")
+                    g.x_label = rec.get("x_label", "序号")
+                    g.x_col = rec.get("x_col", X_AUTO)
+                    g._xcache.clear()
+                    groups.append(g)
+                self._groups = groups
+            narea = len(snap.get("areas") or [])
+            while len(self.areas()) < narea:
+                self.add_area()
+            while len(self.areas()) > narea:
+                self._close_area(len(self.areas()) - 1)
+            for a in self.areas():
+                a.set_groups(self._groups)
             for idx, ad in enumerate(snap.get("areas") or []):
                 self._apply_area_dict(self.areas()[idx], idx, ad)
             for rec in snap.get("series") or []:
@@ -8093,6 +8466,18 @@ class MainWindow(QMainWindow):
         m_file.addAction(act_der)
         self.addAction(act_der)
 
+        act_reloc = QAction("重新定位数据文件…", self)
+        act_reloc.setToolTip("数据文件整体搬到别的目录后，按文件名重新指向")
+        act_reloc.triggered.connect(self.relocate_data)
+        m_file.addAction(act_reloc)
+        self.addAction(act_reloc)
+
+        act_report = QAction("导出统计报告…", self)
+        act_report.setToolTip("把各绘图区的 A-B 统计、区间书签和数据文件清单写成 Excel")
+        act_report.triggered.connect(lambda: self.export_report())
+        m_file.addAction(act_report)
+        self.addAction(act_report)
+
         act_data = QAction("导出数据…", self)
         act_data.setShortcut(QKeySequence("Ctrl+Shift+E"))
         act_data.setToolTip("导出勾选的曲线数据为 CSV（可选 A-B 区间）")
@@ -8278,6 +8663,74 @@ class MainWindow(QMainWindow):
         a._ab_update()
         self._sync_truth_ui(a)
 
+    @staticmethod
+    def _ab_row_values(d: dict) -> list:
+        """AB 统计字典 → Excel 行（时间列保持可读字符串，数值列保留数字）。"""
+        bj = bool(d.get("bj"))
+        donly = bool(d.get("date_only"))
+        return [
+            d.get("sub"), d.get("name"),
+            _fmt_ab_x(d["t0"], d["xkind"], bj, donly),
+            _fmt_ab_x(d["t1"], d["xkind"], bj, donly),
+            _fmt_ab_span(d["span"], d["xkind"]),
+            d.get("n"), d.get("y0"), d.get("y1"), d.get("delta"),
+            d.get("vmax"), d.get("vmin"), d.get("mean"), d.get("median"),
+            d.get("std"), d.get("p2p"), d.get("slope"), d.get("rmse"),
+            d.get("fdom"), d.get("integ"),
+        ]
+
+    def export_report(self, path: str | None = None) -> str | None:
+        """一键统计报告：汇总 + 每区 AB 统计 + 区间书签，写入 .xlsx。"""
+        if path is None:
+            base = os.path.join(self._last_export_dir, "curveview_report.xlsx")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出统计报告", base, "Excel 工作簿 (*.xlsx)")
+            if not path:
+                return None
+            self._last_export_dir = os.path.dirname(path)
+        sheets: list[tuple[str, list[list]]] = []
+        files = [os.path.basename(g.path) for g in self._groups]
+        summary = [["CurveView 统计报告"], [],
+                   ["生成时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S")],
+                   ["数据文件", "；".join(files) or "—"],
+                   ["组数", len(self._groups)],
+                   ["绘图区数", len(self.areas())]]
+        summary += [[], ["绘图区", "子图数", "可见曲线", "A/B 区间", "书签数"]]
+        for a in self.areas():
+            vis = sum(len(sp.canvas.visible_keys()) for sp in a.subplots)
+            ab = (f"{_fmt_value(a.ab_a, 3)} … {_fmt_value(a.ab_b, 3)}"
+                  if a.ab_on and a.ab_mode == "two" else "—")
+            summary.append([a.area_name, len(a.subplots), vis, ab,
+                            len(a.ab_bookmarks)])
+        sheets.append(("汇总", summary))
+        for ai, a in enumerate(self.areas(), start=1):
+            old = (a.ab_on, a.ab_mode, a.ab_a, a.ab_b)
+            rows: list[list] = []
+            if a.ab_on and a.ab_mode == "two":
+                rows = [[c for c, _ in AB_COLUMNS]] + [
+                    self._ab_row_values(d) for d in a._ab_rows()]
+            if rows:
+                name = f"AB_{ai}_{a.area_name}"[:31]
+                sheets.append((name, rows))
+            bm_rows = [["书签", *[c for c, _ in AB_COLUMNS]]]
+            for bm in a.ab_bookmarks:
+                try:
+                    a.ab_a, a.ab_b = float(bm["a"]), float(bm["b"])
+                    for d in a._ab_rows():
+                        bm_rows.append([bm["name"], *self._ab_row_values(d)])
+                except Exception:      # noqa: BLE001
+                    pass
+            if len(bm_rows) > 1:
+                sheets.append((f"书签_{ai}_{a.area_name}"[:31], bm_rows))
+            a.ab_on, a.ab_mode, a.ab_a, a.ab_b = old
+        try:
+            cvxlsx.write_xlsx(path, sheets)
+        except (OSError, ValueError) as exc:
+            self._flash(f"导出报告失败：{exc}", 8000)
+            return None
+        self._flash(f"统计报告已导出：{os.path.basename(path)}", 6000)
+        return path
+
     def export_ab_stats(self, path: str | None = None) -> str | None:
         """把 AB 统计表导出成 CSV（原始数值，不做万分隔，Excel 可直接算）。"""
         rows = list(getattr(self, "_ab_rows_cache", []) or [])
@@ -8369,6 +8822,7 @@ class MainWindow(QMainWindow):
 
     # -- 绘图区管理 ----------------------------------------------------
     def add_area(self, name: str | None = None, rows: int = 1, cols: int = 1) -> PlotArea:
+        self._record_undo()
         self._area_seq += 1
         area = PlotArea(name or f"绘图区 {self._area_seq}", rows, cols)
         area.changed.connect(self._on_area_changed)
@@ -8473,6 +8927,7 @@ class MainWindow(QMainWindow):
         return area
 
     def _close_area(self, idx: int) -> None:
+        self._record_undo()
         if self.tabs.count() <= 1:
             self._flash("至少保留一个绘图区", 4000)
             return
@@ -8762,6 +9217,7 @@ class MainWindow(QMainWindow):
 
     def load_paths(self, paths: list[str]) -> None:
         """载入若干文件，追加到工作区（同名同路径的会替换，不产生重复）。"""
+        self._record_undo()
         ok, failed = 0, []
         old_exprs = {os.path.abspath(g.path): list(g.exprs)
                      for g in self._groups if g.exprs}
@@ -8859,6 +9315,7 @@ class MainWindow(QMainWindow):
             g.tag = tag
 
     def remove_group(self, uid: str) -> None:
+        self._record_undo()
         self._groups = [g for g in self._groups if g.uid != uid]
         alive = {s.key for g in self._groups for s in g.series}
         self._hl_key = None
@@ -8901,7 +9358,6 @@ class MainWindow(QMainWindow):
         """树上的勾选状态始终等于「当前活动子图」的可见集合。"""
         self._tree_rebuilding = True
         self._tree_rebuild_until = time.monotonic() + 0.15
-        QTimer.singleShot(0, lambda: setattr(self, "_tree_rebuilding", False))
         sp = self.subplot()
         vis = sp.visible if sp is not None else set()
         self._syncing = True
@@ -8961,6 +9417,7 @@ class MainWindow(QMainWindow):
             self._syncing = False
         self.btn_fold.setEnabled(bool(self._groups))
         self._apply_filter(self.filter.text())
+        self._tree_rebuilding = False
 
     # -- 每份数据的统一横轴 --------------------------------------------
     def _group_by_uid(self, uid: str):
@@ -9041,8 +9498,10 @@ class MainWindow(QMainWindow):
         if kind != "series":
             return
         win = self.window()
-        if hasattr(win, "_record_undo"):
-            win._record_undo()
+        # 树重建后的程序性 itemChanged 不记撤销；用户操作不受时间窗影响。
+        if time.monotonic() >= getattr(win, "_tree_rebuild_until", 0.0):
+            if hasattr(win, "_record_undo"):
+                win._record_undo()
         self._syncing = True
         try:
             if item.checkState(0) == Qt.Checked:
@@ -9103,6 +9562,7 @@ class MainWindow(QMainWindow):
             self, "清空工作区", "移除全部已载入的数据？",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         ) == QMessageBox.Yes:
+            self._record_undo()
             self.clear_all()
 
     def _on_tree_menu(self, pos) -> None:
@@ -9202,6 +9662,7 @@ class MainWindow(QMainWindow):
             "filter_x": a._filter_x_sel,
             "ab": {"on": bool(a.ab_on), "mode": a.ab_mode,
                    "a": float(a.ab_a), "b": float(a.ab_b)},
+            "bookmarks": [dict(b) for b in a.ab_bookmarks],
             "truth": truth,
             "derived": getattr(a, "derived", None),
             "subplots": [self._subplot_dict(sp) for sp in a.subplots],
@@ -9235,6 +9696,9 @@ class MainWindow(QMainWindow):
             "derived_exprs": [
                 {"group": os.path.abspath(g.path), "name": name, "expr": expr}
                 for g in self._groups for name, expr in g.exprs],
+            "processed": [
+                {"group": os.path.abspath(g.path), **rec}
+                for g in self._groups for rec in g.processed],
             "current": self.tabs.currentIndex(),
             "window": self._window_state(),
             "areas": [self._area_dict(a) for a in self.areas()],
@@ -9461,6 +9925,67 @@ class MainWindow(QMainWindow):
         self._flash(f"批量导出完成：{len(made)} 张图 → {folder}", 9000)
         return made
 
+    def reload_group(self, g: Group | None) -> None:
+        """重新读同一文件：保留颜色/线型、可见曲线、派生/处理定义。"""
+        if g is None or not os.path.exists(g.path):
+            self._flash("数据文件不存在，无法重新载入", 6000)
+            return
+        keep = {n for n in g.header if n}
+        old_style = {s.name: (s.color, s.lstyle) for s in g.series}
+        exprs = list(g.exprs)
+        processed = list(g.processed)
+        try:
+            ng = load_group(g.path, g.uid, keep)
+        except (ValueError, OSError) as exc:
+            self._flash(f"重新载入失败：{exc}", 8000)
+            return
+        for s in ng.series:
+            if s.name in old_style:
+                s.color, s.lstyle = old_style[s.name]
+        for name, expr in exprs:
+            try:
+                self._append_derived(ng, name, expr)
+            except ValueError:
+                pass
+        ng.processed = processed
+        idx = self._groups.index(g)
+        self._groups[idx] = ng
+        self._retag_groups()
+        for a in self.areas():
+            a.set_groups(self._groups)
+        self._rebuild_tree()
+        self._refresh_files()
+        self._mark_dirty()
+        self._flash(f"已重新载入：{os.path.basename(g.path)}", 6000)
+
+    def relocate_data(self, folder: str | None = None) -> int:
+        """把工作区里缺失的数据文件按文件名重定位到新目录。"""
+        if not self._groups:
+            return 0
+        if folder is None:
+            folder = QFileDialog.getExistingDirectory(
+                self, "数据目录", os.path.dirname(self._groups[0].path))
+        if not folder or not os.path.isdir(folder):
+            return 0
+        found = 0
+        for g in self._groups:
+            if os.path.exists(g.path):
+                continue
+            cand = os.path.join(folder, os.path.basename(g.path))
+            if os.path.exists(cand):
+                g.path = os.path.abspath(cand)
+                found += 1
+        if found:
+            for a in self.areas():
+                a.set_groups(self._groups)
+            self._rebuild_tree()
+            self._refresh_files()
+            self._mark_dirty()
+            self._flash(f"已重定位 {found} 个数据文件", 6000)
+        else:
+            self._flash("在所选目录里没有找到同名文件", 6000)
+        return found
+
     def _append_derived(self, g: Group, name: str, expr: str) -> str:
         """算表达式并追加成新列（不刷新 UI，供载入工程/重载文件用）。"""
         arr = _eval_derived(g, expr)
@@ -9479,6 +10004,7 @@ class MainWindow(QMainWindow):
     def add_derived_column(self, g: Group | None, name: str, expr: str,
                            activate: bool = True) -> str:
         """从 UI 新建自定义数据：重算工作区/树，并默认画到当前子图。"""
+        self._record_undo()
         if g is None:
             raise ValueError("没有可用的数据组")
         col = self._append_derived(g, name, expr)
@@ -9494,6 +10020,96 @@ class MainWindow(QMainWindow):
         self._mark_dirty()
         self._flash(f"已添加自定义数据：{col}", 6000)
         return key
+
+    def _append_processed_group(self, src: Group, col: int, name: str,
+                                method: str, p1: float, p2: float,
+                                record: bool = True) -> Group | None:
+        """对一列做滤波/平滑/重采样，结果作为新的数据组（有自己的 X）。"""
+        if not (0 <= col < len(src.num)) or src.num[col] is None:
+            return None
+        x, kind, xlabel = src.x_arr(src.x_idx)
+        y = src.num[col]
+        m = np.isfinite(y) & (np.isfinite(x) if kind != "index" else True)
+        if m.sum() < 2:
+            return None
+        x2, y2 = cvprocess.apply(y[m], x[m], method, p1, p2)
+        if y2.size < 2:
+            return None
+        base = (name or "").strip() or f"{src.header[col]} {method}"
+        uniq, k = base, 2
+        while any(s.name == uniq for s in src.series):
+            uniq = f"{base}_{k}"
+            k += 1
+        uid = self._next_uid()
+        g = Group(uid=uid, path=src.path, short=f"{src.short} [{uniq}]",
+                  rows=int(y2.size), header=[xlabel, uniq],
+                  num=[x2, y2], times={}, candidates=[(0, xlabel)],
+                  x_any=[(0, xlabel)], x_idx=0, x_kind=kind,
+                  x_label=xlabel, streamed=True)
+        color = self._color_of.get(uniq.lower(), PALETTE[len(self._groups) % len(PALETTE)])
+        g.series = [Series(key=f"{uid}/0", uid=uid, idx=0, name=uniq, y=y2,
+                           color=color, lstyle="solid",
+                           lo=float(np.nanmin(y2)), hi=float(np.nanmax(y2)))]
+        g._xcache[0] = (x2, kind, xlabel)
+        if record:
+            src.processed.append({"col": int(col), "name": uniq, "method": method,
+                                  "p1": float(p1), "p2": float(p2)})
+        self._groups.append(g)
+        self._retag_groups()
+        self._assign_colors()
+        for a in self.areas():
+            a.set_groups(self._groups)
+        self._rebuild_tree()
+        self._mark_dirty()
+        return g
+
+    def process_group_column(self, src: Group | None, col: int, name: str,
+                             method: str, p1: float, p2: float = 0.0,
+                             activate: bool = True) -> Group | None:
+        self._record_undo()
+        if src is None:
+            return None
+        g = self._append_processed_group(src, col, name, method, p1, p2)
+        if g is None:
+            return None
+        sp = self.subplot()
+        if activate and sp is not None:
+            sp.visible.add(g.series[0].key)
+            sp.refresh()
+        self._flash(f"已生成处理曲线：{g.series[0].name}", 6000)
+        return g
+
+    def _ask_process(self, group: Group | None = None) -> None:
+        if not self._groups:
+            self._flash("先载入数据再做曲线处理", 5000)
+            return
+        if group is None:
+            group = self._groups[0]
+        dlg = ProcessDialog(group, self)
+        if dlg.exec() == QDialog.Accepted:
+            col, name, method, p1, p2 = dlg.result_values()
+            if method in ("lowpass", "highpass", "resample") and p1 <= 0:
+                QMessageBox.warning(self, "曲线处理", "参数必须大于 0")
+                return
+            self.process_group_column(group, col, name, method, p1, p2)
+
+    def _apply_processed(self, data: dict) -> None:
+        for rec in data.get("processed") or []:
+            ap = os.path.abspath(str(rec.get("group", "")))
+            src = next((g for g in self._groups
+                        if os.path.abspath(g.path) == ap), None)
+            if src is None:
+                continue
+            try:
+                self._append_processed_group(
+                    src, int(rec.get("col", 0)), str(rec.get("name", "")),
+                    str(rec.get("method", "lowpass")),
+                    float(rec.get("p1", 0)), float(rec.get("p2", 0)),
+                    record=False)
+            except (ValueError, TypeError):
+                continue
+        for a in self.areas():
+            a.set_groups(self._groups)
 
     def open_derived_dialog(self, group: Group | None = None) -> None:
         if not self._groups:
@@ -9651,6 +10267,8 @@ class MainWindow(QMainWindow):
         a._push_filter(a._compute_filter_masks())
         a._sync_filter_btn()
 
+        a.ab_bookmarks = [dict(b) for b in (ad.get("bookmarks") or [])
+                          if b.get("name")]
         ab = ad.get("ab") or {}
         if ab.get("on"):
             a.set_ab_mode(str(ab.get("mode") or "two"))
@@ -9779,6 +10397,7 @@ class MainWindow(QMainWindow):
             self._reset_for_project()
             self.load_paths(files)
             self._apply_derived_exprs(data)
+            self._apply_processed(data)
             self._apply_series_styles(data)
             self._apply_project(data)
         finally:

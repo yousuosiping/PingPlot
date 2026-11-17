@@ -26,3 +26,5 @@ python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py c
 - `cvstats.py`：曲线统计纯函数
 - `cvstream.py`：文本解码/切行/流式解析
 - `cvlog.py`：日志与异常记录
+- `cvprocess.py`：滤波/平滑/重采样
+- `cvxlsx.py`：统计报告 .xlsx 写出（标准库）
