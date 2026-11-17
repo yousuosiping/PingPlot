@@ -3030,8 +3030,12 @@ class PlotCanvas(pg.PlotWidget):
 
     def mouseMoveEvent(self, ev) -> None:     # noqa: N802
         if self._ann_drag is not None and self._ann_drag_off is not None:
-            p = self.mapToScene(ev.position().toPoint())
-            self._ann_drag["group"].setPos(p - self._ann_drag_off)
+            group = self._ann_drag["group"]
+            target = self.mapToScene(ev.position().toPoint()) - self._ann_drag_off
+            # setPos 用的是父坐标；ViewBox 的 childGroup 不是场景坐标，
+            # 直接塞场景坐标会让 y 方向翻转/贴底。
+            parent = group.parentItem()
+            group.setPos(parent.mapFromScene(target) if parent is not None else target)
             ev.accept()
             return
         super().mouseMoveEvent(ev)

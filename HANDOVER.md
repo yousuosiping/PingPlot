@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v68**（`curveview.py` 10243 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog`，自测 711 条全通过）
+> 当前版本：**v69**（`curveview.py` 10247 行 + `cvtheme/cvmodel/cvstats/cvstream/cvlog`，自测 712 条全通过）
 > 最后更新：2026-11-16
 
 ---
@@ -57,7 +57,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 | `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
 | `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
 | `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，60 节 / 711 条断言，offscreen 跑 |
+| `selftest_curveview.py` | **自测**，60 节 / 712 条断言，offscreen 跑 |
 | `shot_v10.py` … `shot_v36.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png） |
 | `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
 | `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
@@ -289,7 +289,7 @@ CLI 参数（`main()`，约 7400 行）：`--csv`（可重复）、`--x`、`--co
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 711 条 PASS
+python selftest_curveview.py      # 期望最后一行："全部通过"；正常 712 条 PASS
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -300,7 +300,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 711）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 712）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -433,6 +433,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → v65 移除箭头标注和数据点标注（实现效果不理想），只保留文字标注；AB 方向键微调保留
 → v66 文字标注支持单击高亮（强调色边框/浅蓝底）和双击编辑内容
 → v67 简化/减量：删除旧 xlsx 整表解析、旧按源筛选残余、未用振幅函数；流式/xlsx 共用 `_assemble_group`；文字标注由 group 简化为单个 TextItem；主程序 10386 → 10212 行
-→ **v68 修复文字标注：改为按场景包围盒命中（不再依赖 itemAt/z 序），单击高亮、双击编辑、手动拖动重新可用；加真实鼠标回归测试。**
+→ v68 修复文字标注：改为按场景包围盒命中（不再依赖 itemAt/z 序），单击高亮、双击编辑、手动拖动重新可用；加真实鼠标回归测试
+→ **v69 修复标注拖动坐标：setPos 必须用父坐标（ViewBox childGroup），不能直接塞场景坐标；向上拖 y 不再反向/贴底；加拖动方向回归。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。

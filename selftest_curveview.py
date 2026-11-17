@@ -4240,6 +4240,22 @@ try:
     QTest.mouseDClick(sp60.canvas.viewport(), Qt.LeftButton, pos=_pt60)
     sp60.canvas._edit_annotation = _old_edit60
     check("鼠标双击文字标注进入编辑", _hit60 == [_e0_60], "")
+    _y0_60 = sp60.canvas.annotation_state()[0]["y"]
+    _pt0_60 = sp60.canvas.mapFromScene(
+        _e0_60["group"].sceneBoundingRect().center())
+    sp60.canvas.mousePressEvent(QMouseEvent(
+        QEvent.MouseButtonPress, QPointF(_pt0_60), QPointF(_pt0_60),
+        Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    sp60.canvas.mouseMoveEvent(QMouseEvent(
+        QEvent.MouseMove, QPointF(_pt0_60.x(), _pt0_60.y() - 40),
+        QPointF(_pt0_60.x(), _pt0_60.y() - 40),
+        Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+    sp60.canvas.mouseReleaseEvent(QMouseEvent(
+        QEvent.MouseButtonRelease, QPointF(_pt0_60.x(), _pt0_60.y() - 40),
+        QPointF(_pt0_60.x(), _pt0_60.y() - 40),
+        Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+    check("文本框向上拖动时 y 增大（不反向）",
+          sp60.canvas.annotation_state()[0]["y"] > _y0_60, "")
     sp60.canvas.set_annotation_text(_e0_60, "修改后的文字")
     check("编辑文字标注内容",
           "修改后的文字" in sp60.canvas.annotation_state()[0]["text"], "")
