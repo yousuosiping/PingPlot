@@ -1959,6 +1959,8 @@ class PlotCanvas(pg.PlotWidget):
         self._sync_ticks("x")
         self._refresh_grids()
         self._arm_extreme_remark()
+        # 事件时间块贴着轴刻度行，X 缩放后像素位置要跟着重算
+        self._place_event_axis_texts()
 
     def _on_y_range(self, _vb, rng) -> None:
         self.range_changed.emit(self, "y", float(rng[0]), float(rng[1]))
@@ -3167,6 +3169,13 @@ class PlotCanvas(pg.PlotWidget):
                     self.removeItem(item)
                 except RuntimeError:
                     pass
+            # 轴下的时间块挂在 scene 上（不在 plotItem 里），单独移除
+            ax = entry.get("axis")
+            if ax is not None:
+                try:
+                    self.scene().removeItem(ax)
+                except RuntimeError:
+                    pass
         self._event_items = []
 
     def set_events(self, states: list[dict] | None) -> None:
@@ -3207,8 +3216,34 @@ class PlotCanvas(pg.PlotWidget):
             # anchor=(0,0) 文字顶端对齐 pos → 从顶端往下长，不会顶出绘图区
             txt.setPos(x, y1 - (y1 - y0) * 0.04)
             self.addItem(txt, ignoreBounds=True)
-            self._event_items.append({"line": line, "label": txt,
+            # 轴刻度行的时间块：与单 A 竖线下方的时间标记同一观感
+            ax = self._event_axis_text(self._ab_fmt_x(x))
+            self._event_items.append({"line": line, "label": txt, "axis": ax,
                                       "name": name, "x": x, "color": color})
+        self._place_event_axis_texts()
+
+    def _event_axis_text(self, text: str) -> pg.TextItem:
+        """事件竖线下方、贴在横轴刻度行的时间块（对齐单 A 的标记）。"""
+        size = max(7, self.eff_font_pt() - 1)
+        t = pg.TextItem(
+            html=f"<span style='font-size:{size}pt; color:#ffffff'>{text}</span>",
+            anchor=(0.5, 0.0), fill=pg.mkBrush(72, 76, 82, 245))
+        t.setZValue(60)
+        self.scene().addItem(t)
+        return t
+
+    def _place_event_axis_texts(self) -> None:
+        """把事件时间块按当前视野对齐到横轴刻度行（与 _place_ab_axis_texts 同理）。"""
+        if not self._event_items:
+            return
+        (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
+        for entry in self._event_items:
+            ax = entry.get("axis")
+            if ax is None:
+                continue
+            p = self._plot.vb.mapViewToScene(
+                QPointF(float(entry["x"]), float(y0)))
+            ax.setPos(p.x(), p.y() + 2)
 
     def _move_event_line(self, index: int, x: float) -> None:
         """就地移动某条事件竖线（不重建 item）。
@@ -3227,6 +3262,18 @@ class PlotCanvas(pg.PlotWidget):
             entry["x"] = float(x)
         finally:
             self._event_sync = False
+        # 时间块文本随位置变（只有真的变了才重排，省得拖动时每帧闪）
+        ax = entry.get("axis")
+        if ax is not None:
+            new_text = self._ab_fmt_x(float(x))
+            if ax.toPlainText() != new_text:
+                self._event_axis_set_text(ax, new_text)
+        self._place_event_axis_texts()
+
+    def _event_axis_set_text(self, item: pg.TextItem, text: str) -> None:
+        size = max(7, self.eff_font_pt() - 1)
+        item.setHtml(
+            f"<span style='font-size:{size}pt; color:#ffffff'>{text}</span>")
 
     def _on_event_line_moved(self, index: int) -> None:
         if getattr(self, "_event_sync", False):
@@ -3255,6 +3302,7 @@ class PlotCanvas(pg.PlotWidget):
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         for entry in self._event_items:
             entry["label"].setPos(entry["x"], y1 - (y1 - y0) * 0.04)
+        self._place_event_axis_texts()
 
     def delete_selected_annotation(self) -> None:
         entry = getattr(self, "_selected_ann", None)
@@ -3680,6 +3728,8 @@ class PlotCanvas(pg.PlotWidget):
 
     def _on_ab_view_change(self, *_a) -> None:
         """纵轴范围变了：轴下的时间标签要跟着贴到新的轴线上。"""
+        if self._event_items:
+            self._place_event_axis_texts()
         if not getattr(self, "_ab_on", False):
             return
         self._ab_view_timer.start()
@@ -6380,6 +6430,10 @@ class SubPlot(QFrame):
         self.x_sel = sel
         self.refresh()
         self.canvas.auto_range()
+        # 事件时间块的格式随横轴类型变（时间/数值），重建一次以刷新文本
+        area = getattr(self, "owner_area", None)
+        if area is not None and hasattr(area, "_sync_events_all"):
+            area._sync_events_all()
         # 不发 changed：勾选集合没变，重建工作区树只会白丢滚动位置；
         # 更糟的是外部正拿着的 QTreeWidgetItem 会被这次重建删掉。
         self.x_changed.emit(self)

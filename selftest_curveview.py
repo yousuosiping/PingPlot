@@ -4519,6 +4519,36 @@ try:
     check("靠近事件竖线显示双箭头光标",
           _cursor_near == Qt.SplitHCursor and _cursor_far != Qt.SplitHCursor,
           f"near={_cursor_near}, far={_cursor_far}")
+    # v90：事件竖线下方的时间块（与单 A 竖线同一观感：anchor(0.5,0)/深灰底/z60）
+    _evax = sp62.canvas._event_items[1]["axis"]
+    _evax_rgb = _evax.fill.color().getRgb() if _evax is not None else None
+    check("事件竖线下方有时间标记块",
+          _evax is not None
+          and abs(_evax.anchor.x() - 0.5) < 1e-6
+          and abs(_evax.anchor.y() - 0.0) < 1e-6
+          and _evax_rgb == (72, 76, 82, 245)
+          and abs(_evax.zValue() - 60) < 1e-6,
+          f"anchor=({_evax.anchor.x():.1f},{_evax.anchor.y():.1f}), rgb={_evax_rgb}")
+    check("事件时间块文本与单 A 同一格式",
+          _evax.toPlainText() == sp62.canvas._ab_fmt_x(80.0),
+          f"text={_evax.toPlainText()} want={sp62.canvas._ab_fmt_x(80.0)}")
+    # 贴轴：y 与 y0 映射的场景行相差 2px（_place_event_axis_texts 的固定偏移）
+    (_vx0b, _vx1b), (_vy0b, _vy1b) = sp62.canvas.getPlotItem().vb.viewRange()
+    _axis_scene_y = sp62.canvas.getPlotItem().vb.mapViewToScene(
+        QPointF(float(a62.event_marks[1]["x"]), float(_vy0b))).y()
+    sp62.canvas._place_event_axis_texts()
+    app.processEvents()
+    check("事件时间块贴在轴刻度行",
+          abs(_evax.scenePos().y() - (_axis_scene_y + 2)) < 2.0,
+          f"ax={_evax.scenePos().y():.1f}, axis={_axis_scene_y:.1f}")
+    # 移动竖线后时间块位置与文本一起跟随
+    _ax_before = _evax.scenePos().x()
+    sp62.canvas._event_items[1]["line"].setPos(40.0)
+    app.processEvents()
+    check("事件时间块随竖线移动并更新文本",
+          _evax.scenePos().x() < _ax_before - 10
+          and _evax.toPlainText() == sp62.canvas._ab_fmt_x(40.0),
+          f"x {_ax_before:.0f}->{_evax.scenePos().x():.0f}, text={_evax.toPlainText()}")
     # 左右方向键微调：选中事件后按键，移到相邻数据点
     sp62.canvas._selected_event = 1
     _x_before = a62.event_marks[1]["x"]

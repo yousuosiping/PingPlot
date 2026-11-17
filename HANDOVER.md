@@ -1,7 +1,7 @@
 # curveview 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**v90**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **796 条全通过**）
+> 当前版本：**v90**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **800 条全通过**）
 > 最后更新：**2026-11-17**
 > 工作树：v88（`76d88eb`）之上叠加 v89/v90 修订（v90 修复事件竖线拖动卡住 + 双箭头光标；本次不打包）；实验分支：`backup/v77-curve-dialog`
 
@@ -12,7 +12,7 @@
 ### 当前状态
 
 - 工作树 = v88（`76d88eb`）之上**叠加 v89/v90 修订**（见下）。
-- 自测基线：**796 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
+- 自测基线：**800 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
 - 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 被放弃的曲线管理对话框实验；**不要默认切回去**。
@@ -103,10 +103,11 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
 - selftest 787 → 794（+7 条：movable/dash 间隔/线宽一致/anchor 位置/拖动同步/
   方向键微调/菜单文案）。打包产物已随本轮重新构建（exe 含 v89 代码）。
 
-### v90：修复事件竖线"拖一下就卡住" + 双箭头光标
+### v90：修复事件竖线"拖一下就卡住" + 双箭头光标 + 轴下时间标记
 
-用户反馈 v89 的事件竖线**实际拖不动、鼠标靠近也没有双箭头**。自测此前只验了
-`movable is True` 和一次 `setPos()`，没走真实连续拖动路径，故漏过。根因与修复：
+用户反馈 v89 的事件竖线**实际拖不动、鼠标靠近也没有双箭头**；随后要求**在事件竖线
+下方显示一个和单 A 竖线一样的时间标记**。自测此前只验了 `movable is True` 和一次
+`setPos()`，没走真实连续拖动路径，故漏过。根因与修复：
 - **根因**：`_on_event_dragged` 收到拖动后调 `_sync_events_all()`，它对**每一格（含正在
   拖的那格）`clear_events()` + 重建竖线**。正在被鼠标 grab 的那条线被 `removeItem`
   后 grab 断裂，后续 mouseMove 全落空 → 手感"拖一下就卡住"。原生 `InfiniteLine`
@@ -119,7 +120,14 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
 - **双箭头**：`_update_ab_cursor()` 扩展为同时检测 A/B 与事件竖线，靠近事件线同样
   `setCursor(Qt.SplitHCursor)`（原函数开头有 A/B 未开启就 early-return 的分支，
   现已改为 A/B 与事件各自判断，互不遮蔽）。
-- selftest 794 → 796（+2：拖动多步不重建/grab 不断、靠近事件线双箭头）。
+- **轴下时间标记（v90 追加）**：每条事件竖线在横轴刻度行贴一个时间块，完全复刻单 A
+  的观感——`anchor=(0.5,0)`、`fill=pg.mkBrush(72,76,82,245)`、`z=60`、文本取
+  `_ab_fmt_x(x)`（时间/数值同一格式）。新增 `_event_axis_text()` / `_place_event_axis_texts()`
+  （按 `y0` 映射场景坐标、`+2px` 贴轴）；`_move_event_line` 拖动时同步文本与位置
+  （文本真变才 `setHtml`，避免拖动每帧闪烁）；`_refresh_event_label_y`、`_on_x_range`、
+  `_on_ab_view_change` 三处均触发重定位；`clear_events` 负责从 scene 移除时间块；
+  `SubPlot.set_x` 后重建事件以刷新时间格式。
+- selftest 794 → 800（+6：拖动不重建、双箭头、时间块存在与样式、文本格式、贴轴、随竖线移动）。
 - **本次不打包**（用户要求）：`dist/` 与 `curveview_portable_v88.zip` 未重建，
   exe 仍为 v89 代码；如需 v90 exe 须另跑 `build_exe.bat`。
 - **工作目录清理**：删除 205 项 git 跟踪文件（历史截图 `shot_v*` 187、
@@ -449,7 +457,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 796）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 800）与"全部通过"，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 
@@ -622,6 +630,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v87 改名：自定义数据第二页「曲线处理」→「滤波与重采样」（仅显示名，内部 `process`/`process_group_column` 不变）；截图 shot_v87_tab.png；selftest 仍 776。**
 → **v88 事件+打包：加瞬时事件标记（区级、各格画时刻竖线，工具条「事件」按钮+右键打点+管理窗，入工程 `events` 字段）；PyInstaller 打绿色 exe（`dist/curveview/`）与便携 zip，冒烟测试通过；selftest 776→787。**
 → **v89 事件竖线改进：可拖动（拖动吸附数据点并广播全区）+ 点选后左右键微调；所有标记竖线宽随子图尺寸（_vline_lw/_refresh_vline_pens）、事件虚线改疏 dash[9,6]；标签 anchor 改 (0,0) 下移不越界；下拉首项改名「添加事件」；exe 重新打包；selftest 787→794。**
-→ **v90 修复拖动卡住+双箭头：根因是 `_on_event_dragged` 走 `_sync_events_all` 重建竖线，正在被 grab 的线被 removeItem 致 grab 断裂；改为 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（A/B 竖线套路）；`_update_ab_cursor` 兼检事件线显示 SplitHCursor；selftest 794→796。本次不打包（exe 仍 v89）。同轮清理工作目录 205 项临时文件（截图/演示脚本/缓存），全部 git 可恢复。**
+→ **v90 修复拖动卡住+双箭头：根因是 `_on_event_dragged` 走 `_sync_events_all` 重建竖线，正在被 grab 的线被 removeItem 致 grab 断裂；改为 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（A/B 竖线套路）；`_update_ab_cursor` 兼检事件线显示 SplitHCursor；selftest 794→800（含后续轴下时间标记）。本次不打包（exe 仍 v89）。同轮清理工作目录 205 项临时文件（截图/演示脚本/缓存），全部 git 可恢复。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
