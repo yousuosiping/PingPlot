@@ -4857,8 +4857,8 @@ class CurveConfigDialog(QDialog):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(6)
-        tip = QLabel("横轴变量与右键菜单里的“设置横轴…”完全一致：可输入关键字筛选，"
-                     "回车选第一条。", page)
+        tip = QLabel("横轴变量：可输入关键字筛选，回车选第一条。"
+                     "原先右键“设置横轴…”的功能已并到这一页。", page)
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         lay.addWidget(tip)
@@ -4894,7 +4894,8 @@ class CurveConfigDialog(QDialog):
         self.y_table.setSelectionMode(QTableWidget.NoSelection)
         self.y_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.y_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        for col, width in ((0, 50), (2, 56), (3, 108), (4, 58), (5, 60)):
+        # 删除列要留出按钮 + 单元格内边距的余量，否则高分屏上"删除"两个字会被截掉
+        for col, width in ((0, 54), (2, 60), (3, 108), (4, 66), (5, 82)):
             self.y_table.setColumnWidth(col, width)
         lay.addWidget(self.y_table, 1)
 
@@ -4979,7 +4980,7 @@ class CurveConfigDialog(QDialog):
         entry["indep"] = indep_chk
 
         dele = QPushButton("删除")
-        dele.setFixedSize(46, 22)
+        dele.setFixedSize(58, 24)
         dele.setToolTip("从本子图移除（工作区数据保留）")
         dele.clicked.connect(lambda _c=False, e=entry: self._y_delete(e))
         self.y_table.setCellWidget(row, 5, dele)
@@ -5344,7 +5345,7 @@ class Curve3DView(pg.PlotWidget):
         super().contextMenuEvent(ev)
 
     def _on_context_menu(self, pos) -> None:
-        """3D 页右键 → 弹所属子图的菜单（清空/切回 2D/设置横轴…）。"""
+        """3D 页右键 → 弹所属子图的菜单（更改曲线/清空/切回 2D 等）。"""
         owner = getattr(self, "owner_sub", None)
         if owner is None or not hasattr(owner, "_build_menu"):
             return
@@ -5911,8 +5912,6 @@ class SubPlot(QFrame):
         m = QMenu(self)
         m.addAction("更改曲线…（X / Y）", self._edit_curves)
         m.addSeparator()
-        m.addAction(f"设置横轴…（当前：{self.x_label()}）", self._ask_x)
-        m.addAction(f"独立 Y 轴曲线…（{len(self.indep_keys)} 条）", self._ask_indep_axes)
         if self._in_3d:
             view = m.addMenu("3D 视角")
             view.addAction("等轴（iso）", lambda: self.view3d.set_view("iso"))

@@ -4506,6 +4506,9 @@ try:
     _menu65 = sp65._build_menu()
     _acts65 = [a.text() for a in _menu65.actions()]
     check("子图右键有更改曲线入口", any("更改曲线" in t for t in _acts65), "")
+    check("子图右键不再有设置横轴/独立 Y 轴两项",
+          not any("设置横轴" in t or "独立 Y 轴曲线" in t for t in _acts65),
+          str(_acts65))
 
     dlg65 = cv.CurveConfigDialog(sp65, w65)
     check("更改曲线分 X/Y 两页",
@@ -4517,6 +4520,11 @@ try:
     check("Y 页只列本子图已有曲线",
           [e["key"] for e in dlg65.y_entries] == [_k_alt],
           str([e["key"] for e in dlg65.y_entries]))
+    _delbtn65 = dlg65.y_table.cellWidget(0, 5)
+    check("Y 页删除列宽得下按钮（高分屏不截字）",
+          _delbtn65 is not None
+          and dlg65.y_table.columnWidth(5) >= _delbtn65.minimumWidth() + 12,
+          f"col={dlg65.y_table.columnWidth(5)}")
     # X 页：选 Roll 作为横轴（列表里找 UserRole 为 Roll 的项）
     _xroll = next((i for i in range(dlg65.x_list.count())
                    if dlg65.x_list.item(i).data(Qt.UserRole) == "Roll"), -1)
