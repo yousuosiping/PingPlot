@@ -4102,15 +4102,26 @@ check("大宽表流式读取也按列裁剪",
       _g58b.streamed is True and _g58b.header == ["SysTime", "C1"],
       f"{_g58b.streamed}/{_g58b.header}")
 _dlg58 = cv.ColumnSelectDialog(_cols58, _wide58)
-check("列选择框默认全选/可全不选",
-      len(_dlg58.selected_columns()) == 205, "")
-_dlg58._set_all(False)
-check("全不选后已选 0 列", _dlg58.selected_columns() == [], "")
-_dlg58._set_all(True)
+check("列选择框默认左栏全部、右栏为空",
+      _dlg58.available.count() == 205 and _dlg58.selected.count() == 0, "")
+_lw58 = _dlg58.available
+_r0 = _lw58.visualItemRect(_lw58.item(0))
+_r3 = _lw58.visualItemRect(_lw58.item(3))
+QTest.mousePress(_lw58.viewport(), Qt.LeftButton, pos=_r0.center())
+QTest.mouseMove(_lw58.viewport(), _r3.center())
+QTest.mouseRelease(_lw58.viewport(), Qt.LeftButton, pos=_r3.center())
+check("左栏按住左键拖过可批量选中",
+      sum(1 for i in range(_lw58.count()) if _lw58.item(i).isSelected()) == 4, "")
+_dlg58._move_right()
+check("批量加入右栏", _dlg58.selected.count() == 4, str(_dlg58.selected.count()))
+_dlg58._move_all()
+check("全部加入后已选 205 列", _dlg58.selected.count() == 205, "")
+_dlg58._move_none()
+check("全部移回后已选 0 列", _dlg58.selected.count() == 0, "")
 _dlg58.edit.setText("C20")
 check("列选择框支持关键字过滤",
-      sum(1 for i in range(_dlg58.listw.count())
-          if not _dlg58.listw.item(i).isHidden()) >= 1, "")
+      sum(1 for i in range(_dlg58.available.count())
+          if not _dlg58.available.item(i).isHidden()) >= 1, "")
 _dlg58.deleteLater()
 
 _w58 = cv.MainWindow()

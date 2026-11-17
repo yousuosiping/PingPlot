@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import itertools
 import cvstats
 from cvstream import (decode_bytes as _decode_bytes,
                       split_line as _split_line,
@@ -1062,6 +1063,139 @@ def _xlsx_sheet_rows(xml_root, shared: list[str], date_styles: set[int]) -> list
     return rows
 
 
+def _xlsx_row_cells(row, shared: list[str], date_styles: set[int]) -> list[str]:
+    """一行 XML → 字符串列表（按列号补空）。"""
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    cells: dict[int, str] = {}
+    for c in row:
+        if local(c.tag) != "c":
+            continue
+        idx = _col_index(c.get("r", ""))
+        if idx < 0:
+            idx = len(cells)
+        typ = c.get("t", "n")
+        text = ""
+        if typ == "inlineStr":
+            text = "".join(t.text or "" for t in c.iter() if local(t.tag) == "t")
+        else:
+            v = next((x for x in c if local(x.tag) == "v"), None)
+            raw = (v.text if v is not None else "") or ""
+            if typ == "s":
+                try:
+                    text = shared[int(raw)]
+                except (ValueError, IndexError):
+                    text = ""
+            elif typ == "b":
+                text = "1" if raw == "1" else "0"
+            elif typ in ("str", "e"):
+                text = raw
+            else:
+                text = raw
+                try:
+                    style = int(c.get("s", "0"))
+                except ValueError:
+                    style = 0
+                if style in date_styles and raw:
+                    text = _excel_date_text(raw)
+        if text:
+            cells[idx] = text
+    if not cells:
+        return []
+    width = max(cells) + 1
+    return [cells.get(i, "") for i in range(width)]
+
+
+def _xlsx_meta(path: str):
+    """读 workbook/rels/sharedStrings/styles；返回 (sheets, shared, date_styles)。"""
+    import zipfile
+    from xml.etree import ElementTree as ET
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        if "xl/workbook.xml" not in names:
+            raise ValueError(f"{os.path.basename(path)}：不是有效的 xlsx")
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels: dict[str, str] = {}
+        rel_path = "xl/_rels/workbook.xml.rels"
+        if rel_path in names:
+            for r in ET.fromstring(z.read(rel_path)):
+                rels[r.get("Id", "")] = r.get("Target", "")
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            for si in ET.fromstring(z.read("xl/sharedStrings.xml")):
+                shared.append("".join(t.text or "" for t in si.iter()
+                                      if local(t.tag) == "t"))
+        date_styles: set[int] = set()
+        if "xl/styles.xml" in names:
+            st = ET.fromstring(z.read("xl/styles.xml"))
+            custom = {nf.get("numFmtId", ""): nf.get("formatCode", "")
+                      for nf in st.iter() if local(nf.tag) == "numFmt"}
+            cellxfs = next((e for e in st.iter() if local(e.tag) == "cellXfs"), None)
+            xfs = list(cellxfs) if cellxfs is not None else []
+            for idx, xf in enumerate(xfs):
+                fid = xf.get("numFmtId", "0")
+                if fid in {str(i) for i in _DATE_FMT_IDS} or _is_date_code(custom.get(fid, "")):
+                    date_styles.add(idx)
+        sheets: list[tuple[str, str]] = []
+        for sh in wb.iter():
+            if local(sh.tag) != "sheet":
+                continue
+            rid = sh.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id", "")
+            target = rels.get(rid, "").lstrip("/")
+            if target and not target.startswith("xl/"):
+                target = "xl/" + target
+            if target in names:
+                sheets.append((sh.get("name", ""), target))
+        return sheets, shared, date_styles
+
+
+def _iter_xlsx_rows(z, target: str, shared: list[str], date_styles: set[int]):
+    """逐行迭代 worksheet XML，不建整表。"""
+    from xml.etree import ElementTree as ET
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    with z.open(target) as fh:
+        for _event, elem in ET.iterparse(fh, events=("end",)):
+            if local(elem.tag) != "row":
+                continue
+            cells = _xlsx_row_cells(elem, shared, date_styles)
+            elem.clear()
+            if cells:
+                yield cells
+
+
+def _xlsx_peek_header(path: str) -> tuple[list[str], str, int]:
+    """只读每张表前 80 行取表头，供列选择使用。"""
+    import zipfile
+
+    sheets, shared, styles = _xlsx_meta(path)
+    with zipfile.ZipFile(path) as z:
+        for name, target in sheets:
+            rows: list[list[str]] = []
+            try:
+                for row in _iter_xlsx_rows(z, target, shared, styles):
+                    rows.append(row)
+                    if len(rows) >= 80:
+                        break
+            except (KeyError, OSError, ValueError):
+                continue
+            if not rows:
+                continue
+            try:
+                header, _body = _finalize_table(rows)
+                return header, name, len(sheets)
+            except ValueError:
+                continue
+    raise ValueError(f"{os.path.basename(path)}：工作簿里没有数据")
+
+
 def _read_xlsx(path: str) -> tuple[list[list[str]], str, int]:
     """读 .xlsx：返回 (行, 选中工作表名, 有数据的工作表数)。"""
     import zipfile
@@ -1164,6 +1298,9 @@ def _read_table(path: str, keep: set[str] | None = None) -> tuple[list[str], lis
 
 
 def available_columns(path: str) -> list[str]:
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".xlsx", ".xlsm"):
+        return _xlsx_peek_header(path)[0]
     header, _body, _note = _read_table(path)
     return header
 
@@ -1171,7 +1308,9 @@ def available_columns(path: str) -> list[str]:
 def peek_columns(path: str) -> list[str]:
     """只读表头（文本读 128KB 样本；xlsx 仍走整表解析）。"""
     ext = os.path.splitext(path)[1].lower()
-    if ext in (".xlsx", ".xlsm", ".xls"):
+    if ext in (".xlsx", ".xlsm"):
+        return _xlsx_peek_header(path)[0]
+    if ext == ".xls":
         return available_columns(path)
     try:
         with open(path, "rb") as fh:
@@ -1511,8 +1650,105 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Gro
     return g
 
 
+def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None) -> Group:
+    """xlsx 流式载入：只按选中列落数组，不把 1.7GB XML 变成整表字符串。"""
+    import zipfile
+
+    sheets, shared, styles = _xlsx_meta(path)
+    with zipfile.ZipFile(path) as z:
+        for sheet_name, target in sheets:
+            it = _iter_xlsx_rows(z, target, shared, styles)
+            sample: list[list[str]] = []
+            try:
+                for row in it:
+                    sample.append(row)
+                    if len(sample) >= 120:
+                        break
+            except (KeyError, OSError, ValueError):
+                continue
+            if not sample:
+                continue
+            try:
+                header, body = _finalize_table(sample)
+            except ValueError:
+                continue
+            all_header = list(header)
+            keep_idx = [i for i, n in enumerate(all_header)
+                        if keep is None or n in keep]
+            if not keep_idx:
+                continue
+            header = [all_header[i] for i in keep_idx]
+            ncol = len(header)
+            sample_cols = [[(r[i] if i < len(r) else "") for r in body[:200]]
+                           for i in keep_idx]
+            num_flags = [_numeric_column(c) is not None for c in sample_cols]
+            time_flags = [False if num_flags[i] else (_time_column(sample_cols[i]) is not None)
+                          for i in range(ncol)]
+            if not any(num_flags):
+                continue
+            buckets: list[list[float]] = [[] for _ in range(ncol)]
+            nrows = 0
+            for row in itertools.chain(body, it):
+                cells = list(row)
+                if len(cells) < len(all_header):
+                    cells += [""] * (len(all_header) - len(cells))
+                for j, i in enumerate(keep_idx):
+                    cell = cells[i] if i < len(cells) else ""
+                    if num_flags[j]:
+                        v = _as_float(cell)
+                        buckets[j].append(np.nan if v is None else float(v))
+                    elif time_flags[j]:
+                        v = _parse_time(cell)
+                        buckets[j].append(np.nan if v is None else float(v))
+                nrows += 1
+            if nrows < 2:
+                continue
+            num: list[np.ndarray | None] = [None] * ncol
+            times: dict[int, np.ndarray] = {}
+            for i in range(ncol):
+                if num_flags[i]:
+                    arr = np.asarray(buckets[i], dtype=float)
+                    if arr.size == nrows:
+                        num[i] = arr
+                elif time_flags[i]:
+                    arr = np.asarray(buckets[i], dtype=float)
+                    if arr.size == nrows:
+                        times[i] = arr
+            if not any(a is not None for a in num):
+                continue
+            short = os.path.splitext(os.path.basename(path))[0]
+            if len(sheets) > 1:
+                short += f" [{sheet_name}]"
+            g = Group(uid=uid, path=path, short=short, rows=nrows,
+                      header=header, num=num, times=times, streamed=True)
+            for i in range(ncol):
+                if num[i] is not None:
+                    if _looks_monotonic(num[i]):
+                        g.candidates.append((i, header[i]))
+                elif i in times:
+                    g.candidates.append((i, f"{header[i]}（日期）"))
+            g.x_idx = _pick_default_x(g.candidates, header)
+            date_label = {i: n for i, n in g.candidates if i in g.times}
+            for i in range(ncol):
+                if i in g.times:
+                    g.x_any.append((i, date_label.get(i, f"{header[i]}（日期）")))
+                elif num[i] is not None:
+                    g.x_any.append((i, header[i]))
+            build_series(g)
+            if not g.series:
+                continue
+            g._xcache[g.x_idx] = x_values(g, g.x_idx)
+            g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
+            g.x_col = X_AUTO
+            return g
+    raise ValueError(f"{os.path.basename(path)}：没有找到可用的数值列")
+
+
 def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
     """读一个数据文件成一个组；大文本走流式，其余走整表解析。"""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".xlsx", ".xlsm"):
+        return _load_group_xlsx(path, uid, keep)
     gfast = _load_group_stream(path, uid, keep)
     if gfast is not None:
         return gfast
@@ -3627,72 +3863,145 @@ def _dedupe_rules(rules: list[FilterRule]) -> list[FilterRule]:
     return out
 
 
+class _ColumnList(QListWidget):
+    """左栏：支持 Shift/Ctrl 和按住左键拖过一段连续多选。"""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setSelectionMode(QListWidget.ExtendedSelection)
+        self.setUniformItemSizes(True)
+        self._anchor = -1
+        self._drag = False
+
+    def mousePressEvent(self, ev) -> None:      # noqa: N802
+        idx = self.indexAt(ev.position().toPoint())
+        self._anchor = idx.row() if idx.isValid() else -1
+        mods = ev.modifiers()
+        self._drag = (idx.isValid() and not (mods & (Qt.ShiftModifier | Qt.ControlModifier)))
+        if self._drag:
+            self.clearSelection()
+            self.setCurrentRow(self._anchor)
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev) -> None:       # noqa: N802
+        if not self._drag or self._anchor < 0:
+            super().mouseMoveEvent(ev)
+            return
+        idx = self.indexAt(ev.position().toPoint())
+        if idx.isValid():
+            lo, hi = sorted((self._anchor, idx.row()))
+            self.clearSelection()
+            for r in range(lo, hi + 1):
+                self.item(r).setSelected(True)
+            ev.accept()
+            return
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:    # noqa: N802
+        self._drag = False
+        super().mouseReleaseEvent(ev)
+
+
 class ColumnSelectDialog(QDialog):
-    """宽表载入前的列选择：只把勾选的列读进内存。"""
+    """宽表载入前的列选择：左栏候选、右栏已选，支持批量移动。"""
 
     def __init__(self, header: list[str], path: str, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("选择要载入的列")
-        self.resize(520, 560)
+        self.resize(720, 580)
         self._all = list(header)
         lay = QVBoxLayout(self)
         tip = QLabel(f"{os.path.basename(path)} 共 {len(header)} 列（超过 "
-                     f"{COLUMN_PICK_THRESHOLD} 列），请勾选需要载入的列。\n"
-                     "未勾选的列不解析、不占内存；时间/横轴列如果要用请一并勾选。")
+                     f"{COLUMN_PICK_THRESHOLD} 列）。\n"
+                     "左栏可 Shift/Ctrl 多选，或按住左键拖过一段；双击/箭头加入右栏。"
+                     "未选列不解析、不占内存。")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(tip)
         self.edit = QLineEdit()
-        self.edit.setPlaceholderText("输入关键字筛选列…")
+        self.edit.setPlaceholderText("在左栏筛选列…")
         self.edit.setClearButtonEnabled(True)
         self.edit.textChanged.connect(self._refilter)
         lay.addWidget(self.edit)
-        self.listw = QListWidget()
-        self.listw.setUniformItemSizes(True)
+
+        body = QHBoxLayout()
+        left_box = QVBoxLayout()
+        left_box.addWidget(QLabel("可选列"))
+        self.available = _ColumnList()
         for name in self._all:
             it = QListWidgetItem(name)
-            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-            it.setCheckState(Qt.Checked)
             it.setSizeHint(QSize(0, 22))
-            self.listw.addItem(it)
-        lay.addWidget(self.listw, 1)
+            self.available.addItem(it)
+        left_box.addWidget(self.available, 1)
+        body.addLayout(left_box, 1)
+
+        mid = QVBoxLayout()
+        mid.addStretch(1)
+        self.btn_add = QPushButton("加入 →")
+        self.btn_remove = QPushButton("← 移回")
+        self.btn_all = QPushButton("全部加入 ⇉")
+        self.btn_none = QPushButton("全部移回 ⇇")
+        self.btn_add.clicked.connect(self._move_right)
+        self.btn_remove.clicked.connect(self._move_left)
+        self.btn_all.clicked.connect(self._move_all)
+        self.btn_none.clicked.connect(self._move_none)
+        for b in (self.btn_add, self.btn_remove, self.btn_all, self.btn_none):
+            mid.addWidget(b)
+        mid.addStretch(1)
+        body.addLayout(mid)
+
+        right_box = QVBoxLayout()
+        right_box.addWidget(QLabel("已选列"))
+        self.selected = _ColumnList()
+        right_box.addWidget(self.selected, 1)
+        body.addLayout(right_box, 1)
+        lay.addLayout(body, 1)
+
         self.count_label = QLabel()
         lay.addWidget(self.count_label)
-        row = QHBoxLayout()
-        b_all = QPushButton("全选")
-        b_none = QPushButton("全不选")
-        b_all.clicked.connect(lambda: self._set_all(True))
-        b_none.clicked.connect(lambda: self._set_all(False))
-        row.addWidget(b_all)
-        row.addWidget(b_none)
-        row.addStretch(1)
-        lay.addLayout(row)
+        self.available.itemDoubleClicked.connect(lambda _it: self._move_right())
+        self.selected.itemDoubleClicked.connect(lambda _it: self._move_left())
         self._update_count()
-        self.listw.itemChanged.connect(lambda _it: self._update_count())
         box = _ok_cancel(self, "载入")
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
 
-    def _set_all(self, on: bool) -> None:
-        for i in range(self.listw.count()):
-            self.listw.item(i).setCheckState(Qt.Checked if on else Qt.Unchecked)
+    def _move_right(self) -> None:
+        for it in list(self.available.selectedItems()):
+            self.available.takeItem(self.available.row(it))
+            self.selected.addItem(it)
+        self._update_count()
+
+    def _move_left(self) -> None:
+        for it in list(self.selected.selectedItems()):
+            self.selected.takeItem(self.selected.row(it))
+            self.available.addItem(it)
+        self._update_count()
+
+    def _move_all(self) -> None:
+        while self.available.count():
+            self.selected.addItem(self.available.takeItem(0))
+        self._update_count()
+
+    def _move_none(self) -> None:
+        while self.selected.count():
+            self.available.addItem(self.selected.takeItem(0))
         self._update_count()
 
     def _update_count(self) -> None:
-        n = sum(1 for i in range(self.listw.count())
-                if self.listw.item(i).checkState() == Qt.Checked)
-        self.count_label.setText(f"已选 {n} / {len(self._all)} 列")
+        self.count_label.setText(f"已选 {self.selected.count()} / {len(self._all)} 列")
 
     def _refilter(self, text: str) -> None:
         key = text.strip().lower()
-        for i in range(self.listw.count()):
-            it = self.listw.item(i)
+        for i in range(self.available.count()):
+            it = self.available.item(i)
             it.setHidden(bool(key) and key not in it.text().lower())
 
     def selected_columns(self) -> list[str]:
-        return [self.listw.item(i).text() for i in range(self.listw.count())
-                if self.listw.item(i).checkState() == Qt.Checked]
+        return [self.selected.item(i).text() for i in range(self.selected.count())]
 
 
 class FilterRuleDialog(QDialog):
@@ -8202,10 +8511,18 @@ class MainWindow(QMainWindow):
         """列数超过阈值时让用户选列；返回 (是否继续, keep)。"""
         if len(header) <= COLUMN_PICK_THRESHOLD:
             return True, None
-        dlg = ColumnSelectDialog(header, path, self)
-        if dlg.exec() != QDialog.Accepted:
-            return False, None
-        sel = set(dlg.selected_columns())
+        # 选列时把等待光标收掉，否则对话框里鼠标一直转圈
+        had_wait = QApplication.overrideCursor() is not None
+        if had_wait:
+            QApplication.restoreOverrideCursor()
+        try:
+            dlg = ColumnSelectDialog(header, path, self)
+            if dlg.exec() != QDialog.Accepted:
+                return False, None
+            sel = set(dlg.selected_columns())
+        finally:
+            if had_wait:
+                QApplication.setOverrideCursor(Qt.WaitCursor)
         if not sel:
             self._flash(f"{os.path.basename(path)}：没有选择任何列，已跳过", 6000)
             return False, None
