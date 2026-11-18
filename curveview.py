@@ -115,6 +115,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QStackedWidget,
@@ -183,7 +184,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.14"     # 1.2.14：i18n补全——短词不误伤、整句tooltip/placeholder、载入后表头工具条无残留中文
+APP_VERSION = "1.2.15"     # 1.2.15：修retranslate_tree表头整数orient报错+cell widget漏译(children→findChildren)；英文侧栏拖动不再被长标签卡死
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -10532,6 +10533,15 @@ class MainWindow(QMainWindow):
         # 剩"管页面栈"这一个职责。
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._on_tab_changed)
+        # 绘图区头部工具条（areaHeader）是一排不换行的按钮，英文标签更长
+        # （Adjust grid/Bookmark/Time point…），把 tabs 的 minimumSizeHint 撑到
+        # 1170px；QSplitter 拿它当拆分下限，1400 宽的窗口里左侧文件区就被挤到
+        # 226px、再也拖不宽（中文 878px 则没这问题）。水平策略设成 Ignored，
+        # QSplitter 便不再用 minimumSizeHint 当下限——侧栏宽度完全交给用户拖。
+        # 配合 setChildrenCollapsible(False)，绘图区不会被真的压没。
+        _tabs_pol = self.tabs.sizePolicy()
+        _tabs_pol.setHorizontalPolicy(QSizePolicy.Ignored)
+        self.tabs.setSizePolicy(_tabs_pol)
 
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)

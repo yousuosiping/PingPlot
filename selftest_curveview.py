@@ -6202,6 +6202,102 @@ finally:
     i18n._SRC.clear()
     i18n._SRC.update(_orig_src70)
 
+print("\n=== 71. v1.2.15：更改曲线对话框英文化 + 英文侧栏可拖动 ===")
+_orig_lang71 = i18n.LANG
+_orig_src71 = dict(i18n._SRC)
+try:
+    import tempfile as _tf
+    _han71 = re.compile(r"[\u4e00-\u9fff]")
+    _root71 = _tf.mkdtemp(prefix="i18n71_")
+    _orig_path71 = i18n._settings_path
+    i18n._settings_path = lambda: os.path.join(_root71, "settings.json")
+    try:
+        _src71 = os.path.join(_root71, "d.csv")
+        with open(_src71, "w", encoding="utf-8") as _f:
+            _f.write("SysTime,Alt,Roll,Pitch\n")
+            for _i in range(120):
+                _f.write(f"{_i*0.1},{1400+_i},{_i%7},{_i/60:.4f}\n")
+        # --- 1. 启动即英文：更改曲线对话框整棵树无中文残留 ---
+        i18n.LANG = "en"
+        i18n._SRC.clear()
+        _w71 = cv.MainWindow()
+        _w71.resize(1400, 900)
+        _w71.load_paths([_src71])
+        app.processEvents()
+        _w71._protect_data_texts()
+        i18n.retranslate_tree(_w71)
+        _sp71 = _w71.area().active
+        _k71 = next(s.key for s in _w71._groups[0].series if s.name == "Alt")
+        _sp71.visible = {_k71}
+        _sp71.refresh()
+        app.processEvents()
+        _cols71 = list(_w71._groups[0].header)
+        _cfg71 = cv.CurveConfigDialog(_sp71, _w71)
+        i18n.retranslate_tree(_cfg71)
+
+        _res71 = []
+        def _rec71(o, attr):
+            try:
+                v = getattr(o, attr)()
+            except Exception:
+                return
+            if isinstance(v, str) and v and _han71.search(v):
+                _res71.append(v[:60])
+        # findChildren(QObject) 才能覆盖 setCellWidget 放进表格的控件
+        from PySide6.QtCore import QObject as _QObject71
+        for _o71 in [_cfg71] + _cfg71.findChildren(_QObject71):
+            for _a in ("windowTitle", "toolTip", "statusTip", "text", "title",
+                       "placeholderText"):
+                _rec71(_o71, _a)
+            if hasattr(_o71, "itemText") and hasattr(_o71, "count"):
+                try:
+                    for _i in range(_o71.count()):
+                        _t = _o71.itemText(_i)
+                        if _t and _han71.search(_t):
+                            _res71.append(_t[:60])
+                except Exception:
+                    pass
+            if hasattr(_o71, "horizontalHeaderItem"):
+                try:
+                    for _i in range(_o71.columnCount()):
+                        _it = _o71.horizontalHeaderItem(_i)
+                        if _it and _han71.search(_it.text()):
+                            _res71.append(_it.text()[:60])
+                except Exception:
+                    pass
+        check("更改曲线对话框英文态无中文残留（表头/tooltip/placeholder/下拉项）",
+              not _res71, str(_res71[:8]))
+        check("更改曲线表头英文化",
+              _cfg71.table.horizontalHeaderItem(cv.CC_Y).text() == "Y axis",
+              _cfg71.table.horizontalHeaderItem(cv.CC_Y).text())
+        check("切英文后数据列名未被误翻",
+              list(_w71._groups[0].header) == _cols71, str(_cols71))
+
+        # --- 2. 英文模式侧栏 splitter 可拖动（不被 areaHeader 长标签卡死）---
+        _hs71 = next((s for s in _w71.findChildren(cv.QSplitter)
+                      if s.orientation() == Qt.Horizontal
+                      and _w71.side_panel in s.children()), None)
+        check("英文模式侧栏初始宽度正常（>=300）",
+              _hs71 is not None and _hs71.sizes()[0] >= 300,
+              str(_hs71.sizes()) if _hs71 else "no splitter")
+        if _hs71:
+            _hs71.setSizes([520, 880])
+            app.processEvents()
+            check("英文模式侧栏可拖宽到 520",
+                  abs(_hs71.sizes()[0] - 520) <= 4, str(_hs71.sizes()))
+
+        _cfg71.close()
+        _w71.close()
+        _w71.deleteLater()
+        app.processEvents()
+    finally:
+        shutil.rmtree(_root71, ignore_errors=True)
+        i18n._settings_path = _orig_path71
+finally:
+    i18n.LANG = _orig_lang71
+    i18n._SRC.clear()
+    i18n._SRC.update(_orig_src71)
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

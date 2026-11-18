@@ -1460,3 +1460,22 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 → **v93 界面主题：cvtheme 重写为 5 套预设（浅色/暗黑/午夜蓝/暖砂/高对比），每套只写 11 基础色+20 色调色板，其余由 mix/shade 派生；curveview 顶部把 token 赋成全局名，apply_theme 换 QSS+pyqtgraph 背景并逐级 refresh_theme 重刷已画图元；曲线色只对「调色板成员」按索引重映射（自定义色保留）；常驻内联样式改 objectName 交给 QSS，修掉图标默认参数定死浅色、暗底白底补丁、近黑标注消失三处坑；偏好存 %LOCALAPPDATA%\curveview\settings.json；selftest 802→812；按用户要求未打包。**
 
 细节见 `.workbuddy/memory/2026-11-16.md`（按版本分节，含每个改动的动机与坑）。
+
+---
+
+### v1.2.15：英文本地化两处缺陷修复（2026-11-18，未打包）
+
+用户反馈两条：①"更改曲线"界面英文态仍有大量中文（表头/tooltip/输入框提示）；②英文状态文件区宽度拖动受限、中文正常。都不是缺词条，而是 `retranslate_tree`（`cvi18n.py`）和布局约束的两处真 bug。
+
+**① 翻译遍历两处 bug（同源：`retranslate_tree`）**
+- **表头从不翻译**：表头循环用 `model.headerData(i, orient)`，orient 传整数 `1`/`2`；PySide6 要求 `Qt.Orientation` 枚举，整数调用抛 `TypeError` 被 `try/except` 吞掉 → 所有 QTableWidget/QTreeWidget 表头永远翻不了。改用 `Qt.Horizontal`/`Qt.Vertical`。
+- **单元格控件漏译**：递归用 `obj.children()`，通过 `setCellWidget` 放进表格的下拉/输入框/按钮不在 `children()` 里（实测 6 个 combo 只遍历到 1 个），它们的 tooltip/placeholder/下拉项全漏。改用 `obj.findChildren(QObject)` 递归（seen 去重防重复）。
+- 顺带发现同一 `children()` 缺陷还让绘图区工具条 `flatBtn` 的 tooltip 漏译（经 QStackedWidget/QTabWidget 容器断开），改用 findChildren 后主窗口 tooltip 残留也清零。
+- **通用修复**：影响所有对话框，非"更改曲线"独有。实测"更改曲线"英文态残留中文 34 → 0，数据列名不误翻。
+
+**② 英文侧栏拖不动（QSplitter minimumSizeHint 约束）**
+- 现象：英文启动侧栏被压到 226px 且 `setSizes([350])/[480]` 均无效，中文正常 350px。
+- 根因链：绘图区头部 `areaHeader` 一排不换行按钮，英文标签更长（调整栏数 87→Adjust grid 171、书签 63→Bookmark 135、时间点 75→Time point 159、布局 24→Layout 72）→ tabs.minimumSizeHint 878→1170 → QSplitter 拿它当拆分下限 → 1400 宽窗口左侧只剩 226px。
+- 修复：MainWindow 的 `self.tabs` 水平 sizePolicy 设 `QSizePolicy.Ignored`（实测 Minimum/Preferred/Expanding 均无效，唯 Ignored 让 QSplitter 忽略 minimumSizeHint 下限）。配合 `setChildrenCollapsible(False)`，绘图区不会被压没。验证：中英文侧栏均初始 350、可拖到 520。
+
+**验证/状态**：selftest 995 → 999（第 71 段 4 条：对话框零残留/表头英文化/列名不误翻/侧栏可拖动），全过；源码 ruff 全绿；版本 1.2.14 → 1.2.15（APP_VERSION + version_info.txt + README/HANDOVER 同步）。**按用户要求本次暂不打包**，产物仍是 v1.2.14。

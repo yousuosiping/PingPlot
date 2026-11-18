@@ -141,15 +141,19 @@ X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数�
 | 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
 | 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
 
-> 当前版本是 **1.2.14**（中英文即时切换；自定义数据可选作 X 轴；「更改曲线」多一列
-> "图例名"可逐条改；自定义纵轴标题后左轴自动留宽；更改曲线各列宽固定可拖动、Y 轴不再被挤窄）。
-> 切换入口在「视图 → 语言 → 中文 / English」，即时生效、写入偏好下次沿用；数据列名/
-> 文件名/图例/自定义标题不会被误翻（见 `cvi18n.py`）。v1.2.14 补全了英文态：短词（是/选/
-> 列/文件等）不再在长句里逐字误替换（杜绝"不Yes""筛Pick""File夹"）；tooltip、输入框
-> placeholder、主题名、底栏间隔/计数等长句整句翻译；载入数据后重建的表头/工具条/绘图区
-> 标签也跟随语言。三样产物已按 v1.2.14 重新打包：
+> 当前源代码版本是 **1.2.15**（尚未打包，产物仍是 v1.2.14）。
+> v1.2.15 修复两处英文态缺陷：① `retranslate_tree` 表头用整数方向参数在 PySide6
+> 抛 `TypeError` 被吞、表格表头从不翻译；`children()` 递归不到 `setCellWidget` 放进
+> 表格的控件，"更改曲线"界面的表头/tooltip/placeholder/下拉项大量残留中文——改用
+> `Qt.Orientation` 枚举 + `findChildren` 递归后，"更改曲线"对话框英文态零残留；
+> ② 绘图区头部工具条英文标签更长（Adjust grid/Bookmark/Time point…），把绘图区
+> `minimumSizeHint` 撑到 1170px，经 QSplitter 下限把英文模式左侧文件区挤到 226px
+> 拖不动——tabs 水平策略改 `Ignored` 后侧栏宽度恢复可拖动。
+> v1.2.14 及之前：中英文即时切换（视图 → 语言），即时生效、写入偏好；数据列名/
+> 文件名/图例/自定义标题不会被误翻；短词不误伤、tooltip/placeholder/主题名等整句翻译。
+> 自测 999 条全过、源码 ruff 全绿。产物仍是上一版 v1.2.14：
 > `dist/PingPlot/PingPlot.exe`、`PingPlot_portable_v1.2.14.zip`、
-> `dist_installer/PingPlot_setup_1.2.14.exe`。
+> `dist_installer/PingPlot_setup_1.2.14.exe`（按用户要求本次暂不打包）。
 
 发版只改一处：
 

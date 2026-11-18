@@ -584,11 +584,12 @@ def retranslate_tree(root: Any) -> None:
     "时间序列"这类含词典子串的列名翻坏。纯界面控件（菜单/按钮/标签/
     tooltip/标题）用子串翻译，以覆盖 f-string 拼出的动态提示。
     """
-    from PySide6.QtCore import QObject
+    from PySide6.QtCore import QObject, Qt
     from PySide6.QtGui import QAction
     from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView,
                                    QComboBox, QGroupBox, QLabel, QLineEdit,
-                                   QMenu, QMenuBar, QTabWidget, QWidget)
+                                   QMenu, QMenuBar, QTabWidget, QTableView,
+                                   QWidget)
 
     def tr(attr_get, attr_set, obj, *, exact: bool = False):
         try:
@@ -630,11 +631,12 @@ def retranslate_tree(root: Any) -> None:
         if isinstance(obj, QComboBox):
             for i in range(obj.count()):
                 tr(lambda i=i, o=obj: o.itemText(i), lambda v, i=i, o=obj: o.setItemText(i, v), obj, exact=True)
-        # 表格表头与单元格：exact_only，且只处理表头 + 明确的界面文本单元格
+        # 表格表头：exact_only。orient 必须用 Qt.Orientation 枚举——传整数
+        # 1/2 在 PySide6 会抛 TypeError 被吞，表头就永远翻不了（v1.2.15 修）。
         if isinstance(obj, QAbstractItemView):
             model = obj.model()
             if model is not None:
-                for orient, role_h in ((1, True), (2, False)):
+                for orient, role_h in ((Qt.Horizontal, True), (Qt.Vertical, False)):
                     try:
                         n = model.columnCount() if role_h else model.rowCount()
                     except Exception:
@@ -650,9 +652,25 @@ def retranslate_tree(root: Any) -> None:
                                 model.setHeaderData(i, orient, new)
                             except Exception:
                                 pass
-        # 递归子节点
+            # 单元格控件（setCellWidget 放进去的下拉/输入框/按钮）不在
+            # obj.children() 里，必须显式取出逐个 walk，否则它们的 tooltip /
+            # placeholder / 下拉项全漏译（"更改曲线"界面中文残留的根因）。
+            if isinstance(obj, QTableView):
+                try:
+                    rows, cols = obj.model().rowCount(), obj.model().columnCount()
+                    for r in range(min(rows, 200)):
+                        for c in range(min(cols, 64)):
+                            cw = obj.cellWidget(r, c)
+                            if cw is not None:
+                                walk(cw)
+                except Exception:
+                    pass
+        # 递归子节点：必须用 findChildren（递归所有后代），不能用 children()。
+        # children() 只返回直接子对象，且经 QStackedWidget/QTabWidget 等容器时
+        # 有子对象在 PySide6 里根本不出现在 children() 中——工具条 flatBtn 的
+        # tooltip 就因此漏译。findChildren 会下钻到全部后代，seen 去重防重复。
         if isinstance(obj, QObject):
-            for child in obj.children():
+            for child in obj.findChildren(QObject):
                 walk(child)
 
     walk(root)
