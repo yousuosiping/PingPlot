@@ -178,7 +178,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.5"      # 1.2.5：标记改用 PlotDataItem 自带 symbol，点太密时提示
+APP_VERSION = "1.2.6"      # 1.2.6：点数按可视范围算、超上限直接取消标记；改样式不动缩放
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -374,10 +374,11 @@ MARKER_STYLES = (
     ("十字", "+"),
 )
 MARK_UNSET = "（自动）"          # 下拉里"交给自动分配"那一项
-# 点太密就别开数据点标记了：每个采样点都画一个 symbol，几千个点挤在
-# 几百像素里就叠成一条粗带，缩放也跟着变慢。超过这个数就在样式对话框里提醒。
-# 3000 是"曲线比像素还密"的大致界限（一格通常 800~1200px 宽）。
-MARK_POINT_WARN = 3000
+# 当前可视范围里超过这么多采样点，标记就画不成"点"、只会连成一条粗带，
+# 索性直接不显示（见 open_style_dialog）。只数**当前横轴窗口里**的点，
+# 不数全量数据——十万行的曲线缩到一小段，照样只有几百个点。
+# 3000 ≈ "一格 800~1200px 宽时曲线比像素还密"。
+MARK_POINT_MAX = 3000
 _MARK_KEYS = tuple(k for _t, k in MARKER_STYLES)   # 校验用：认不认得出这个形状
 # 自动分配的顺序：空心圆/方块/三角比实心圆更"透气"，密集数据下先给它们
 _MARK_CYCLE = ("o_open", "s", "t", "d", "o", "x", "+")
@@ -2938,9 +2939,9 @@ class PlotCanvas(pg.PlotWidget):
     # 都随 setData 一起走，不用另铺散点层，也不必维护"图层跟显隐"。
     def eff_mark_size(self) -> float:
         """标记直径（px）：跟线宽用同一条缩放曲线，多格布局下大小才协调。"""
-        # 1.8 倍线宽：100% 时约 6~7px，方形/三角/菱形一眼能分；
-        # 再小就只剩"线上有毛刺"，形状白搭。
-        return max(3.0, round(self._base_lw() * 1.8
+        # 2.7 倍线宽：100% 时约 9~10px。自带 symbol 是逐点画的，太小就只剩
+        # "线上的毛刺"，形状白搭；这个口径一眼能分出方/圆/三角/菱形。
+        return max(3.0, round(self._base_lw() * 2.7
                               * self._style.mark_size / 100.0, 2))
 
     def _mark_of(self, key: str) -> str:
@@ -2981,13 +2982,53 @@ class PlotCanvas(pg.PlotWidget):
         for key in list(self._curves):
             self._apply_symbol(key)
 
+    def y_view(self) -> tuple[float, float]:
+        """当前纵轴显示范围：改样式前存一下，改完原样还回去。"""
+        _x, (lo, hi) = self._plot.vb.viewRange()
+        return float(lo), float(hi)
+
+    def restore_y_view(self, span: tuple[float, float]) -> None:
+        """把纵轴放回改样式之前的范围（横轴不动，也不重算量程）。"""
+        lo, hi = span
+        if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
+            return
+        cur = self.y_view()
+        if abs(cur[0] - lo) < 1e-12 and abs(cur[1] - hi) < 1e-12:
+            return
+        self._plot.setYRange(lo, hi, padding=0)
+
     def visible_point_count(self) -> int:
-        """本格可见曲线的采样点总数：数据点标记的规模，用来判断"会不会糊"。"""
+        """**当前横轴窗口里**、可见曲线上的采样点数。
+
+        数据点标记是逐点画的，要不要开只看"眼下这一屏有多少个点"——
+        全部数据的点数没有意义：十万行的数据缩到一段里，照样只有几百个点。
+        """
+        (x0, x1) = self._plot.vb.viewRange()[0]
+        if not (np.isfinite(x0) and np.isfinite(x1)):
+            return 0
+        if x1 < x0:
+            x0, x1 = x1, x0
         total = 0
         for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
             pair = self._data.get(key)
-            if pair is not None and item.isVisible():
-                total += int(np.asarray(pair[0]).size)
+            if pair is None:
+                continue
+            xs = np.asarray(pair[0], dtype=float)
+            ys = np.asarray(self._disp.get(key, pair[1]), dtype=float)
+            n = min(xs.size, ys.size)
+            if n == 0:
+                continue
+            xs, ys = xs[:n], ys[:n]
+            if self._xsorted.get(key, False):
+                # 绝大多数数据是按时间递增的，二分比全量比较快得多
+                i0 = int(np.searchsorted(xs, x0, side="left"))
+                i1 = int(np.searchsorted(xs, x1, side="right"))
+                total += int(np.count_nonzero(np.isfinite(ys[i0:i1])))
+            else:
+                win = (xs >= x0) & (xs <= x1)
+                total += int(np.count_nonzero(win & np.isfinite(ys)))
         return total
 
     def set_curve(
@@ -7374,6 +7415,9 @@ class SubPlot(QFrame):
         self.canvas.set_stacked(self.stack)
         self.canvas.set_indep_keys(self.indep_keys)
         was_empty = not self.canvas.visible_keys()
+        vis_before = set(self.canvas.visible_keys())
+        y_before = self.canvas.y_view()
+        yranges_before = dict(self.canvas._yrange)
         old_axis = (self.canvas._xkind, self.canvas._xlabel)
         kind, label = self.x_axis_meta()
         self.canvas.set_x_axis(kind, label, self.x_date_only())
@@ -7407,6 +7451,14 @@ class SubPlot(QFrame):
         # 每条曲线"这一行是什么时刻"：自定义横轴/兄弟子图要靠它打移动点
         self.canvas.mark_time_series(self._time_arrays_for(alive))
         self.canvas._auto_y()
+        # 只改了颜色/线型/标记这类"外观"时不要动缩放：可见集合和每条曲线的
+        # 量程都没变，纵轴就原样还回去。否则用户放大看细节，一改样式就跳回
+        # 全局范围（改数据、换筛选、切显隐才会真的重算）。
+        if (vis_before and not was_empty and not axis_changed
+                and not self.indep_keys      # 独立轴的映射是按新范围算的，别硬还原
+                and vis_before == set(self.canvas.visible_keys())
+                and dict(self.canvas._yrange) == yranges_before):
+            self.canvas.restore_y_view(y_before)
         # 从空图变成有图、或者换了横轴：视野必须按新数据重设。
         # 换轴时单位可能从"秒"跳到"epoch 秒"（北京时间列），不重设的话
         # 曲线和 A/B 竖线全都落在视野外——看着就是"AB 失效了"。
@@ -7520,9 +7572,17 @@ class SubPlot(QFrame):
 
     # -- 样式 ----------------------------------------------------------
     def set_style(self, style: PlotStyle) -> None:
+        log_before = bool(self.canvas._style.log_y)
+        y_before = self.canvas.y_view()
         self.pstyle = replace(style)
         self.canvas.apply_style(self.pstyle)
-        self.canvas._auto_y()
+        if bool(style.log_y) != log_before:
+            # 换对数轴是换了量纲，旧范围没意义，只能按数据重算
+            self.canvas._auto_y()
+        else:
+            # 其余样式（线宽、标记、网格、字号……）不该动缩放：
+            # 用户缩放/平移过的视野要原样留着。
+            self.canvas.restore_y_view(y_before)
         self.axes_dirty.emit()      # 字号变了，纵轴所需宽度也跟着变
 
     def set_active(self, on: bool) -> None:
@@ -9687,7 +9747,7 @@ class StyleDialog(QDialog):
 
     def __init__(self, style: PlotStyle, parent: QWidget | None = None,
                  scopes: tuple[str, ...] = ("sub", "area", "all"),
-                 points: int = 0) -> None:
+                 points: int = 0, scope_points: dict[str, int] | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("绘图样式")
         self.setMinimumWidth(360)
@@ -9808,15 +9868,15 @@ class StyleDialog(QDialog):
         self.mark_size_spin.setMaximumWidth(110)
         form.addRow("标记大小", self.mark_size_spin)
 
-        # 点数提醒：和"标记大小"同一行右侧，勾上开关且点太密时变醒目色。
-        # 不弹窗打扰——用户在试开关，弹一次就够了，剩下的交给这句话。
+        # 点数提醒：报的是**当前可视范围**的点数，不是全部数据。超上限时
+        # 不再"建议"，而是明说确定后会取消显示——别让人以为开了却看不到点。
         self.mark_hint = QLabel("", self)
         self.mark_hint.setWordWrap(True)
         self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         form.addRow("", self.mark_hint)
         self.marks_chk.toggled.connect(self._sync_mark_hint)
-        self._dense = points > MARK_POINT_WARN
-        self._points = points
+        self._points = int(points)
+        self._scope_points = dict(scope_points or {})
         self._sync_mark_hint()
 
         self.scope = QComboBox()
@@ -9828,7 +9888,9 @@ class StyleDialog(QDialog):
         if di >= 0:
             self.scope.setCurrentIndex(di)
         self.scope.setMaximumWidth(180)
+        self.scope.currentIndexChanged.connect(self._sync_mark_hint)
         form.addRow("应用范围", self.scope)
+        self._sync_mark_hint()       # 范围定了才知道该报哪一档的点数
 
         box = _ok_cancel(self)
         box.accepted.connect(self.accept)
@@ -9839,20 +9901,21 @@ class StyleDialog(QDialog):
         lay.addSpacing(4)
         lay.addWidget(box)
 
+    def _cur_points(self) -> int:
+        """当前"应用范围"下、可视范围内的采样点数。"""
+        scope = getattr(self, "scope", None)
+        key = scope.currentData() if scope is not None else None
+        return int(getattr(self, "_scope_points", {}).get(key, self._points))
+
     def _sync_mark_hint(self) -> None:
-        """点数提醒：只在勾着开关且点太密时显醒目色，其余时候说明去哪改形状。"""
-        dense = getattr(self, "_dense", False)
-        pts = getattr(self, "_points", 0)
-        if dense and self.marks_chk.isChecked():
+        """点数提醒：超上限时明说会取消显示，其余时候说明去哪改形状。"""
+        pts = self._cur_points()
+        over = pts > MARK_POINT_MAX
+        if over:
             self.mark_hint.setText(
-                f"当前子图约 {pts:,} 个点，标记会叠成一条粗带，"
-                f"缩放也会变慢，建议不要开启")
+                f"当前可视范围约 {pts:,} 个点，超过最大显示数量 "
+                f"{MARK_POINT_MAX:,}，将取消显示标记")
             self.mark_hint.setStyleSheet("color:#d9822b; font-size:11px;")
-        elif dense:
-            self.mark_hint.setText(
-                f"当前子图约 {pts:,} 个点，开标记会叠在一起，"
-                f"一般不建议开")
-            self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         else:
             self.mark_hint.setText("形状逐条在「更改曲线 → Y 轴」里改")
             self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
@@ -11037,11 +11100,26 @@ class MainWindow(QMainWindow):
         if sp is None:
             return
         pts = sp.canvas.visible_point_count()
-        dlg = StyleDialog(sp.pstyle, self, points=pts)
+        # 三档范围各数一遍"当前可视范围"里的点数：对话框里换范围时提示要
+        # 跟着变，确定时也按选中的那一档判断要不要取消标记。
+        scope_targets = {
+            "sub": [sp],
+            "area": list(a.subplots),
+            "all": [x for ar in self.areas() for x in ar.subplots],
+        }
+        scope_pts = {k: sum(t.canvas.visible_point_count() for t in v)
+                     for k, v in scope_targets.items()}
+        dlg = StyleDialog(sp.pstyle, self, points=pts, scope_points=scope_pts)
         if dlg.exec() != QDialog.Accepted:
             return
         style = dlg.result_style()
         scope = dlg.scope_value()
+        total = scope_pts.get(scope, pts)
+        canceled = bool(style.marks) and total > MARK_POINT_MAX
+        if canceled:
+            # 超过上限就干脆不给画：逐点标记到这个密度只是一条粗带，还拖慢
+            # 缩放。宁可明确取消，也别让用户以为标记生效了。
+            style.marks = False
         if scope == "sub":
             sp.set_style(style)
         elif scope == "area":
@@ -11049,20 +11127,12 @@ class MainWindow(QMainWindow):
         else:
             for ar in self.areas():
                 ar.apply_style(style)
-        if style.marks:
-            # 开了标记又点多：说清代价，让用户自己决定要不要留
-            where = {"sub": "本子图", "area": "本绘图区", "all": "全部绘图区"}[scope]
-            total = (pts if scope == "sub"
-                     else sum(x.canvas.visible_point_count()
-                              for ar in ([a] if scope == "area" else self.areas())
-                              for x in ar.subplots))
-            if total > MARK_POINT_WARN:
-                self._flash(
-                    f"已开启数据点标记，但{where}共约 {total:,} 个采样点，"
-                    f"标记会叠成一条粗带、缩放也会变慢，建议关掉",
-                    10000,
-                )
-                return
+        if canceled:
+            self._flash(
+                f"当前可视范围超过最大显示数量（{total:,} 点），已取消显示标记",
+                9000,
+            )
+            return
         self._flash(
             f"样式已更新（{ {'sub':'当前子图','area':'整个绘图区','all':'所有绘图区'}[scope] }）",
             5000,

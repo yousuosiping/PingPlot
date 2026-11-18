@@ -5316,8 +5316,8 @@ check("空心用曲线色描边、实心用深色描边",
       and _i1.opts["symbolPen"].color().name() == QColor(cv.MARKER_OUTLINE).name(),
       f"{_i2.opts['symbolPen'].color().name()}/{_i1.opts['symbolPen'].color().name()}")
 _mk_base = _mk_cv.eff_mark_size()
-check("大小跟线宽同一口径（默认约 6px）",
-      abs(_i1.opts["symbolSize"] - _mk_base) < 0.01 and 5.0 <= _mk_base <= 9.0,
+check("大小跟线宽同一口径（默认约 9px）",
+      abs(_i1.opts["symbolSize"] - _mk_base) < 0.01 and 8.0 <= _mk_base <= 11.0,
       str(_mk_base))
 _mk_cv.apply_style(cv.PlotStyle(marks=True, mark_size=200.0))
 check("标记大小跟着样式走（200% = 加倍）",
@@ -5328,8 +5328,14 @@ check("归一化/独立轴改显示值后 symbol 还在",
       _mk_cv._curves["m1"].opts["symbol"] == "s"
       and np.allclose(_mk_cv._disp["m1"], 0.5),
       str(_mk_cv._disp["m1"][:3]))
-check("点数可查（决定要不要提示用户别开）",
+# 点数只看当前可视范围：先缩到全量，再放大到前 10 个点，数字要跟着变
+_mk_cv._plot.vb.setRange(xRange=(0, 130), padding=0, disableAutoRange=True)
+check("点数按可视范围统计（不是全量）",
       _mk_cv.visible_point_count() == 240, str(_mk_cv.visible_point_count()))
+_mk_cv._plot.vb.setRange(xRange=(0, 9.5), padding=0, disableAutoRange=True)
+check("缩放后点数跟着窗口变少",
+      _mk_cv.visible_point_count() == 20, str(_mk_cv.visible_point_count()))
+_mk_cv._plot.vb.setRange(xRange=(0, 130), padding=0, disableAutoRange=True)
 _mk_cv.hide_curve("m2")
 check("隐藏的曲线不计入点数", _mk_cv.visible_point_count() == 120,
       str(_mk_cv.visible_point_count()))
@@ -5358,19 +5364,51 @@ _mk_rs = _mk_dlg.result_style()
 check("样式对话框读回标记设置",
       _mk_rs.marks and int(_mk_rs.mark_size) == 180,
       f"{_mk_rs.marks}/{_mk_rs.mark_size}")
-check("点多时一开就给出提醒",
-      "30,000" in _mk_dlg.mark_hint.text() or "建议不要开启" in _mk_dlg.mark_hint.text(),
+check("超过上限时明说会取消显示",
+      "超过最大显示数量" in _mk_dlg.mark_hint.text()
+      and "取消显示标记" in _mk_dlg.mark_hint.text()
+      and "30,000" in _mk_dlg.mark_hint.text(),
       _mk_dlg.mark_hint.text())
 _mk_dlg.marks_chk.setChecked(False)
-check("关掉开关后提示换成中性文案",
-      "建议不要开启" not in _mk_dlg.mark_hint.text(),
+check("提示不随勾选变化（反正都要取消）",
+      "取消显示标记" in _mk_dlg.mark_hint.text(),
       _mk_dlg.mark_hint.text())
 check("勾掉开关就走 result_style",
       _mk_dlg.result_style().marks is False, "")
+# 提示按"应用范围"报点数：本格不多、整区超了，也要说会取消
+_mk_dlg3 = cv.StyleDialog(cv.PlotStyle(marks=True), points=100,
+                          scope_points={"sub": 100, "area": 9999, "all": 9999})
+check("点数按当前应用范围报（默认所有绘图区 → 会取消）",
+      "取消显示" in _mk_dlg3.mark_hint.text(), _mk_dlg3.mark_hint.text())
+_mk_dlg3.scope.setCurrentIndex(_mk_dlg3.scope.findData("sub"))
+check("切到当前子图就不劝退",
+      "取消显示" not in _mk_dlg3.mark_hint.text(), _mk_dlg3.mark_hint.text())
 _mk_dlg2 = cv.StyleDialog(cv.PlotStyle(marks=True), points=500)
 check("点不多时不劝退",
       "建议不要开启" not in _mk_dlg2.mark_hint.text(),
       _mk_dlg2.mark_hint.text())
+
+# 改标记样式不能动缩放：用户放大看细节，改个形状就跳回全局很烦
+_sp_y = cv.SubPlot()
+_sp_y.canvas.resize(500, 300)
+_yx = np.arange(100, dtype=float)
+_sp_y.canvas.set_curve("y1", _yx, np.sin(_yx / 6.0) + 2.0, "#d93b3b", "Y1", mark="s")
+_sp_y.canvas.apply_style(cv.PlotStyle(marks=False))
+_sp_y.canvas._plot.vb.setRange(yRange=(0.5, 1.5), padding=0, disableAutoRange=True)
+_y_saved = _sp_y.canvas.y_view()
+_sp_y.set_style(cv.PlotStyle(marks=True, mark_size=180.0))
+check("改标记样式不重置纵轴范围",
+      abs(_sp_y.canvas.y_view()[0] - _y_saved[0]) < 1e-9
+      and abs(_sp_y.canvas.y_view()[1] - _y_saved[1]) < 1e-9,
+      f"{_sp_y.canvas.y_view()} vs {_y_saved}")
+_sp_y.set_style(cv.PlotStyle(marks=True, mark_size=180.0, log_y=True))
+check("切对数轴才重新按数据算范围（自动量程重新打开）",
+      bool(_sp_y.canvas._plot.vb.autoRangeEnabled()[1]),
+      str(_sp_y.canvas._plot.vb.autoRangeEnabled()))
+check("标记大小按线宽 2.7 倍给（比原来大一半）",
+      abs(_mk_base - _mk_cv._base_lw() * 2.7) < 0.01,
+      f"{_mk_base} vs {_mk_cv._base_lw() * 2.7}")
+_sp_y.deleteLater()
 
 _mk_csd = cv.CurveStyleDialog("Alt", "#123456", "dash")
 check("曲线样式默认取第一档形状（不传时为空心圆）",
