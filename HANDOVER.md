@@ -564,6 +564,59 @@ pyqtgraph 0.14 的 `PlotDataItem` 没有 `symbolStride`（0.12 有过，现已�
 
 版本 1.2.3 → 1.2.4。仍未打包。
 
+### v99：标记改用自带 symbol，去掉抽样（1.2.5）
+
+v98 的"每条曲线单独一层 `ScatterPlotItem`"被用户否掉：
+
+> 我觉还是要用 PlotDataItem 自带的 symbol，不用开发每隔 N 点标记，这样更简单
+> 直接一些，当点太多时，提醒用户不要开启标记就行了。
+
+同时报了一个 bug：**更改曲线里添加曲线后，新曲线的形状没有轮流分配**。
+
+**1. 画法回退到 item 自带 symbol**
+- 删掉 `_marks_layer` / `_mark_layer()` / `_refresh_mark_layer()` / `_apply_marks()`，
+  改为 `_apply_symbol(key)` + `_apply_symbols()`：`setSymbol / setSymbolSize /
+  setSymbolBrush / setSymbolPen`（pyqtgraph 0.14 这几个 setter 都在；
+  `setSymbol(None)` 就是清空，`setData` **不会**把 symbol 冲掉，已实测）。
+- 好处在"自动同步"：归一化/堆叠/独立轴走 `_set_display`、显隐走 item 自己、
+  切主题走 `apply_style`，都不再需要单独维护一份标记层；`hide_curve` 也就
+  不用再藏散点。`set_curve` / `_set_display` 末尾各补一刀 `_apply_symbol`。
+- 删掉 `PlotStyle.mark_stride` 与对话框「标记间隔」。旧工程多出来的键由
+  `fields(PlotStyle)` 过滤，读不进来也不报错。
+
+**2. 形状轮流分配（bug）**
+- `SubPlot._mark_of()` 的兜底从"按 `_curves` 下标取 `_MARK_CYCLE[i % 7]`"
+  改成"**只在本格还没被占用的形状里轮换**"（`taken` 取 `_mark` 里非空值，
+  `i` 数前面还有几条"自动"曲线）。下标法会和已有形状撞车，这是 bug 的主因。
+- `CurveConfigDialog._y_add()`：新加曲线若没形状 **或形状和本格已有曲线重复**，
+  立即 `_next_free_mark(used)` 定一个——别组数据的形状也是各自从空心圆
+  发起来的，两组混在一格就是一片同款圆点。
+- `apply_curve_config()`：Y 页选「（自动）」的行，应用时当场落成具体形状
+  （本格没用过的），写回 `Series.mark`，下次开窗看到的就不再是"自动"。
+- 新增 `_next_free_mark(used)`（模块级）：七个形状全被占就按已用数量错开。
+
+**3. 点太密的提醒（代替自动抽样）**
+- `MARK_POINT_WARN = 3000`：每个采样点都画，几千个点挤在几百像素里就是一条
+  粗带。3000 ≈ "一格 800~1200px 宽时曲线比像素还密"。
+- `PlotCanvas.visible_point_count()` 统计本格可见曲线的采样点数；
+  `open_style_dialog()` 把它传给 `StyleDialog(points=...)`：
+  - 对话框在「标记大小」下面多一行 hint：点多且勾着开关时用 `#d9822b` 写明
+    "标记会叠成一条粗带，缩放也会变慢，建议不要开启"；没勾时用灰字，
+    点不多时只写"形状逐条在「更改曲线 → Y 轴」里改"；
+  - 确定后状态栏再提示一次（按应用范围汇总点数），不弹模态框。
+- 实测 12 万点：开标记一次 938ms、关掉 281ms，所以提醒只给建议、不做拦截。
+
+**4. 已知边界（不变）**
+3D 视图仍不画数据点标记（另一套渲染路径、没有 `PlotStyle`）。
+
+**selftest 871 → 878**：整段 63 重写——默认值、`_mark_parts`、`_next_free_mark`、
+关着不带 symbol、打开后 symbol 落在 item 上且没有 `_marks_layer`、实心填色/空心
+描边、大小口径与 200% 加倍、`_set_display` 后 symbol 还在、点数统计与隐藏不计入、
+关掉清 symbol / 再开还原、自动形状本格内不重样、删曲线无残余、对话框读数与
+点数提醒文案、`CurveStyleDialog` 兼容；65 段加"选「自动」会落成本格没用过的形状"。
+
+版本 1.2.4 → 1.2.5。仍未打包。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：

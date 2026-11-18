@@ -178,7 +178,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.4"      # 1.2.4：数据点标记（总开关 + 逐条形状/大小/间隔）
+APP_VERSION = "1.2.5"      # 1.2.5：标记改用 PlotDataItem 自带 symbol，点太密时提示
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -374,6 +374,10 @@ MARKER_STYLES = (
     ("十字", "+"),
 )
 MARK_UNSET = "（自动）"          # 下拉里"交给自动分配"那一项
+# 点太密就别开数据点标记了：每个采样点都画一个 symbol，几千个点挤在
+# 几百像素里就叠成一条粗带，缩放也跟着变慢。超过这个数就在样式对话框里提醒。
+# 3000 是"曲线比像素还密"的大致界限（一格通常 800~1200px 宽）。
+MARK_POINT_WARN = 3000
 _MARK_KEYS = tuple(k for _t, k in MARKER_STYLES)   # 校验用：认不认得出这个形状
 # 自动分配的顺序：空心圆/方块/三角比实心圆更"透气"，密集数据下先给它们
 _MARK_CYCLE = ("o_open", "s", "t", "d", "o", "x", "+")
@@ -386,6 +390,18 @@ def _mark_parts(mark: str) -> tuple[str, bool]:
     if mark.endswith("_open"):
         return (mark[:-5] or "o"), False
     return mark, True
+
+
+def _next_free_mark(used) -> str:
+    """在"已经被占用"的形状里挑一个还没用过的，按 _MARK_CYCLE 顺序轮换。
+
+    七个形状全被占了就按已用数量错开——总比所有曲线挤在一个圆上好。
+    """
+    used = {m for m in used if m}
+    for m in _MARK_CYCLE:
+        if m not in used:
+            return m
+    return _MARK_CYCLE[len(used) % len(_MARK_CYCLE)]
 
 
 # 底部 AB 统计表的列（标题, 字段名）
@@ -2057,9 +2073,6 @@ class PlotCanvas(pg.PlotWidget):
         self._color: dict[str, str] = {}
         self._lstyle: dict[str, str] = {}               # key -> 线型
         self._mark: dict[str, str] = {}                 # key -> 标记形状
-        # 数据点标记单独一层：PlotDataItem 自己的 symbol 撑不起"每隔 N 点"
-        # （0.14 没有 symbolStride），也不能按原始采样点定位，所以另铺散点。
-        self._marks_layer: dict[str, pg.ScatterPlotItem] = {}
         self._yrange: dict[str, tuple[float, float]] = {}
         self._xrange: dict[str, tuple[float, float]] = {}
         self._drawn: dict[str, tuple] = {}   # key -> 上次喂进来的 (横轴, 颜色, 名, 组名)
@@ -2587,7 +2600,7 @@ class PlotCanvas(pg.PlotWidget):
         if log_now:
             self._plot.enableAutoRange(axis="y")
         self._apply_pens()
-        self._apply_marks()          # 数据点标记：开关/形状/大小都跟着样式重铺
+        self._apply_symbols()        # 数据点标记：开关/形状/大小都跟着样式重设
         self._refresh_vline_pens()   # 标记竖线宽随子图尺寸/样式更新
 
     def refresh_theme(self) -> None:
@@ -2921,6 +2934,8 @@ class PlotCanvas(pg.PlotWidget):
             item.setPen(self._pen(k))
 
     # -- 数据点标记 ----------------------------------------------------
+    # 直接用 PlotDataItem 自带的 symbol：一个 item 一条曲线，开关/形状/大小
+    # 都随 setData 一起走，不用另铺散点层，也不必维护"图层跟显隐"。
     def eff_mark_size(self) -> float:
         """标记直径（px）：跟线宽用同一条缩放曲线，多格布局下大小才协调。"""
         # 1.8 倍线宽：100% 时约 6~7px，方形/三角/菱形一眼能分；
@@ -2929,83 +2944,51 @@ class PlotCanvas(pg.PlotWidget):
                               * self._style.mark_size / 100.0, 2))
 
     def _mark_of(self, key: str) -> str:
-        """这条曲线该画什么形状：设过就用，没设过按本格顺序轮换。
+        """这条曲线该画什么形状：显式设过就用，没设过在本格里轮换。
 
-        轮换是为了"同一格里绝不撞形状"：派生/频谱这类后建的曲线来不及
-        走 _assign_colors，也不能让它们全挤在同一个空心圆上。
+        轮换只在"没被显式占用的形状"里转，所以后加进来的曲线（更改曲线里
+        添加、派生、频谱……来不及走 _assign_colors）也不会全挤在同一个
+        空心圆上。排在前面的自动曲线先挑，去掉一条不会让后面的全体跳档。
         """
         m = self._mark.get(key)
         if m:
             return m
         keys = list(self._curves)
-        i = keys.index(key) if key in keys else 0
-        return _MARK_CYCLE[i % len(_MARK_CYCLE)]
+        pos = keys.index(key) if key in keys else 0
+        taken = {self._mark.get(k) for k in keys if self._mark.get(k)}
+        free = [s for s in _MARK_CYCLE if s not in taken] or list(_MARK_CYCLE)
+        i = sum(1 for k in keys[:pos] if not self._mark.get(k))
+        return free[i % len(free)]
 
-    def _mark_layer(self, key: str) -> pg.ScatterPlotItem:
-        """标记图层（按需新建）：压在曲线之上、悬停点/读数之下。"""
-        sc = self._marks_layer.get(key)
-        if sc is None:
-            sc = pg.ScatterPlotItem()
-            sc.setZValue(6)
-            self.addItem(sc, ignoreBounds=True)
-            self._marks_layer[key] = sc
-        return sc
-
-    def _refresh_mark_layer(self, key: str) -> None:
-        """按当前显示值重铺一条曲线的标记点。
-
-        用 _disp（归一化/堆叠后的 y）而不是原始 y：否则一开"归一化 0-1"，
-        标记就留在旧位置，和曲线分家。
-        """
-        pair = self._data.get(key)
-        disp = self._disp.get(key)
-        if not self._style.marks or pair is None or disp is None:
-            sc = self._marks_layer.get(key)
-            if sc is not None:
-                sc.setVisible(False)
-            return
-        x = np.asarray(pair[0], dtype=float)
-        y = np.asarray(disp, dtype=float)
-        n = min(x.size, y.size)
-        if n == 0:
-            sc = self._marks_layer.get(key)
-            if sc is not None:
-                sc.setVisible(False)
-            return
-        x, y = x[:n], y[:n]
-        stride = max(1, int(self._style.mark_stride))
-        # 兜底：几万个点时按"至多 6000 个标记"自动加间隔。用户设的间隔更小
-        # 也顶不过这条——否则一开开关就是几十万个散点，缩放直接卡住。
-        if n / stride > 6000:
-            stride = max(stride, int(np.ceil(n / 6000.0)))
-        idx = np.arange(0, n, stride)
-        keep = np.isfinite(y[idx])
-        idx = idx[keep]
-        sc = self._mark_layer(key)
-        color = QColor(self._color.get(key, PALETTE[0]))
-        symbol, filled = _mark_parts(self._mark_of(key))
-        sc.setData(x=x[idx], y=y[idx], symbol=symbol,
-                   size=self.eff_mark_size(),
-                   brush=pg.mkBrush(color if filled else None),
-                   pen=pg.mkPen(MARKER_OUTLINE if filled else color,
-                                width=max(1.0, self._rel_lw() * 0.8)))
-        # 跟着曲线的显隐走：改样式时别把已经隐藏的曲线又把点画回来
+    def _apply_symbol(self, key: str) -> None:
+        """把当前标记样式落到一条曲线上；总开关关掉就是清空 symbol。"""
         item = self._curves.get(key)
-        sc.setVisible(item is not None and item.isVisible())
+        if item is None:
+            return
+        if not self._style.marks:
+            if item.opts.get("symbol") is not None:
+                item.setSymbol(None)
+            return
+        symbol, filled = _mark_parts(self._mark_of(key))
+        color = QColor(self._color.get(key, PALETTE[0]))
+        item.setSymbol(symbol)
+        item.setSymbolSize(self.eff_mark_size())
+        item.setSymbolBrush(pg.mkBrush(color if filled else None))
+        item.setSymbolPen(pg.mkPen(MARKER_OUTLINE if filled else color,
+                                  width=max(1.0, self._rel_lw() * 0.8)))
 
-    def _apply_marks(self) -> None:
-        """总开关落地：开则按当前样式重铺全部标记，关则整层藏起来。"""
-        for key in list(self._marks_layer):
-            if key not in self._curves:
-                sc = self._marks_layer.pop(key)
-                self.removeItem(sc)
-        for key in self._curves:
-            if self._style.marks:
-                self._refresh_mark_layer(key)
-            else:
-                sc = self._marks_layer.get(key)
-                if sc is not None:
-                    sc.setVisible(False)
+    def _apply_symbols(self) -> None:
+        for key in list(self._curves):
+            self._apply_symbol(key)
+
+    def visible_point_count(self) -> int:
+        """本格可见曲线的采样点总数：数据点标记的规模，用来判断"会不会糊"。"""
+        total = 0
+        for key, item in self._curves.items():
+            pair = self._data.get(key)
+            if pair is not None and item.isVisible():
+                total += int(np.asarray(pair[0]).size)
+        return total
 
     def set_curve(
         self, key: str, x: np.ndarray, y: np.ndarray, color: str,
@@ -3058,8 +3041,9 @@ class PlotCanvas(pg.PlotWidget):
         # 拿它算读数会在窗口边缘取错点。
         self._data[key] = (x, y)
         self._disp[key] = yd_src
-        # 标记点铺在 _disp 上，必须等它落好再铺（否则第一次喂数据时还是旧值）
-        self._refresh_mark_layer(key)
+        # setData 之后补一刀 symbol：新 item 还没设过，旧 item 也可能因为
+        # 形状/大小/开关变了要与时俱进。
+        self._apply_symbol(key)
         finite = yd_src[np.isfinite(yd_src)]
         if finite.size:
             self._yrange[key] = (float(finite.min()), float(finite.max()))
@@ -3136,7 +3120,7 @@ class PlotCanvas(pg.PlotWidget):
             xd, yd = x, disp
         item.setData(xd, yd, pen=self._pen(key))
         self._disp[key] = np.asarray(disp, dtype=float)
-        self._refresh_mark_layer(key)
+        self._apply_symbol(key)
         finite = disp[np.isfinite(disp)]
         if finite.size:
             self._yrange[key] = (float(finite.min()), float(finite.max()))
@@ -3220,17 +3204,13 @@ class PlotCanvas(pg.PlotWidget):
         item = self._curves.get(key)
         if item is not None and not item.isVisible():
             item.setVisible(True)
-        if self._style.marks:
-            self._refresh_mark_layer(key)
+            self._apply_symbol(key)      # 形状可能在这期间被改过
 
     def hide_curve(self, key: str) -> None:
         """只切可见性，量程缓存留着——再勾回来时不必重新切片。"""
         item = self._curves.get(key)
         if item is not None:
             item.setVisible(False)
-        sc = self._marks_layer.get(key)
-        if sc is not None:
-            sc.setVisible(False)
 
     def drop_curves(self, keys: set[str] | None = None) -> None:
         """删掉曲线（会话结束/组被移除时）。keys 为 None 表示全删。"""
@@ -3239,9 +3219,6 @@ class PlotCanvas(pg.PlotWidget):
             item = self._curves.pop(k, None)
             if item is not None:
                 self.removeItem(item)
-            sc = self._marks_layer.pop(k, None)
-            if sc is not None:
-                self.removeItem(sc)
             self._meta.pop(k, None)
             self._color.pop(k, None)
             self._lstyle.pop(k, None)
@@ -6097,6 +6074,14 @@ class CurveConfigDialog(QDialog):
             if hit is None:
                 return
             g, s = hit
+            # 新加进来的曲线：没形状的要定一个，形状撞了也要换——别组数据是
+            # 各自从"空心圆"发起来的，两组混在一格就全是同一个 symbol。
+            used = {str(e.get("mark") or "") for e in self.y_entries
+                    if not e["deleted"]}
+            used |= {t.mark for gr in self.sp._groups for t in gr.series
+                     if t.mark and t.key in self.sp.visible}
+            if not s.mark or s.mark in used:
+                s.mark = _next_free_mark(used)
             self._y_add_row(key, f"{g.tag}/{s.name}" if g.tag else s.name,
                             s.color, s.lstyle, False, True, s.mark)
             self._sync_y_count()
@@ -7237,6 +7222,14 @@ class SubPlot(QFrame):
         new_hidden: set[str] = set()
         new_indep: set[str] = set()
         touched_styles: set[str] = set()
+        # 标记形状"本格内轮流用"：留空（下拉选"自动"）的当场补一个本格还
+        # 没用过的，否则新添加的曲线会和已有曲线挤在同一个 symbol 上。
+        used_marks = {str(r.get("mark") or "") for r in y_rows if r.get("mark")}
+        for row in y_rows:
+            if row.get("deleted") or row.get("mark"):
+                continue
+            row["mark"] = _next_free_mark(used_marks)
+            used_marks.add(row["mark"])
         for row in y_rows:
             key = row["key"]
             if row.get("deleted"):
@@ -9693,7 +9686,8 @@ class StyleDialog(QDialog):
     """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽。"""
 
     def __init__(self, style: PlotStyle, parent: QWidget | None = None,
-                 scopes: tuple[str, ...] = ("sub", "area", "all")) -> None:
+                 scopes: tuple[str, ...] = ("sub", "area", "all"),
+                 points: int = 0) -> None:
         super().__init__(parent)
         self.setWindowTitle("绘图样式")
         self.setMinimumWidth(360)
@@ -9796,13 +9790,13 @@ class StyleDialog(QDialog):
         self.lw_spin.setMaximumWidth(110)
         form.addRow("曲线线宽", self.lw_spin)
 
-        # 数据点标记：这里只有"画不画 / 多大 / 多密"，形状逐条在
+        # 数据点标记：这里只有"画不画 / 多大"，形状逐条在
         # 「更改曲线 → Y 轴」里定——和颜色一样，形状是曲线自己的身份。
         self.marks_chk = chk(
             "显示数据点标记", style.marks,
             "在每条曲线的采样点上打标记。\n"
-            "形状逐条不同，可在这条曲线的「曲线样式」里改；\n"
-            "点特别密时程序会自动拉大间隔，不会卡在几十万个散点上。")
+            "形状逐条不同，可在这条曲线的「曲线样式」里改。\n"
+            "每个采样点都画：点很密时标记会叠成一条粗带，就别开了。")
         form.addRow("数据点", self.marks_chk)
 
         self.mark_size_spin = QSpinBox()
@@ -9814,15 +9808,16 @@ class StyleDialog(QDialog):
         self.mark_size_spin.setMaximumWidth(110)
         form.addRow("标记大小", self.mark_size_spin)
 
-        self.mark_stride_spin = QSpinBox()
-        self.mark_stride_spin.setRange(1, 500)
-        self.mark_stride_spin.setValue(max(1, int(style.mark_stride)))
-        self.mark_stride_spin.setSuffix(" 点")
-        self.mark_stride_spin.setToolTip(
-            "每隔几个采样点画一个标记。1 = 每个点都画；\n"
-            "数据几万行时调大一些，线才不会糊成一条带子。")
-        self.mark_stride_spin.setMaximumWidth(110)
-        form.addRow("标记间隔", self.mark_stride_spin)
+        # 点数提醒：和"标记大小"同一行右侧，勾上开关且点太密时变醒目色。
+        # 不弹窗打扰——用户在试开关，弹一次就够了，剩下的交给这句话。
+        self.mark_hint = QLabel("", self)
+        self.mark_hint.setWordWrap(True)
+        self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        form.addRow("", self.mark_hint)
+        self.marks_chk.toggled.connect(self._sync_mark_hint)
+        self._dense = points > MARK_POINT_WARN
+        self._points = points
+        self._sync_mark_hint()
 
         self.scope = QComboBox()
         names = {"sub": "当前子图", "area": "整个绘图区", "all": "所有绘图区"}
@@ -9844,6 +9839,24 @@ class StyleDialog(QDialog):
         lay.addSpacing(4)
         lay.addWidget(box)
 
+    def _sync_mark_hint(self) -> None:
+        """点数提醒：只在勾着开关且点太密时显醒目色，其余时候说明去哪改形状。"""
+        dense = getattr(self, "_dense", False)
+        pts = getattr(self, "_points", 0)
+        if dense and self.marks_chk.isChecked():
+            self.mark_hint.setText(
+                f"当前子图约 {pts:,} 个点，标记会叠成一条粗带，"
+                f"缩放也会变慢，建议不要开启")
+            self.mark_hint.setStyleSheet("color:#d9822b; font-size:11px;")
+        elif dense:
+            self.mark_hint.setText(
+                f"当前子图约 {pts:,} 个点，开标记会叠在一起，"
+                f"一般不建议开")
+            self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        else:
+            self.mark_hint.setText("形状逐条在「更改曲线 → Y 轴」里改")
+            self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+
     def result_style(self) -> PlotStyle:
         fam = self.font_combo.currentData() or ""
         return PlotStyle(
@@ -9861,7 +9874,6 @@ class StyleDialog(QDialog):
             legend_tag=self.legend_tag.isChecked(),
             marks=self.marks_chk.isChecked(),
             mark_size=float(self.mark_size_spin.value()),
-            mark_stride=int(self.mark_stride_spin.value()),
         )
 
     def scope_value(self) -> str:
@@ -11024,7 +11036,8 @@ class MainWindow(QMainWindow):
         sp = prefer or a.active or (a.subplots[0] if a.subplots else None)
         if sp is None:
             return
-        dlg = StyleDialog(sp.pstyle, self)
+        pts = sp.canvas.visible_point_count()
+        dlg = StyleDialog(sp.pstyle, self, points=pts)
         if dlg.exec() != QDialog.Accepted:
             return
         style = dlg.result_style()
@@ -11036,6 +11049,20 @@ class MainWindow(QMainWindow):
         else:
             for ar in self.areas():
                 ar.apply_style(style)
+        if style.marks:
+            # 开了标记又点多：说清代价，让用户自己决定要不要留
+            where = {"sub": "本子图", "area": "本绘图区", "all": "全部绘图区"}[scope]
+            total = (pts if scope == "sub"
+                     else sum(x.canvas.visible_point_count()
+                              for ar in ([a] if scope == "area" else self.areas())
+                              for x in ar.subplots))
+            if total > MARK_POINT_WARN:
+                self._flash(
+                    f"已开启数据点标记，但{where}共约 {total:,} 个采样点，"
+                    f"标记会叠成一条粗带、缩放也会变慢，建议关掉",
+                    10000,
+                )
+                return
         self._flash(
             f"样式已更新（{ {'sub':'当前子图','area':'整个绘图区','all':'所有绘图区'}[scope] }）",
             5000,
