@@ -5235,6 +5235,16 @@ try:
           _delbtn65 is not None
           and dlg65.table.columnWidth(cv.CC_DEL) >= _delbtn65.minimumWidth() + 12,
           f"col={dlg65.table.columnWidth(cv.CC_DEL)}")
+    _hdr65 = dlg65.table.horizontalHeader()
+    check("更改曲线各列均 Interactive、无 Stretch（拖一列不挤窄别列）",
+          not _hdr65.stretchLastSection()
+          and all(_hdr65.sectionResizeMode(c) == cv.QHeaderView.Interactive
+                  for c in range(dlg65.table.columnCount())),
+          f"stretchLast={_hdr65.stretchLastSection()}"
+          f"/{[str(_hdr65.sectionResizeMode(c)) for c in range(dlg65.table.columnCount())]}")
+    check("Y 轴列给足初始宽度（下拉框不再被挤成窄条）",
+          dlg65.table.columnWidth(cv.CC_Y) >= 150,
+          f"Y 列宽={dlg65.table.columnWidth(cv.CC_Y)}")
     # 基准横轴：仍是"设置横轴"那套候选
     _xroll = dlg65.x_base.findData("Roll")
     check("基准横轴候选含数据列名 Roll", _xroll >= 0, str(_xroll))

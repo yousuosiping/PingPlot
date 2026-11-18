@@ -182,7 +182,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.11"     # 1.2.11：自定义数据可设X轴、更改曲线加图例名列、自定义纵轴标题自动留宽
+APP_VERSION = "1.2.12"     # 1.2.12：更改曲线各列宽均固定可拖动、Y轴给足初始宽度不再被挤
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -6293,7 +6293,7 @@ class CurveConfigDialog(QDialog):
         super().__init__(parent)
         self.sp = sp
         self.setWindowTitle(f"更改曲线 — {sp.display_name()}")
-        self.resize(960, 560)
+        self.resize(1100, 560)
         self.setMinimumSize(780, 420)
 
         root = QVBoxLayout(self)
@@ -6324,12 +6324,19 @@ class CurveConfigDialog(QDialog):
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionMode(QTableWidget.NoSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.horizontalHeader().setSectionResizeMode(CC_Y, QHeaderView.Stretch)
+        hh = self.table.horizontalHeader()
+        # 全部列统一 Interactive：拖哪一列只改那一列，绝不挤窄别的列。
+        # 旧版把 Y 轴设成 Stretch，它只能吸收"剩余宽度"——其余列一占满，
+        # 打开时 Y 轴就只剩 ~60px，且拖动任意列都会把它越挤越窄。现在给
+        # Y 轴固定初始宽度（够放下下拉框），窗口同步加宽以容纳所有列。
+        hh.setStretchLastSection(False)
         # 删除列要留出按钮 + 单元格内边距：高分屏上少 12px 就开始截字
         for col, width in ((CC_SHOW, 46), (CC_GROUP, 168), (CC_X, 150),
-                           (CC_LEGEND, 130), (CC_COLOR, 46), (CC_LINE, 104),
-                           (CC_MARK, 96), (CC_INDEP, 60), (CC_DEL, 78)):
-            self.table.setColumnWidth(col, width)
+                           (CC_Y, 168), (CC_LEGEND, 130), (CC_COLOR, 46),
+                           (CC_LINE, 104), (CC_MARK, 96), (CC_INDEP, 60),
+                           (CC_DEL, 78)):
+            hh.setSectionResizeMode(col, QHeaderView.Interactive)
+            hh.resizeSection(col, width)
         root.addWidget(self.table, 1)
 
         bar = QHBoxLayout()
