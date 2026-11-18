@@ -3737,11 +3737,12 @@ try:
           spin45.value() == 2 and a45.rows == 2,
           f"{spin45.value()}/{a45.rows}")
 
-    check("左侧文件树靠左（无缩进、文件名列吃掉剩余宽度）",
+    check("左侧文件树靠左（无缩进、三列都能用鼠标拖动调宽）",
           w45.file_tree.indentation() == 0
-          and w45.file_tree.header().sectionResizeMode(0) == cv.QHeaderView.Stretch,
+          and all(w45.file_tree.header().sectionResizeMode(c)
+                  == cv.QHeaderView.Interactive for c in range(3)),
           f"{w45.file_tree.indentation()}"
-          f"/{w45.file_tree.header().sectionResizeMode(0)}")
+          f"/{[w45.file_tree.header().sectionResizeMode(c) for c in range(3)]}")
     check("工作区组名/列名完全靠左（缩进 0、组名无 4 空格）",
           w45.tree.indentation() == 0
           and all("    (" not in w45.tree.topLevelItem(i).text(0)

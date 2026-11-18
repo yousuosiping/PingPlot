@@ -182,7 +182,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.9"      # 1.2.9：文件区加修改时间列、添加曲线改成一行两列下拉、换主题提速、独立轴留边
+APP_VERSION = "1.2.10"     # 1.2.10：文件区三列恢复为可用鼠标拖动调宽
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -10903,15 +10903,16 @@ class MainWindow(QMainWindow):
         self.file_tree.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.file_tree.setIndentation(0)
         self.file_tree.setIconSize(QSize(14, 14))
-        # 文件名吃掉剩下的宽度；大小/时间给固定宽度。用 ResizeToContents 时
-        # Qt 会把"修改时间"这个表头本身算进列宽，文件名反被挤到一百出头。
+        # 三列都允许鼠标拖动调整宽度（上一版设成 Stretch/Fixed，三种模式都拖不动）。
+        # 用 ResizeToContents 会把"修改时间"表头本身算进列宽、把文件名挤到一百出头，
+        # 所以大小/时间给固定初值，文件名列在显示后按视口宽度补一次（见 _fit_file_columns）。
         _fhead = self.file_tree.header()
         _fhead.setStretchLastSection(False)
-        _fhead.setSectionResizeMode(0, QHeaderView.Stretch)
-        _fhead.setSectionResizeMode(1, QHeaderView.Fixed)
-        _fhead.setSectionResizeMode(2, QHeaderView.Fixed)
+        for _c in range(3):
+            _fhead.setSectionResizeMode(_c, QHeaderView.Interactive)
         self.file_tree.setColumnWidth(1, 62)
         self.file_tree.setColumnWidth(2, 88)
+        QTimer.singleShot(0, self._fit_file_columns)
         self.file_tree.itemDoubleClicked.connect(self._open_file_item)
         self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.file_tree.customContextMenuRequested.connect(self._on_file_menu)
@@ -10987,6 +10988,16 @@ class MainWindow(QMainWindow):
         self._side_lay = lay
         lay.addWidget(vsplit, 1)
         return panel
+
+    def _fit_file_columns(self) -> None:
+        """首次显示时让文件名列吃掉剩余宽度；用户之后拖过的宽度不再动。"""
+        if getattr(self, "_file_cols_fitted", False):
+            return
+        view = self.file_tree.viewport().width()
+        used = self.file_tree.columnWidth(1) + self.file_tree.columnWidth(2)
+        if view > used:
+            self.file_tree.setColumnWidth(0, view - used - 2)
+            self._file_cols_fitted = True
 
     # -- 顶部菜单栏（文件 / 绘图样式 / 导出图片 / 视图）------------------
     def _build_menubar(self) -> None:
