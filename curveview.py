@@ -181,7 +181,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.7"      # 1.2.7：更改曲线合成一张表（逐条横轴）、更改标题、标记随视野实时显示、图例画形状
+APP_VERSION = "1.2.8"      # 1.2.8：图例带数据名即时生效、更改曲线三列可改、添加曲线两列、加曲线让开形状
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -2639,6 +2639,9 @@ class PlotCanvas(pg.PlotWidget):
             "font-style": "italic" if style.font_italic else "normal",
         }
         self._legend.setLabelTextSize(f"{max(7, self.eff_font_pt())}pt")
+        # 图例的显示名（带不带数据名）一变就强制重建一次：签名缓存再快，
+        # 也不该让用户为了一次勾选去缩放一下图才算数。
+        self._legend_sig = ()
         self._refresh_labels()
         self.set_title(self._title)     # 标题字号跟着样式走
 
@@ -2933,8 +2936,15 @@ class PlotCanvas(pg.PlotWidget):
         # 先后两次重建的条目就会一大小小
         style_sig = (st.font_family, round(self.eff_font_pt(), 1),
                      st.font_bold, st.font_italic)
-        sig = (tag_on, style_sig,
-               tuple((k, self._meta.get(k, (k, ""))) for k, _ in items))
+        # 签名里直接放"要显示的那行字"，而不是只放 tag_on 开关：显示名的
+        # 来源有两处（开关、以及数据名本身什么时候才拿得到），只比开关时
+        # 一旦这两处不同步就会漏重建——图例看着不动，非要等下一次缩放
+        # 触发的 refresh 才刷新。
+        pairs: list[tuple[str, pg.PlotDataItem, str]] = []
+        for k, item in items:
+            name, tag = self._meta.get(k, (k, ""))
+            pairs.append((k, item, f"{tag}/{name}" if (tag_on and tag) else name))
+        sig = (style_sig, tuple((k, text) for k, _it, text in pairs))
         if sig == self._legend_sig and self._legend.isVisible() == bool(items):
             return
         self._legend_sig = sig
@@ -2942,9 +2952,8 @@ class PlotCanvas(pg.PlotWidget):
         if not items:
             self._legend.setVisible(False)
             return
-        for k, item in items:
-            name, tag = self._meta.get(k, (k, ""))
-            self._legend.addItem(item, f"{tag}/{name}" if (tag_on and tag) else name)
+        for _k, item, text in pairs:
+            self._legend.addItem(item, text)
         # 图例文字的字体/字形/字号。注意 LabelItem.setText 只认
         # family / size / bold / italic 这四个键（"font-family" 那种
         # CSS 键名放进去永远不渲染）；且 opts 改完必须重新 setText
@@ -2958,6 +2967,12 @@ class PlotCanvas(pg.PlotWidget):
             label.setAttr("italic", bool(st.font_italic))
             label.setText(label.text)
         self._legend.setVisible(True)
+        # 文字变长变短都要立刻重排：只靠 update() 时，图例盒子的尺寸有时
+        # 要等下一次视野变化才跟着改，看着就像"设置没生效"。
+        layout = getattr(self._legend, "layout", None)
+        if layout is not None:
+            layout.activate()
+        self._legend.update()
 
     def set_title(self, text: str) -> None:
         """子图标题。默认空——不显示"子图 3"这种占位字样，只在人工命名后出现。"""
@@ -4650,6 +4665,94 @@ class AxisDialog(QDialog):
         self.accept()
 
 
+class AddCurveDialog(QDialog):
+    """添加曲线：两列摆开「数据组 / 列名」，一眼看清哪条来自哪个文件。
+
+    以前把"组名/列名"拼成一行塞进单列列表，长文件名一长，列名就被挤没了；
+    分成两列后，组名归组名、列名归列名，筛选框两列都认。
+    """
+
+    def __init__(self, rows: list[tuple[str, str, str]],
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("添加曲线")
+        self.resize(430, 460)
+        self.setMinimumSize(340, 300)
+        self.selected = ""
+        self._rows = list(rows)          # (数据组, 列名, key)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+
+        self.edit = QLineEdit(self)
+        self.edit.setPlaceholderText("输入关键字筛选…（组名、列名都认；回车选第一条）")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(self._populate)
+        self.edit.returnPressed.connect(self._accept)
+        lay.addWidget(self.edit)
+
+        self.table = QTableWidget(0, 2, self)
+        self.table.setHorizontalHeaderLabels(["数据组", "列名"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setShowGrid(False)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.itemDoubleClicked.connect(lambda _i: self._accept())
+        lay.addWidget(self.table, 1)
+
+        self.count_label = QLabel("", self)
+        self.count_label.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(self.count_label)
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self._accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._populate()
+        self.edit.setFocus()
+
+    def _populate(self, _text: str = "") -> None:
+        key = self.edit.text().strip().lower()
+        keep = self.table.currentRow()
+        self.table.setRowCount(0)
+        shown = 0
+        for tag, name, val in self._rows:
+            if key and key not in f"{tag} {name}".lower():
+                continue
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            gcell = QTableWidgetItem(tag)
+            gcell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            gcell.setToolTip(tag)
+            ncell = QTableWidgetItem(name)
+            ncell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            ncell.setData(Qt.UserRole, val)
+            self.table.setItem(row, 0, gcell)
+            self.table.setItem(row, 1, ncell)
+            shown += 1
+        self.count_label.setText(f"共 {shown} 条候选")
+        if self.table.rowCount():
+            self.table.selectRow(min(max(0, keep), self.table.rowCount() - 1))
+        else:
+            self.table.clearSelection()
+
+    def _accept(self) -> None:
+        row = self.table.currentRow()
+        if row < 0 and self.table.rowCount():
+            row = 0
+        if row >= 0:
+            cell = self.table.item(row, 1)
+            if cell is not None:
+                self.selected = str(cell.data(Qt.UserRole) or "")
+        if self.selected:
+            self.accept()
+
+
 # ------------------------------------------------------------------ 曲线样式 / 数据筛选
 
 
@@ -6148,7 +6251,8 @@ class CurveConfigDialog(QDialog):
         root.addLayout(bar)
 
         tip = QLabel("“显示”取消勾选＝隐藏（仍在表里，可随时勾回）；“删除”才真正"
-                     "从本子图移除。X 轴逐条可选，“跟随子图”= 用上排那个基准横轴。"
+                     "从本子图移除。「数据组 / 列名 / X 轴」三列点开就能改，改完"
+                     "整行换成那条曲线；X 轴选「跟随子图」= 用上排那个基准横轴。"
                      "颜色/线型/标记是整条曲线的属性，别处引用到同一条也会跟着变。",
                      self)
         tip.setWordWrap(True)
@@ -6197,25 +6301,30 @@ class CurveConfigDialog(QDialog):
         self.table.setItem(row, CC_SHOW, chk)
         entry["chk"] = chk
 
-        # 数据组 / Y 轴：两个静止的文本格。列名不再和组名前缀黏在一起
-        grp = QTableWidgetItem(g.tag or g.short)
-        grp.setToolTip(f"{g.path}\n{len(g.series)} 列")
-        grp.setFlags(Qt.ItemIsEnabled)
-        self.table.setItem(row, CC_GROUP, grp)
-        col = QTableWidgetItem(s.name)
-        col.setToolTip(f"{len(s)} 点，范围 {s.lo:.6g} ~ {s.hi:.6g}")
-        col.setFlags(Qt.ItemIsEnabled)
-        self.table.setItem(row, CC_Y, col)
+        # 数据组 / Y 轴 / X 轴：三个都能点开改。以前前两个是死文字，选错了
+        # 只能删掉重加；现在点一下就能换文件（换同名列）或换列，整行跟着走。
+        gcombo = QComboBox()
+        for gr in (getattr(self.sp, "_groups", []) or []):
+            gcombo.addItem(gr.tag or gr.short, gr.uid)
+        gcombo.setToolTip("这条曲线来自哪个文件；换了会取该文件里的同名那一列")
+        gcombo.setCurrentIndex(max(0, gcombo.findData(g.uid)))
+        gcombo.currentIndexChanged.connect(
+            lambda _i, e=entry, c=gcombo: self._on_group_pick(e, c.currentData()))
+        self.table.setCellWidget(row, CC_GROUP, gcombo)
+        entry["gcombo"] = gcombo
+
+        ycombo = QComboBox()
+        ycombo.setToolTip("这条曲线画哪一列（纵轴数据）")
+        ycombo.currentIndexChanged.connect(
+            lambda _i, e=entry, c=ycombo: self._on_series_pick(e, c.currentData()))
+        self.table.setCellWidget(row, CC_Y, ycombo)
+        entry["ycombo"] = ycombo
 
         combo = QComboBox()
-        combo.addItem("跟随子图", None)
-        for text, val in group_x_choices(g):
-            combo.addItem(text, val)
-        idx = 0 if s.xsel is None else combo.findData(s.xsel)
-        combo.setCurrentIndex(idx if idx >= 0 else 0)
         combo.setToolTip("这条曲线的横轴列；“跟随子图”= 用上排的基准横轴")
         self.table.setCellWidget(row, CC_X, combo)
         entry["xcombo"] = combo
+        self._fill_series_combos(entry, g, s)
 
         btn = QPushButton()
         btn.setFixedSize(26, 22)
@@ -6235,6 +6344,7 @@ class CurveConfigDialog(QDialog):
             lambda _i, e=entry, c=lcombo: e.update(lstyle=c.currentData()))
         self.table.setCellWidget(row, CC_LINE, lcombo)
         entry["lstyle"] = s.lstyle
+        entry["lcombo"] = lcombo
 
         mcombo = QComboBox()
         mcombo.addItem(MARK_UNSET, "")
@@ -6246,6 +6356,7 @@ class CurveConfigDialog(QDialog):
             lambda _i, e=entry, c=mcombo: e.update(mark=c.currentData() or ""))
         self.table.setCellWidget(row, CC_MARK, mcombo)
         entry["mark"] = s.mark
+        entry["mcombo"] = mcombo
 
         ichk = QTableWidgetItem()
         ichk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
@@ -6265,21 +6376,111 @@ class CurveConfigDialog(QDialog):
         n = sum(1 for e in self.entries if not e["deleted"])
         self.count.setText(f"共 {n} 条曲线")
 
+    # -- 逐行换曲线（数据组 / 列名 / X 轴） ----------------------------
+    def _fill_series_combos(self, entry: dict, g: Group, s: Series) -> None:
+        """把这一行的「数据组 / 列名 / X 轴」三个下拉灌成 g、s 的现场值。
+
+        灌值期间一律屏蔽信号：这里是"照着现场摆控件"，不是用户在选，
+        不屏蔽会自己触发一轮换绑，把别的行也搅乱。
+        """
+        gcombo = entry["gcombo"]
+        gi = gcombo.findData(g.uid)
+        if gi < 0:                      # 该组不在下拉里（理论上不会）也补上
+            gcombo.blockSignals(True)
+            gcombo.addItem(g.tag or g.short, g.uid)
+            gi = gcombo.count() - 1
+            gcombo.blockSignals(False)
+        if gi != gcombo.currentIndex():
+            gcombo.blockSignals(True)
+            gcombo.setCurrentIndex(gi)
+            gcombo.blockSignals(False)
+        gcombo.setToolTip(f"{g.path}\n{len(g.series)} 列")
+
+        ycombo = entry["ycombo"]
+        ycombo.blockSignals(True)
+        ycombo.clear()
+        for t in g.series:
+            ycombo.addItem(t.name, t.key)
+        yi = ycombo.findData(s.key)
+        ycombo.setCurrentIndex(yi if yi >= 0 else 0)
+        ycombo.blockSignals(False)
+        ycombo.setToolTip(f"{s.name}：{len(s)} 点，范围 {s.lo:.6g} ~ {s.hi:.6g}")
+
+        xcombo = entry["xcombo"]
+        xcombo.blockSignals(True)
+        xcombo.clear()
+        xcombo.addItem("跟随子图", None)
+        for text, val in group_x_choices(g):
+            xcombo.addItem(text, val)
+        xi = 0 if s.xsel is None else xcombo.findData(s.xsel)
+        xcombo.setCurrentIndex(xi if xi >= 0 else 0)
+        xcombo.blockSignals(False)
+
+    def _on_group_pick(self, entry: dict, uid: str) -> None:
+        """换数据组：优先取同名列，该组没有同名列就取第一列。"""
+        g = next((gr for gr in (getattr(self.sp, "_groups", []) or [])
+                  if gr.uid == uid), None)
+        if g is None or not g.series:
+            return
+        cur = entry["series"]
+        s = next((t for t in g.series if t.name == cur.name), g.series[0])
+        self._rebind(entry, g, s)
+
+    def _on_series_pick(self, entry: dict, key: str) -> None:
+        """换列名：这一行直接改画另一条曲线。"""
+        if not key:
+            return
+        hit = next(((gr, t) for gr in (getattr(self.sp, "_groups", []) or [])
+                    for t in gr.series if t.key == key), None)
+        if hit is None:
+            return
+        self._rebind(entry, *hit)
+
+    def _rebind(self, entry: dict, g: Group, s: Series) -> None:
+        """把一行换到另一条曲线上；颜色/线型/形状/横轴跟着新曲线走。
+
+        同一条曲线在本格只占一行：别的行还占着它，就把那一行撤掉——两行
+        画同一条曲线，删哪一行都删不干净，留着只会让人以为删不掉。
+        """
+        if entry["deleted"] or (entry["key"] == s.key and entry["group"] is g):
+            return
+        for other in self.entries:
+            if other is not entry and not other["deleted"] and other["key"] == s.key:
+                other["deleted"] = True
+                self.table.hideRow(other["row"])
+        entry["key"], entry["group"], entry["series"] = s.key, g, s
+        self._fill_series_combos(entry, g, s)
+        entry["color"] = s.color
+        self._paint_swatch(entry["btn"], s.color)
+        entry["lstyle"] = s.lstyle
+        lc = entry["lcombo"]
+        lc.blockSignals(True)
+        lc.setCurrentIndex(max(0, lc.findData(s.lstyle)))
+        lc.blockSignals(False)
+        # 形状：新曲线的形状若和本表里别人撞了，先给它留一个空位
+        marks = {str(e.get("mark") or "") for e in self.entries
+                 if e is not entry and not e["deleted"]}
+        mark = s.mark if (s.mark and s.mark not in marks) else _next_free_mark(marks)
+        entry["mark"] = mark
+        mc = entry["mcombo"]
+        mc.blockSignals(True)
+        mc.setCurrentIndex(max(0, mc.findData(mark)))
+        mc.blockSignals(False)
+        self._sync_count()
+
     def _add_curve(self) -> None:
-        """从工作区已有曲线里挑一条加进来（可搜索列表，不用在长下拉里翻）。"""
+        """从工作区已有曲线里挑一条加进来（两列：数据组 / 列名，可筛选）。"""
         existing = {e["key"] for e in self.entries if not e["deleted"]}
-        items: list[tuple[str, str]] = []
+        rows: list[tuple[str, str, str]] = []
         for g in self.sp._groups:
             for s in g.series:
                 if s.key in existing or not s.name:
                     continue
-                label = f"{g.tag}/{s.name}" if g.tag else s.name
-                items.append((label, s.key))
-        if not items:
+                rows.append((g.tag or g.short, s.name, s.key))
+        if not rows:
             QMessageBox.information(self, "添加曲线", "工作区里没有可添加的曲线了")
             return
-        dlg = AxisDialog(items, "", self)
-        dlg.setWindowTitle("添加曲线")
+        dlg = AddCurveDialog(rows, self)
         if dlg.exec() != QDialog.Accepted or not dlg.selected:
             return
         hit = next(((g, s) for g in self.sp._groups for s in g.series
@@ -7684,6 +7885,24 @@ class SubPlot(QFrame):
                 self.set_ab3d(self._ab3d, self._ab3d_b)
         self._sync_events_here()
         self.axes_dirty.emit()      # 刻度位数变了，同列子图要重新取齐
+
+    def _ensure_mark(self, key: str) -> bool:
+        """这条曲线在本格的形状要是空的、或和别的可见曲线撞了，就换一个空位。
+
+        为什么必须在本格判断：形状是按"每份数据内部不重样"分的，十个同结构
+        的文件各有一个 o_open——它们一起勾进同一格时，看上去就是一串一模
+        一样的空心圆，分不出谁是谁。加进来的时候顺手让一次位，比事后去
+        「更改曲线」里逐条改省事。
+        """
+        s = next((t for g in self._groups for t in g.series if t.key == key), None)
+        if s is None:
+            return False
+        used = {t.mark for g in self._groups for t in g.series
+                if t.mark and t.key != key and t.key in self.visible}
+        if s.mark and s.mark not in used:
+            return False
+        s.mark = _next_free_mark(used)
+        return True
 
     def _sync_events_here(self) -> None:
         """曲线集合变了：重建本格的时间点读数（数量、颜色都要跟可见曲线对上）。
@@ -11855,6 +12074,8 @@ class MainWindow(QMainWindow):
         try:
             if item.checkState(0) == Qt.Checked:
                 sp.visible.add(ident)
+                # 加进来的曲线如果形状和本格已有的撞了，先让它空出一个位置
+                sp._ensure_mark(ident)
             else:
                 sp.visible.discard(ident)
         finally:

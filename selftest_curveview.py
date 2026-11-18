@@ -5203,11 +5203,16 @@ try:
           f"{dlg65.table.columnCount()} 列")
     check("列顺序：显示/数据组/X 轴/Y 轴/颜色/线型/标记/独立Y/删除",
           _hdr65 == list(cv.CC_COLUMNS), str(_hdr65))
+    _gc65 = dlg65.table.cellWidget(0, cv.CC_GROUP)
+    _yc65 = dlg65.table.cellWidget(0, cv.CC_Y)
     check("数据组与列名分成两列（不再拼成「组/列」）",
-          dlg65.table.item(0, cv.CC_GROUP).text() == g65.tag
-          and dlg65.table.item(0, cv.CC_Y).text() == "Alt",
-          f"{dlg65.table.item(0, cv.CC_GROUP).text()}"
-          f" / {dlg65.table.item(0, cv.CC_Y).text()}")
+          _gc65 is not None and _yc65 is not None
+          and _gc65.currentText() == g65.tag and _yc65.currentText() == "Alt",
+          f"{_gc65.currentText() if _gc65 else None}"
+          f" / {_yc65.currentText() if _yc65 else None}")
+    check("数据组/列名两列都是点得开的下拉",
+          isinstance(_gc65, cv.QComboBox) and isinstance(_yc65, cv.QComboBox),
+          f"{type(_gc65).__name__}/{type(_yc65).__name__}")
     check("只列本子图已有曲线",
           [e["key"] for e in dlg65.entries] == [_k_alt],
           str([e["key"] for e in dlg65.entries]))
@@ -5229,24 +5234,30 @@ try:
           _e_alt["xcombo"].findData("Pitch") >= 0, "")
 
     # 添加曲线：走真实的 _add_curve（挑曲线那个窗换成直接返回）
-    _RealAxis65 = cv.AxisDialog
+    _RealAdd65 = cv.AddCurveDialog
+    _seen65: list[list[tuple[str, str, str]]] = []
 
-    class _FakeAxis65(cv.AxisDialog):
-        def __init__(self, *a, **k):
-            super().__init__(*a, **k)
+    class _FakeAdd65(cv.AddCurveDialog):
+        def __init__(self, rows, parent=None):
+            super().__init__(rows, parent)
             self.selected = ""
 
         def exec(self):
             return cv.QDialog.Accepted
 
-    _fake65 = _FakeAxis65([("x", "y")], "", w65)
+    _fake65 = _FakeAdd65([("x", "y", "z")], w65)
     _fake65.selected = _k_roll
-    cv.AxisDialog = lambda *a, **k: _fake65
+    cv.AddCurveDialog = lambda rows, *a, **k: (_seen65.append(list(rows)), _fake65)[1]
     dlg65._add_curve()
-    cv.AxisDialog = _RealAxis65
+    cv.AddCurveDialog = _RealAdd65
     check("添加曲线进表（带数据组与列名两列）",
           [e["key"] for e in dlg65.entries] == [_k_alt, _k_roll],
           str([e["key"] for e in dlg65.entries]))
+    _rows65 = _seen65[0] if _seen65 else []
+    check("添加曲线窗口按「数据组/列名」两列给候选",
+          any(r[0] == (g65.tag or g65.short) and r[1] == "Roll" and r[2] == _k_roll
+              for r in _rows65),
+          str(_rows65[:2]))
     check("新加的曲线形状不与已有撞车",
           len({e["mark"] for e in dlg65.entries}) == 2,
           str([e["mark"] for e in dlg65.entries]))
@@ -5633,6 +5644,136 @@ _mk_dlg.deleteLater()
 _mk_csd.deleteLater()
 _mk_cv.deleteLater()
 app.processEvents()
+
+# ---------------------------------------------------------------- 66. v102：图例即时刷新 / 三列可改 / 两列添加 / 标记去重
+print("\n=== 66. 图例即时刷新、更改曲线三列可改、添加曲线两列 ===")
+_root66 = tempfile.mkdtemp(prefix="cv66_")
+try:
+    _a66 = os.path.join(_root66, "a.csv")
+    _b66 = os.path.join(_root66, "b.csv")
+    for _p66 in (_a66, _b66):
+        with open(_p66, "w", encoding="utf-8") as _f:
+            _f.write("t,Val,Spd\n")
+            for _i in range(200):
+                _f.write(f"{_i * 0.1},{100 + _i * 0.5},{_i % 11}\n")
+    w66 = cv.MainWindow()
+    w66.load_paths([_a66, _b66])
+    app.processEvents()
+    _g66a, _g66b = w66._groups
+    _v66a = next(s.key for s in _g66a.series if s.name == "Val")
+    _v66b = next(s.key for s in _g66b.series if s.name == "Val")
+    check("两份同结构数据的第一列都从空心圆起步（所以才撞车）",
+          _g66a.series[0].mark == "o_open" and _g66b.series[0].mark == "o_open",
+          f"{_g66a.series[0].mark}/{_g66b.series[0].mark}")
+
+    sp66 = w66.area().active
+
+    def _check_tree66(key):
+        """在左侧工作区里勾上这条曲线（走真实的树信号）。"""
+        for i in range(w66.tree.topLevelItemCount()):
+            top = w66.tree.topLevelItem(i)
+            for j in range(top.childCount()):
+                ch = top.child(j)
+                d = ch.data(0, Qt.UserRole) or ("", "")
+                if d[0] == "series" and d[1] == key:
+                    ch.setCheckState(0, Qt.Checked)
+                    return True
+        return False
+
+    check("工作区能勾到第一条", _check_tree66(_v66a), _v66a)
+    check("工作区能勾到第二条（同名不同组）", _check_tree66(_v66b), _v66b)
+    app.processEvents()
+    _marks66 = [s.mark for g in (w66._groups) for s in g.series if s.key in sp66.visible]
+    check("工作区加曲线时自动让开形状（不再两条空心圆）",
+          len(set(_marks66)) == len(_marks66), str(_marks66))
+
+    # 图例带数据名：设置完立刻生效，不用缩放
+    sp66.set_style(cv.replace(sp66.pstyle, legend_tag=True))
+    _lg66 = [it[1].text for it in sp66.canvas._legend.items]
+    check("勾上「图例前带数据名」当场就带前缀（不用缩放）",
+          bool(_lg66) and all("/" in t for t in _lg66), str(_lg66))
+    sp66.set_style(cv.replace(sp66.pstyle, legend_tag=False))
+    _lg66b = [it[1].text for it in sp66.canvas._legend.items]
+    check("取消后当场回到纯列名",
+          bool(_lg66b) and not any("/" in t for t in _lg66b), str(_lg66b))
+    check("改样式会清掉图例旧签名（强制重建）",
+          sp66.canvas._legend_sig != (), "签名被清")
+
+    # 更改曲线：数据组 / 列名 / X 轴 三列都是下拉，点开就能改
+    dlg66 = cv.CurveConfigDialog(sp66, w66)
+    _row66 = next(e for e in dlg66.entries if e["key"] == _v66a)
+    _gc66 = dlg66.table.cellWidget(_row66["row"], cv.CC_GROUP)
+    _yc66 = dlg66.table.cellWidget(_row66["row"], cv.CC_Y)
+    _xc66 = dlg66.table.cellWidget(_row66["row"], cv.CC_X)
+    check("三列都是下拉（数据组/列名/X 轴）",
+          all(isinstance(c, cv.QComboBox) for c in (_gc66, _yc66, _xc66)),
+          f"{type(_gc66).__name__}/{type(_yc66).__name__}/{type(_xc66).__name__}")
+    _gc66.setCurrentIndex(_gc66.findData(_g66b.uid))
+    app.processEvents()
+    check("换数据组：落到另一份数据的同名列",
+          _row66["key"] == _v66b and _row66["group"] is _g66b,
+          f"{_row66['key']} / {_row66['group'].uid}")
+    check("换数据组后列名下拉也跟着换组",
+          _yc66.currentText() == "Val"
+          and _yc66.findData(_v66b) >= 0, _yc66.currentText())
+    _spd66 = next(s.key for s in _g66a.series if s.name == "Spd")
+    _gc66.setCurrentIndex(_gc66.findData(_g66a.uid))
+    app.processEvents()
+    _yc66.setCurrentIndex(_yc66.findData(_spd66))
+    app.processEvents()
+    check("换列名：这一行改画另一条曲线",
+          _row66["key"] == _spd66 and _yc66.currentText() == "Spd",
+          f"{_row66['key']} / {_yc66.currentText()}")
+    check("换曲线后颜色/线型跟着新曲线走",
+          _row66["color"] == next(s for s in _g66a.series if s.key == _spd66).color,
+          str(_row66["color"]))
+    _xc66.setCurrentIndex(_xc66.findData("t"))
+    app.processEvents()
+    _rows66 = {r["key"]: r for r in dlg66.result_rows() if not r["deleted"]}
+    check("逐行 X 轴照样能选（换组后候选是本组的列）",
+          _rows66[_spd66]["xsel"] == "t", str(_rows66[_spd66]["xsel"]))
+    # 两条行撞到同一条曲线：只留一行
+    _live66 = [e for e in dlg66.entries if not e["deleted"]]
+    if len(_live66) >= 2:
+        _one66, _two66 = _live66[0], _live66[1]
+        _two66["ycombo"].setCurrentIndex(
+            _two66["ycombo"].findData(_one66["key"]))
+        app.processEvents()
+        check("两行撞同一条曲线时只留一行",
+              _two66["deleted"] is True
+              and sum(1 for e in dlg66.entries if not e["deleted"]) == 1, "")
+    dlg66.deleteLater()
+
+    # 添加曲线窗口：两列「数据组 / 列名」，筛选两列都认
+    _rows_add66 = [(_g66a.tag or _g66a.short, s.name, s.key) for s in _g66a.series]
+    _rows_add66 += [(_g66b.tag or _g66b.short, s.name, s.key) for s in _g66b.series]
+    _add66 = cv.AddCurveDialog(_rows_add66, w66)
+    check("添加曲线窗口是两列（数据组 / 列名）",
+          _add66.table.columnCount() == 2
+          and _add66.table.horizontalHeaderItem(0).text() == "数据组"
+          and _add66.table.horizontalHeaderItem(1).text() == "列名",
+          str([_add66.table.horizontalHeaderItem(i).text() for i in range(2)]))
+    _all66 = _add66.table.rowCount()
+    _n66 = len(_g66a.series) + len(_g66b.series)
+    check("候选一行一条（两份数据的全部列都列出来）", _all66 == _n66,
+          f"{_all66} vs {_n66}")
+    _tagb66 = _g66b.tag or _g66b.short
+    _add66.edit.setText(_tagb66)
+    check("按数据组筛选", _add66.table.rowCount() == len(_g66b.series),
+          f"{_add66.table.rowCount()} / {len(_g66b.series)}")
+    _add66.edit.setText("Spd")
+    check("按列名筛选", _add66.table.rowCount() == 2, str(_add66.table.rowCount()))
+    _add66.edit.setText("")
+    _add66.table.selectRow(0)
+    _add66._accept()
+    check("选中即带回该曲线的 key", bool(_add66.selected), _add66.selected)
+    _add66.deleteLater()
+
+    w66.close()
+    w66.deleteLater()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root66, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
