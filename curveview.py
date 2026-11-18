@@ -177,7 +177,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.1.0"      # 1.1.0：新增界面主题（暗黑 + 4 套预设）
+APP_VERSION = "1.2.0"      # 1.2.0：事件竖线读数/简化点/条件定位，暗色滚动条
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -2171,8 +2171,8 @@ class PlotCanvas(pg.PlotWidget):
         self._sync_ticks("x")
         self._refresh_grids()
         self._arm_extreme_remark()
-        # 事件时间块贴着轴刻度行，X 缩放后像素位置要跟着重算
-        self._place_event_axis_texts()
+        # 事件那一列（名字/读数/时刻块）跟着竖线的像素位置走，X 缩放后重排
+        self._refresh_event_label_y()
 
     def _on_y_range(self, _vb, rng) -> None:
         self.range_changed.emit(self, "y", float(rng[0]), float(rng[1]))
@@ -2549,15 +2549,19 @@ class PlotCanvas(pg.PlotWidget):
         self._legend.setPen(pg.mkPen(BORDER, width=1))
         self._dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.5))
         self._refresh_vline_pens()
-        # 事件竖线的名字框与轴下时间块
+        # 事件竖线的名字框、读数框与时刻块
         size = max(7, self.eff_font_pt() - 1)
         for entry in self._event_items:
             lab = entry.get("label")
             if lab is not None:
                 lab.fill = _label_brush(235)
                 lab.update()
+            for item in entry.get("readings") or []:
+                item.fill = _label_brush(235)
+                item.update()
             ax = entry.get("axis")
             if ax is not None:
+                ax.fill = _alpha_brush(AXIS_CHIP_BG, 245)
                 ax.setHtml(f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>"
                            f"{self._ab_fmt_x(entry['x'])}</span>")
                 ax.fill = _alpha_brush(AXIS_CHIP_BG, 245)
@@ -2610,10 +2614,15 @@ class PlotCanvas(pg.PlotWidget):
             if line is not None:
                 line.setPen(pg.mkPen(col, width=lw, style=Qt.SolidLine))
                 line.setHoverPen(pg.mkPen(col, width=lw * 2.0))
-        # 事件竖线：间隔较大的虚线
+        # 事件竖线：间隔较大的虚线；简化模式保持透明（只留顶部小三角）
         for entry in self._event_items:
-            entry["line"].setPen(
-                pg.mkPen(entry["color"], width=lw, dash=[9, 6]))
+            col = QColor(entry.get("color", EVENT_COLOR))
+            if entry.get("simple"):
+                col.setAlpha(0)
+            entry["line"].setPen(pg.mkPen(col, width=lw, dash=[9, 6]))
+            mk = entry.get("marker")
+            if mk is not None:
+                mk.setPen(pg.mkPen(MARKER_OUTLINE, width=1.0))
 
     def _tick_len_px(self) -> int:
         """刻度线长度（px）：小格子短一点，单格长一点。"""
@@ -3129,9 +3138,18 @@ class PlotCanvas(pg.PlotWidget):
         d = (hi - lo) * pad
         self._plot.setYRange(lo - d, hi + d, padding=0)
 
+    def set_empty_y(self) -> None:
+        """空白画布的默认纵轴：上下各留 3%。
+
+        刻度文字是垂直居中画在刻度值上的，范围正好 0..1 时最上（最下）那个
+        数字有一半越过绘图区边缘、被裁掉半截——空白子图看起来像"1 跑出去了"。
+        """
+        self._plot.setYRange(-0.03, 1.03, padding=0)
+
     def _auto_y(self) -> None:
         self._refresh_labels()      # 图例跟着可见集合走
         if not self._curves:
+            self.set_empty_y()
             return
         if self._indep_keys and self.apply_indep_axes():
             return
@@ -3144,7 +3162,7 @@ class PlotCanvas(pg.PlotWidget):
             # 没有可见曲线（默认全不选就是这种状态）。这里也要显式设范围，
             # 否则 ViewBox 的 autoRange 还开着，会按隐藏 item 算出 6e+07 那种
             # 毫无意义的纵轴刻度。
-            self._plot.setYRange(0.0, 1.0, padding=0)
+            self.set_empty_y()
             return
         self._set_y_span(min(r[0] for r in rs), max(r[1] for r in rs), 0.04)
 
@@ -3419,29 +3437,40 @@ class PlotCanvas(pg.PlotWidget):
 
     def clear_events(self) -> None:
         for entry in self._event_items:
-            for item in (entry.get("line"), entry.get("label")):
+            # 线/小三角在 PlotItem 里；名字、读数、时刻块直接挂在 scene 上
+            # （这样三者能用同一套 scene 坐标竖排，不受 ViewBox 缩放影响）
+            for item in (entry.get("line"), entry.get("marker")):
                 if item is None:
                     continue
                 try:
                     self.removeItem(item)
                 except RuntimeError:
                     pass
-            # 轴下的时间块挂在 scene 上（不在 plotItem 里），单独移除
-            ax = entry.get("axis")
-            if ax is not None:
+            scene_items = [entry.get("label"), entry.get("axis")]
+            scene_items.extend(entry.get("readings") or [])
+            for item in scene_items:
+                if item is None:
+                    continue
                 try:
-                    self.scene().removeItem(ax)
+                    self.scene().removeItem(item)
                 except RuntimeError:
                     pass
         self._event_items = []
 
     def set_events(self, states: list[dict] | None) -> None:
-        """按状态重建事件竖线：可拖动的竖线 + 顶端内侧的名字标签。
+        """按状态重建事件竖线：线 + 名字 + 曲线读数 + 时刻块（同一列竖排）。
+
+        每条事件支持三个开关，缺省都按"显示"处理，旧工程不需要迁移：
+        - `name` 为空：不画名字，只留线与读数；
+        - `readings=False`：不显示曲线读数；
+        - `simple=True`：不画贯穿全高的线，只在顶部留一个小三角，鼠标靠近
+          才浮出虚线（线本身还在，照样能拖）。
 
         拖动走 sigPositionChanged → event_dragged 广播到全区；_event_sync
         防止广播回来时再次触发（与 A/B 竖线同一套路）。
         """
         self.clear_events()
+        (_x0, _x1), (y0, y1) = self._plot.vb.viewRange()
         for idx, d in enumerate(states or []):
             try:
                 x = float(d.get("x"))
@@ -3451,17 +3480,36 @@ class PlotCanvas(pg.PlotWidget):
                 continue
             name = str(d.get("name", ""))
             color = str(d.get("color") or EVENT_COLOR)
+            simple = bool(d.get("simple", False))
+            show_readings = bool(d.get("readings", True))
             lw = self._vline_lw()
             line = pg.InfiniteLine(
                 pos=x, angle=90, movable=True,
                 pen=pg.mkPen(color, width=lw, dash=[9, 6]),
                 hoverPen=pg.mkPen(color, width=lw * 1.8, dash=[9, 6]))
             line.setZValue(24)
+            if simple:
+                # 平时完全透明、悬停才浮出虚线：画面干净，但命中区域仍在线上
+                pen_c = QColor(color)
+                pen_c.setAlpha(0)
+                line.setPen(pg.mkPen(pen_c, width=lw, dash=[9, 6]))
+                hover_c = QColor(color)
+                hover_c.setAlpha(150)
+                line.setHoverPen(pg.mkPen(hover_c, width=lw, dash=[9, 6]))
             self.addItem(line, ignoreBounds=True)
             line.sigPositionChanged.connect(
                 lambda _ln, k=idx: self._on_event_line_moved(k))
             line.sigClicked.connect(
                 lambda _ln, _ev, k=idx: self._on_event_line_clicked(k))
+
+            marker = None
+            if simple:
+                marker = pg.ScatterPlotItem(
+                    x=[x], y=[y1 - (y1 - y0) * 0.03], size=11, symbol="t",
+                    brush=pg.mkBrush(color), pen=pg.mkPen(MARKER_OUTLINE, width=1.0))
+                marker.setZValue(25)
+                self.addItem(marker, ignoreBounds=True)
+
             size = max(8, self.eff_font_pt() - 1)
             txt = pg.TextItem(
                 "", anchor=(0, 0), fill=_label_brush(235),
@@ -3469,38 +3517,96 @@ class PlotCanvas(pg.PlotWidget):
             txt.setHtml(
                 f"<span style='color:{color};font-size:{size}pt'>{name}</span>")
             txt.setZValue(1001)
-            (x0, x1), (y0, y1) = self._plot.vb.viewRange()
-            # anchor=(0,0) 文字顶端对齐 pos → 从顶端往下长，不会顶出绘图区
-            txt.setPos(x, y1 - (y1 - y0) * 0.04)
-            self.addItem(txt, ignoreBounds=True)
-            # 轴刻度行的时间块：与单 A 竖线下方的时间标记同一观感
+            txt.setVisible(bool(name))
+            self.scene().addItem(txt)
+
+            # 曲线读数：与单 A 竖线同一套取点逻辑，每条可见曲线一个小方框
+            readings: list[pg.TextItem] = []
+            if show_readings:
+                readings = [self._event_reading_item(key)
+                            for key, _px, _py in self.ab_points_at(x)]
             ax = self._event_axis_text(self._ab_fmt_x(x))
-            self._event_items.append({"line": line, "label": txt, "axis": ax,
-                                      "name": name, "x": x, "color": color})
-        self._place_event_axis_texts()
+            entry = {"line": line, "label": txt, "axis": ax, "marker": marker,
+                     "readings": readings, "name": name, "x": x, "color": color,
+                     "simple": simple, "show_readings": show_readings}
+            self._event_items.append(entry)
+            self._refresh_event_readings(entry)
+        self._place_event_columns()
+
+    def _event_reading_item(self, key: str) -> pg.TextItem:
+        """事件竖线上某条曲线的读数小框（边框/文字用曲线自己的颜色）。"""
+        color = self._color.get(key, PALETTE[0])
+        size = max(7, self.eff_font_pt() - 1)
+        t = pg.TextItem(
+            html=f"<span style='font-size:{size}pt; color:{color}'></span>",
+            anchor=(0, 0), fill=_label_brush(235),
+            border=pg.mkPen(color, width=1.0))
+        t.setZValue(27)
+        t.setVisible(False)
+        self.scene().addItem(t)
+        return t
+
+    def _refresh_event_readings(self, entry: dict) -> None:
+        """事件时刻变了：重算每条曲线在该时刻的读数文本。"""
+        if not entry.get("show_readings"):
+            return
+        items = entry.get("readings") or []
+        pairs = self.ab_points_at(float(entry.get("x", 0.0)))
+        if len(pairs) != len(items):
+            # 曲线集合刚变过（增删/显隐），等 _sync_events_all 重建，别硬配
+            return
+        size = max(7, self.eff_font_pt() - 1)
+        for item, (key, _px, py) in zip(items, pairs):
+            color = self._color.get(key, PALETTE[0])
+            item.setHtml(
+                f"<span style='font-size:{size}pt; color:{color}'>"
+                f"{_fmt_label(py)}</span>")
 
     def _event_axis_text(self, text: str) -> pg.TextItem:
-        """事件竖线下方、贴在横轴刻度行的时间块（对齐单 A 的标记）。"""
+        """事件竖线右下方的时刻块（与读数同一列，接在读数后面）。"""
         size = max(7, self.eff_font_pt() - 1)
         t = pg.TextItem(
             html=f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>{text}</span>",
-            anchor=(0.5, 0.0), fill=_alpha_brush(AXIS_CHIP_BG, 245))
+            anchor=(0, 0), fill=_alpha_brush(AXIS_CHIP_BG, 245))
         t.setZValue(60)
         self.scene().addItem(t)
         return t
 
-    def _place_event_axis_texts(self) -> None:
-        """把事件时间块按当前视野对齐到横轴刻度行（与 _place_ab_axis_texts 同理）。"""
-        if not self._event_items:
-            return
-        (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
+    def _place_event_column(self, entry: dict) -> None:
+        """把一条事件的名字、读数、时刻块沿竖线右侧竖排成一列。
+
+        用 scene 坐标而不是数据坐标：文字高度是像素，缩放时列不会跟着拉长。
+        超出绘图区底边的块先藏起来（免得糊到横轴刻度上），视野回来会重新出现。
+        """
+        rect = self._plot.vb.sceneBoundingRect()
+        x = float(entry.get("x", 0.0))
+        p = self._plot.vb.mapViewToScene(QPointF(x, 0.0))
+        px = p.x() + 9
+        # 简化模式顶部有个小三角，名字/读数整体往下让开，免得压在标记上
+        y = rect.top() + (26 if entry.get("simple") else 3)
+        label = entry.get("label")
+        if label is not None:
+            has_name = bool(entry.get("name"))
+            label.setVisible(has_name)
+            if has_name:
+                label.setPos(px, y)
+                y += label.boundingRect().height() + 2
+        if entry.get("show_readings"):
+            for item in entry.get("readings") or []:
+                item.setVisible(True)
+                item.setPos(px, y)
+                h = item.boundingRect().height()
+                if y + h > rect.bottom() - 2:
+                    item.setVisible(False)
+                    continue
+                y += h + 1
+        ax = entry.get("axis")
+        if ax is not None:
+            ax.setPos(px, y)
+
+    def _place_event_columns(self) -> None:
         for entry in self._event_items:
-            ax = entry.get("axis")
-            if ax is None:
-                continue
-            p = self._plot.vb.mapViewToScene(
-                QPointF(float(entry["x"]), float(y0)))
-            ax.setPos(p.x(), p.y() + 2)
+            self._place_event_column(entry)
 
     def _move_event_line(self, index: int, x: float) -> None:
         """就地移动某条事件竖线（不重建 item）。
@@ -3515,22 +3621,31 @@ class PlotCanvas(pg.PlotWidget):
         self._event_sync = True
         try:
             entry["line"].setPos(float(x))
-            entry["label"].setPos(float(x), entry["label"].pos().y())
             entry["x"] = float(x)
+            self._place_event_marker(entry)
         finally:
             self._event_sync = False
-        # 时间块文本随位置变（只有真的变了才重排，省得拖动时每帧闪）
+        # 时刻块文本随位置变（只有真的变了才重排，省得拖动时每帧闪）
         ax = entry.get("axis")
         if ax is not None:
             new_text = self._ab_fmt_x(float(x))
             if ax.toPlainText() != new_text:
                 self._event_axis_set_text(ax, new_text)
-        self._place_event_axis_texts()
+        self._refresh_event_readings(entry)
+        self._place_event_column(entry)
+
+    def _place_event_marker(self, entry: dict) -> None:
+        """简化模式顶部的小三角：跟着竖线的 x 与当前视野顶端走。"""
+        mk = entry.get("marker")
+        if mk is None:
+            return
+        (_x0, _x1), (y0, y1) = self._plot.vb.viewRange()
+        mk.setData(x=[float(entry.get("x", 0.0))], y=[y1 - (y1 - y0) * 0.03])
 
     def _event_axis_set_text(self, item: pg.TextItem, text: str) -> None:
         size = max(7, self.eff_font_pt() - 1)
         item.setHtml(
-            f"<span style='font-size:{size}pt; color:#ffffff'>{text}</span>")
+            f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>{text}</span>")
 
     def _on_event_line_moved(self, index: int) -> None:
         if getattr(self, "_event_sync", False):
@@ -3542,7 +3657,14 @@ class PlotCanvas(pg.PlotWidget):
         if not np.isfinite(x):
             return
         entry["x"] = x
-        entry["label"].setPos(x, entry["label"].pos().y())
+        self._place_event_marker(entry)
+        ax = entry.get("axis")
+        if ax is not None:
+            new_text = self._ab_fmt_x(x)
+            if ax.toPlainText() != new_text:
+                self._event_axis_set_text(ax, new_text)
+        self._refresh_event_readings(entry)
+        self._place_event_column(entry)
         self._selected_event = index
         self.event_dragged.emit(self, index, x)
 
@@ -3553,13 +3675,12 @@ class PlotCanvas(pg.PlotWidget):
             self.event_selected.emit(self, index)
 
     def _refresh_event_label_y(self) -> None:
-        """缩放后把事件名字标签贴回视野顶端内侧（x 不动）。"""
+        """缩放/平移后重排每条事件的那一列（名字、读数、时刻块）。"""
         if not self._event_items:
             return
-        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         for entry in self._event_items:
-            entry["label"].setPos(entry["x"], y1 - (y1 - y0) * 0.04)
-        self._place_event_axis_texts()
+            self._place_event_marker(entry)
+        self._place_event_columns()
 
     def delete_selected_annotation(self) -> None:
         entry = getattr(self, "_selected_ann", None)
@@ -3986,7 +4107,7 @@ class PlotCanvas(pg.PlotWidget):
     def _on_ab_view_change(self, *_a) -> None:
         """纵轴范围变了：轴下的时间标签要跟着贴到新的轴线上。"""
         if self._event_items:
-            self._place_event_axis_texts()
+            self._refresh_event_label_y()
         if not getattr(self, "_ab_on", False):
             return
         self._ab_view_timer.start()
@@ -4583,6 +4704,151 @@ class BookmarkDialog(QDialog):
             self._fill()
 
 
+class AddEventDialog(QDialog):
+    """添加瞬时事件：名称（可空）、时刻，或按条件取第一个满足点。
+
+    条件与「筛选数据」同一套：列 + 运算符 + 阈值。区别只是这里不裁剪数据，
+    只在命中行里取第一行的横轴值当事件时刻。
+    """
+
+    def __init__(self, area, x0: float, parent=None) -> None:
+        super().__init__(parent)
+        self.area = area
+        self.x_value = float(x0)
+        self._col = ""
+        self.setWindowTitle("添加瞬时事件")
+        self.resize(470, 260)
+
+        lay = QVBoxLayout(self)
+        form = QFormLayout()
+        form.setSpacing(6)
+
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("可留空：竖线旁不显示名字")
+        form.addRow("事件名称", self.name_edit)
+
+        self.x_edit = QLineEdit(_fmt_value(self.x_value, 4))
+        self.x_edit.setToolTip("事件在横轴上的位置；勾选条件时以条件算出的点为准")
+        form.addRow("时刻", self.x_edit)
+
+        self.chk_cond = QCheckBox("按条件定位：取第一个满足条件的点")
+        self.chk_cond.toggled.connect(self._sync_cond_enabled)
+        form.addRow(self.chk_cond)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.col_btn = QPushButton("选择列…")
+        self.col_btn.clicked.connect(self._pick_col)
+        self.op_combo = QComboBox()
+        for key, label in FilterRule.OPS.items():
+            self.op_combo.addItem(label, key)
+        self.op_combo.currentIndexChanged.connect(self._update_preview)
+        self.v1 = QDoubleSpinBox()
+        self.v2 = QDoubleSpinBox()
+        for sp in (self.v1, self.v2):
+            sp.setRange(-1e12, 1e12)
+            sp.setDecimals(3)
+            sp.setFixedWidth(86)
+            sp.setKeyboardTracking(False)   # 别每敲一个字符就扫一遍数据
+            sp.valueChanged.connect(self._update_preview)
+        row.addWidget(self.col_btn, 1)
+        row.addWidget(self.op_combo)
+        row.addWidget(self.v1)
+        row.addWidget(self.v2)
+        form.addRow("条件", row)
+
+        self.chk_readings = QCheckBox("显示曲线读数")
+        self.chk_readings.setChecked(True)
+        self.chk_simple = QCheckBox("简化点（只留顶部小标记）")
+        flags = QHBoxLayout()
+        flags.addWidget(self.chk_readings)
+        flags.addWidget(self.chk_simple)
+        flags.addStretch(1)
+        form.addRow("显示", flags)
+        lay.addLayout(form)
+
+        self.hint = QLabel("")
+        self.hint.setObjectName("hintLabel")
+        self.hint.setWordWrap(True)
+        lay.addWidget(self.hint, 1)
+
+        box = _ok_cancel(self)
+        box.button(QDialogButtonBox.Ok).setText("添加")
+        box.accepted.connect(self._accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._cols, _g = area.event_source()
+        if self._cols:
+            self._col = self._cols[0]
+            self.col_btn.setText(self._col)
+        else:
+            self.chk_cond.setEnabled(False)
+            self.hint.setText("当前没有可用的数据列，只能按时刻添加。")
+        self._sync_cond_enabled(False)
+
+    # -- 条件 ----------------------------------------------------------
+    def _sync_cond_enabled(self, on: bool) -> None:
+        for w in (self.col_btn, self.op_combo, self.v1, self.v2):
+            w.setEnabled(bool(on))
+        self._update_preview()
+
+    def _pick_col(self) -> None:
+        if not self._cols:
+            return
+        dlg = FilterRuleDialog(self._cols, self._col, self)
+        if dlg.exec() == QDialog.Accepted and dlg.selected:
+            self._col = dlg.selected
+            self.col_btn.setText(self._col)
+            self._update_preview()
+
+    def _eval(self) -> float | None:
+        if not self._col:
+            return None
+        op = str(self.op_combo.currentData() or "gt")
+        return self.area.first_x_where(
+            self._col, op, float(self.v1.value()), float(self.v2.value()))
+
+    def _update_preview(self, *_a) -> None:
+        if not self.chk_cond.isChecked():
+            self.hint.setText("")
+            return
+        if not self._col:
+            self.hint.setText("先选一列。")
+            return
+        x = self._eval()
+        self.hint.setText("没有采样点满足该条件，阈值调一调再试。"
+                          if x is None else f"第一个满足条件的点：{_fmt_value(x, 4)}")
+
+    def _accept(self) -> None:
+        if self.chk_cond.isChecked():
+            x = self._eval()
+            if x is None:
+                self.hint.setText("没有采样点满足该条件，请调整阈值。")
+                return
+            self.x_value = float(x)
+        else:
+            try:
+                x = float(self.x_edit.text().strip())
+            except ValueError:
+                self.hint.setText("时刻需要是数字。")
+                return
+            if not np.isfinite(x):
+                self.hint.setText("时刻需要是有限数值。")
+                return
+            self.x_value = x
+        self.accept()
+
+    def event_name(self) -> str:
+        return self.name_edit.text().strip()
+
+    def readings_on(self) -> bool:
+        return self.chk_readings.isChecked()
+
+    def simple_on(self) -> bool:
+        return self.chk_simple.isChecked()
+
+
 class EventDialog(QDialog):
     """瞬时事件管理：切换到时刻，改名字，删除。"""
 
@@ -4590,15 +4856,20 @@ class EventDialog(QDialog):
         super().__init__(parent)
         self.area = area
         self.setWindowTitle("瞬时事件")
-        self.resize(440, 300)
+        self.resize(560, 320)
         self._filling = False
         lay = QVBoxLayout(self)
-        self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["名称", "时刻"])
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["名称", "时刻", "读数", "简化"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        # 名称那一格双击才改名；读数/简化是勾选框，不进入文字编辑
         self.table.setEditTriggers(QTableWidget.DoubleClicked
                                    | QTableWidget.EditKeyPressed)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        hh = self.table.horizontalHeader()
+        hh.setStretchLastSection(False)
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        for _c in (1, 2, 3):
+            hh.setSectionResizeMode(_c, QHeaderView.ResizeToContents)
         self.table.doubleClicked.connect(self._on_double)
         self.table.itemChanged.connect(self._on_item_changed)
         lay.addWidget(self.table, 1)
@@ -4630,6 +4901,10 @@ class EventDialog(QDialog):
                 x_item = QTableWidgetItem(_fmt_value(float(ev.get("x", 0.0)), 2))
                 x_item.setFlags(x_item.flags() & ~Qt.ItemIsEditable)
                 self.table.setItem(i, 1, x_item)
+                self.table.setItem(
+                    i, 2, self._flag_item(bool(ev.get("readings", True))))
+                self.table.setItem(
+                    i, 3, self._flag_item(bool(ev.get("simple", False))))
         finally:
             self._filling = False
 
@@ -4642,20 +4917,34 @@ class EventDialog(QDialog):
             return
         self._goto()
 
+    @staticmethod
+    def _flag_item(on: bool) -> QTableWidgetItem:
+        """只带勾选框的格子（不能输入文字）。"""
+        it = QTableWidgetItem("")
+        it.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        it.setCheckState(Qt.Checked if on else Qt.Unchecked)
+        return it
+
     def _on_item_changed(self, item) -> None:
-        if self._filling or item.column() != 0:
+        if self._filling:
             return
         i = item.row()
         if not (0 <= i < len(self.area.event_marks)):
             return
-        name = item.text().strip()
-        if not name:
-            self._filling = True
-            item.setText(str(self.area.event_marks[i].get("name", "")))
-            self._filling = False
-            return
-        if name != self.area.event_marks[i].get("name", ""):
-            self.area.rename_event(i, name)
+        ev = self.area.event_marks[i]
+        if item.column() == 0:
+            # 允许清空：空名只是"竖线旁不写名字"，事件本身还在
+            name = item.text().strip()
+            if name != str(ev.get("name", "")):
+                self.area.rename_event(i, name)
+        elif item.column() == 2:
+            on = item.checkState() == Qt.Checked
+            if on != bool(ev.get("readings", True)):
+                self.area.set_event_flag(i, "readings", on)
+        elif item.column() == 3:
+            on = item.checkState() == Qt.Checked
+            if on != bool(ev.get("simple", False)):
+                self.area.set_event_flag(i, "simple", on)
 
     def _add(self) -> None:
         self.area._add_event_here()
@@ -6392,11 +6681,10 @@ class SubPlot(QFrame):
             else:
                 (x0, x1), _yr = self.canvas.getPlotItem().vb.viewRange()
                 x = (float(x0) + float(x1)) / 2.0
-        name, ok = QInputDialog.getText(
-            self, "添加瞬时事件", f"事件名称（{self.x_label()} ≈ {_fmt_value(x, 2)}）：",
-            text=f"事件 {len(area.event_marks) + 1}")
-        if ok and name.strip():
-            area.add_event(name.strip(), x)
+        dlg = AddEventDialog(area, x, self.window())
+        if dlg.exec() == QDialog.Accepted:
+            area.add_event(dlg.event_name(), dlg.x_value,
+                           readings=dlg.readings_on(), simple=dlg.simple_on())
 
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。
@@ -6784,6 +7072,8 @@ class SubPlot(QFrame):
         if not self._groups:
             self.canvas.clear_data()
             self.canvas.set_x_axis("index", "序号")
+            self.canvas.set_empty_y()
+            self._sync_events_here()
             return
 
         self.canvas.set_stacked(self.stack)
@@ -6837,7 +7127,27 @@ class SubPlot(QFrame):
                 self._3d_curves = cur
                 self.view3d.set_data(*self._3d_cols, cur)
                 self.set_ab3d(self._ab3d, self._ab3d_b)
+        self._sync_events_here()
         self.axes_dirty.emit()      # 刻度位数变了，同列子图要重新取齐
+
+    def _sync_events_here(self) -> None:
+        """曲线集合变了：重建本格的事件读数（数量、颜色都要跟可见曲线对上）。
+
+        加了守卫：只有可见集合真的变了才重建，纯粹换样式/缩放不会闪一下。
+        """
+        area = getattr(self, "owner_area", None)
+        marks = getattr(area, "event_marks", None) if area is not None else None
+        if not marks or not hasattr(self.canvas, "set_events"):
+            return
+        keys = tuple(self.canvas.visible_keys())
+        if keys == getattr(self.canvas, "_ev_keys", None):
+            return
+        self.canvas._ev_keys = keys
+        self.canvas._event_sync = True
+        try:
+            self.canvas.set_events(marks)
+        finally:
+            self.canvas._event_sync = False
 
     def _display_y(self, y: np.ndarray, index: int) -> np.ndarray:
         """按显示方式把原始 y 变成画布 y；读数/AB 仍用原始值。"""
@@ -7107,8 +7417,17 @@ class PlotArea(QWidget):
         h.addWidget(cap("×"))
         h.addWidget(self.spin_cols)
 
-        self.btn_layout = self._icon_btn(
-            "other", "自定义布局：每行/每列的格数可以不同\n拖子图右上角的 ⠿ 还能交换位置")
+        # 有下拉菜单的一律写成文字（不带下拉的小按钮才用图标）：
+        # 「调整栏数」点开是三种自定义布局，写成图标没人猜得到是干什么的。
+        self.btn_layout = QToolButton()
+        self.btn_layout.setText("调整栏数")
+        self.btn_layout.setAutoRaise(True)
+        self.btn_layout.setCursor(Qt.PointingHandCursor)
+        self.btn_layout.setFixedHeight(24)
+        self.btn_layout.setObjectName("chipMuted")
+        self.btn_layout.setPopupMode(QToolButton.InstantPopup)
+        self.btn_layout.setToolTip(
+            "自定义布局：每行/每列的格数可以不同\n拖子图右上角的 ⠿ 还能交换位置")
         menu = QMenu(self.btn_layout)
         menu.addAction("自定义每行列数…", lambda: self._ask_layout_counts(True))
         menu.addAction("自定义每列行数…", lambda: self._ask_layout_counts(False))
@@ -7904,21 +8223,36 @@ class PlotArea(QWidget):
         self.changed.emit()
         return True
 
-    def add_event(self, name: str, x: float, color: str = "") -> None:
+    def add_event(self, name: str, x: float, color: str = "",
+                  readings: bool = True, simple: bool = False) -> None:
+        """加一个瞬时事件。名字可以留空（竖线旁就不写名字）。
+
+        `readings` 控制是否在竖线旁列各曲线读数，`simple` 控制是否只留顶部
+        小三角（不画贯穿全高的线）。
+        """
         name = (name or "").strip()
-        if not name or not np.isfinite(float(x)):
+        try:
+            x = float(x)
+        except (TypeError, ValueError):
             return
-        # 同名原地更新（保留位置）：重新打点不该让事件在下拉里跳到末尾
-        for e in self.event_marks:
-            if e.get("name") == name:
-                e["x"] = float(x)
-                if color:
-                    e["color"] = str(color)
-                self._sync_events_all()
-                self.changed.emit()
-                return
-        self.event_marks.append({"name": name, "x": float(x),
-                                 "color": str(color) or EVENT_COLOR})
+        if not np.isfinite(x):
+            return
+        # 同名（且非空）原地更新（保留位置）：重新打点不该让事件在下拉里跳到末尾
+        if name:
+            for e in self.event_marks:
+                if e.get("name") == name:
+                    e["x"] = x
+                    if color:
+                        e["color"] = str(color)
+                    e["readings"] = bool(readings)
+                    e["simple"] = bool(simple)
+                    self._sync_events_all()
+                    self.changed.emit()
+                    return
+        self.event_marks.append({"name": name, "x": x,
+                                 "color": str(color) or EVENT_COLOR,
+                                 "readings": bool(readings),
+                                 "simple": bool(simple)})
         self._sync_events_all()
         self.changed.emit()
 
@@ -7929,11 +8263,64 @@ class PlotArea(QWidget):
             self.changed.emit()
 
     def rename_event(self, index: int, name: str) -> None:
+        """改名；允许空名（竖线旁不显示名字，读数照旧）。"""
         name = (name or "").strip()
-        if 0 <= index < len(self.event_marks) and name:
+        if 0 <= index < len(self.event_marks):
             self.event_marks[index]["name"] = name
             self._sync_events_all()
             self.changed.emit()
+
+    def set_event_flag(self, index: int, key: str, on: bool) -> None:
+        """切换某条事件的显示开关（readings / simple）。"""
+        if 0 <= index < len(self.event_marks) and key in ("readings", "simple"):
+            self.event_marks[index][key] = bool(on)
+            self._sync_events_all()
+            self.changed.emit()
+
+    # -- 事件定位：按筛选规则取第一个满足条件的采样点 -------------------
+    def event_source(self) -> tuple[list[str], Group | None]:
+        """事件定位用的数据源：优先活动子图的数据，退回本区第一组。"""
+        sp = self.active if self.active in self.subplots else (
+            self.subplots[0] if self.subplots else None)
+        g = None
+        if sp is not None and getattr(sp, "_groups", None):
+            g = sp._groups[0]
+        if g is None and self._groups:
+            g = self._groups[0]
+        if g is None:
+            return [], None
+        cols = [n for i, n in enumerate(g.header)
+                if i < len(g.num) and g.num[i] is not None]
+        return cols, g
+
+    def first_x_where(self, col: str, op: str, v1: float, v2: float,
+                      g: Group | None = None) -> float | None:
+        """第一个满足条件的采样点的横轴值（用活动子图的横轴）。
+
+        条件语义与「筛选数据」完全一致：同一套运算符（等于/大于/介于…），
+        NaN 行一律不算命中。
+        """
+        if g is None:
+            _cols, g = self.event_source()
+        if g is None or col not in g.header:
+            return None
+        idx = g.header.index(col)
+        if idx >= len(g.num) or g.num[idx] is None:
+            return None
+        hit = FilterRule(col, op, float(v1), float(v2)).apply(g.num[idx])
+        rows = np.flatnonzero(hit)
+        if rows.size == 0:
+            return None
+        sp = self.active if self.active in self.subplots else (
+            self.subplots[0] if self.subplots else None)
+        xi = resolve_x(g, sp.x_sel if sp is not None else X_AUTO)
+        xs, _kind, _label = g.x_arr(xi)
+        for r in rows:
+            if int(r) < xs.size:
+                x = float(xs[int(r)])
+                if np.isfinite(x):
+                    return x
+        return None
 
     def goto_event(self, index: int) -> None:
         """把各格视野移到该时刻（保持当前横轴跨度）。"""
@@ -7961,19 +8348,19 @@ class PlotArea(QWidget):
             x = (float(x0) + float(x1)) / 2.0
         else:
             x = 0.0
-        name, ok = QInputDialog.getText(
-            self, "添加瞬时事件", f"事件名称（时刻 {self.active.x_label() if self.active else 'x'}"
-                                   f" ≈ {_fmt_value(x, 2)}）：",
-            text=f"事件 {len(self.event_marks) + 1}")
-        if ok:
-            self.add_event(name, x)
+        dlg = AddEventDialog(self, x, self.window())
+        if dlg.exec() == QDialog.Accepted:
+            self.add_event(dlg.event_name(), dlg.x_value,
+                           readings=dlg.readings_on(), simple=dlg.simple_on())
 
     def _fill_event_menu(self, menu: QMenu) -> None:
         """事件下拉：保留前 3 项（添加/管理/分隔），其后填各事件。"""
         while len(menu.actions()) > 3:
             menu.removeAction(menu.actions()[-1])
         for i, ev in enumerate(self.event_marks):
-            menu.addAction(str(ev.get("name", "")),
+            # 空名字的事件在下拉里用序号顶替，否则会出现一条看不见的空白项
+            label = str(ev.get("name") or "").strip() or f"事件 {i + 1}"
+            menu.addAction(label,
                            lambda _=False, k=i: self.goto_event(k))
 
     def _manage_events(self) -> None:
@@ -11543,8 +11930,17 @@ class MainWindow(QMainWindow):
 
         a.ab_bookmarks = [dict(b) for b in (ad.get("bookmarks") or [])
                           if b.get("name")]
-        a.event_marks = [dict(e) for e in (ad.get("events") or [])
-                         if e.get("name") and np.isfinite(float(e.get("x", 0.0)))]
+        # 空名字的事件也要留：名字现在只是"可选标签"，位置才是事件本体
+        a.event_marks = []
+        for _e in (ad.get("events") or []):
+            try:
+                _x = float(_e.get("x", 0.0))
+            except (TypeError, ValueError):
+                continue
+            if np.isfinite(_x):
+                _d = dict(_e)
+                _d["x"] = _x
+                a.event_marks.append(_d)
         a._sync_events_all()
         ab = ad.get("ab") or {}
         if ab.get("on"):

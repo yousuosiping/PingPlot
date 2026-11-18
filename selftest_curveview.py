@@ -186,6 +186,10 @@ check("绘图区无 全选/全不选/反选/清空",
       not any(t in ("全选", "全不选", "反选", "清空") for t in area_btns), str(area_btns))
 check("绘图区无「作用于」下拉", not hasattr(win.area(), "scope"))
 check("绘图区无绘图样式按钮", "绘图样式…" not in area_btns, str(area_btns))
+check("布局按钮是有下拉的文字「调整栏数」",
+      win.area().btn_layout.text() == "调整栏数"
+      and win.area().btn_layout.menu() is not None,
+      repr(win.area().btn_layout.text()))
 check("绘图区保留自动缩放（图标按钮，说明在 tooltip）",
       hasattr(win.area(), "btn_scale") and "自动缩放" in win.area().btn_scale.toolTip(),
       win.area().btn_scale.toolTip())
@@ -198,6 +202,22 @@ check("子图不显示「子图 N」占位标题",
       f"name={spx.name!r} title={None if ttl is None else ttl.text!r}")
 
 print("\n=== 6. 子图布局 ===")
+# v94：空白子图的纵轴上下各留 3%，最上/最下的刻度数字不再压在边缘上
+_empty_area = cv.PlotArea("空白", 1, 1)
+_empty_area.resize(600, 420)
+_empty_area.show()
+app.processEvents()
+(_ey0, _ey1) = _empty_area.subplots[0].canvas._plot.vb.viewRange()[1]
+_eyax = _empty_area.subplots[0].canvas._plot.getAxis("left")
+_eyh = _eyax.geometry().height()
+_eytv = _eyax.tickValues(_ey0, _ey1, _eyh)
+_eyvals = _eytv[0][1] if _eytv and len(_eytv[0]) > 1 else []
+_eytop = ((_eyh - _eyh * (_eyvals[-1] - _ey0) / (_ey1 - _ey0))
+          if _eyvals else 0.0)
+check("空白子图纵轴留出字高（顶部刻度不越界）",
+      _ey0 < 0 and bool(_eyvals) and _eytop > 8,
+      f"range={_ey0:.3f}..{_ey1:.3f}, 顶部余量={_eytop:.1f}px")
+_empty_area.deleteLater()
 a0 = win.area()
 a0.set_layout(2, 2, confirm=False)
 app.processEvents()
@@ -2894,6 +2914,15 @@ try:
           and _fake_win._color_of["b"] == "#123456", str(_fake_win._color_of))
     check("暗底上的近黑标注自动改用前景色",
           cv._readable_ink("#111111") == cv.PLOT_FG, cv._readable_ink("#111111"))
+    _m_dark = re.search(r"QScrollBar::handle:vertical \{\s*background: (#[0-9a-f]{6})",
+                        cv.cvtheme.qss("dark"))
+    _m_light = re.search(r"QScrollBar::handle:vertical \{\s*background: (#[0-9a-f]{6})",
+                         cv.cvtheme.qss("light"))
+    check("滚动条滑块跟随主题（暗色不是白色）",
+          bool(_m_dark and _m_light)
+          and _lum(_m_dark.group(1)) < 0.4 and _lum(_m_light.group(1)) > 0.7,
+          f"dark={_m_dark.group(1) if _m_dark else '?'} "
+          f"light={_m_light.group(1) if _m_light else '?'}")
     w28.set_theme(_orig_theme if _orig_theme in _theme_names else "light")
     app.processEvents()
     check("切回原主题后全局名复原",
@@ -4550,14 +4579,14 @@ try:
           abs(_evline.pen.widthF() - sp62.canvas._vline_lw()) < 1e-6
           and sp62.canvas._vline_lw() >= 1.2,
           f"{_evline.pen.widthF():.2f}/{sp62.canvas._vline_lw():.2f}")
-    # 标签不超出绘图区顶端：anchor=(0,0) 文字向下长，且 pos 在视野内
-    _vlo, _vhi = sp62.canvas.getPlotItem().vb.viewRange()[1]
+    # 名字块用 scene 坐标排在绘图区左上，anchor=(0,0) 向下长，不会顶出上边界
+    _evrect = sp62.canvas.getPlotItem().vb.sceneBoundingRect()
     _evlab = sp62.canvas._event_items[1]["label"]
-    check("事件标签贴顶端内侧不越界",
+    check("事件名字块贴绘图区左上、不越界",
           abs(_evlab.anchor.x()) < 1e-6 and abs(_evlab.anchor.y()) < 1e-6
-          and _vlo <= _evlab.pos().y() <= _vhi,
+          and _evrect.top() <= _evlab.pos().y() <= _evrect.top() + 40,
           f"anchor=({_evlab.anchor.x():.1f},{_evlab.anchor.y():.1f}), "
-          f"y={_evlab.pos().y():.2f}, range={_vlo:.2f}..{_vhi:.2f}")
+          f"y={_evlab.pos().y():.2f}, top={_evrect.top():.1f}")
     # 拖动某格的线 → 数据更新并广播到所有格
     _evline = sp62.canvas._event_items[1]["line"]
     _evline_id = id(_evline)
@@ -4583,13 +4612,13 @@ try:
     check("靠近事件竖线显示双箭头光标",
           _cursor_near == Qt.SplitHCursor and _cursor_far != Qt.SplitHCursor,
           f"near={_cursor_near}, far={_cursor_far}")
-    # v90：事件竖线下方的时间块（与单 A 竖线同一观感：anchor(0.5,0)/深灰底/z60）
+    # v94：时刻块并入事件列（名字 → 读数 → 时刻），anchor=(0,0) 左上对齐
     _evax = sp62.canvas._event_items[1]["axis"]
     _evax_rgb = _evax.fill.color().getRgb() if _evax is not None else None
-    check("事件竖线下方有时间标记块",
+    check("事件列末尾有时刻块",
           _evax is not None
-          and abs(_evax.anchor.x() - 0.5) < 1e-6
-          and abs(_evax.anchor.y() - 0.0) < 1e-6
+          and abs(_evax.anchor.x()) < 1e-6
+          and abs(_evax.anchor.y()) < 1e-6
           and _evax_rgb[:3] == cv.QColor(cv.AXIS_CHIP_BG).getRgb()[:3]
           and _evax_rgb[3] == 245
           and abs(_evax.zValue() - 60) < 1e-6,
@@ -4597,15 +4626,15 @@ try:
     check("事件时间块文本与单 A 同一格式",
           _evax.toPlainText() == sp62.canvas._ab_fmt_x(80.0),
           f"text={_evax.toPlainText()} want={sp62.canvas._ab_fmt_x(80.0)}")
-    # 贴轴：y 与 y0 映射的场景行相差 2px（_place_event_axis_texts 的固定偏移）
-    (_vx0b, _vx1b), (_vy0b, _vy1b) = sp62.canvas.getPlotItem().vb.viewRange()
-    _axis_scene_y = sp62.canvas.getPlotItem().vb.mapViewToScene(
-        QPointF(float(a62.event_marks[1]["x"]), float(_vy0b))).y()
-    sp62.canvas._place_event_axis_texts()
+    # 同一列：时刻块与名字块同一个 x，y 落在名字下方
+    _evlab2 = sp62.canvas._event_items[1]["label"]
+    sp62.canvas._refresh_event_label_y()
     app.processEvents()
-    check("事件时间块贴在轴刻度行",
-          abs(_evax.scenePos().y() - (_axis_scene_y + 2)) < 2.0,
-          f"ax={_evax.scenePos().y():.1f}, axis={_axis_scene_y:.1f}")
+    check("时刻块与名字同列且在下方",
+          abs(_evax.scenePos().x() - _evlab2.scenePos().x()) < 2.0
+          and _evax.scenePos().y() > _evlab2.scenePos().y(),
+          f"ax=({_evax.scenePos().x():.0f},{_evax.scenePos().y():.0f}) "
+          f"lab=({_evlab2.scenePos().x():.0f},{_evlab2.scenePos().y():.0f})")
     # 移动竖线后时间块位置与文本一起跟随
     _ax_before = _evax.scenePos().x()
     sp62.canvas._event_items[1]["line"].setPos(40.0)
@@ -4635,6 +4664,87 @@ try:
     check("事件可删除并同步竖线",
           len(a62.event_marks) == 1 and len(sp62.canvas._event_items) == 1,
           f"{len(a62.event_marks)}/{len(sp62.canvas._event_items)}")
+    # v94：事件读数（默认显示）、空名、简化点、同列竖排、条件定位
+    # 放在删除断言之后、工程往返之前：临时加的两个事件用完就删掉，
+    # 否则会污染后面"事件随工程恢复"的数量断言。
+    _n_ev_before = len(a62.event_marks)
+    a62.add_event("", 70.0)
+    app.processEvents()
+    _ev_empty = sp62.canvas._event_items[-1]
+    check("事件名可留空（不画名字块）",
+          a62.event_marks[-1]["name"] == "" and not _ev_empty["label"].isVisible(), "")
+    a62.add_event("简化点", 75.0, simple=True)
+    app.processEvents()
+    _ev_s = sp62.canvas._event_items[-1]
+    _ev_si = len(a62.event_marks) - 1
+    check("简化点不画整线，只留顶部小三角",
+          _ev_s["marker"] is not None
+          and _ev_s["line"].pen.color().alpha() == 0,
+          f"marker={_ev_s['marker'] is not None}, "
+          f"alpha={_ev_s['line'].pen.color().alpha()}")
+    check("事件默认显示曲线读数（与单 A 一致）",
+          _ev_s["show_readings"] is True
+          and len(_ev_s["readings"]) == len(sp62.canvas.visible_keys()) == 1,
+          f"{_ev_s['show_readings']}/{len(_ev_s['readings'])}")
+    _rd_before = [it.toPlainText() for it in _ev_s["readings"]]
+    _ev_s["line"].setPos(80.0)
+    app.processEvents()
+    _rd_after = [it.toPlainText() for it in sp62.canvas._event_items[-1]["readings"]]
+    check("事件读数随位置更新",
+          bool(_rd_after) and all(t and t != "—" for t in _rd_after)
+          and _rd_after != _rd_before,
+          f"{_rd_before} -> {_rd_after}")
+    a62.set_event_flag(_ev_si, "readings", False)
+    app.processEvents()
+    check("可关闭事件读数",
+          sp62.canvas._event_items[-1]["show_readings"] is False
+          and not sp62.canvas._event_items[-1]["readings"], "")
+    a62.set_event_flag(_ev_si, "readings", True)
+    app.processEvents()
+    _col_items = [sp62.canvas._event_items[-1]["label"]]
+    _col_items += list(sp62.canvas._event_items[-1]["readings"])
+    _col_items += [sp62.canvas._event_items[-1]["axis"]]
+    _col_items = [it for it in _col_items if it.isVisible()]
+    _ys = [it.scenePos().y() for it in _col_items]
+    _xs = {round(it.scenePos().x(), 1) for it in _col_items}
+    check("名字 → 读数 → 时刻块同列竖排",
+          len(_xs) == 1 and _ys == sorted(_ys) and len(set(_ys)) == len(_ys),
+          f"xs={_xs}, ys={[round(v) for v in _ys]}")
+    _first = a62.first_x_where("Alt", "gt", 1050.0, 0.0)
+    check("按条件取第一个满足条件的点",
+          _first is not None and abs(_first - 51.0) < 1e-9, str(_first))
+    _add_dlg = cv.AddEventDialog(a62, 50.0, w62)
+    check("添加事件对话框带条件与读数/简化开关",
+          _add_dlg.op_combo.count() >= 6 and _add_dlg.chk_readings.isChecked()
+          and not _add_dlg.chk_simple.isChecked(), "")
+    _add_dlg._col = "Alt"
+    _add_dlg.chk_cond.setChecked(True)
+    _add_dlg.op_combo.setCurrentIndex(_add_dlg.op_combo.findData("gt"))
+    _add_dlg.v1.setValue(1050.0)
+    app.processEvents()
+    check("条件预览给出第一个满足点",
+          "第一个满足条件的点" in _add_dlg.hint.text(), _add_dlg.hint.text())
+    _add_dlg.deleteLater()
+    _ev_dlg = cv.EventDialog(a62, w62)
+    check("事件管理表有读数/简化两列",
+          _ev_dlg.table.columnCount() == 4
+          and _ev_dlg.table.horizontalHeaderItem(2).text() == "读数"
+          and _ev_dlg.table.horizontalHeaderItem(3).text() == "简化", "")
+    _ev_dlg.deleteLater()
+    _vis_bak = set(sp62.visible)
+    sp62.visible = {s.key for s in g62.series if s.name in ("Alt", "Roll")}
+    sp62.refresh()
+    app.processEvents()
+    check("事件读数随可见曲线增减",
+          len(sp62.canvas._event_items[-1]["readings"]) == 2,
+          str(len(sp62.canvas._event_items[-1]["readings"])))
+    sp62.visible = _vis_bak
+    sp62.refresh()
+    app.processEvents()
+    while len(a62.event_marks) > _n_ev_before:
+        a62.delete_event(len(a62.event_marks) - 1)
+    app.processEvents()
+
 
     # 非时间横轴：按 A-B 时刻对应的数据点定位，而不是把时间当 x
     sp62.set_x("Roll")

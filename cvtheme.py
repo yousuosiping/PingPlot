@@ -372,6 +372,33 @@ QHeaderView::section {{
     background: {c['HEADER_BG']}; border: none; border-right: 1px solid {c['HEADER_LINE']};
     padding: 4px 5px; color: {c['FG_MUTED']};
 }}
+/* 滚动条：Fusion 默认是浅凹槽 + 白滑块，暗色主题下白得刺眼。滑轨透明，
+   滑块取"面板色朝文字色"的中间调（暗色自动变浅、亮色自动变深），
+   悬停再走一档、按下用强调色点缀；上下箭头一律去掉，省出宽度。 */
+QScrollBar:vertical {{
+    background: transparent; width: 11px; margin: 2px 1px 2px 2px;
+}}
+QScrollBar:horizontal {{
+    background: transparent; height: 11px; margin: 2px 2px 2px 1px;
+}}
+QScrollBar::handle:vertical {{
+    background: {mix(c['PANEL_BG'], c['FG'], 0.22)};
+    min-height: 24px; border-radius: 4px; margin: 2px 0px;
+}}
+QScrollBar::handle:horizontal {{
+    background: {mix(c['PANEL_BG'], c['FG'], 0.22)};
+    min-width: 24px; border-radius: 4px; margin: 0px 2px;
+}}
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{
+    background: {mix(c['PANEL_BG'], c['FG'], 0.38)};
+}}
+QScrollBar::handle:vertical:pressed, QScrollBar::handle:horizontal:pressed {{
+    background: {mix(c['PANEL_BG'], c['ACCENT'], 0.55)};
+}}
+QScrollBar::add-line, QScrollBar::sub-line {{
+    width: 0px; height: 0px; border: none; background: transparent;
+}}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QLabel {{ color: {c['FG']}; }}
 /* 小标题/提示文字：图注、字段名、"提示："这类说明性文字 */
 QLabel#capLabel {{ color: {c['FG_MUTED']}; font-size: 12px; }}

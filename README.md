@@ -22,6 +22,21 @@ python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py c
 
 `selftest_curveview.py` 为离屏自测（`QT_QPA_PLATFORM=offscreen`），CI 也在 Windows 上跑同一脚本。
 
+## 事件标记
+
+工具栏 **事件 → 添加事件** 在某一时刻打一条竖线，全区子图同步。添加时：
+
+- **定位条件**：与「筛选数据」同一套规则（列 + 运算符 + 阈值），取第一个满足
+  条件的采样点作为事件时刻；不勾选就按当前 A 游标或视野中心。
+- **名称可留空**：竖线旁不写名字，只留读数与时刻。
+- **读数**：默认列出各可见曲线在该时刻的数值（与单 A 游标同一套取点逻辑），
+  可在 **事件 → 管理事件** 里逐条关掉。
+- **简化点**：不画贯穿全高的虚线，只在顶部留一个小三角；鼠标靠近才浮出虚线，
+  仍然可以拖动。
+
+名字、读数、时刻块沿竖线右侧竖排成一列（名字 → 读数 → 时刻），缩放时保持
+像素间距，不会跟着数据一起拉长。
+
 ## 界面主题
 
 菜单 **视图 → 界面主题** 切换，立即生效并记住，下次启动沿用：
@@ -59,8 +74,8 @@ python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py c
 | 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
 | 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
 
-> 当前源码版本是 **1.1.0**（新增界面主题）；下表里的打包产物还停在 v1.0.0，
-> 下次跑打包脚本时三样产物会一起变成 v1.1.0。
+> 当前源码版本是 **1.2.0**（事件竖线读数/简化点/条件定位 + 界面主题）；下表里的
+> 打包产物还停在 v1.0.0，下次跑打包脚本时三样产物会一起变成 v1.2.0。
 
 发版只改一处：
 
