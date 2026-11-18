@@ -183,7 +183,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.13"     # 1.2.13：中英文即时切换（集中词典/偏好持久化/数据不误翻）
+APP_VERSION = "1.2.14"     # 1.2.14：i18n补全——短词不误伤、整句tooltip/placeholder、载入后表头工具条无残留中文
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -4807,7 +4807,7 @@ class AddCurveDialog(QDialog):
         self.gcombo.blockSignals(True)
         self.gcombo.clear()
         for tag, n in seen.items():
-            self.gcombo.addItem(f"{tag}（{n} 列）", tag)
+            self.gcombo.addItem(i18n.t(f"{tag}（{n} 列）"), tag)
         self.gcombo.blockSignals(False)
         if seen:
             self.gcombo.setCurrentIndex(0)
@@ -8262,7 +8262,7 @@ class PlotArea(QWidget):
         h.setSpacing(6)
 
         def cap(text: str) -> QLabel:
-            lb = QLabel(text)
+            lb = QLabel(i18n.t(text))
             lb.setObjectName("capLabel")     # 颜色交给 QSS，切主题自动生效
             return lb
 
@@ -8270,7 +8270,7 @@ class PlotArea(QWidget):
         def nav(text: str, tip: str, w: int, fs: int) -> QToolButton:
             b = QToolButton()
             b.setText(text)
-            b.setToolTip(tip)
+            b.setToolTip(i18n.t(tip))
             b.setCursor(Qt.PointingHandCursor)
             b.setFixedSize(w, 24)
             b.setObjectName("arrowBtn")
@@ -8287,7 +8287,7 @@ class PlotArea(QWidget):
         self.area_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.area_combo.setMinimumContentsLength(6)
         self.area_combo.setToolTip(
-            "切换绘图区\n右键：重命名 / 新建 / 关闭"
+            i18n.t("切换绘图区\n右键：重命名 / 新建 / 关闭")
         )
         self.area_combo.setContextMenuPolicy(Qt.CustomContextMenu)
         h.addWidget(self.area_combo)
@@ -8300,13 +8300,13 @@ class PlotArea(QWidget):
         h.addWidget(self.btn_close_area)
 
 
-        h.addWidget(cap("布局"))
+        h.addWidget(cap(i18n.t("布局")))
         def layout_spin(value: int, limit: int, tip: str) -> QSpinBox:
             sp = _OneStepSpinBox()
             sp.setRange(1, limit)
             sp.setValue(value)
             sp.setFixedSize(46, 24)
-            sp.setToolTip(tip)
+            sp.setToolTip(i18n.t(tip))
             sp.setKeyboardTracking(False)
             sp.setAccelerated(False)
             sp.valueChanged.connect(self._on_layout_spin)
@@ -8321,7 +8321,7 @@ class PlotArea(QWidget):
         # 有下拉菜单的一律写成文字（不带下拉的小按钮才用图标）：
         # 「调整栏数」点开是三种自定义布局，写成图标没人猜得到是干什么的。
         self.btn_layout = QToolButton()
-        self.btn_layout.setText("调整栏数")
+        self.btn_layout.setText(i18n.t("调整栏数"))
         self.btn_layout.setAutoRaise(True)
         self.btn_layout.setCursor(Qt.PointingHandCursor)
         self.btn_layout.setFixedHeight(24)
@@ -8373,7 +8373,7 @@ class PlotArea(QWidget):
             h.addWidget(b)
 
         self.btn_bm = QToolButton()
-        self.btn_bm.setText("书签")
+        self.btn_bm.setText(i18n.t("书签"))
         self.btn_bm.setAutoRaise(True)
         self.btn_bm.setCursor(Qt.PointingHandCursor)
         self.btn_bm.setFixedHeight(24)
@@ -8391,7 +8391,7 @@ class PlotArea(QWidget):
 
         # 时间点：添加（当前 A 处）/管理/点名字定位，跨所有子图画竖线
         self.btn_ev = QToolButton()
-        self.btn_ev.setText("时间点")
+        self.btn_ev.setText(i18n.t("时间点"))
         self.btn_ev.setAutoRaise(True)
         self.btn_ev.setCursor(Qt.PointingHandCursor)
         self.btn_ev.setFixedHeight(24)
@@ -10936,7 +10936,7 @@ class MainWindow(QMainWindow):
         flay.addWidget(self.btn_files)
 
         self.file_tree = QTreeWidget()
-        self.file_tree.setHeaderLabels(["文件", "大小", "修改时间"])
+        self.file_tree.setHeaderLabels([i18n.t(x) for x in ("文件", "大小", "修改时间")])
         self.file_tree.setRootIsDecorated(False)
         self.file_tree.setUniformRowHeights(True)
         self.file_tree.setAlternatingRowColors(True)
@@ -11303,7 +11303,7 @@ class MainWindow(QMainWindow):
         lay.addLayout(head)
 
         self.ab_table = QTableWidget(0, len(AB_COLUMNS))
-        self.ab_table.setHorizontalHeaderLabels([c for c, _ in AB_COLUMNS])
+        self.ab_table.setHorizontalHeaderLabels([i18n.t(c) for c, _ in AB_COLUMNS])
         self.ab_table.verticalHeader().setVisible(False)
         self.ab_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.ab_table.setAlternatingRowColors(True)
@@ -11328,11 +11328,11 @@ class MainWindow(QMainWindow):
             kind = rows[0]["xkind"]
             bj = bool(rows[0].get("bj"))
             donly = bool(rows[0].get("date_only"))
-            self.ab_info.setText(
+            self.ab_info.setText(i18n.t(
                 f"A = {_fmt_ab_x(a.ab_a, kind, bj, donly)}    B = {_fmt_ab_x(a.ab_b, kind, bj, donly)}"
                 f"    间隔 {_fmt_ab_span(abs(a.ab_b - a.ab_a), kind)}"
                 f"    {len(rows)} 条曲线"
-            )
+            ))
             if not self.act_bottom.isChecked() and not self._bottom_hidden_by_user:
                 self.act_bottom.setChecked(True)
             self._sync_truth_ui(a)
@@ -11359,7 +11359,7 @@ class MainWindow(QMainWindow):
             return
         n = len([k for k, v in area.truth_modes.items() if v and v[0] != "none"])
         total = len(area.ab_curve_list())
-        self.truth_info.setText(f"{n}/{total} 条设了真值" if total else "")
+        self.truth_info.setText(i18n.t(f"{n}/{total} 条设了真值") if total else "")
 
     def _open_truth_dialog(self) -> None:
         """每条曲线各自的真值。"""
@@ -11575,7 +11575,7 @@ class MainWindow(QMainWindow):
     def add_area(self, name: str | None = None, rows: int = 1, cols: int = 1) -> PlotArea:
         self._record_undo()
         self._area_seq += 1
-        area = PlotArea(name or f"绘图区 {self._area_seq}", rows, cols)
+        area = PlotArea(name or i18n.t(f"绘图区 {self._area_seq}"), rows, cols)
         area.changed.connect(self._on_area_changed)
         area.ab_stats.connect(self._on_ab_stats)
         area.set_groups(self._groups)
@@ -12142,7 +12142,7 @@ class MainWindow(QMainWindow):
             self.tree.clear()
             for g in self._groups:
                 arrow = "▸" if self._ws_folded else "▾"
-                top = QTreeWidgetItem([f"{arrow} {g.tag}  ({len(g.series)} 列)"])
+                top = QTreeWidgetItem([i18n.t(f"{arrow} {g.tag}  ({len(g.series)} 列)")])
                 top.setFlags(top.flags() & ~Qt.ItemIsUserCheckable)
                 top.setData(0, Qt.UserRole, ("group", g.uid))
                 top.setToolTip(0, f"{g.path}\n双击展开/收起该组")
@@ -12241,7 +12241,7 @@ class MainWindow(QMainWindow):
         if g is None:
             return
         arrow = "▾" if item.isExpanded() else "▸"
-        item.setText(0, f"{arrow} {g.tag}  ({len(g.series)} 列)")
+        item.setText(0, i18n.t(f"{arrow} {g.tag}  ({len(g.series)} 列)"))
 
     def _toggle_fold_all(self) -> None:
         """一键折叠 / 展开工作区里所有文件分组。"""
@@ -13674,6 +13674,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"警告：--select 没有匹配到任何列：{', '.join(sorted(names))}",
                       file=sys.stderr)
 
+    # 数据载入会重建文件树/底栏表/工具条等控件；这些新建文本必须在载入之后再
+    # 重译一遍，否则英文偏好下截图里会残留中文表头/按钮。源码关键处已用 t()，
+    # 这里兜底覆盖动态拼接的遗留文本。
+    if i18n.LANG != "zh":
+        win._protect_data_texts()
+        i18n.retranslate_tree(win)
     win.show()
     return app.exec()
 

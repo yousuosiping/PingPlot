@@ -6123,6 +6123,85 @@ finally:
     i18n._SRC.update(_orig_src69)
     i18n._settings_path = _orig_path69
 
+print("\n=== 70. v107.1：短词不误伤 / 整句 tooltip+placeholder / 载入后无残留中文 ===")
+_orig_lang70 = i18n.LANG
+_orig_src70 = dict(i18n._SRC)
+try:
+    i18n.LANG = "en"
+    # 短词保护：单词整串能翻，但嵌在长句里不许逐字替换
+    check("短词整串仍可翻译", i18n.t("确定") == "OK" and i18n.t("书签") == "Bookmark",
+          f"{i18n.t('确定')}/{i18n.t('书签')}")
+    check("不是/筛选/文件夹 不再被拆成不Yes筛Pick File夹",
+          "Yes" not in i18n.t("不是数据文件")
+          and "Pick" not in i18n.t("输入关键字筛选")
+          and "File夹" not in i18n.t("文件夹：双击进入"),
+          f"{i18n.t('不是数据文件')!r} {i18n.t('输入关键字筛选')!r} {i18n.t('文件夹：双击进入')!r}")
+    # 整句 tooltip / placeholder / 状态
+    _tip70 = ("点击折叠/展开文件区\n"
+              "文件夹：双击进入；数据文件：双击载入（多选后按 Enter 一起载入）\n"
+              "灰色文件不能载入，只是列出来便于对照\n右键可在资源管理器中打开")
+    _tip70en = i18n.t(_tip70)
+    check("整句tooltip翻完无中文残留",
+          not re.search(r"[\u4e00-\u9fff]", _tip70en), _tip70en[:40])
+    check("输入框placeholder整句翻译",
+          i18n.t("输入关键字筛选…（回车选第一条）").startswith("Type keywords"),
+          i18n.t("输入关键字筛选…（回车选第一条）"))
+    check("主题显示名翻译",
+          [i18n.t(x) for x in ("浅色", "暗黑", "午夜蓝", "暖砂", "高对比")]
+          == ["Light", "Dark", "Midnight blue", "Warm sand", "High contrast"],
+          str([i18n.t(x) for x in ("浅色", "暗黑", "午夜蓝", "暖砂", "高对比")]))
+    check("底栏间隔/条曲线/真值片段翻译",
+          "Interval" in i18n.t("A = 1    间隔 2    5 条曲线")
+          and "curves" in i18n.t("A = 1    间隔 2    5 条曲线")
+          and i18n.t("2/5 条设了真值") != "2/5 条设了真值", "")
+
+    # 真实载入数据后，全窗口（含 tooltip/placeholder）无中文残留
+    import tempfile as _tf
+    _root70 = _tf.mkdtemp(prefix="i18n70_")
+    _orig_path70 = i18n._settings_path
+    i18n._settings_path = lambda: os.path.join(_root70, "settings.json")
+    try:
+        _w70 = cv.MainWindow()
+        i18n.install_show_filter(app)
+        i18n.retranslate_tree(_w70)
+        _w70.load_paths(["samples/import/date_only.csv"])
+        app.processEvents()
+        _w70._protect_data_texts()
+        i18n.retranslate_tree(_w70)
+        _han70 = re.compile(r"[\u4e00-\u9fff]")
+        _res70 = []
+        def _rec70(o, attr):
+            try:
+                v = getattr(o, attr)()
+            except Exception:
+                return
+            if isinstance(v, str) and v and _han70.search(v):
+                _res70.append(v[:60])
+        def _walk70(o):
+            if o is None:
+                return
+            for attr in ("windowTitle", "toolTip", "statusTip", "text", "title", "placeholderText"):
+                _rec70(o, attr)
+            try:
+                kids = list(o.children()) if hasattr(o, "children") else []
+            except Exception:
+                kids = []
+            for c in kids:
+                _walk70(c)
+        _walk70(_w70)
+        check("载入数据后主窗口无中文残留（含tooltip/placeholder）",
+              not _res70, str(_res70[:6]))
+        _w70.close()
+        _w70.deleteLater()
+        app.processEvents()
+    finally:
+        shutil.rmtree(_root70, ignore_errors=True)
+        i18n._settings_path = _orig_path70
+finally:
+    i18n.LANG = _orig_lang70
+    i18n._SRC.clear()
+    i18n._SRC.update(_orig_src70)
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

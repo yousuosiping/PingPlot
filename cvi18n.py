@@ -396,6 +396,53 @@ ZH2EN: dict[str, str] = {
     "\n双击进入该目录": "\nDouble-click to enter this folder",
     "错误：没有名为 ": "Error: no column named ",
     "--list-columns 需要同时给 --csv": "--list-columns requires --csv as well",
+
+    # —— v107.1：短词保护后必须整句命中的长文本（tooltip/placeholder/状态）——
+    "本地时间": "Local time", "不显示": "Hide",
+    "输入关键字筛选…（回车选第一条）": "Type keywords to filter… (Enter to select first)",
+    "添加曲线": "Add curve",
+    "曲线取自哪个数据文件（数据组）": "Which data file (group) this curve comes from",
+    "该数据组里的哪一列": "Which column in this group",
+    "已选 ": "Selected ", "先选一列。": "Select a column first. ", "列：": "Column: ",
+    "时间列（自动）": "Time column (auto)",
+    "当前绘图区没有开启 A-B 区间": "A-B interval is not enabled in the current plot area",
+    "所有绘图区": "All plot areas", "整个绘图区": "Entire plot area",
+    "关闭 ": "Close ",
+    "点击折叠/展开文件区\n文件夹：双击进入；数据文件：双击载入（多选后按 Enter 一起载入）\n"
+    "灰色文件不能载入，只是列出来便于对照\n右键可在资源管理器中打开":
+        "Click to collapse/expand the Files section\n"
+        "Folder: double-click to open; Data file: double-click to load (select several, then Enter)\n"
+        "Grayed-out files cannot be loaded; they are listed for reference only\n"
+        "Right-click to open in File Explorer",
+    "文件夹：双击进入\n数据文件（csv/txt/tsv/dat/xlsx）：双击载入，选中多个后按 Enter 一起载入\n"
+    "灰色文件不能载入，只是列出来便于对照\n右键可在资源管理器中打开":
+        "Folder: double-click to open\n"
+        "Data file (csv/txt/tsv/dat/xlsx): double-click to load; select several, then Enter\n"
+        "Grayed-out files cannot be loaded; they are listed for reference only\n"
+        "Right-click to open in File Explorer",
+    "\n不是数据文件，双击不载入": "\nNot a data file; double-click does not load",
+    "\n已载入": "\nLoaded",
+    "：不是数据文件，只支持 ": ": not a data file; only ",
+    "已载入 ": "Loaded ", " 个文件，工作区共 ": " files; workspace has ",
+    " 点，默认全不选": " points; none selected by default",
+    "载入失败：": "Load failed: ",
+    "没有可导出的曲线（先勾选曲线）": "No curves to export (select curves first)",
+    "没有可用的数据组": "No data groups available",
+    " 的列，无法作为 X 轴": " column(s) cannot be used as the X axis",
+    "  相近的列：": "  Similar columns: ",
+    "  用 --list-columns 查看全部列名；用 --x none 改用序号":
+        "  Use --list-columns to list all column names; use --x none for indices",
+    "警告：这些列不存在，已忽略：": "Warning: these columns do not exist and were ignored: ",
+    "错误：--columns 没有匹配到任何列": "Error: --columns matched no columns",
+    "警告：--select 没有匹配到任何列：": "Warning: --select matched no columns: ",
+    "所有文件 (*)": "All files (*)",
+    # 带数字后缀的计数片段（含标点，可子串替换；"列"单字本身受保护）
+    " 列）": " columns)", " 列)": " columns)",
+    "数据文件 (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm);;所有文件 (*)":
+        "Data files (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm);;All files (*)",
+    # —— 主题显示名 ——
+    "浅色": "Light", "暗黑": "Dark", "午夜蓝": "Midnight blue",
+    "暖砂": "Warm sand", "高对比": "High contrast",
 }
 
 # 不翻译的显示名（内部 key 的中文显示名，仍可翻译显示——保留在词典里由 t 决定）
@@ -446,11 +493,28 @@ def set_lang(lang: str) -> None:
         pass
 
 
+def _substring_safe(key: str, whole_text: str) -> bool:
+    """判断一个词典 key 能否在整句里做子串替换。
+
+    单个/双个纯汉字词（是/选/列/显示/文件/载入…）若在长句里逐字替换，会
+    把"不是"翻成"不Yes"、"筛选"翻成"筛Pick"、"文件夹"翻成"File夹"——
+    这类词只允许"整串恰好相等"时替换（如按钮"确定"），不做子串替换。
+    含空格或标点的片段（" 条"、" 组 / "、"，工作区共 "）是刻意的拼接
+    片段，保留子串能力。
+    """
+    if key == whole_text:
+        return True
+    if len(key) <= 2 and all("\u4e00" <= ch <= "\u9fff" for ch in key):
+        return False
+    return True
+
+
 def t(text: Any) -> Any:
     """翻译一段界面文本。
 
     - 中文模式：原样返回（但仍登记反查表，标记为"可翻译文本"）。
-    - 英文模式：按最长片段优先替换 ZH2EN 中的条目。
+    - 英文模式：按最长片段优先替换 ZH2EN 中的条目；易误伤的短词只在整串
+      相等时替换（见 _substring_safe）。
     非字符串原样返回。
     """
     if not isinstance(text, str) or not text:
@@ -460,7 +524,7 @@ def t(text: Any) -> Any:
     out = text
     if LANG == "en":
         for k in _ensure_keys():
-            if k in out:
+            if k in out and _substring_safe(k, text):
                 out = out.replace(k, ZH2EN[k])
     # 登记：只有走到这里的文本才参与即时切换（数据文本从不经过 t）。
     if out not in _SRC:

@@ -141,12 +141,15 @@ X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数�
 | 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
 | 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
 
-> 当前版本是 **1.2.13**（中英文即时切换；自定义数据可选作 X 轴；「更改曲线」多一列
+> 当前版本是 **1.2.14**（中英文即时切换；自定义数据可选作 X 轴；「更改曲线」多一列
 > "图例名"可逐条改；自定义纵轴标题后左轴自动留宽；更改曲线各列宽固定可拖动、Y 轴不再被挤窄）。
 > 切换入口在「视图 → 语言 → 中文 / English」，即时生效、写入偏好下次沿用；数据列名/
-> 文件名/图例/自定义标题不会被误翻（见 `cvi18n.py`）。三样产物已按 v1.2.13 重新打包：
-> `dist/PingPlot/PingPlot.exe`、`PingPlot_portable_v1.2.13.zip`、
-> `dist_installer/PingPlot_setup_1.2.13.exe`。
+> 文件名/图例/自定义标题不会被误翻（见 `cvi18n.py`）。v1.2.14 补全了英文态：短词（是/选/
+> 列/文件等）不再在长句里逐字误替换（杜绝"不Yes""筛Pick""File夹"）；tooltip、输入框
+> placeholder、主题名、底栏间隔/计数等长句整句翻译；载入数据后重建的表头/工具条/绘图区
+> 标签也跟随语言。三样产物已按 v1.2.14 重新打包：
+> `dist/PingPlot/PingPlot.exe`、`PingPlot_portable_v1.2.14.zip`、
+> `dist_installer/PingPlot_setup_1.2.14.exe`。
 
 发版只改一处：
 
