@@ -1777,10 +1777,9 @@ try:
     check("筛选对话框读回规则", got18 == [("Band", "between", 1.0, 2.0)], str(got18))
     check("条件描述可读", cv.FilterRule("Band", "between", 1, 2).describe().startswith("Band 介于"),
           cv.FilterRule("Band", "between", 1, 2).describe())
-    check("绘图区头部有筛选 / 游标三档 / 频谱按钮",
+    check("绘图区头部有筛选 / 游标（A-B）/ 频谱按钮",
           a18.btn_filter is not None and a18.btn_spec is not None
-          and [a18._ab_btns[k].text() for k in ("one", "two")]
-          == ["A", "A-B"], "")
+          and [a18._ab_btns[k].text() for k in a18._ab_btns] == ["A-B"], "")
 
     # 3) AB 区间分析（先扩成两格，验证竖线跨子图同步）
     sp18.visible = {s_alt.key, s_roll.key}
@@ -2287,49 +2286,40 @@ try:
           any("清空" in ac.text() for ac in menu22.actions()),
           str([ac.text() for ac in menu22.actions()]))
     check("3D 视图接了右键转发", hasattr(v3d, "_on_context_menu"), "")
-    # 5) AB 三种游标模式
+    # 5) 游标只剩 A-B 一档：旧工程里的 "one" 按 A-B 打开
     a23.set_active(a23.subplots[0])
+    a23.set_ab_mode("off")
+    app.processEvents()
     a23.set_ab_mode("one")
     app.processEvents()
-    check("单线模式：只有 A 线", a23.ab_mode == "one"
-          and a23.ab_on
-          and a23.subplots[0].canvas._ab_b.isVisible() is False,
+    check("旧工程的单线 A 按 A-B 打开（B 线也可见）",
+          a23.ab_mode == "two" and a23.ab_on
+          and a23.subplots[0].canvas._ab_b.isVisible(),
           f"{a23.ab_mode}/{a23.subplots[0].canvas._ab_b.isVisible()}")
-    axis_one = [t.textItem.toPlainText() for t in a23.subplots[0].canvas._ab_axis_texts]
-    check("单线模式轴下只有一个时间块", len(axis_one) == 1, str(axis_one))
+    axis_two = [t.textItem.toPlainText() for t in a23.subplots[0].canvas._ab_axis_texts]
+    check("A-B 轴下三块：A / 间隔 / B", len(axis_two) == 3, str(axis_two))
     a23._emit_ab_stats()
     app.processEvents()
     heads_idx = {k: i for i, (_c, k) in enumerate(cv.AB_COLUMNS)}
     row0 = [a23._ab_rows()[0][k] for _c, k in cv.AB_COLUMNS]
-    check("单线模式统计只留开始时间/开始值，其余为空",
-          a23._ab_rows()[0]["t1"] is None and a23._ab_rows()[0]["span"] is None
-          and a23._ab_rows()[0]["integ"] is None
-          and a23._ab_rows()[0]["n"] is None,
+    check("A-B 统计齐全（末值/区间长度/点数都在）",
+          a23._ab_rows()[0]["t1"] is not None
+          and a23._ab_rows()[0]["span"] is not None
+          and a23._ab_rows()[0]["n"] is not None,
           str(row0))
-    # v27：单线 A 没有区间统计，底栏整块收起——表里本来就不该有行，
-    # 表头那一行"单线模式表头只写 A"的断言也就不再有对象，改为验证收起
-    check("单线模式底栏无表格行（已整块收起）", w23.ab_table.rowCount() == 0,
-          str(w23.ab_table.rowCount()))
-    # v27：单线 A 没有区间统计，底栏整块收起（而不是显示一张空表）
-    check("单线模式底栏收起", w23.bottom_panel.isHidden()
-          and not w23.act_bottom.isChecked(),
-          f"hidden={w23.bottom_panel.isHidden()} act={w23.act_bottom.isChecked()}")
-    check("单线模式表头只写 A", True, "底栏已收起，无表头可测")
-    check("游标模式按钮点亮对应那一档",
-      a23._ab_btns["one"].isChecked() and not a23._ab_btns["two"].isChecked(),
-      str({k: b.isChecked() for k, b in a23._ab_btns.items()}))
-    a23.set_ab_mode("two")
-    app.processEvents()
-    check("回到双线模式底栏恢复自动展开并填表",
+    check("A-B 展开时底栏自动出现并填表",
           not w23.bottom_panel.isHidden() and w23.ab_table.rowCount() > 0,
           f"hidden={w23.bottom_panel.isHidden()} rows={w23.ab_table.rowCount()}")
+    check("游标只剩 A-B 一个按钮且点亮",
+          list(a23._ab_btns) == ["two"] and a23._ab_btns["two"].isChecked(),
+          str({k: b.isChecked() for k, b in a23._ab_btns.items()}))
     _row23 = a23._ab_rows()[0]
     check("AB 行含变化量且等于末值-首值",
           "delta" in _row23
           and abs(float(_row23["delta"]) - (float(_row23["y1"]) - float(_row23["y0"]))) < 1e-9,
           str(_row23.get("delta")))
     check("AB 行不再有过零次数", "zc" not in _row23, "")
-    check("回到双线模式 B 线恢复", a23.subplots[0].canvas._ab_b.isVisible(), "")
+    check("A-B 模式下 B 线可见", a23.subplots[0].canvas._ab_b.isVisible(), "")
     a23.set_ab_mode("off")
     app.processEvents()
     check("无游标模式：线都隐藏",
@@ -2471,7 +2461,7 @@ try:
     w24.deleteLater()
     app.processEvents()
     # 拖动游标时，悬停竖线/读数要让位
-    a23.set_ab_mode("one")
+    a23.set_ab_mode("two")
     app.processEvents()
     can23b = a23.subplots[0].canvas
     can23b._on_mouse_moved(can23b._plot.vb.mapViewToScene(cv.QPointF(230.0, 1600.0)))
@@ -2770,7 +2760,7 @@ try:
     check("很小的积分不转科学计数", cv._fmt_small_at_least(0.001234, 2) == "0.0012",
           cv._fmt_small_at_least(0.001234, 2))
     check("0 也写 2 位小数", cv._fmt_small_at_least(0.0, 2) == "0.00", "")
-    # --- 北京时间横轴下的 AB 竖线 / 单线 A（v28 修）---
+    # --- 北京时间横轴下的 AB 竖线（v28 修；单线 A 已于 v96 取消）---
     w28 = cv.MainWindow()
     w28.show()
     w28.load_paths([BJ])
@@ -2793,10 +2783,8 @@ try:
           f"{xr28[0]:.0f}..{xr28[1]:.0f} / {a28.ab_a:.0f},{a28.ab_b:.0f}")
     check("换轴后 AB 位置按新轴重设（不再停在秒级）", a28.ab_a > 1e9,
           f"{a28.ab_a:.0f}")
-    a28.set_ab_mode("one")
-    app.processEvents()
-    check("北京时间轴上单线 A 也可见",
-          can28._ab_a.isVisible() and not can28._ab_b.isVisible(), "")
+    check("北京时间轴上 A-B 两条线都在视野内可见",
+          can28._ab_a.isVisible() and can28._ab_b.isVisible(), "")
     sp28.set_x("Mach")                 # 切到非时间轴：AB 仍按时间窗口，不重算
     app.processEvents()
     check("切到非时间轴不清掉 AB（仍是时间窗口）", a28.ab_a > 1e9, f"{a28.ab_a:.0f}")
@@ -2808,9 +2796,9 @@ try:
     check("筛选按钮只留图标（文字为空、说明在 tooltip）",
           a28.btn_filter.text() == "" and "筛选" in a28.btn_filter.toolTip(),
           a28.btn_filter.text())
-    check("游标两档（A/A-B）并排，当前档点亮，可再点关闭",
-          [a28._ab_btns[k].text() for k in ("one", "two")] == ["A", "A-B"]
-          and a28._ab_btns["one"].isChecked(),
+    check("游标只剩 A-B 一档，当前档点亮，可再点关闭",
+          [a28._ab_btns[k].text() for k in a28._ab_btns] == ["A-B"]
+          and a28._ab_btns["two"].isChecked(),
           str({k: b.isChecked() for k, b in a28._ab_btns.items()}))
     check("复制/清空/缩放改图标按钮（有图标、文字为空）",
           all(b.text() == "" and not b.icon().isNull()
@@ -2827,14 +2815,15 @@ try:
     check("再点 A-B 关闭游标", a28.ab_mode == "off"
           and not a28._ab_btns["two"].isChecked(), a28.ab_mode)
     check("无游标时底栏收起", w28.bottom_panel.isHidden(), "")
-    a28._toggle_ab_mode("one")
+    check("单线 A 已从按钮组移除", "one" not in a28._ab_btns,
+          str(list(a28._ab_btns)))
+    a28._toggle_ab_mode("two")
     app.processEvents()
-    check("A 档开启后再点关闭", a28.ab_mode == "one"
-          and a28._ab_btns["one"].isChecked(), a28.ab_mode)
-    check("单线 A 时底栏也收起", w28.bottom_panel.isHidden(), "")
-    a28._toggle_ab_mode("one")
-    app.processEvents()
-    check("A 档再点一次回到无游标", a28.ab_mode == "off", a28.ab_mode)
+    check("A-B 再点一次重新开启", a28.ab_mode == "two"
+          and a28._ab_btns["two"].isChecked(), a28.ab_mode)
+    check("重新开启后底栏自动回来", not w28.bottom_panel.isHidden(),
+          f"hidden={w28.bottom_panel.isHidden()} act={w28.act_bottom.isChecked()} "
+          f"rows={w28.ab_table.rowCount()}")
 
     dlg3d = cv.Plot3DDialog(["Alt", "Mach", "SysTime"], ("SysTime", "Alt", "Mach"))
     check("3D 轴选择也是按钮+搜索窗口（不是下拉）",
@@ -4595,12 +4584,14 @@ try:
     _ev_names = [ac.text() for ac in a62._ev_menu.actions()[_ev_sep + 1:]]
     check("事件下拉只显示名字", "抬轮" in _ev_names and "着陆" in _ev_names,
           str(_ev_names))
-    check("事件下拉首项文案为添加事件",
-          a62._ev_menu.actions()[0].text() == "添加事件",
+    check("时间点下拉首项文案为添加时间点",
+          a62._ev_menu.actions()[0].text() == "添加时间点",
           a62._ev_menu.actions()[0].text())
+    check("工具条按钮已改叫「时间点」",
+          a62.btn_ev.text() == "时间点", a62.btn_ev.text())
     _spmenu62 = sp62._build_menu()
-    check("2D 右键菜单有在此刻添加事件",
-          any("在此刻添加事件" in ac.text() for ac in _spmenu62.actions()),
+    check("2D 右键菜单有在此刻添加时间点",
+          any("在此刻添加时间点" in ac.text() for ac in _spmenu62.actions()),
           str([ac.text() for ac in _spmenu62.actions()]))
     # v89：事件竖线可拖动/方向键微调/线宽线型/标签位置
     _evline = sp62.canvas._event_items[1]["line"]
@@ -4646,11 +4637,11 @@ try:
     check("靠近事件竖线显示双箭头光标",
           _cursor_near == Qt.SplitHCursor and _cursor_far != Qt.SplitHCursor,
           f"near={_cursor_near}, far={_cursor_far}")
-    # v95：时刻块回到横轴刻度行（与单 A 的 A 时刻块同一位置、同一底/字色）
+    # v95：时刻块回到横轴刻度行（与 A-B 的 A 的 A 时刻块同一位置、同一底/字色）
     _evax = sp62.canvas._event_items[1]["axis"]
     _evax_rgb = _evax.fill.color().getRgb() if _evax is not None else None
     _vb_bottom = sp62.canvas.getPlotItem().vb.sceneBoundingRect().bottom()
-    check("事件时刻块贴横轴刻度行（与单 A 一致）",
+    check("事件时刻块贴横轴刻度行（与 A-B 的 A 一致）",
           _evax is not None
           and abs(_evax.anchor.x() - 0.5) < 1e-6
           and abs(_evax.anchor.y()) < 1e-6
@@ -4660,7 +4651,7 @@ try:
           and abs(_evax.scenePos().y() - (_vb_bottom + 2)) < 1.5,
           f"anchor=({_evax.anchor.x():.1f},{_evax.anchor.y():.1f}), "
           f"y={_evax.scenePos().y():.1f}, bottom={_vb_bottom:.1f}")
-    check("事件时间块文本与单 A 同一格式",
+    check("事件时间块文本与 A-B 的 A 同一格式",
           _evax.toPlainText() == sp62.canvas._ab_fmt_x(80.0),
           f"text={_evax.toPlainText()} want={sp62.canvas._ab_fmt_x(80.0)}")
     # 名字块仍贴绘图区左上（读数已改成贴点，不再和名字同列）
@@ -4722,7 +4713,7 @@ try:
           and _ev_s["axis"] is None,
           f"alpha={_ev_s['line'].pen.color().alpha()}, "
           f"name={_ev_s['name']!r}, axis={_ev_s['axis']}")
-    check("事件默认显示曲线读数（与单 A 一致）",
+    check("事件默认显示曲线读数（与 A-B 的 A 一致）",
           _ev_s["show_readings"] is True
           and len(_ev_s["readings"]) == len(sp62.canvas.visible_keys()) == 1,
           f"{_ev_s['show_readings']}/{len(_ev_s['readings'])}")
@@ -4734,13 +4725,17 @@ try:
           bool(_rd_after) and all(t and t != "—" for t in _rd_after)
           and _rd_after != _rd_before,
           f"{_rd_before} -> {_rd_after}")
-    # 简化形态的信息都在这一个框里，读数关掉就什么都不剩 → 强制打开
+    # 简化形态也能关读数：关掉后只剩交点圆点（读数框/时刻/名字都没有）
     a62.set_event_flag(_ev_si, "readings", False)
     app.processEvents()
-    check("简化显示强制保留读数（否则什么都不画）",
-          sp62.canvas._event_items[_ev_si]["show_readings"] is True
-          and len(sp62.canvas._event_items[_ev_si]["readings"]) == 1, "")
-    # 非简化的事件才允许关读数
+    _s_off = sp62.canvas._event_items[_ev_si]
+    check("简化显示关读数后只剩交点圆点",
+          _s_off["show_readings"] is False and not _s_off["readings"]
+          and _s_off["axis"] is None and not _s_off["label"].isVisible()
+          and _s_off["dots"].isVisible(), "")
+    a62.set_event_flag(_ev_si, "readings", True)
+    app.processEvents()
+    # 常规形态同样可关读数
     a62.set_event_flag(_ev_empty_i, "readings", False)
     app.processEvents()
     check("可关闭事件读数",
@@ -4764,7 +4759,7 @@ try:
           and _s_rd.anchor.x() in (0.0, 1.0),
           f"pos=({_s_rd.pos().x():.3f},{_s_rd.pos().y():.3f}) "
           f"pt=({_px:.3f},{_dy:.3f}) anchor={_s_rd.anchor.x():.1f}")
-    # 常规形态：读数框贴点、在交点左侧（与单 A 的 A 读数同一条规则）
+    # 常规形态：读数框贴点、在交点左侧（与 A-B 的 A 的 A 读数同一条规则）
     _ev1 = sp62.canvas._event_items[_ev_empty_i]
     _pair1 = sp62.canvas.ab_points_at(float(_ev1["x"]))
     _rd1 = (_ev1["readings"] or [None])[0]
@@ -4774,7 +4769,7 @@ try:
         _pair1[0][0], _pair1[0][1], _pair1[0][2])
     _f1 = (_p1y - _vy0) / _vspan1
     _want_y = _p1y + (_vspan1 * 0.05 if _f1 < 0.16 else 0.0)
-    check("常规读数框贴曲线交点（左侧，与单 A 一致）",
+    check("常规读数框贴曲线交点（左侧，与 A-B 的 A 一致）",
           _rd1 is not None and len(_pair1) == 1
           and abs(_rd1.anchor.x() - 1.0) < 1e-6
           and abs(_rd1.pos().x() - (_p1x - _span1 * 0.006)) < 1e-9
@@ -4798,12 +4793,12 @@ try:
           _add_dlg.op_combo.count() >= 6 and _add_dlg.chk_readings.isChecked()
           and not _add_dlg.chk_simple.isChecked(), "")
     _add_dlg.chk_simple.setChecked(True)
-    check("勾简化后读数开关置灰但仍按显示处理",
-          not _add_dlg.chk_readings.isEnabled()
-          and _add_dlg.chk_readings.isChecked() and _add_dlg.readings_on(), "")
+    _add_dlg.chk_readings.setChecked(False)
+    check("勾简化后读数开关仍可用，可真正关掉",
+          _add_dlg.chk_readings.isEnabled() and not _add_dlg.readings_on(), "")
+    _add_dlg.chk_readings.setChecked(True)
     _add_dlg.chk_simple.setChecked(False)
-    check("取消简化后读数开关恢复可用",
-          _add_dlg.chk_readings.isEnabled(), "")
+    app.processEvents()
     _add_dlg._col = "Alt"
     _add_dlg.chk_cond.setChecked(True)
     _add_dlg.op_combo.setCurrentIndex(_add_dlg.op_combo.findData("gt"))

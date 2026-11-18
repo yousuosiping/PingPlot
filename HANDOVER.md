@@ -409,6 +409,45 @@ QTextDocument 太费）。
 
 版本 1.2.0 → 1.2.1。仍未打包。
 
+### v96：取消单线 A + 简化时间点可关读数 +「事件」改名「时间点」（1.2.2）
+
+**1. 取消单线 A 游标**
+读数已经并入时间点竖线，单线 A 成了重复功能。删除范围：
+- 工具条只留 **A-B** 一个按钮（`_ab_btns` 里只剩 `"two"`）；
+- `set_ab_mode()` 只认 `off` / `two`；旧工程 JSON 里的 `"mode": "one"` 一律按 A-B 打开
+  （A/B 位置原样保留），载入不会报错也不会丢状态；
+- 画布 `_refresh_ab_marks()` 去掉 `single` 分支（B 线恒可见，轴下恒为 A / 间隔 / B 三块）；
+- `_ab_rows()` 去掉"只取离 A 最近一点"的单行分支，`_fill_ab_table()` 的 `cell()` 恢复
+  统一写 `—`；
+- 3D 的 `set_ab3d(a, b)` 恒标 A/B 两个点；底栏 `_toggle_bottom_panel` 里"单线收起不算
+  用户关的"特例删除。
+
+顺手修了特例删除后暴露的两个问题：
+- `_hide_bottom_panel()` 用 `_bottom_sync` 标志屏蔽 `act_bottom.setChecked(False)` 的回调，
+  程序收起不再被误记成"用户手动关的"（否则关一次游标后，再开 A-B 底栏再也不自动弹）；
+- 非时间横轴（Mach/Roll）上关掉再开 A-B 时，不再用该轴视野重算 A/B——A/B 是**时间窗口**，
+  拿 Mach 值去套时间列会让统计整块变空；此时保留原来的 A/B。
+
+**2. 简化时间点可以真正关读数**
+v95 里 `show_readings = bool(readings) or simple` 强制打开，用户实测"关了还在"。改为
+开关独立生效：`simple=True, readings=False` 时连读数框也不建，只剩曲线交点圆点（线、
+名字块、轴下时刻块本来就不画）。`AddEventDialog.readings_on()` 去掉 `or simple`，
+`_sync_simple()` 不再置灰/强制勾选读数，只改 tooltip 文案。
+
+**3. 「事件」改名「时间点」**
+避免与 Qt 的鼠标/绘制事件混淆，所有用户可见文案统一：
+- 工具条按钮 **时间点**，菜单 **添加时间点** / **管理时间点…**；
+- 右键 **在此刻添加时间点…**；
+- 对话框标题 **添加时间点** / **时间点管理**，表单标签 **名称**；
+- 下拉里空名项写作 `时间点 N`；「关于」文案同步。
+代码内部仍叫 `event_marks` / `_event_items`（工程 JSON 的 `events` 字段不变，保证旧工程可读）。
+
+**selftest 835 → 832**：删掉 4 条单线 A 断言，新增/改写 5 条——旧工程 `"one"` 按 A-B 打开、
+轴下恒三块、只剩一个 A-B 按钮、简化关读数后只剩圆点、勾简化不影响读数开关、菜单与按钮
+文案为「时间点」、A-B 关掉再开底栏自动回来。
+
+版本 1.2.1 → 1.2.2。仍未打包。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
@@ -459,7 +498,7 @@ commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容�
 
 - 多文件载入、多绘图区、可拖拽的 N×M 子图布局；
 - 每格独立横轴、曲线勾选、颜色/线型、筛选、十字光标、框选缩放；
-- **AB 游标**三种模式（无 / 单线 A / 双线 A-B），图上带 MATLAB 风格的读数方框，
+- **AB 游标**（无 / 双线 A-B；单线 A 已于 v96 取消），图上带 MATLAB 风格的读数方框，
   底部给出区间统计（含 RMSE、主频、积分）并可导出 CSV；
 - **单边频谱**（派生绘图区）；
 - **3D 曲线**（纯 Qt 正交投影，不依赖 OpenGL）；
@@ -656,7 +695,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | AB 时间块 | 与横轴刻度**同一行**、深灰底白字、**2 位小数**；三块允许重叠；中间块只写区间数字 | 场景项 `_ab_axis_texts` + `_place_ab_axis_texts()` |
 | AB 时间口径 | 底栏「开始/结束/间隔」= **游标位置**；「开始值/结束值/最大最小」= **最近采样点** | `_ab_rows()` |
 | A-B 吸附 | 拖动竖线时吸附到当前区可见曲线的实际横轴数据点（时间轴按 x，非时间轴按时间列），不再停在插值位置 | `_snap_ab_drag()` / `_ab_snap_candidates()` |
-| 单线模式 | 只画 A、只写一个时间块；**底栏整块收起**（没有区间统计） | `ab_mode == "one"` → `_emit_ab_stats()` 发 None |
+| 游标 | 只有 **A-B** 一档开关（无 / 双线）；单线 A 于 v96 取消，旧工程 `"mode":"one"` 按 A-B 打开 | `set_ab_mode()` / `_toggle_ab_mode()` |
 | 筛选 | **整区一套跨数据源规则**：在“筛选依据数据源”上算命中行，转成横轴区间，所有数据源按自己的横轴取值裁剪；没有该横轴列的数据源跳过；3D 按 3D 的 X 列算；删行后折线在断口处断开（NaN），分析数组保持紧凑 | `_compute_filter_masks()` + `Group.gap_positions()` + `set_curve(breaks=)` |
 | 横轴 | 子图 `x_sel=""` = 跟随该数据源的「X 轴数据列」；显式选过列 = 自定义，不跟着变；3D 的 X/Y/Z 独立 | `Group.x_col` / `resolve_x()` |
 | 数据导出 | 只导宽表 CSV：按第一条曲线时间对齐、其余线性插值；可选只导 A-B 区间 | `collect_export_series` / `write_data_csv` / `export_data` |
@@ -672,7 +711,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 撤销/重做 | 快照式撤销：可见性、布局、筛选、显示方式、样式、标注、AB 模式；**文件增删、派生列、曲线处理、绘图区增删**也已纳入；**只在视图菜单外**，靠 `Ctrl+Z` / `Ctrl+Shift+Z` 快捷键（`self.addAction()` 挂窗口维持） | `_record_undo/_restore_ui` |
 | A-B 区间书签 | 保存/切换常用 A-B 区间；**切换时自动把视野缩到 A-B**（非时间横轴按对应点算）；书签下拉**只显示名字**（起止/时长在管理窗看）；管理窗可**重命名**（名称列双击/F2 或「重命名」按钮，空名回退）；视图菜单**不再有**快跳子菜单/Ctrl+1~9；随工程保存 | `PlotArea.goto_ab_bookmark/zoom_to_ab` / `BookmarkDialog._on_item_changed` |
-| 瞬时事件标记 | **v88**：区级时刻点打标（区别于区间书签），各 2D 子图画紫色虚线竖线+顶端名字。工具条「事件」按钮（当前 A 处添加/管理/点名字定位）+ 子图右键「在此刻添加事件…」；`EventDialog` 可改名/定位/删除；同名原地更新；随工程 `events` 字段保存。**v90**：拖动走 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（重建会断鼠标 grab 致卡住）；`_sync_events_all` 仅供增删/改名/加载；`_update_ab_cursor` 兼检事件线显示双箭头。**v95**：读数与时刻照单 A（曲线交点圆点 + 贴点读数框 + 刻度行时刻块），简化形态＝无竖线/无名字/无时刻块 + 三行读数框（名字/X/Y） | `PlotArea.add_event/goto_event/_sync_events_all/_sync_event_pos` / `PlotCanvas.set_events/_move_event_line` / `EventDialog` |
+| 时间点标记 | **v88**：区级时刻点打标（区别于区间书签），各 2D 子图画紫色虚线竖线+顶端名字。工具条「时间点」按钮（当前 A 处添加/管理/点名字定位）+ 子图右键「在此刻添加时间点…」；`EventDialog` 可改名/定位/删除；同名原地更新；随工程 `events` 字段保存。**v90**：拖动走 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（重建会断鼠标 grab 致卡住）；`_sync_events_all` 仅供增删/改名/加载；`_update_ab_cursor` 兼检时间点竖线显示双箭头。**v95**：读数与时刻照 A-B 的 A（曲线交点圆点 + 贴点读数框 + 刻度行时刻块），简化形态＝无竖线/无名字/无时刻块 + 三行读数框（名称/X/Y）。**v96**：读数开关独立生效（简化也能关，关后只剩交点圆点）；「事件」全部改名「时间点」 | `PlotArea.add_event/goto_event/_sync_events_all/_sync_event_pos` / `PlotCanvas.set_events/_move_event_line` / `EventDialog` |
 | 统计报告 | 一键导出 Excel：汇总、每区 A-B 统计、区间书签；批量图片功能已有。**菜单入口已删（v86），底层保留作编程入口** | `export_report()` / `cvxlsx` |
 | 曲线处理 | 低通/高通/带通、滑动平均、重采样；生成独立数据组，随工程恢复。**已并入「自定义数据」对话框的「滤波与重采样」页（v86 并入、v87 改名），无独立菜单/对话框** | `cvprocess` / `DerivedDialog` / `process_group_column` / `_append_processed_group` |
 | 测量 | 右键主菜单「峰谷值」**单一开关**（无子菜单）：点一次在可视范围标出每条曲线的峰/谷，再点一次清除；**开着时随缩放自动重标**（80ms 防抖）；文本与三角箭头错开不遮挡，数值最多 2 位小数、标签 `max (X, Y)` 避开边界。两点差值/定位最大最小等底层方法保留作编程入口，不再挂菜单 | `PlotCanvas.toggle_extremes/mark_extremes/_arm_extreme_remark` |
@@ -687,7 +726,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | 北京时间 | 列名含 BJ/北京/localtime 的列做横轴时按 **hh:mm:ss** 显示。认得三种写法：打包时刻 `55246050`=5:52:46.050（遥测 BJTimeInt 实际写法）、打包日期 `20260805054937123`、epoch 秒/毫秒；状态栏与 AB 表也用北京时间 | `_is_bj_time_col()` / `_packed_sod()` / `_bj_time_array()` / `_ClockAxisItem` |
 | 主频/积分 | 底栏至少 **2 位小数**，不用科学计数（0.001234 → 0.0012） | `_fmt_small_at_least()` |
 | 频谱增强 | 频谱设置对话框：窗函数（矩形/汉宁/汉明/布莱克曼/平顶）、去趋势（不处理/去均值/去线性）、输出（幅值/功率/PSD/幅值 dB）、Welch 分段平均（段数/重叠）；每条曲线成组，Y 轴按输出写；频谱区禁止再做频谱；工程按 `derived.spectrum` 重建 | `SpectrumDialog` / `_spectrum_compute()` / `make_spectrum(options)` |
-| 3D | 一条 X/Y/Z 折线；AB 在 3D 里是**点**（单线只标 A） | `_show_3d` / `set_ab3d` |
+| 3D | 一条 X/Y/Z 折线；AB 在 3D 里是**点**（A、B 各一个） | `_show_3d` / `set_ab3d` |
 
 ---
 

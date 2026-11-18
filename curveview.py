@@ -177,7 +177,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.1"      # 1.2.1：事件读数/时刻块照单 A 样式，简化形态三行框；暗色复选框文字
+APP_VERSION = "1.2.2"      # 1.2.2：取消单线 A；简化时间点可关读数；「事件」改名「时间点」
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -724,7 +724,7 @@ def _preset_colors() -> tuple[str, ...]:
 
 
 def _sel_brush(alpha: int = 245) -> QBrush:
-    """选中态文字块的底（事件标签被选中时）。"""
+    """选中态文字块的底（时间点标签被选中时）。"""
     return _alpha_brush(SEL_BG, alpha)
 
 
@@ -1982,8 +1982,8 @@ class PlotCanvas(pg.PlotWidget):
     activated = Signal(object)              # 本画布被点击（用于切换活动子图）
     range_changed = Signal(object, str, float, float)   # 本画布, "x"/"y", lo, hi
     ab_dragged = Signal(object, str, float)             # 本画布, "a"/"b", 新 x
-    event_dragged = Signal(object, int, float)          # 本画布, 事件索引, 新 x
-    event_selected = Signal(object, int)                # 本画布, 事件索引（方向键微调用）
+    event_dragged = Signal(object, int, float)          # 本画布, 时间点索引, 新 x
+    event_selected = Signal(object, int)                # 本画布, 时间点索引（方向键微调用）
 
     def __init__(self, parent: QWidget | None = None) -> None:
         # 用自定义 ViewBox：左键框选缩放、右键拖动平移（见 RubberViewBox）
@@ -2039,12 +2039,12 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_b: pg.InfiniteLine | None = None
         self._ab_marks = None       # 非时间轴上的对应数据点
         self._ab_points: list[tuple[float, float, str]] = []
-        self._ab_mode = "two"       # one = 只有 A；two = A + B + 间隔
+        self._ab_mode = "two"       # 画布侧只认 A-B（单线 A 已取消）
         self._hover_labels: dict[str, pg.TextItem] = {}   # 悬停读数（按曲线复用）
         self._ann_items: list[dict] = []
         self._selected_ann: dict | None = None
-        self._event_items: list[dict] = []   # 瞬时事件竖线（全区共享，各格各画一条）
-        self._selected_event: int | None = None   # 当前选中事件（方向键微调对象）
+        self._event_items: list[dict] = []   # 时间点竖线（全区共享，各格各画一条）
+        self._selected_event: int | None = None   # 当前选中时间点（方向键微调对象）
         self._event_sync = False             # 广播同步时屏蔽 sigPositionChanged
         self._ann_drag: dict | None = None
         self._ann_drag_off = None
@@ -2177,7 +2177,7 @@ class PlotCanvas(pg.PlotWidget):
         self._sync_ticks("x")
         self._refresh_grids()
         self._arm_extreme_remark()
-        # 事件那一列（名字/读数/时刻块）跟着竖线的像素位置走，X 缩放后重排
+        # 时间点那一列（名字/读数/时刻块）跟着竖线的像素位置走，X 缩放后重排
         self._refresh_event_label_y()
 
     def _on_y_range(self, _vb, rng) -> None:
@@ -2555,7 +2555,7 @@ class PlotCanvas(pg.PlotWidget):
         self._legend.setPen(pg.mkPen(BORDER, width=1))
         self._dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.5))
         self._refresh_vline_pens()
-        # 事件竖线的名字框、读数框与时刻块
+        # 时间点竖线的名字框、读数框与时刻块
         size = max(7, self.eff_font_pt() - 1)
         for entry in self._event_items:
             lab = entry.get("label")
@@ -2623,7 +2623,7 @@ class PlotCanvas(pg.PlotWidget):
             if line is not None:
                 line.setPen(pg.mkPen(col, width=lw, style=Qt.SolidLine))
                 line.setHoverPen(pg.mkPen(col, width=lw * 2.0))
-        # 事件竖线：间隔较大的虚线；简化模式保持透明（只留交点圆点与读数框）
+        # 时间点竖线：间隔较大的虚线；简化模式保持透明（只留交点圆点与读数框）
         for entry in self._event_items:
             col = QColor(entry.get("color", EVENT_COLOR))
             if entry.get("simple"):
@@ -3441,13 +3441,13 @@ class PlotCanvas(pg.PlotWidget):
                         "x": x, "y": y, "color": ann.color})
         return out
 
-    # -- 瞬时事件标记（全区共享的时刻竖线）-----------------------------
-    # 事件竖线颜色来自主题（模块级 EVENT_COLOR），切主题时随全局名更新
+    # -- 时间点标记（全区共享的时刻竖线）---------------------------------
+    # 时间点竖线颜色来自主题（模块级 EVENT_COLOR），切主题时随全局名更新
 
     def clear_events(self) -> None:
         for entry in self._event_items:
             # 线/交点圆点在 PlotItem 里（数据坐标）；名字块、时刻块挂在 scene 上
-            # （贴像素位置）；读数框在 ViewBox 里（贴曲线交点，与单 A 一致）。
+            # （贴像素位置）；读数框在 ViewBox 里（贴曲线交点，与 A-B 的 A 一致）。
             for item in (entry.get("line"), entry.get("dots")):
                 if item is None:
                     continue
@@ -3470,15 +3470,16 @@ class PlotCanvas(pg.PlotWidget):
         self._event_items = []
 
     def set_events(self, states: list[dict] | None) -> None:
-        """按状态重建事件标记。
+        """按状态重建时间点标记。
 
-        两种形态，读数与时刻的样式都照着单 A 竖线来：
+        两种形态，读数与时刻的样式都照着 A-B 游标的 A 来：
         - 常规（默认）：虚线 + 曲线交点圆点 + 贴点读数框 + 轴刻度行时刻块 +
           顶部名字块；读数关掉时只留线、圆点与时刻块。
         - `simple=True`（简化）：不画整条线、不画轴下时刻块与顶部名字块，只在
-          曲线交点留圆点，读数框换成三行——事件名 / X: … / Y: …。
+          曲线交点留圆点，读数框换成三行——名称 / X: … / Y: …。简化形态也能
+          关读数，关掉后就只剩交点圆点。
 
-        每条事件的开关缺省都按"显示"处理，旧工程不需要迁移；`name` 为空时不
+        每条时间点的开关缺省都按"显示"处理，旧工程不需要迁移；`name` 为空时不
         写名字（简化形态里退成曲线名，免得第一行空着）。
 
         拖动走 sigPositionChanged → event_dragged 广播到全区；_event_sync
@@ -3495,8 +3496,8 @@ class PlotCanvas(pg.PlotWidget):
             name = str(d.get("name", ""))
             color = str(d.get("color") or EVENT_COLOR)
             simple = bool(d.get("simple", False))
-            # 简化形态的信息全在读数框里：关掉读数就等于什么都没画，强制打开
-            show_readings = bool(d.get("readings", True)) or simple
+            # 读数开关独立生效：简化形态也能关（关掉后只剩交点圆点）
+            show_readings = bool(d.get("readings", True))
             lw = self._vline_lw()
             line = pg.InfiniteLine(
                 pos=x, angle=90, movable=True,
@@ -3517,7 +3518,7 @@ class PlotCanvas(pg.PlotWidget):
             line.sigClicked.connect(
                 lambda _ln, _ev, k=idx: self._on_event_line_clicked(k))
 
-            # 曲线交点圆点：和单 A 竖线一样，在事件时刻的每条曲线上打一个实心点
+            # 曲线交点圆点：和 A-B 的 A 一样，在时间点处每条曲线上打一个实心点
             dots = pg.ScatterPlotItem(size=7, symbol="o")
             dots.setZValue(26)
             self.addItem(dots, ignoreBounds=True)
@@ -3533,7 +3534,7 @@ class PlotCanvas(pg.PlotWidget):
             txt.setVisible(bool(name) and not simple)
             self.scene().addItem(txt)
 
-            # 曲线读数：与单 A 竖线同一套取点逻辑，每条可见曲线一个小方框
+            # 曲线读数：与 A-B 的 A 同一套取点逻辑，每条可见曲线一个小方框
             readings: list[pg.TextItem] = []
             if show_readings:
                 readings = [self._event_reading_item(key, simple)
@@ -3550,7 +3551,7 @@ class PlotCanvas(pg.PlotWidget):
         self._place_event_columns()
 
     def _event_reading_item(self, key: str, simple: bool = False) -> pg.TextItem:
-        """事件处的读数小框（底色/边框与单 A 的读数框一样，字用曲线自己的颜色）。"""
+        """时间点处的读数小框（底色/边框与 A-B 的 A 读数框一样，字用曲线自己的颜色）。"""
         color = self._color.get(key, PALETTE[0])
         size = max(7, self.eff_font_pt() - 1)
         t = pg.TextItem(
@@ -3563,10 +3564,10 @@ class PlotCanvas(pg.PlotWidget):
         return t
 
     def _refresh_event_readings(self, entry: dict) -> None:
-        """重算事件处的交点圆点与读数框（文本与位置都随视野/数据走）。
+        """重算时间点处的交点圆点与读数框（文本与位置都随视野/数据走）。
 
-        常规形态照抄单 A：读数框贴在曲线交点旁，靠边时自动翻到另一侧；
-        简化形态换成三行——事件名 / X: … / Y: …，框里自带时刻，所以不再
+        常规形态照抄 A-B 的 A：读数框贴在曲线交点旁，靠边时自动翻到另一侧；
+        简化形态换成三行——名称 / X: … / Y: …，框里自带时刻，所以不再
         单独画轴下的时刻块。
         """
         x = float(entry.get("x", 0.0))
@@ -3622,7 +3623,7 @@ class PlotCanvas(pg.PlotWidget):
             item.setVisible(True)
 
     def _event_axis_text(self, text: str) -> pg.TextItem:
-        """贴横轴刻度行的时刻块（与单 A 的 A 时刻块同一位置、同一样式）。"""
+        """贴横轴刻度行的时刻块（与 A-B 的 A 时刻块同一位置、同一样式）。"""
         size = max(7, self.eff_font_pt() - 1)
         t = pg.TextItem(
             html=f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>{text}</span>",
@@ -3649,7 +3650,7 @@ class PlotCanvas(pg.PlotWidget):
         label.setPos(p.x() + 9, rect.top() + 3)
 
     def _place_event_axis(self, entry: dict) -> None:
-        """时刻块贴横轴刻度行（与单 A 的 A 时刻块同一位置）。"""
+        """时刻块贴横轴刻度行（与 A-B 的 A 时刻块同一位置）。"""
         ax = entry.get("axis")
         if ax is None:
             return
@@ -3664,7 +3665,7 @@ class PlotCanvas(pg.PlotWidget):
             self._place_event_axis(entry)
 
     def _move_event_line(self, index: int, x: float) -> None:
-        """就地移动某条事件竖线（不重建 item）。
+        """就地移动某条时间点竖线（不重建 item）。
 
         拖动时必须走这里：若重建竖线，正在被鼠标 grab 的那条会被
         removeItem，grab 立刻断掉，后续 mouseMove 全部落空——表现为
@@ -3716,7 +3717,7 @@ class PlotCanvas(pg.PlotWidget):
         self.event_dragged.emit(self, index, x)
 
     def _on_event_line_clicked(self, index: int) -> None:
-        """点中事件竖线 → 记为当前事件，左右方向键即可微调。"""
+        """点中时间点竖线 → 记为当前时间点，左右方向键即可微调。"""
         self._selected_event = index
         if 0 <= index < len(self._event_items):
             self.event_selected.emit(self, index)
@@ -3756,7 +3757,7 @@ class PlotCanvas(pg.PlotWidget):
         if ev.key() in (Qt.Key_Left, Qt.Key_Right):
             direction = -1 if ev.key() == Qt.Key_Left else 1
             area = getattr(getattr(self, "owner_sub", None), "owner_area", None)
-            # 选中了事件竖线 → 左右键微调该事件；否则走 A/B 游标
+            # 选中了时间点竖线 → 左右键微调该时间点；否则走 A/B 游标
             sel = getattr(self, "_selected_event", None)
             if area is not None and sel is not None and 0 <= sel < len(area.event_marks):
                 if area.move_event_key(direction, sel):
@@ -3916,7 +3917,7 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_texts: list[pg.TextItem] = []
 
     def _update_ab_cursor(self, pos) -> None:
-        """鼠标靠近 A/B 或事件竖线时换成左右双箭头：提示"这里可以拖"。"""
+        """鼠标靠近 A/B 或时间点竖线时换成左右双箭头：提示"这里可以拖"。"""
         scene_pos = self.mapToScene(pos.toPoint())
         (x0, x1), (y0, _y1) = self._plot.vb.viewRange()
         if x1 <= x0:
@@ -3932,7 +3933,7 @@ class PlotCanvas(pg.PlotWidget):
                 if abs(p.x() - scene_pos.x()) <= 6:
                     near = True
                     break
-        # 事件竖线（全区共享，各格都画）
+        # 时间点竖线（全区共享，各格都画）
         if not near:
             for entry in self._event_items:
                 line = entry.get("line")
@@ -3961,10 +3962,10 @@ class PlotCanvas(pg.PlotWidget):
         self._hide_cursor()
         self.ab_dragged.emit(self, which, float(line.value()))
 
-    def set_ab_pos(self, a: float, b: float, mode: str = "two") -> None:
+    def set_ab_pos(self, a: float, b: float) -> None:
         """程序性定位（含开启时自动定位、拖动后同步到兄弟子图）。"""
         self._ensure_ab()
-        self._ab_mode = mode if mode in ("one", "two") else "two"
+        self._ab_mode = "two"
         self._ab_sync = True
         try:
             self._ab_a.setPos(float(a))
@@ -4094,17 +4095,15 @@ class PlotCanvas(pg.PlotWidget):
         span = max(1e-12, x1 - x0)
         vspan = max(1e-12, y1 - y0)
         time_axis = self._ab_is_time_axis()
-        single = self._ab_mode == "one"
         self._ab_a.setVisible(time_axis)
-        self._ab_b.setVisible(time_axis and not single)
+        self._ab_b.setVisible(time_axis)
         self._ab_dots.setVisible(False)
 
         if time_axis:
             self._ab_marks.setVisible(False)
             dots: list[tuple[float, float, str]] = []
             # A 的读数在线左侧、B 的在线右侧（按用户要求固定，不再自动翻边）
-            pairs = ((a, 1.0),) if single else ((a, 1.0), (b, 0.0))
-            for x, side in pairs:
+            for x, side in ((a, 1.0), (b, 0.0)):
                 for key, px, py in self.ab_points_at(x):
                     color = self._color.get(key, PALETTE[0])
                     dy = self.disp_y(key, px, py)
@@ -4126,22 +4125,18 @@ class PlotCanvas(pg.PlotWidget):
             self._ab_dots.setVisible(bool(dots))
             # 轴刻度行：A、B 的时间块，中间夹一个"间隔"块
             style = _alpha_brush(AXIS_CHIP_BG, 245)
-            times = (a,) if single else (a, b)
-            for x in times:
+            for x in (a, b):
                 self._ab_axis_pos.append((self._ab_axis_text(self._ab_fmt_x(x), style), x))
-            if not single:
-                # 中间写区间长度：只要数字（"间隔"两字省掉），三块允许叠在一起
-                mid = (a + b) / 2.0
-                span_txt = (_fmt_ab_span(b - a, self._xkind) if self._xkind == "time"
-                            else _fmt_value(b - a, 2))
-                self._ab_axis_pos.append((self._ab_axis_text(span_txt, style), mid))
+            # 中间写区间长度：只要数字（"间隔"两字省掉），三块允许叠在一起
+            mid = (a + b) / 2.0
+            span_txt = (_fmt_ab_span(b - a, self._xkind) if self._xkind == "time"
+                        else _fmt_value(b - a, 2))
+            self._ab_axis_pos.append((self._ab_axis_text(span_txt, style), mid))
             self._place_ab_axis_texts()
         else:
             # 非时间横轴：不画竖线，只把 A/B 对应的数据点标出来
             self._ab_marks.setVisible(True)
-            # 单线模式只留 A 的点（B 的点颜色是另一个）
-            pts = ([p for p in self._ab_points if p[2] == AB_A]
-                   if single else list(self._ab_points))
+            pts = list(self._ab_points)
             if pts:
                 self._ab_marks.setData(
                     x=[p[0] for p in pts],
@@ -4753,10 +4748,10 @@ class BookmarkDialog(QDialog):
 
 
 class AddEventDialog(QDialog):
-    """添加瞬时事件：名称（可空）、时刻，或按条件取第一个满足点。
+    """添加时间点：名称（可空）、时刻，或按条件取第一个满足点。
 
     条件与「筛选数据」同一套：列 + 运算符 + 阈值。区别只是这里不裁剪数据，
-    只在命中行里取第一行的横轴值当事件时刻。
+    只在命中行里取第一行的横轴值当时间点的时刻。
     """
 
     def __init__(self, area, x0: float, parent=None) -> None:
@@ -4764,7 +4759,7 @@ class AddEventDialog(QDialog):
         self.area = area
         self.x_value = float(x0)
         self._col = ""
-        self.setWindowTitle("添加瞬时事件")
+        self.setWindowTitle("添加时间点")
         self.resize(470, 260)
 
         lay = QVBoxLayout(self)
@@ -4773,10 +4768,10 @@ class AddEventDialog(QDialog):
 
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("可留空：竖线旁不显示名字")
-        form.addRow("事件名称", self.name_edit)
+        form.addRow("名称", self.name_edit)
 
         self.x_edit = QLineEdit(_fmt_value(self.x_value, 4))
-        self.x_edit.setToolTip("事件在横轴上的位置；勾选条件时以条件算出的点为准")
+        self.x_edit.setToolTip("时间点在横轴上的位置；勾选条件时以条件算出的点为准")
         form.addRow("时刻", self.x_edit)
 
         self.chk_cond = QCheckBox("按条件定位：取第一个满足条件的点")
@@ -4806,11 +4801,11 @@ class AddEventDialog(QDialog):
         form.addRow("条件", row)
 
         self.chk_readings = QCheckBox("显示曲线读数")
-        self.chk_readings.setToolTip("读数框贴曲线交点，时刻块贴横轴刻度行（与单 A 一致）")
+        self.chk_readings.setToolTip("读数框贴曲线交点，时刻块贴横轴刻度行（与 A-B 的 A 一致）")
         self.chk_readings.setChecked(True)
         self.chk_simple = QCheckBox("简化显示（不画竖线）")
         self.chk_simple.setToolTip("不画竖线与轴下时刻块，读数框换成三行："
-                                   "事件名 / X: … / Y: …")
+                                   "名称 / X: … / Y: …")
         self.chk_simple.toggled.connect(self._sync_simple)
         flags = QHBoxLayout()
         flags.addWidget(self.chk_readings)
@@ -4846,10 +4841,11 @@ class AddEventDialog(QDialog):
         self._update_preview()
 
     def _sync_simple(self, on: bool) -> None:
-        """简化形态把名字与时刻都塞进读数框，读数关掉就什么都看不见了。"""
-        self.chk_readings.setEnabled(not on)
-        if on:
-            self.chk_readings.setChecked(True)
+        """简化形态只影响时刻块的画法；读数是否显示仍由读数开关自己决定。"""
+        self.chk_readings.setToolTip(
+            "简化形态：读数框换成三行（名称 / X / Y）；关掉后只剩交点圆点"
+            if on else
+            "读数框贴曲线交点，时刻块贴横轴刻度行（与 A-B 的 A 一致）")
 
     def _pick_col(self) -> None:
         if not self._cols:
@@ -4901,19 +4897,19 @@ class AddEventDialog(QDialog):
         return self.name_edit.text().strip()
 
     def readings_on(self) -> bool:
-        return self.chk_readings.isChecked() or self.chk_simple.isChecked()
+        return self.chk_readings.isChecked()
 
     def simple_on(self) -> bool:
         return self.chk_simple.isChecked()
 
 
 class EventDialog(QDialog):
-    """瞬时事件管理：切换到时刻，改名字，删除。"""
+    """时间点管理：切换到时刻，改名字，删除。"""
 
     def __init__(self, area, parent=None) -> None:
         super().__init__(parent)
         self.area = area
-        self.setWindowTitle("瞬时事件")
+        self.setWindowTitle("时间点管理")
         self.resize(560, 320)
         self._filling = False
         lay = QVBoxLayout(self)
@@ -4991,7 +4987,7 @@ class EventDialog(QDialog):
             return
         ev = self.area.event_marks[i]
         if item.column() == 0:
-            # 允许清空：空名只是"竖线旁不写名字"，事件本身还在
+            # 允许清空：空名只是"竖线旁不写名字"，时间点本身还在
             name = item.text().strip()
             if name != str(ev.get("name", "")):
                 self.area.rename_event(i, name)
@@ -6779,7 +6775,7 @@ class SubPlot(QFrame):
         m.addAction("峰谷值", self.canvas.toggle_extremes)
         m.addAction("添加文字标注…", self._add_text_annotation)
         if not self._in_3d:
-            m.addAction("在此刻添加事件…", self._add_event_at_cursor)
+            m.addAction("在此刻添加时间点…", self._add_event_at_cursor)
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
         m.addAction("复制子图到剪贴板", self._copy_self)
@@ -6795,7 +6791,7 @@ class SubPlot(QFrame):
             return
         self.activated.emit(self)               # 右键即切换活动子图
         # pos 是 viewport 坐标（QAbstractScrollArea 把右键从 viewport 转发上来）
-        # 顺手记下右键处的数据 x，供「在此刻添加事件」用
+        # 顺手记下右键处的数据 x，供「在此刻添加时间点」用
         try:
             scene = self.canvas.viewport().mapToScene(pos)
             self._ctx_x = float(self.canvas.getPlotItem().vb.mapSceneToView(scene).x())
@@ -6905,13 +6901,13 @@ class SubPlot(QFrame):
         self._in_3d = True
         area = getattr(self, "owner_area", None)
         if area is not None and area.ab_on:
-            self.set_ab3d(area.ab_a, None if area.ab_mode == "one" else area.ab_b)
+            self.set_ab3d(area.ab_a, area.ab_b)
         elif self._ab3d is not None:
             self.set_ab3d(self._ab3d, self._ab3d_b)
         return True
 
     def set_ab3d(self, a: float | None, b: float | None) -> None:
-        """游标在 3D 里标成点：双线两个（A 红、B 蓝），单线只有 A。"""
+        """游标在 3D 里标成点：A 红、B 蓝。"""
         self._ab3d, self._ab3d_b = a, b
         if not self._in_3d or self.view3d is None:
             return
@@ -7044,7 +7040,7 @@ class SubPlot(QFrame):
         self.x_sel = sel
         self.refresh()
         self.canvas.auto_range()
-        # 事件时间块的格式随横轴类型变（时间/数值），重建一次以刷新文本
+        # 时间点的时刻块格式随横轴类型变（时间/数值），重建一次以刷新文本
         area = getattr(self, "owner_area", None)
         if area is not None and hasattr(area, "_sync_events_all"):
             area._sync_events_all()
@@ -7189,7 +7185,7 @@ class SubPlot(QFrame):
         self.axes_dirty.emit()      # 刻度位数变了，同列子图要重新取齐
 
     def _sync_events_here(self) -> None:
-        """曲线集合变了：重建本格的事件读数（数量、颜色都要跟可见曲线对上）。
+        """曲线集合变了：重建本格的时间点读数（数量、颜色都要跟可见曲线对上）。
 
         加了守卫：只有可见集合真的变了才重建，纯粹换样式/缩放不会闪一下。
         """
@@ -7345,9 +7341,9 @@ class PlotArea(QWidget):
         self._masks: dict[str, np.ndarray] = {}   # 最近一次算出的行掩码（按组）
 
         # AB 区间分析：全区共享一对位置，每格各画一对标记
-        self.ab_mode = "off"       # off | one | two
+        self.ab_mode = "off"       # off | two（单线 A 已取消）
         self.ab_bookmarks: list[dict] = []
-        # 瞬时事件标记：全区共享一批时刻点，每格画一条竖线（起飞/着陆/拉杆…）
+        # 时间点标记：全区共享一批时刻点，每格画一条竖线（起飞/着陆/拉杆…）
         self.event_marks: list[dict] = []
         self.ab_on = False
         self.ab_a, self.ab_b = 0.0, 1.0
@@ -7512,10 +7508,9 @@ class PlotArea(QWidget):
         self.btn_spec.clicked.connect(self._ask_spectrum)
         h.addWidget(self.btn_spec)
 
-        # 游标两档直接摊在外面：A / A-B。点一下开启，再点一下关闭（= 无游标）
+        # 游标只有 A-B 一档（单线 A 已取消）：点一下开启，再点一下关闭
         self._ab_btns: dict[str, QToolButton] = {}
         for key, text, tip in (
-            ("one", "A", "单线 A：点一下开启，再点一下关闭\n只读 A 处的时刻与各曲线读数"),
             ("two", "A-B", "双线 A-B：点一下开启，再点一下关闭\n区间统计（拖动竖线，其它子图跟着走）"),
         ):
             b = QToolButton()
@@ -7547,9 +7542,9 @@ class PlotArea(QWidget):
         self._bm_menu = bm_menu
         h.addWidget(self.btn_bm)
 
-        # 瞬时事件：添加（当前 A 处）/管理/点名字定位，跨所有子图画竖线
+        # 时间点：添加（当前 A 处）/管理/点名字定位，跨所有子图画竖线
         self.btn_ev = QToolButton()
-        self.btn_ev.setText("事件")
+        self.btn_ev.setText("时间点")
         self.btn_ev.setAutoRaise(True)
         self.btn_ev.setCursor(Qt.PointingHandCursor)
         self.btn_ev.setFixedHeight(24)
@@ -7557,8 +7552,8 @@ class PlotArea(QWidget):
         self.btn_ev.setObjectName("chipMuted")
         self.btn_ev.setPopupMode(QToolButton.InstantPopup)
         ev_menu = QMenu(self.btn_ev)
-        ev_menu.addAction("添加事件", self._add_event_here)
-        ev_menu.addAction("管理事件…", self._manage_events)
+        ev_menu.addAction("添加时间点", self._add_event_here)
+        ev_menu.addAction("管理时间点…", self._manage_events)
         ev_menu.addSeparator()
         ev_menu.aboutToShow.connect(lambda: self._fill_event_menu(ev_menu))
         self.btn_ev.setMenu(ev_menu)
@@ -8175,11 +8170,14 @@ class PlotArea(QWidget):
 
     # -- AB 区间分析 ----------------------------------------------------
     def set_ab_mode(self, mode: str) -> None:
-        """切换游标模式：off 无 / one 单线 A / two 双线 A-B。"""
+        """切换游标：off 无 / two 双线 A-B。
+
+        单线 A 已取消；旧工程里存的 "one" 按 A-B 打开（A/B 位置原样保留）。
+        """
         _w = self.window()
         if hasattr(_w, "_record_undo"):
             _w._record_undo()
-        mode = mode if mode in ("off", "one", "two") else "off"
+        mode = "two" if mode in ("one", "two") else "off"
         if mode == self.ab_mode:
             return
         was = self.ab_mode
@@ -8188,12 +8186,16 @@ class PlotArea(QWidget):
         self._sync_ab_button()
         if mode != "off":
             if was == "off":
-                self.ab_a, self.ab_b = self._default_ab()
+                # 非时间横轴上重开 A-B 别拿该轴的值去重设：A/B 是时间窗口，
+                # 按 Mach/Roll 的视野重算会落到时间列之外，统计整块变空。
+                sp = self.active or (self.subplots[0] if self.subplots else None)
+                keep = (sp is not None and not sp.canvas._ab_is_time_axis()
+                        and np.isfinite(self.ab_a) and np.isfinite(self.ab_b))
+                if not keep:
+                    self.ab_a, self.ab_b = self._default_ab()
             self._sync_ab_all()
             self._emit_ab_stats()
-            self._notify("单线 A：只读 A 处的时间与各曲线读数"
-                         if mode == "one" else
-                         "双线 A-B：区间统计（拖动任一格的竖线，其它子图跟着走）")
+            self._notify("双线 A-B：区间统计（拖动任一格的竖线，其它子图跟着走）")
         else:
             for sp in self.subplots:
                 sp.canvas.hide_ab()
@@ -8205,9 +8207,9 @@ class PlotArea(QWidget):
         """兼容旧调用：开=双线模式，关=无游标。"""
         self.set_ab_mode("two" if on else "off")
 
-    # -- 瞬时事件标记 -------------------------------------------------
+    # -- 时间点标记 -----------------------------------------------------
     def _sync_events_all(self) -> None:
-        """把全区事件竖线下发到每一格（2D 画布）。
+        """把全区时间点竖线下发到每一格（2D 画布）。
 
         用于增/删/改名/改色/工程加载等需要重建 item 的场合。
         拖动定位走 _sync_event_pos（只 setPos，不重建），否则 grab 会断。
@@ -8223,20 +8225,20 @@ class PlotArea(QWidget):
                     sp.canvas._event_sync = False
 
     def _sync_event_pos(self, index: int, x: float) -> None:
-        """拖动中只把某条事件竖线的位置广播到各格，不重建 item。"""
+        """拖动中只把某条时间点竖线的位置广播到各格，不重建 item。"""
         for sp in self.subplots:
             canvas = sp.canvas
             if hasattr(canvas, "_move_event_line"):
                 canvas._move_event_line(index, x)
             if hasattr(sp, "move_event_3d"):
-                # 3D 子图没有竖线，但也把事件时刻同步过去（若实现了的话）
+                # 3D 子图没有竖线，但也把时间点时刻同步过去（若实现了的话）
                 try:
                     sp.move_event_3d(index, x)
                 except Exception:
                     pass
 
     def _on_event_dragged(self, canvas, index: int, x: float) -> None:
-        """某一格的事件竖线被拖动：更新数据并广播位置给所有格。"""
+        """某一格的时间点竖线被拖动：更新数据并广播位置给所有格。"""
         if not (0 <= index < len(self.event_marks)) or not np.isfinite(x):
             return
         x = float(self._snap_event_x(x))
@@ -8245,7 +8247,7 @@ class PlotArea(QWidget):
         self.changed.emit()
 
     def _on_event_selected(self, canvas, index: int) -> None:
-        """点中某格的事件竖线：把选中索引同步到所有格（供方向键微调）。"""
+        """点中某格的时间点竖线：把选中索引同步到所有格（供方向键微调）。"""
         for sp in self.subplots:
             if hasattr(sp.canvas, "_selected_event"):
                 sp.canvas._selected_event = index
@@ -8262,7 +8264,7 @@ class PlotArea(QWidget):
         return float(xs[i])
 
     def move_event_key(self, direction: int, index: int) -> bool:
-        """左右方向键：把事件移到相邻真实数据点。返回是否移动成功。"""
+        """左右方向键：把时间点移到相邻真实数据点。返回是否移动成功。"""
         if not (0 <= index < len(self.event_marks)):
             return False
         xs = self._ab_snap_candidates()
@@ -8283,10 +8285,10 @@ class PlotArea(QWidget):
 
     def add_event(self, name: str, x: float, color: str = "",
                   readings: bool = True, simple: bool = False) -> None:
-        """加一个瞬时事件。名字可以留空（竖线旁就不写名字）。
+        """加一个时间点。名字可以留空（竖线旁就不写名字）。
 
-        `readings` 控制是否在竖线旁列各曲线读数，`simple` 控制是否只留顶部
-        小三角（不画贯穿全高的线）。
+        `readings` 控制是否在竖线旁列各曲线读数；`simple` 控制是否不画竖线、
+        顶部名字块与轴下时刻块，只在交点旁留一个读数框。
         """
         name = (name or "").strip()
         try:
@@ -8295,7 +8297,7 @@ class PlotArea(QWidget):
             return
         if not np.isfinite(x):
             return
-        # 同名（且非空）原地更新（保留位置）：重新打点不该让事件在下拉里跳到末尾
+        # 同名（且非空）原地更新（保留位置）：重新打点不该让时间点在下拉里跳到末尾
         if name:
             for e in self.event_marks:
                 if e.get("name") == name:
@@ -8329,15 +8331,15 @@ class PlotArea(QWidget):
             self.changed.emit()
 
     def set_event_flag(self, index: int, key: str, on: bool) -> None:
-        """切换某条事件的显示开关（readings / simple）。"""
+        """切换某条时间点的显示开关（readings / simple）。"""
         if 0 <= index < len(self.event_marks) and key in ("readings", "simple"):
             self.event_marks[index][key] = bool(on)
             self._sync_events_all()
             self.changed.emit()
 
-    # -- 事件定位：按筛选规则取第一个满足条件的采样点 -------------------
+    # -- 时间点定位：按筛选规则取第一个满足条件的采样点 -------------------
     def event_source(self) -> tuple[list[str], Group | None]:
-        """事件定位用的数据源：优先活动子图的数据，退回本区第一组。"""
+        """时间点定位用的数据源：优先活动子图的数据，退回本区第一组。"""
         sp = self.active if self.active in self.subplots else (
             self.subplots[0] if self.subplots else None)
         g = None
@@ -8412,12 +8414,12 @@ class PlotArea(QWidget):
                            readings=dlg.readings_on(), simple=dlg.simple_on())
 
     def _fill_event_menu(self, menu: QMenu) -> None:
-        """事件下拉：保留前 3 项（添加/管理/分隔），其后填各事件。"""
+        """时间点下拉：保留前 3 项（添加/管理/分隔），其后填各时间点。"""
         while len(menu.actions()) > 3:
             menu.removeAction(menu.actions()[-1])
         for i, ev in enumerate(self.event_marks):
-            # 空名字的事件在下拉里用序号顶替，否则会出现一条看不见的空白项
-            label = str(ev.get("name") or "").strip() or f"事件 {i + 1}"
+            # 空名字的时间点在下拉里用序号顶替，否则会出现一条看不见的空白项
+            label = str(ev.get("name") or "").strip() or f"时间点 {i + 1}"
             menu.addAction(label,
                            lambda _=False, k=i: self.goto_event(k))
 
@@ -8499,11 +8501,11 @@ class PlotArea(QWidget):
         dlg.exec()
 
     def _toggle_ab_mode(self, key: str) -> None:
-        """A / A-B 都是开关：再点一次当前档就回到"无游标"。"""
+        """A-B 是开关：再点一次当前档就回到"无游标"。"""
         self.set_ab_mode("off" if self.ab_mode == key else key)
 
     def _sync_ab_button(self) -> None:
-        """两档按钮：只点亮当前模式；无游标时两个都不亮。"""
+        """A-B 按钮：只点亮当前模式；无游标时不亮。"""
         for key, btn in getattr(self, "_ab_btns", {}).items():
             btn.setChecked(key == self.ab_mode)
 
@@ -8534,9 +8536,8 @@ class PlotArea(QWidget):
                 if self.ab_on:
                     # 非时间横轴的格子要用"对应数据点"，先算好再定位
                     sp.canvas.set_ab_points(self._ab_point_marks(sp))
-                    sp.canvas.set_ab_pos(self.ab_a, self.ab_b, self.ab_mode)
-                    sp.set_ab3d(self.ab_a,
-                                None if self.ab_mode == "one" else self.ab_b)
+                    sp.canvas.set_ab_pos(self.ab_a, self.ab_b)
+                    sp.set_ab3d(self.ab_a, self.ab_b)
                 else:
                     sp.canvas.hide_ab()
                     sp.set_ab3d(None, None)
@@ -8687,7 +8688,6 @@ class PlotArea(QWidget):
         """统计每一格每条曲线在 [A, B] 内的指标（一个曲线一行）。"""
         lo = min(self.ab_a, self.ab_b)
         hi = max(self.ab_a, self.ab_b)
-        single = self.ab_mode == "one"
         rows: list[dict] = []
         for sp in self.subplots:
             kind, _xlabel = sp.x_axis_meta()
@@ -8717,31 +8717,6 @@ class PlotArea(QWidget):
                 fm = self._masks.get(g.uid)
                 if fm is not None and fm.size == col.size:
                     m &= fm
-                if single:
-                    # 单线模式：只取离 A 最近的那一个点，其余统计量没有意义
-                    idx = np.flatnonzero(m)
-                    if idx.size == 0:
-                        continue
-                    tv = tsel[idx]
-                    j = int(np.searchsorted(tv, self.ab_a))
-                    j = min(max(j, 0), tv.size - 1)
-                    if j > 0 and abs(tv[j - 1] - self.ab_a) < abs(tv[j] - self.ab_a):
-                        j -= 1
-                    row = int(idx[j])
-                    name, tag = sp.canvas._meta.get(key, (key, ""))
-                    rows.append({
-                        "sub": sp.display_name(),
-                        "name": f"{tag}/{name}" if tag else name,
-                        "xkind": kind,
-                        "bj": _is_bj_time_col(sp.canvas._xlabel),
-                        "date_only": bool(getattr(sp.canvas, "_x_date_only", False)),
-                        "t0": float(self.ab_a), "t1": None, "span": None, "n": None,
-                        "y0": float(col[row]), "y1": None, "delta": None, "dt": None,
-                        "vmax": None, "vmin": None, "mean": None,
-                        "median": None, "std": None, "p2p": None,
-                        "slope": None, "rmse": None, "fdom": None, "integ": None,
-                    })
-                    continue
                 m &= (tsel >= lo) & (tsel <= hi)
                 if not m.any():
                     continue
@@ -8835,7 +8810,7 @@ class PlotArea(QWidget):
     def _emit_ab_stats(self) -> None:
         """把统计行发给主窗口底栏。"""
         if self.ab_mode != "two":
-            # 只有 A-B 有区间统计：单线 A / 无游标都收起底栏
+            # 只有 A-B 有区间统计：无游标时收起底栏
             self.ab_stats.emit(None)
             return
         self.ab_stats.emit(self._ab_rows() if self.ab_on else [])
@@ -10227,7 +10202,7 @@ class MainWindow(QMainWindow):
             f"<span style='color:#888'>v{APP_VERSION}</span><br><br>"
             "<span style='color:#888'>PySide6 + pyqtgraph 实现；"
             "CSV / 文本 / Excel 导入，多子图对比、AB 游标统计、频谱、"
-            "3D 正交投影、事件与书签标记。</span>")
+            "3D 正交投影、时间点与书签标记。</span>")
         box.setStandardButtons(QMessageBox.Ok)
         box.button(QMessageBox.Ok).setText("关闭")
         box.exec()
@@ -10259,14 +10234,10 @@ class MainWindow(QMainWindow):
 
     def _toggle_bottom_panel(self, on: bool) -> None:
         self.bottom_panel.setVisible(on)
-        # 用户自己关掉的：之后再有 AB 统计也别硬弹出来。
-        # 单线 A 模式下由程序收起底栏，那不算"用户关的"——否则切回双线 A-B
-        # 就再也不自动弹了（见 _hide_bottom_panel）。
-        a = self.area()
-        if not on and a is not None and getattr(a, "ab_mode", "") == "one":
-            self._bottom_hidden_by_user = False
-        else:
-            self._bottom_hidden_by_user = not on
+        if getattr(self, "_bottom_sync", False):
+            # 程序自己收起（关游标）不算"用户关的"，下次开 A-B 仍会自动弹
+            return
+        self._bottom_hidden_by_user = not on
 
     # -- 底部 AB 统计面板 ----------------------------------------------
     def _build_bottom_panel(self) -> QWidget:
@@ -10344,11 +10315,15 @@ class MainWindow(QMainWindow):
             self.ab_info.setText("开启绘图区头部的「AB 分析」后，这里给出区间统计")
 
     def _hide_bottom_panel(self) -> None:
-        """单线 A 模式：收起底栏（不记成"用户手动关的"，下次双线还会自动弹）。"""
+        """无游标时收起底栏（不记成"用户手动关的"，下次开 A-B 还会自动弹）。"""
         self._fill_ab_table([])
         self.ab_info.setText("")
         if self.act_bottom.isChecked():
-            self.act_bottom.setChecked(False)
+            self._bottom_sync = True
+            try:
+                self.act_bottom.setChecked(False)
+            finally:
+                self._bottom_sync = False
 
     def _sync_truth_ui(self, area) -> None:
         """底栏「真值…」按钮的提示：当前有几条曲线设了真值。"""
@@ -10495,12 +10470,8 @@ class MainWindow(QMainWindow):
         self._ab_rows_cache = list(rows)
         t = self.ab_table
         t.setRowCount(len(rows))
-        single = getattr(self.area(), "ab_mode", "two") == "one"
         def cell(v, fmt):
-            # 单线模式没有区间统计，这些格直接空着（比写"—"更干净）
-            if v is None:
-                return "" if single else "—"
-            return fmt(v)
+            return "—" if v is None else fmt(v)
         for r, d in enumerate(rows):
             kind = d["xkind"]
             bj = bool(d.get("bj"))
@@ -11988,7 +11959,7 @@ class MainWindow(QMainWindow):
 
         a.ab_bookmarks = [dict(b) for b in (ad.get("bookmarks") or [])
                           if b.get("name")]
-        # 空名字的事件也要留：名字现在只是"可选标签"，位置才是事件本体
+        # 空名字的时间点也要留：名字现在只是"可选标签"，位置才是时间点本体
         a.event_marks = []
         for _e in (ad.get("events") or []):
             try:
