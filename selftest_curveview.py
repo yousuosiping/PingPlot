@@ -209,15 +209,52 @@ a0.subplots[2].set_name("自定义标题")
 a0.set_layout(1, 3, confirm=False)
 app.processEvents()
 check("1×3 → 3 子图", len(a0.subplots) == 3, str([s.display_name() for s in a0.subplots]))
-check("内部编号按位置重排",
-      [s.display_name() for s in a0.subplots] == ["子图 1", "子图 2", "自定义标题"],
-      str([s.display_name() for s in a0.subplots]))
-check("重排布局不冲掉人工标题", a0.subplots[2].name == "自定义标题", a0.subplots[2].name)
-a0.subplots[2].set_name("")
+check("内部编号按位置重排（序号 = 位置）",
+      [s._auto_name for s in a0.subplots] == ["子图 1", "子图 2", "子图 3"],
+      str([s._auto_name for s in a0.subplots]))
+check("重排布局不冲掉人工标题（标题跟数据走）",
+      [s.name for s in a0.subplots].count("自定义标题") == 1,
+      str([s.name for s in a0.subplots]))
+check("改布局按旧位置就近落位（原左下那格到中间）",
+      a0.subplots[1].name == "自定义标题", str([s.name for s in a0.subplots]))
+for _s in a0.subplots:
+    _s.set_name("")
 a0.set_layout(1, 1, confirm=False)
 app.processEvents()
 check("1×1 → 1 子图", len(a0.subplots) == 1)
 check("spin 与布局同步", a0.spin_rows.value() == 1 and a0.spin_cols.value() == 1)
+
+print("\n=== 6b. 不规则布局按旧位置就近匹配 ===")
+b0 = cv.PlotArea("匹配", 3, 2)
+b0.resize(1200, 800)
+for _i, _sp in enumerate(b0.subplots):
+    _sp._probe = f"原{_i + 1}"
+b0.set_col_counts([3, 1])
+app.processEvents()
+check("每列 3/1 → 4 子图、2 个收起",
+      len(b0.subplots) == 4 and len(b0._parked) == 2,
+      f"{len(b0.subplots)} / {len(b0._parked)}")
+check("右列那一格是原第 2 行第 2 列的子图",
+      b0.subplots[3]._probe == "原4", str([s._probe for s in b0.subplots]))
+check("左列三格保持原列原位",
+      [s._probe for s in b0.subplots[:3]] == ["原1", "原3", "原5"],
+      str([s._probe for s in b0.subplots[:3]]))
+check("被收起的是原 2、原 6",
+      sorted(s._probe for s in b0._parked) == ["原2", "原6"],
+      str([s._probe for s in b0._parked]))
+b0.set_layout(3, 2)
+app.processEvents()
+check("切回 3×2 原样还原",
+      [s._probe for s in b0.subplots] == ["原1", "原2", "原3", "原4", "原5", "原6"]
+      and not b0._parked,
+      str([s._probe for s in b0.subplots]))
+_swap_ok = b0.swap_subplots(b0.subplots[0], b0.subplots[3])
+app.processEvents()
+check("拖拽交换不被就近匹配撤销",
+      _swap_ok and [s._probe for s in b0.subplots[:4]] == ["原4", "原2", "原3", "原1"],
+      str([s._probe for s in b0.subplots[:4]]))
+b0.deleteLater()
+app.processEvents()
 
 print("\n=== 7. 多绘图区 tab ===")
 a1 = win.add_area("绘图区 2", 1, 3)

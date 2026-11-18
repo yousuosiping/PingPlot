@@ -6228,6 +6228,9 @@ class SubPlot(QFrame):
 
         self.title_text = ""            # 人工命名的标题；空 = 图上不写任何标题
         self._auto_name = "子图"        # 只在状态栏/提示里用，绝不画到图上
+        # 上次所在格子的归一化中心 (x, y)，0..1。切布局时按它做就近匹配，
+        # 让子图待在原来的位置附近，而不是按列表顺序整体重排。
+        self._cell_norm: tuple[float, float] | None = None
         self._groups: list[Group] = []
         self.visible: set[str] = set()
         # 数据筛选（全区统一）：_fmask 按组 uid 存行掩码，_filter_ver 变了
@@ -7271,6 +7274,17 @@ class PlotArea(QWidget):
                  for i in range(self.rows * self.cols)]
         return cells, self.rows, self.cols
 
+    @staticmethod
+    def _cell_center(cell: tuple[int, int, int, int],
+                     grows: int, gcols: int) -> tuple[float, float]:
+        """格子在整片网格里的归一化中心（0..1）；跨格取几何中点。
+
+        用归一化坐标而不是网格单位，是因为不规则布局会按 lcm 放大单位
+        （如 [2,3,1] 的网格是 6 × 3），不同布局的单位不能直接比。
+        """
+        r, c, rs, cs = cell
+        return ((c + cs / 2.0) / max(1, gcols), (r + rs / 2.0) / max(1, grows))
+
     def _view_of(self, sp: "SubPlot"):
         try:
             (x0, x1), (y0, y1) = sp.canvas._plot.vb.viewRange()
@@ -7338,29 +7352,70 @@ class PlotArea(QWidget):
         self.rows, self.cols = max(vals), len(vals)
         self._apply_layout()
 
-    def _apply_layout(self) -> None:
+    def _apply_layout(self, keep_order: bool = False) -> None:
+        """重排格子。
+
+        keep_order=True 时严格按 self.subplots 的先后填格（拖拽交换走这条：
+        交换本身就是改顺序，再就近匹配会把交换撤销）。
+
+        否则按**旧位置就近匹配**：每个子图记着上次所在格的归一化中心，
+        新格子按距离从近到远分配，让 3×2 改成"左列 3 行、右列 1 行"这种
+        局部调整不至于把整片图重新洗一遍。多出来的子图收起，不足的从
+        收起区放回（顺序不变）再新建。
+        """
         cells, grows, gcols = self._layout_cells()
         n = len(cells)
-        restored: list[SubPlot] = []
+        centers = [self._cell_center(cell, grows, gcols) for cell in cells]
 
-        # 少了：收起而不是删掉，恢复布局时原样放回
-        if len(self.subplots) > n:
-            extras = self.subplots[n:]
-            for sp in extras:
-                self.grid.removeWidget(sp)
-                sp._parked_view = self._view_of(sp)
-                sp.hide()
-            self._parked = extras + self._parked
-            self.subplots = self.subplots[:n]
+        old_visible = list(self.subplots)
+        visible_ids = {id(sp) for sp in old_visible}
+        cands = old_visible + list(self._parked)
 
-        while len(self.subplots) < n:
-            if self._parked:
-                sp = self._parked.pop(0)
-                restored.append(sp)
-            else:
-                sp = self._new_subplot()
-            self.subplots.append(sp)
-            sp.show()
+        slot: list[SubPlot | None] = [None] * n
+        used: set[int] = set()
+        # 没有历史位置（首次布局、刚载入工程）时只能按顺序填
+        if not keep_order and any(sp._cell_norm is not None for sp in cands):
+            # 全局按距离升序贪心：近的先占位，避免顺序扫描时"先到先得"抢走
+            # 别人的原位。并列距离再比候选序号/格序号，保证结果可复现。
+            pairs = []
+            for si, sp in enumerate(cands):
+                old = sp._cell_norm
+                if old is None:
+                    continue
+                for ci, (cx, cy) in enumerate(centers):
+                    pairs.append((math.hypot(old[0] - cx, old[1] - cy), si, ci))
+            pairs.sort(key=lambda t: (t[0], t[1], t[2]))
+            for _dist, si, ci in pairs:
+                if slot[ci] is not None or si in used:
+                    continue
+                slot[ci] = cands[si]
+                used.add(si)
+        else:
+            for ci, sp in enumerate(old_visible[:n]):
+                slot[ci] = sp
+                used.add(ci)
+
+        # 空格：先放回之前收起的（顺序不变），不够再新建
+        free_parked = [sp for si, sp in enumerate(cands)
+                       if si not in used and id(sp) not in visible_ids]
+        filled: list[SubPlot] = []
+        for ci in range(n):
+            if slot[ci] is None:
+                if free_parked:
+                    slot[ci] = free_parked.pop(0)
+                else:
+                    slot[ci] = self._new_subplot()
+                filled.append(slot[ci])
+        self.subplots = [sp for sp in slot if sp is not None]
+
+        # 少了：收起而不是删掉（数据与视图都留着），恢复布局时放回原位
+        in_slot = {id(sp) for sp in self.subplots}
+        dropped = [sp for sp in old_visible if id(sp) not in in_slot]
+        for sp in dropped:
+            self.grid.removeWidget(sp)
+            sp._parked_view = self._view_of(sp)
+            sp.hide()
+        self._parked = dropped + [sp for sp in self._parked if id(sp) not in in_slot]
 
         # 重排：先全部摘下来再按格子放（同一个 widget 不能同时在两个 cell）
         for sp in self.subplots:
@@ -7375,6 +7430,8 @@ class PlotArea(QWidget):
             self.grid.addWidget(sp, r, c, rs, cs)
             # 只更新内部编号：人工命名的标题不能被重排布局冲掉
             sp.set_auto_name(idx + 1)
+            sp._cell_norm = centers[idx]
+            sp.show()
         for i in range(grows):
             self.grid.setRowStretch(i, 1)
         for i in range(gcols):
@@ -7382,7 +7439,7 @@ class PlotArea(QWidget):
         self._grid_dims = (grows, gcols)
         self.cells = cells
 
-        for sp in restored:
+        for sp in filled:
             sp.update_groups(self._groups)
             view = getattr(sp, "_parked_view", None)
             if view is not None:
@@ -7407,7 +7464,8 @@ class PlotArea(QWidget):
             return False
         i, j = self.subplots.index(a), self.subplots.index(b)
         self.subplots[i], self.subplots[j] = self.subplots[j], self.subplots[i]
-        self._apply_layout()
+        # 交换就是改顺序：必须按顺序重排，否则就近匹配会把它换回去
+        self._apply_layout(keep_order=True)
         self.set_active(a)
         return True
 
