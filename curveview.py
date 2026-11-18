@@ -84,6 +84,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPageSize,
+    QPalette,
     QPdfWriter,
     QPen,
     QPixmap,
@@ -181,7 +182,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.8"      # 1.2.8：图例带数据名即时生效、更改曲线三列可改、添加曲线两列、加曲线让开形状
+APP_VERSION = "1.2.9"      # 1.2.9：文件区加修改时间列、添加曲线改成一行两列下拉、换主题提速、独立轴留边
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -310,14 +311,33 @@ def apply_theme(name: str, app: QApplication | None = None,
     QSS = cvtheme.qss(THEME_NAME)
     app = app if app is not None else QApplication.instance()
     if app is not None:
-        app.setStyle("Fusion")      # 换主题时重设一次，避免沿用系统原生控件外观
-        app.setStyleSheet(QSS)
+        # 只在还不是 Fusion 时重设：setStyle 会把整棵树重新 polish 一遍，
+        # 多子图时一次就是一百多毫秒，而它换不来任何视觉变化。
+        if str(app.style().objectName()).lower() != "fusion":
+            app.setStyle("Fusion")
+        # 样式表只挂在主窗口上。挂到 QApplication 上时 Qt 要重算每个顶层窗口、
+        # 每个控件，九个子图时一次要六七百毫秒（哪怕只改一条 QToolTip 规则也
+        # 一样贵）；挂在窗口上只要一百来毫秒，而对话框、菜单、下拉列表都以
+        # 主窗口为父，照样吃得到这张表。
+        if win is not None:
+            win.setStyleSheet(QSS)
+        # tooltip 是独立顶层窗口，挂在主窗口上的表管不到它，走调色板
+        # （setPalette 只要几毫秒，比再来一张应用级样式表便宜两个数量级）。
+        _apply_tooltip_palette(app)
     pg.setConfigOption("background", PLOT_BG)
     pg.setConfigOption("foreground", PLOT_FG)
     if win is not None:
         _remap_palette_colors(win, old_palette, PALETTE)
         win.refresh_theme()
     return THEME_NAME
+
+
+def _apply_tooltip_palette(app: QApplication) -> None:
+    """主题色同步到 tooltip：它不吃窗口级样式表，只认调色板。"""
+    pal = app.palette()
+    pal.setColor(QPalette.ToolTipBase, QColor(PANEL_BG))
+    pal.setColor(QPalette.ToolTipText, QColor(FG))
+    app.setPalette(pal)
 
 
 def _restyle_glyph_buttons(root: QWidget, color: str) -> None:
@@ -347,6 +367,10 @@ BOX_OUT = 1.0
 
 # 联动固定为"横轴同步"
 LINK_MODE_X = 1
+
+# 独立 Y 轴曲线映射进左轴时，上下各留的余量（占左轴范围的比例）。给 0 会让
+# 峰谷正好压在绘图区上下边界上，看着像被裁掉了。
+INDEP_INSET = 0.04
 
 # 文件列表里"能载入"的扩展名。其余文件照样列出来，只是灰着、双击不载入——
 # 目录里一半是说明文档和 log，藏起来反而让人以为文件没了。
@@ -824,6 +848,11 @@ def _readable_ink(color: str) -> str:
     return color
 
 
+# 同一 (形状, 尺寸, 颜色) 只画一次：列目录时几百个文件各要一个图标，
+# 每画一个都是三张 QPixmap，不缓存的话翻目录和换主题都会明显发顿。
+_GLYPH_CACHE: dict[tuple[str, int, str], QIcon] = {}
+
+
 def _glyph_icon(kind: str, size: int = 16, color: str | None = None) -> QIcon:
     """自绘的小图标：文件夹 / 表格 / 纸张 / 向上箭头。
 
@@ -831,6 +860,10 @@ def _glyph_icon(kind: str, size: int = 16, color: str | None = None) -> QIcon:
     导入时就把浅色主题的颜色定死，切到暗色后图标几乎看不见。
     """
     color = color or FG_MUTED
+    key = (str(kind), int(size), str(color))
+    hit = _GLYPH_CACHE.get(key)
+    if hit is not None:
+        return hit
     icon = QIcon()
     for px in (size, size * 2, size * 3):
         pm = QPixmap(px, px)
@@ -848,6 +881,9 @@ def _glyph_icon(kind: str, size: int = 16, color: str | None = None) -> QIcon:
         finally:
             p.end()
         icon.addPixmap(pm)
+    if len(_GLYPH_CACHE) > 96:        # 主题/尺寸组合不会多，兜个底
+        _GLYPH_CACHE.clear()
+    _GLYPH_CACHE[key] = icon
     return icon
 
 
@@ -1834,6 +1870,29 @@ def _human_size(n: float) -> str:
     return f"{n:.1f} TB"
 
 
+def _short_mtime(ts: float) -> str:
+    """文件列表里的修改时间：今年的只写"月-日 时:分"，往年的带上年份。
+
+    列宽就那么点，写全 "2026-11-18 21:05" 会把文件名挤掉一半；完整的时刻
+    放在条目的 tooltip 里。
+    """
+    try:
+        dt = datetime.fromtimestamp(float(ts))
+    except (OSError, OverflowError, ValueError):
+        return ""
+    if dt.year == datetime.now().year:
+        return dt.strftime("%m-%d %H:%M")
+    return dt.strftime("%Y-%m-%d")
+
+
+def _full_mtime(ts: float) -> str:
+    """完整的修改时刻（tooltip 用）：列表里那列只写得出"月-日 时:分"。"""
+    try:
+        return datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M:%S")
+    except (OSError, OverflowError, ValueError):
+        return "—"
+
+
 # 万分隔用的窄空格：中文报表里千分位的逗号容易被误读成小数点，
 # 也和外文数字习惯混着看；按 4 位一组（万位）分开更清楚
 _NARROW_SP = "\u2009"
@@ -2639,9 +2698,9 @@ class PlotCanvas(pg.PlotWidget):
             "font-style": "italic" if style.font_italic else "normal",
         }
         self._legend.setLabelTextSize(f"{max(7, self.eff_font_pt())}pt")
-        # 图例的显示名（带不带数据名）一变就强制重建一次：签名缓存再快，
-        # 也不该让用户为了一次勾选去缩放一下图才算数。
-        self._legend_sig = ()
+        # 图例显示名变了要当场重建（见 _refresh_legend 的签名：里面直接放着
+        # 最终那行字，名字一改签名一定不同，不必在这里无脑清缓存——换主题、
+        # 调字号都会走到这里，无条件重建会让每次换主题多花好几百毫秒）。
         self._refresh_labels()
         self.set_title(self._title)     # 标题字号跟着样式走
 
@@ -3172,6 +3231,11 @@ class PlotCanvas(pg.PlotWidget):
         self._color[key] = color
         self._lstyle[key] = lstyle
         self._mark[key] = mark
+        if self._meta.get(key) != (name, tag):
+            # 显示名（列名 / 数据组名）变了：把图例签名作废，下一次刷新一定重建。
+            # 只在这一处作废，是因为换主题、改字号都会经过 apply_style，那里
+            # 无脑清签名会让每次换主题白白重建一遍图例。
+            self._legend_sig = ()
         self._meta[key] = (name, tag)
         item = self._curves.get(key)
         if item is None:
@@ -3296,10 +3360,16 @@ class PlotCanvas(pg.PlotWidget):
             self._yrange[key] = (float(finite.min()), float(finite.max()))
 
     def _paint_indeps(self, target: tuple[float, float]) -> None:
-        """把每条独立轴曲线映射到当前左轴显示范围。"""
+        """把每条独立轴曲线映射进当前左轴显示范围（两头各让开一点）。"""
         if not self._indep_keys:
             return
         lo, hi = target
+        # 独立轴的曲线是"映射进别人定好的范围"的：直接贴到 lo/hi 上，峰谷就
+        # 顶在绘图区上下边界上，看着像被切了一半。留 4% 的余量（和普通曲线
+        # 自动量程的留边一致），对齐之后每条曲线的上下都有一点呼吸。
+        gap = (hi - lo) * INDEP_INSET
+        if (hi - lo) > 3 * gap:
+            lo, hi = lo + gap, hi - gap
         span = hi - lo
         for key in self._visible_indep_keys():
             rng = self._indep_raw.get(key)
@@ -3339,8 +3409,11 @@ class PlotCanvas(pg.PlotWidget):
             hi = max(r[1] for _k, r in ispans)
         if hi - lo < 1e-12:
             lo, hi = lo - 1.0, hi + 1.0
-        pad = (hi - lo) * 0.04
-        lo, hi = lo - pad, hi + pad
+        if lspans:
+            # 有普通曲线时，量程由它们定（上下各留 4%，和 _auto_y 一致）；
+            # 独立轴的曲线靠 _paint_indeps 里的 INSET 自己让开，不再额外加垫。
+            pad = (hi - lo) * 0.04
+            lo, hi = lo - pad, hi + pad
         self._applying_indep = True
         try:
             self._plot.setYRange(lo, hi, padding=0)
@@ -4666,91 +4739,103 @@ class AxisDialog(QDialog):
 
 
 class AddCurveDialog(QDialog):
-    """添加曲线：两列摆开「数据组 / 列名」，一眼看清哪条来自哪个文件。
+    """添加曲线：一行两列——左边选数据组，右边选列名。
 
-    以前把"组名/列名"拼成一行塞进单列列表，长文件名一长，列名就被挤没了；
-    分成两列后，组名归组名、列名归列名，筛选框两列都认。
+    要的是"选一条曲线"这件小事，不该把整个工作区的列摊成一张表让人滚。
+    组多的时侯先在左列挑文件，右列就只剩这个文件的列；键盘上下键能直接选。
     """
 
     def __init__(self, rows: list[tuple[str, str, str]],
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("添加曲线")
-        self.resize(430, 460)
-        self.setMinimumSize(340, 300)
         self.selected = ""
         self._rows = list(rows)          # (数据组, 列名, key)
+        self._tag = ""
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(6)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
 
-        self.edit = QLineEdit(self)
-        self.edit.setPlaceholderText("输入关键字筛选…（组名、列名都认；回车选第一条）")
-        self.edit.setClearButtonEnabled(True)
-        self.edit.textChanged.connect(self._populate)
-        self.edit.returnPressed.connect(self._accept)
-        lay.addWidget(self.edit)
+        form = QGridLayout()
+        form.setHorizontalSpacing(8)
+        form.setVerticalSpacing(6)
+        form.setColumnStretch(1, 1)
 
-        self.table = QTableWidget(0, 2, self)
-        self.table.setHorizontalHeaderLabels(["数据组", "列名"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SingleSelection)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.setShowGrid(False)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.itemDoubleClicked.connect(lambda _i: self._accept())
-        lay.addWidget(self.table, 1)
+        self.gcombo = QComboBox(self)
+        self.gcombo.setToolTip("曲线取自哪个数据文件（数据组）")
+        self.gcombo.currentIndexChanged.connect(self._on_group)
+        self.ncombo = QComboBox(self)
+        self.ncombo.setToolTip("该数据组里的哪一列")
+        # 长文件名不该把窗口撑到半屏：按"最短内容长度"定宽，长名字靠 tooltip
+        for _c in (self.gcombo, self.ncombo):
+            _c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            _c.setMinimumContentsLength(20)
+        for r, (cap, w) in enumerate((("数据组", self.gcombo), ("列名", self.ncombo))):
+            lab = QLabel(cap, self)
+            lab.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+            form.addWidget(lab, r, 0)
+            form.addWidget(w, r, 1)
+        lay.addLayout(form)
 
         self.count_label = QLabel("", self)
         self.count_label.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        self.count_label.setWordWrap(True)
         lay.addWidget(self.count_label)
+        lay.addStretch(1)
 
         box = _ok_cancel(self)
+        box.button(QDialogButtonBox.Ok).setText("添加")
         box.accepted.connect(self._accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
 
-        self._populate()
-        self.edit.setFocus()
+        self._fill_groups()
+        self.gcombo.setFocus()
 
-    def _populate(self, _text: str = "") -> None:
-        key = self.edit.text().strip().lower()
-        keep = self.table.currentRow()
-        self.table.setRowCount(0)
-        shown = 0
-        for tag, name, val in self._rows:
-            if key and key not in f"{tag} {name}".lower():
-                continue
-            row = self.table.rowCount()
-            self.table.insertRow(row)
-            gcell = QTableWidgetItem(tag)
-            gcell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            gcell.setToolTip(tag)
-            ncell = QTableWidgetItem(name)
-            ncell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            ncell.setData(Qt.UserRole, val)
-            self.table.setItem(row, 0, gcell)
-            self.table.setItem(row, 1, ncell)
-            shown += 1
-        self.count_label.setText(f"共 {shown} 条候选")
-        if self.table.rowCount():
-            self.table.selectRow(min(max(0, keep), self.table.rowCount() - 1))
+    def _fill_groups(self) -> None:
+        """左列：每个数据组一行（保持传入顺序）。有几条候选就报几列。"""
+        seen: dict[str, int] = {}
+        for tag, _name, _key in self._rows:
+            seen[tag] = seen.get(tag, 0) + 1
+        self.gcombo.blockSignals(True)
+        self.gcombo.clear()
+        for tag, n in seen.items():
+            self.gcombo.addItem(f"{tag}（{n} 列）", tag)
+        self.gcombo.blockSignals(False)
+        if seen:
+            self.gcombo.setCurrentIndex(0)
+            self._fill_names(self.gcombo.currentData() or "")
         else:
-            self.table.clearSelection()
+            self._fill_names("")
+
+    def _fill_names(self, tag: str) -> None:
+        """右列：换组就换一组列名，默认选第一条。"""
+        self._tag = str(tag or "")
+        self.ncombo.clear()
+        for t, name, key in self._rows:
+            if t == self._tag:
+                self.ncombo.addItem(name, key)
+        if self.ncombo.count():
+            self.ncombo.setCurrentIndex(0)
+        total = sum(1 for t, _n, _k in self._rows if t == self._tag)
+        self.count_label.setText(
+            f"这一组 {total} 列 · 工作区共 {len(self._rows)} 条候选"
+            if self._tag else f"共 {len(self._rows)} 条候选")
+        self.gcombo.setToolTip(f"{self._tag}\n曲线取自这个数据文件" if self._tag else "")
+
+    def _on_group(self, _idx: int) -> None:
+        self._fill_names(self.gcombo.currentData() or "")
 
     def _accept(self) -> None:
-        row = self.table.currentRow()
-        if row < 0 and self.table.rowCount():
-            row = 0
-        if row >= 0:
-            cell = self.table.item(row, 1)
-            if cell is not None:
-                self.selected = str(cell.data(Qt.UserRole) or "")
-        if self.selected:
+        val = self.ncombo.currentData()
+        if val:
+            self.selected = str(val)
             self.accept()
+
+    # 供别的代码/测试按"列名"取当前选择
+    def current_key(self) -> str:
+        return str(self.ncombo.currentData() or "")
 
 
 # ------------------------------------------------------------------ 曲线样式 / 数据筛选
@@ -6469,7 +6554,7 @@ class CurveConfigDialog(QDialog):
         self._sync_count()
 
     def _add_curve(self) -> None:
-        """从工作区已有曲线里挑一条加进来（两列：数据组 / 列名，可筛选）。"""
+        """从工作区已有曲线里挑一条加进来（一行两列：先挑数据组，再挑列名）。"""
         existing = {e["key"] for e in self.entries if not e["deleted"]}
         rows: list[tuple[str, str, str]] = []
         for g in self.sp._groups:
@@ -10459,6 +10544,9 @@ class MainWindow(QMainWindow):
         # 子图的高亮收掉。事件走的是各控件自己，只能挂到 QApplication 上；
         # 别处窗口的事件靠 window() is self 挡掉。
         QApplication.instance().installEventFilter(self)
+        # 样式表挂在窗口上（不是 QApplication 上）：换主题时只要重挂这一张，
+        # 不必让 Qt 把所有顶层窗口重算一遍，见 apply_theme 的注释。
+        self.setStyleSheet(QSS)
         if RECOVERY_PROMPT:
             QTimer.singleShot(400, self._maybe_recover)
 
@@ -10808,15 +10896,22 @@ class MainWindow(QMainWindow):
         flay.addWidget(self.btn_files)
 
         self.file_tree = QTreeWidget()
-        self.file_tree.setHeaderLabels(["文件", "大小"])
+        self.file_tree.setHeaderLabels(["文件", "大小", "修改时间"])
         self.file_tree.setRootIsDecorated(False)
         self.file_tree.setUniformRowHeights(True)
         self.file_tree.setAlternatingRowColors(True)
         self.file_tree.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.file_tree.setIndentation(0)
         self.file_tree.setIconSize(QSize(14, 14))
-        self.file_tree.setColumnWidth(0, 170)
+        # 文件名吃掉剩下的宽度；大小/时间给固定宽度。用 ResizeToContents 时
+        # Qt 会把"修改时间"这个表头本身算进列宽，文件名反被挤到一百出头。
+        _fhead = self.file_tree.header()
+        _fhead.setStretchLastSection(False)
+        _fhead.setSectionResizeMode(0, QHeaderView.Stretch)
+        _fhead.setSectionResizeMode(1, QHeaderView.Fixed)
+        _fhead.setSectionResizeMode(2, QHeaderView.Fixed)
         self.file_tree.setColumnWidth(1, 62)
+        self.file_tree.setColumnWidth(2, 88)
         self.file_tree.itemDoubleClicked.connect(self._open_file_item)
         self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.file_tree.customContextMenuRequested.connect(self._on_file_menu)
@@ -11608,13 +11703,14 @@ class MainWindow(QMainWindow):
             return
 
         dirs: list[str] = []
-        files: list[tuple[str, int]] = []
+        files: list[tuple[str, int, float]] = []
         for e in entries:
             try:
                 if e.is_dir():
                     dirs.append(e.name)
                 elif e.is_file():
-                    files.append((e.name, e.stat().st_size))
+                    st = e.stat()       # 一次 stat 拿全：大小和修改时间都要用
+                    files.append((e.name, st.st_size, st.st_mtime))
             except OSError:
                 continue            # 单个条目读不到（权限/被占用）不该拖垮整张列表
         dirs.sort(key=str.lower)
@@ -11625,14 +11721,14 @@ class MainWindow(QMainWindow):
 
         for name in dirs:
             p = os.path.join(self._workdir, name)
-            it = QTreeWidgetItem([name, ""])
+            it = QTreeWidgetItem([name, "", ""])
             it.setIcon(0, _glyph_icon("folder", 15))
             it.setData(0, Qt.UserRole, p)
             it.setData(0, Qt.UserRole + 1, "dir")
             it.setToolTip(0, f"{name}\n{p}\n双击进入该目录")
             self.file_tree.addTopLevelItem(it)
 
-        for name, size in files:
+        for name, size, mtime in files:
             p = os.path.join(self._workdir, name)
             ok = os.path.splitext(name)[1].lower() in DATA_EXTS
             is_loaded = os.path.normcase(os.path.abspath(p)) in loaded
@@ -11640,23 +11736,28 @@ class MainWindow(QMainWindow):
                 n_data += 1
             # 文件名照原样显示：以前会剥掉同目录的公共前缀并在前面加"…"，
             # 结果列表里全是半截名字，找文件时反而对不上。
-            it = QTreeWidgetItem([name, _human_size(size)])
+            it = QTreeWidgetItem([name, _human_size(size), _short_mtime(mtime)])
+            it.setTextAlignment(2, int(Qt.AlignRight | Qt.AlignVCenter))
             it.setIcon(0, _glyph_icon("data" if ok else "other", 15,
                                       FG_MUTED if ok else FG_FAINT))
             it.setData(0, Qt.UserRole, p)
             it.setData(0, Qt.UserRole + 1, "data" if ok else "other")
-            tip = f"{name}\n{p}"
+            tip = f"{name}\n{p}\n修改时间：{_full_mtime(mtime)}"
             if not ok:
                 tip += "\n不是数据文件，双击不载入"
             elif is_loaded:
                 tip += "\n已载入"
             it.setToolTip(0, tip)
+            it.setToolTip(2, _full_mtime(mtime))
             if not ok:
-                for c in (0, 1):
+                for c in (0, 1, 2):
                     it.setForeground(c, QBrush(QColor(FG_FAINT)))
             else:
-                # 普通数据文件用主题前景色（默认黑在换主题时会露馅）
+                # 普通数据文件用主题前景色（默认黑在换主题时会露馅）；
+                # 大小与时间做次要信息，压暗一档
                 it.setForeground(0, QBrush(QColor(FG)))
+                it.setForeground(1, QBrush(QColor(FG_MUTED)))
+                it.setForeground(2, QBrush(QColor(FG_MUTED)))
                 if is_loaded:
                     # 已在工作区：整行加粗 + 强调色，比原来那个 "● " 前缀干净
                     f = it.font(0)

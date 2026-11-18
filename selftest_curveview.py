@@ -31,10 +31,11 @@ cv.AUTOSAVE_ENABLED = False
 cv.RECOVERY_PROMPT = False
 
 app = QApplication.instance() or QApplication([])
-# 真实入口会装 Fusion + QSS；不装的话凡是要走样式表的断言（子图 2px 外框、
-# 内边距）都测不到东西，看上去"通过"其实什么都没验。
+# 真实入口会装 Fusion；样式表由 MainWindow 自己挂（窗口级，换主题快）。
+# 不装 Fusion、不挂表的话，凡是要走样式表的断言（子图 2px 外框、内边距）
+# 都测不到东西，看上去"通过"其实什么都没验。
 app.setStyle("Fusion")
-app.setStyleSheet(cv.QSS)
+app.setStyleSheet("")
 fails = []
 
 
@@ -2964,11 +2965,22 @@ try:
     w28.set_theme("dark")
     app.processEvents()
     _canvases = [sp.canvas for a in w28.areas() for sp in a.subplots]
-    check("切到暗黑：全局名与应用样式表同步变暗",
+    check("切到暗黑：全局名与窗口样式表同步变暗",
           cv.THEME_NAME == "dark" and cv.THEME_DARK is True
           and cv.PLOT_BG == _tk_d["PLOT_BG"]
-          and _tk_d["UI_BG"] in app.styleSheet(),
+          and _tk_d["UI_BG"] in w28.styleSheet(),
           f"{cv.THEME_NAME} {cv.PLOT_BG}")
+    check("整表只挂在主窗口上（不挂应用级，换主题快得多）",
+          w28.styleSheet() == cv.QSS and app.styleSheet() == "",
+          f"win={len(w28.styleSheet())} app={len(app.styleSheet())}")
+    _pal28 = app.palette()
+    check("tooltip 走调色板跟着主题变",
+          _pal28.color(cv.QPalette.ToolTipBase).name()
+          == cv.QColor(cv.PANEL_BG).name()
+          and _pal28.color(cv.QPalette.ToolTipText).name()
+          == cv.QColor(cv.FG).name(),
+          f"{_pal28.color(cv.QPalette.ToolTipBase).name()}"
+          f"/{_pal28.color(cv.QPalette.ToolTipText).name()}")
     check("切到暗黑：已存在的画布底色跟着变",
           not _canvases or all(c.backgroundBrush().color().name()
                                == cv.QColor(cv.PLOT_BG).name() for c in _canvases),
@@ -3725,10 +3737,11 @@ try:
           spin45.value() == 2 and a45.rows == 2,
           f"{spin45.value()}/{a45.rows}")
 
-    check("左侧文件树靠左（无缩进、列宽收紧）",
+    check("左侧文件树靠左（无缩进、文件名列吃掉剩余宽度）",
           w45.file_tree.indentation() == 0
-          and w45.file_tree.columnWidth(0) == 170, 
-          f"{w45.file_tree.indentation()}/{w45.file_tree.columnWidth(0)}")
+          and w45.file_tree.header().sectionResizeMode(0) == cv.QHeaderView.Stretch,
+          f"{w45.file_tree.indentation()}"
+          f"/{w45.file_tree.header().sectionResizeMode(0)}")
     check("工作区组名/列名完全靠左（缩进 0、组名无 4 空格）",
           w45.tree.indentation() == 0
           and all("    (" not in w45.tree.topLevelItem(i).text(0)
@@ -5744,29 +5757,35 @@ try:
               and sum(1 for e in dlg66.entries if not e["deleted"]) == 1, "")
     dlg66.deleteLater()
 
-    # 添加曲线窗口：两列「数据组 / 列名」，筛选两列都认
-    _rows_add66 = [(_g66a.tag or _g66a.short, s.name, s.key) for s in _g66a.series]
-    _rows_add66 += [(_g66b.tag or _g66b.short, s.name, s.key) for s in _g66b.series]
-    _add66 = cv.AddCurveDialog(_rows_add66, w66)
-    check("添加曲线窗口是两列（数据组 / 列名）",
-          _add66.table.columnCount() == 2
-          and _add66.table.horizontalHeaderItem(0).text() == "数据组"
-          and _add66.table.horizontalHeaderItem(1).text() == "列名",
-          str([_add66.table.horizontalHeaderItem(i).text() for i in range(2)]))
-    _all66 = _add66.table.rowCount()
-    _n66 = len(_g66a.series) + len(_g66b.series)
-    check("候选一行一条（两份数据的全部列都列出来）", _all66 == _n66,
-          f"{_all66} vs {_n66}")
+    # 添加曲线窗口：一行两列——左边数据组、右边列名，选完即得 key
+    _taga66 = _g66a.tag or _g66a.short
     _tagb66 = _g66b.tag or _g66b.short
-    _add66.edit.setText(_tagb66)
-    check("按数据组筛选", _add66.table.rowCount() == len(_g66b.series),
-          f"{_add66.table.rowCount()} / {len(_g66b.series)}")
-    _add66.edit.setText("Spd")
-    check("按列名筛选", _add66.table.rowCount() == 2, str(_add66.table.rowCount()))
-    _add66.edit.setText("")
-    _add66.table.selectRow(0)
+    _rows_add66 = [(_taga66, s.name, s.key) for s in _g66a.series]
+    _rows_add66 += [(_tagb66, s.name, s.key) for s in _g66b.series]
+    _add66 = cv.AddCurveDialog(_rows_add66, w66)
+    check("添加曲线窗口只有两个下拉（数据组 / 列名），不铺表格",
+          _add66.findChildren(cv.QTableWidget) == []
+          and _add66.gcombo.count() == 2 and _add66.ncombo.count() == len(_g66a.series),
+          f"组 {_add66.gcombo.count()} / 列 {_add66.ncombo.count()}")
+    check("左列按数据组列出（带该组列数）",
+          _add66.gcombo.itemText(0).startswith(_taga66)
+          and str(len(_g66a.series)) in _add66.gcombo.itemText(0),
+          _add66.gcombo.itemText(0))
+    check("默认选中第一组第一列",
+          _add66.gcombo.currentData() == _taga66
+          and _add66.current_key() == _g66a.series[0].key,
+          f"{_add66.gcombo.currentData()} / {_add66.current_key()}")
+    _add66.gcombo.setCurrentIndex(_add66.gcombo.findData(_tagb66))
+    app.processEvents()
+    check("换组后右列只剩该组的列",
+          _add66.ncombo.count() == len(_g66b.series)
+          and all(_add66.ncombo.itemData(i) in {s.key for s in _g66b.series}
+                  for i in range(_add66.ncombo.count())),
+          f"{_add66.ncombo.count()} / {len(_g66b.series)}")
+    _spd66_key = next(s.key for s in _g66b.series if s.name == "Spd")
+    _add66.ncombo.setCurrentIndex(_add66.ncombo.findData(_spd66_key))
     _add66._accept()
-    check("选中即带回该曲线的 key", bool(_add66.selected), _add66.selected)
+    check("选中即带回该曲线的 key", _add66.selected == _spd66_key, _add66.selected)
     _add66.deleteLater()
 
     w66.close()
@@ -5774,6 +5793,121 @@ try:
     app.processEvents()
 finally:
     shutil.rmtree(_root66, ignore_errors=True)
+
+print("\n=== 67. v103：修改时间列 / 换主题不重建图例 / 独立轴留边 ===")
+_root67 = tempfile.mkdtemp(prefix="cv67_")
+try:
+    _p67 = os.path.join(_root67, "m67.csv")
+    with open(_p67, "w", encoding="utf-8") as f:
+        f.write("t,A,B\n")
+        for i in range(200):
+            f.write(f"{i * 0.1:.2f},{np.sin(i / 10) * 5:.3f},{np.cos(i / 15) * 2:.3f}\n")
+    os.makedirs(os.path.join(_root67, "sub67"), exist_ok=True)
+    _old67 = time.time() - 86400 * 5          # 五天前：不跨年，格式才稳定
+    os.utime(_p67, (_old67, _old67))
+
+    w67 = cv.MainWindow()
+    w67.resize(1180, 780)
+    w67.show()
+    app.processEvents()
+    w67.set_workdir(_root67)
+    app.processEvents()
+    _ft67 = w67.file_tree
+    check("文件区三列：文件 / 大小 / 修改时间",
+          _ft67.columnCount() == 3
+          and [_ft67.headerItem().text(i) for i in range(3)]
+          == ["文件", "大小", "修改时间"],
+          str([_ft67.headerItem().text(i) for i in range(_ft67.columnCount())]))
+    _items67 = {_ft67.topLevelItem(i).text(0): _ft67.topLevelItem(i)
+                for i in range(_ft67.topLevelItemCount())}
+    _fi67 = _items67.get("m67.csv")
+    check("文件行带修改时间（月-日 时:分）",
+          _fi67 is not None and _fi67.text(2) == cv._short_mtime(_old67)
+          and len(_fi67.text(2)) >= 8,
+          _fi67.text(2) if _fi67 else "缺行")
+    check("时间列 tooltip 是完整时刻",
+          _fi67 is not None and _fi67.toolTip(2) == cv._full_mtime(_old67),
+          _fi67.toolTip(2) if _fi67 else "")
+    _di67 = _items67.get("sub67")
+    check("文件夹行的时间列留空", _di67 is not None and _di67.text(2) == "",
+          _di67.text(2) if _di67 else "缺行")
+    _old_year67 = time.mktime((2020, 5, 1, 12, 0, 0, 0, 0, -1))
+    check("往年的文件只写日期（不占宽度）",
+          cv._short_mtime(_old_year67) == "2020-05-01", cv._short_mtime(_old_year67))
+    check("图标按「形状/尺寸/颜色」缓存（翻目录不重画）",
+          cv._glyph_icon("data", 15, "#333333")
+          is cv._glyph_icon("data", 15, "#333333")
+          and cv._glyph_icon("data", 15, "#333333")
+          is not cv._glyph_icon("data", 15, "#444444"), "")
+
+    w67.load_paths([_p67])
+    app.processEvents()
+    _n67 = w67.select_columns({"a", "b"})   # 载入后默认一条都不画，先勾上两条
+    check("按列名勾上两条曲线", _n67 == 2, str(_n67))
+    app.processEvents()
+    _sp67 = w67.area().active
+    _cv67 = _sp67.canvas
+    check("勾上两条曲线后图例有两行", len(_cv67._legend.items) == 2,
+          str(len(_cv67._legend.items)))
+    _sig67 = _cv67._legend_sig
+    _n67 = len(_cv67._legend.items)
+    _style67 = _cv67._style
+    w67.set_theme("dark")
+    app.processEvents()
+    check("换主题：图例内容没变就不重建（签名原地保留）",
+          _cv67._legend_sig == _sig67 and len(_cv67._legend.items) == _n67,
+          f"{_cv67._legend_sig != _sig67} / {len(_cv67._legend.items)}")
+    check("换主题：图例文字颜色跟着换",
+          _cv67._legend.opts.get("labelTextColor") is not None
+          and _cv67._legend.opts["labelTextColor"].name()
+          == cv.QColor(cv.PLOT_FG).name(),
+          str(_cv67._legend.opts.get("labelTextColor")))
+    # 图例「带数据名」：名字一变就得当场重建，不能等下一次缩放才补上
+    _k67 = sorted(_sp67.visible)[0]
+    _nm67 = _cv67._meta[_k67][0]
+    _cv67._meta[_k67] = (_nm67, "g67")
+    _sig_off67 = _cv67._legend_sig
+    _cv67.apply_style(cv.replace(_style67, legend_tag=True))
+    check("开「带数据名」图例当场带上组名（不必等缩放）",
+          _cv67._legend_sig != _sig_off67
+          and any("g67/" in lab.text for _s, lab in _cv67._legend.items),
+          str([lab.text for _s, lab in _cv67._legend.items]))
+    _cv67.apply_style(_style67)
+    check("关掉「带数据名」图例又回到纯列名",
+          not any("g67/" in lab.text for _s, lab in _cv67._legend.items),
+          str([lab.text for _s, lab in _cv67._legend.items]))
+    _cv67._meta[_k67] = (_nm67, "")
+    w67.set_theme(cv.THEME_NAME if cv.THEME_NAME != "dark" else "light")
+    app.processEvents()
+
+    # 独立 Y 轴：映射进左轴时两头要留边，不能贴在绘图区边界上
+    _vis67 = sorted(_sp67.visible)
+    if len(_vis67) >= 2:
+        _sp67.indep_keys = {_vis67[1]}
+        _sp67.refresh()
+        app.processEvents()
+        _y067, _y167 = _sp67.canvas.y_view()
+        _disp67 = np.asarray(_sp67.canvas._disp[_vis67[1]], dtype=float)
+        _disp67 = _disp67[np.isfinite(_disp67)]
+        _span67 = (_y167 - _y067) or 1.0
+        _mtop = (_y167 - float(_disp67.max())) / _span67
+        _mbot = (float(_disp67.min()) - _y067) / _span67
+        check("独立轴曲线不顶到上下边界（各留 ≥2%）",
+              _mtop > 0.02 and _mbot > 0.02,
+              f"上 {_mtop:.3f} / 下 {_mbot:.3f}")
+        check("独立轴曲线仍尽量占满（只留四五个百分点）",
+              _mtop < 0.15 and _mbot < 0.15, f"{_mtop:.3f}/{_mbot:.3f}")
+        _sp67.indep_keys = set()
+        _sp67.refresh()
+        app.processEvents()
+    else:
+        check("独立轴用例需要至少两条可见曲线", False, str(_vis67))
+
+    w67.close()
+    w67.deleteLater()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root67, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
