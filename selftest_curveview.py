@@ -5154,11 +5154,11 @@ try:
     check("Y 页只列本子图已有曲线",
           [e["key"] for e in dlg65.y_entries] == [_k_alt],
           str([e["key"] for e in dlg65.y_entries]))
-    _delbtn65 = dlg65.y_table.cellWidget(0, 5)
+    _delbtn65 = dlg65.y_table.cellWidget(0, 6)
     check("Y 页删除列宽得下按钮（高分屏不截字）",
           _delbtn65 is not None
-          and dlg65.y_table.columnWidth(5) >= _delbtn65.minimumWidth() + 12,
-          f"col={dlg65.y_table.columnWidth(5)}")
+          and dlg65.y_table.columnWidth(6) >= _delbtn65.minimumWidth() + 12,
+          f"col={dlg65.y_table.columnWidth(6)}")
     # X 页：选 Roll 作为横轴（列表里找 UserRole 为 Roll 的项）
     _xroll = next((i for i in range(dlg65.x_list.count())
                    if dlg65.x_list.item(i).data(Qt.UserRole) == "Roll"), -1)
@@ -5167,7 +5167,9 @@ try:
         dlg65.x_list.setCurrentRow(_xroll)
 
     # Y 页：勾选 Roll（新增）、隐藏 Alt、把 Roll 设独立轴并改色/线型
-    dlg65._y_add_row(_k_roll, "Roll", "#123456", "solid", False, True)
+    # 手工加一行要连形状一起带（真实路径从 Series 取，见 _seed_y/_y_add）
+    _mk_roll0 = next(s for s in g65.series if s.key == _k_roll).mark
+    dlg65._y_add_row(_k_roll, "Roll", "#123456", "solid", False, True, _mk_roll0)
     _rows65 = dlg65.y_result()
     check("Y 页新增曲线读回两条", len(_rows65) == 2, str(len(_rows65)))
     _e_alt = next(e for e in dlg65.y_entries if e["key"] == _k_alt)
@@ -5188,6 +5190,22 @@ try:
     check("Y 页颜色/线型改到 Series",
           _s_roll.color == "#abcdef" and _s_roll.lstyle == "dash",
           f"{_s_roll.color},{_s_roll.lstyle}")
+    # 标记形状列：和颜色一样逐条走，改一条、读回来、落地到 Series
+    _auto65 = [s.mark for s in g65.series]
+    check("载入后每条曲线都有标记形状、互不重样",
+          all(_auto65) and len(set(_auto65)) == len(_auto65), str(_auto65))
+    _mk_combo = dlg65.y_table.cellWidget(0, 4)
+    check("Y 页有标记形状下拉（当前值就是这条曲线的形状）",
+          _mk_combo is not None and _mk_combo.currentData() in cv._MARK_KEYS,
+          str(_mk_combo.currentData() if _mk_combo else None))
+    _free65 = next((m for m in cv._MARK_CYCLE if m not in _auto65), "x")
+    _mk_combo_roll = dlg65.y_table.cellWidget(_e_roll["row"], 4)
+    _mk_combo_roll.setCurrentIndex(max(0, _mk_combo_roll.findData(_free65)))
+    sp65.apply_curve_config(dlg65.selected_x(), dlg65.y_result())
+    app.processEvents()
+    _s_roll = next(s for s in g65.series if s.key == _k_roll)
+    check("Y 页标记形状改到 Series", _s_roll.mark == _free65,
+          f"{_s_roll.mark} vs {_free65}")
     check("应用更改曲线不会误切到 3D", not sp65._in_3d, str(sp65._3d_cols))
     # 隐藏的曲线下次打开对话框仍在表里
     dlg65b = cv.CurveConfigDialog(sp65, w65)
@@ -5229,6 +5247,9 @@ try:
     _sd65 = _pd65["areas"][0]["subplots"][0]
     check("工程子图写入 hidden 字段", "hidden" in _sd65 and len(_sd65["hidden"]) == 1,
           str(_sd65.get("hidden")))
+    check("工程写入逐条标记形状",
+          all("mark" in rec and rec["mark"] for rec in _pd65["series"]),
+          str([rec.get("mark") for rec in _pd65["series"]]))
     w65.load_project(_proj65)
     app.processEvents()
     _sp65r = w65.area().subplots[0]
@@ -5241,6 +5262,93 @@ try:
     app.processEvents()
 finally:
     shutil.rmtree(_root65, ignore_errors=True)
+
+print("\n=== 63. v98：数据点标记（总开关 + 逐条形状） ===")
+_mk_st = cv.PlotStyle()
+check("标记默认关闭", _mk_st.marks is False, str(_mk_st.marks))
+check("标记大小/间隔默认 100% / 1 点",
+      abs(_mk_st.mark_size - 100.0) < 1e-9 and _mk_st.mark_stride == 1,
+      f"{_mk_st.mark_size}/{_mk_st.mark_stride}")
+check("Series 默认形状留空（交给自动分配）",
+      cv.Series("k", "u", 0, "n", np.zeros(2)).mark == "", "")
+check("形状键解析：_open 结尾是空心，其余实心",
+      cv._mark_parts("o_open") == ("o", False)
+      and cv._mark_parts("s") == ("s", True)
+      and cv._mark_parts("") == ("o", False),
+      f"{cv._mark_parts('o_open')}/{cv._mark_parts('s')}/{cv._mark_parts('')}")
+
+_mk_cv = cv.PlotCanvas()
+_mk_cv.resize(600, 400)
+_mk_x = np.arange(120, dtype=float)
+_mk_cv.set_curve("m1", _mk_x, np.sin(_mk_x / 12.0), "#d93b3b", "M1", mark="s")
+_mk_cv.set_curve("m2", _mk_x, np.cos(_mk_x / 12.0), "#3b7dd9", "M2", mark="o_open")
+check("标记关着时一个图层都不建", not _mk_cv._marks_layer,
+      str(_mk_cv._marks_layer))
+_mk_cv.apply_style(cv.PlotStyle(marks=True, mark_stride=10))
+_l1 = _mk_cv._marks_layer.get("m1")
+_l2 = _mk_cv._marks_layer.get("m2")
+check("打开后每条曲线各有一层标记且可见",
+      _l1 is not None and _l2 is not None
+      and _l1.isVisible() and _l2.isVisible(), "")
+check("间隔 10：120 点只铺 12 个标记",
+      _l1 is not None and len(_l1.data) == 12, str(len(_l1.data) if _l1 else None))
+check("形状各走各的（实心方块 / 空心圆）",
+      _l1.opts["symbol"] == "s" and _l2.opts["symbol"] == "o",
+      f"{_l1.opts['symbol']}/{_l2.opts['symbol']}")
+check("实心填曲线色、空心不填",
+      _l2.opts["brush"].style() == Qt.NoBrush
+      and _l1.opts["brush"].color().name() == "#d93b3b",
+      f"{_l2.opts['brush'].style()}/{_l1.opts['brush'].color().name()}")
+check("标记压在线条之上、悬停点之下", 0 < _l1.zValue() < 20, str(_l1.zValue()))
+_mk_base = _mk_cv.eff_mark_size()
+_mk_cv.apply_style(cv.PlotStyle(marks=True, mark_stride=10, mark_size=200.0))
+check("标记大小跟着样式走（200% = 加倍）",
+      abs(_mk_cv._marks_layer["m1"].opts["size"] - _mk_base * 2) < 0.5,
+      f"{_mk_cv._marks_layer['m1'].opts['size']} vs {_mk_base * 2}")
+_mk_cv.apply_style(cv.PlotStyle(marks=True, mark_stride=1))
+_mk_cv._set_display("m1", np.full(120, 0.5))
+check("归一化/独立轴改显示值时标记跟着走",
+      np.allclose(_mk_cv._marks_layer["m1"].data["y"], 0.5),
+      str(_mk_cv._marks_layer["m1"].data["y"][:3]))
+_mk_big = np.arange(100000, dtype=float)
+_mk_cv.set_curve("m3", _mk_big, np.sin(_mk_big / 1000.0), "#0f9b9b", "M3")
+check("十万点时自动限流（标记数不超过 6000）",
+      len(_mk_cv._marks_layer["m3"].data) <= 6000,
+      str(len(_mk_cv._marks_layer["m3"].data)))
+_mk_cv.apply_style(cv.PlotStyle(marks=False))
+check("关掉后图层留着但藏起来（再开不必重建）",
+      "m1" in _mk_cv._marks_layer
+      and not _mk_cv._marks_layer["m1"].isVisible(), "")
+_mk_cv.hide_curve("m1")
+_mk_cv.apply_style(cv.PlotStyle(marks=True))
+check("隐藏的曲线不会被样式刷新把点画回来",
+      not _mk_cv._marks_layer["m1"].isVisible(), "")
+_mk_cv.drop_curves()
+check("曲线删除时标记图层一起清掉", not _mk_cv._marks_layer,
+      str(list(_mk_cv._marks_layer)))
+
+_mk_dlg = cv.StyleDialog(cv.PlotStyle(marks=True, mark_size=180.0, mark_stride=5))
+_mk_rs = _mk_dlg.result_style()
+check("样式对话框读回标记设置",
+      _mk_rs.marks and int(_mk_rs.mark_size) == 180 and _mk_rs.mark_stride == 5,
+      f"{_mk_rs.marks}/{_mk_rs.mark_size}/{_mk_rs.mark_stride}")
+_mk_dlg.marks_chk.setChecked(False)
+_mk_dlg.mark_stride_spin.setValue(20)
+check("勾掉开关就走 result_style",
+      _mk_dlg.result_style().marks is False
+      and _mk_dlg.result_style().mark_stride == 20, "")
+
+_mk_csd = cv.CurveStyleDialog("Alt", "#123456", "dash")
+check("曲线样式默认取第一档形状（不传时为空心圆）",
+      _mk_csd.result_mark() == "o_open", _mk_csd.result_mark())
+_mk_csd._set_mark("d")
+check("点形状按钮就换形状（result_style 仍是二元组、旧调用不受影响）",
+      _mk_csd.result_mark() == "d"
+      and _mk_csd.result_style() == ("#123456", "dash"), str(_mk_csd.result_mark()))
+_mk_dlg.deleteLater()
+_mk_csd.deleteLater()
+_mk_cv.deleteLater()
+app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

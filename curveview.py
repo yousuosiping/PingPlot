@@ -84,6 +84,7 @@ from PySide6.QtGui import (
     QPdfWriter,
     QPen,
     QPixmap,
+    QPolygonF,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -177,7 +178,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.3"      # 1.2.3：时间点清空、悬停竖线即可方向键微调；AB 表加峰值点/谷值点
+APP_VERSION = "1.2.4"      # 1.2.4：数据点标记（总开关 + 逐条形状/大小/间隔）
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -360,6 +361,32 @@ _LS2QT = {
     "solid": Qt.SolidLine, "dash": Qt.DashLine, "dot": Qt.DotLine,
     "dashdot": Qt.DashDotLine, "dashdotdot": Qt.DashDotDotLine,
 }
+
+# 数据点标记的形状：键 -> 显示名。以 _open 结尾的是空心版——pyqtgraph 里
+# symbol 不变、笔刷给 None 就是空心，所以只是多一个键，不是另一套 symbol。
+MARKER_STYLES = (
+    ("空心圆", "o_open"),
+    ("实心圆", "o"),
+    ("方块", "s"),
+    ("三角", "t"),
+    ("菱形", "d"),
+    ("叉", "x"),
+    ("十字", "+"),
+)
+MARK_UNSET = "（自动）"          # 下拉里"交给自动分配"那一项
+_MARK_KEYS = tuple(k for _t, k in MARKER_STYLES)   # 校验用：认不认得出这个形状
+# 自动分配的顺序：空心圆/方块/三角比实心圆更"透气"，密集数据下先给它们
+_MARK_CYCLE = ("o_open", "s", "t", "d", "o", "x", "+")
+
+
+def _mark_parts(mark: str) -> tuple[str, bool]:
+    """标记键 -> (pyqtgraph symbol, 是否实心)。认不出的键退回空心圆。"""
+    if not mark:
+        return "o", False
+    if mark.endswith("_open"):
+        return (mark[:-5] or "o"), False
+    return mark, True
+
 
 # 底部 AB 统计表的列（标题, 字段名）
 # 标题尽量短：列多（21 列），长名字会把表撑出横向滚动条。
@@ -800,6 +827,9 @@ class Series:
     color: str = PALETTE[0]
     # 线型（solid/dash/dot/…）：默认实线，可经工作区右键逐条改
     lstyle: str = "solid"
+    # 数据点标记形状（见 MARKER_STYLES）。"" = 还没定，载入后由
+    # _assign_colors 按同一份数据内不重样的顺序补上（像颜色一样逐条区分）。
+    mark: str = ""
     # 有效值的上下界，载入时算一次。工作区树的 tooltip 每次重建都要显示范围，
     # 原来在那里现算 nanmin/nanmax：几十列 × 上万行，一勾一选就白扫一遍。
     lo: float = 0.0
@@ -2026,6 +2056,10 @@ class PlotCanvas(pg.PlotWidget):
         self._meta: dict[str, tuple[str, str]] = {}     # key -> (列名, 组显示名)
         self._color: dict[str, str] = {}
         self._lstyle: dict[str, str] = {}               # key -> 线型
+        self._mark: dict[str, str] = {}                 # key -> 标记形状
+        # 数据点标记单独一层：PlotDataItem 自己的 symbol 撑不起"每隔 N 点"
+        # （0.14 没有 symbolStride），也不能按原始采样点定位，所以另铺散点。
+        self._marks_layer: dict[str, pg.ScatterPlotItem] = {}
         self._yrange: dict[str, tuple[float, float]] = {}
         self._xrange: dict[str, tuple[float, float]] = {}
         self._drawn: dict[str, tuple] = {}   # key -> 上次喂进来的 (横轴, 颜色, 名, 组名)
@@ -2553,6 +2587,7 @@ class PlotCanvas(pg.PlotWidget):
         if log_now:
             self._plot.enableAutoRange(axis="y")
         self._apply_pens()
+        self._apply_marks()          # 数据点标记：开关/形状/大小都跟着样式重铺
         self._refresh_vline_pens()   # 标记竖线宽随子图尺寸/样式更新
 
     def refresh_theme(self) -> None:
@@ -2885,11 +2920,98 @@ class PlotCanvas(pg.PlotWidget):
         for k, item in self._curves.items():
             item.setPen(self._pen(k))
 
+    # -- 数据点标记 ----------------------------------------------------
+    def eff_mark_size(self) -> float:
+        """标记直径（px）：跟线宽用同一条缩放曲线，多格布局下大小才协调。"""
+        # 1.8 倍线宽：100% 时约 6~7px，方形/三角/菱形一眼能分；
+        # 再小就只剩"线上有毛刺"，形状白搭。
+        return max(3.0, round(self._base_lw() * 1.8
+                              * self._style.mark_size / 100.0, 2))
+
+    def _mark_of(self, key: str) -> str:
+        """这条曲线该画什么形状：设过就用，没设过按本格顺序轮换。
+
+        轮换是为了"同一格里绝不撞形状"：派生/频谱这类后建的曲线来不及
+        走 _assign_colors，也不能让它们全挤在同一个空心圆上。
+        """
+        m = self._mark.get(key)
+        if m:
+            return m
+        keys = list(self._curves)
+        i = keys.index(key) if key in keys else 0
+        return _MARK_CYCLE[i % len(_MARK_CYCLE)]
+
+    def _mark_layer(self, key: str) -> pg.ScatterPlotItem:
+        """标记图层（按需新建）：压在曲线之上、悬停点/读数之下。"""
+        sc = self._marks_layer.get(key)
+        if sc is None:
+            sc = pg.ScatterPlotItem()
+            sc.setZValue(6)
+            self.addItem(sc, ignoreBounds=True)
+            self._marks_layer[key] = sc
+        return sc
+
+    def _refresh_mark_layer(self, key: str) -> None:
+        """按当前显示值重铺一条曲线的标记点。
+
+        用 _disp（归一化/堆叠后的 y）而不是原始 y：否则一开"归一化 0-1"，
+        标记就留在旧位置，和曲线分家。
+        """
+        pair = self._data.get(key)
+        disp = self._disp.get(key)
+        if not self._style.marks or pair is None or disp is None:
+            sc = self._marks_layer.get(key)
+            if sc is not None:
+                sc.setVisible(False)
+            return
+        x = np.asarray(pair[0], dtype=float)
+        y = np.asarray(disp, dtype=float)
+        n = min(x.size, y.size)
+        if n == 0:
+            sc = self._marks_layer.get(key)
+            if sc is not None:
+                sc.setVisible(False)
+            return
+        x, y = x[:n], y[:n]
+        stride = max(1, int(self._style.mark_stride))
+        # 兜底：几万个点时按"至多 6000 个标记"自动加间隔。用户设的间隔更小
+        # 也顶不过这条——否则一开开关就是几十万个散点，缩放直接卡住。
+        if n / stride > 6000:
+            stride = max(stride, int(np.ceil(n / 6000.0)))
+        idx = np.arange(0, n, stride)
+        keep = np.isfinite(y[idx])
+        idx = idx[keep]
+        sc = self._mark_layer(key)
+        color = QColor(self._color.get(key, PALETTE[0]))
+        symbol, filled = _mark_parts(self._mark_of(key))
+        sc.setData(x=x[idx], y=y[idx], symbol=symbol,
+                   size=self.eff_mark_size(),
+                   brush=pg.mkBrush(color if filled else None),
+                   pen=pg.mkPen(MARKER_OUTLINE if filled else color,
+                                width=max(1.0, self._rel_lw() * 0.8)))
+        # 跟着曲线的显隐走：改样式时别把已经隐藏的曲线又把点画回来
+        item = self._curves.get(key)
+        sc.setVisible(item is not None and item.isVisible())
+
+    def _apply_marks(self) -> None:
+        """总开关落地：开则按当前样式重铺全部标记，关则整层藏起来。"""
+        for key in list(self._marks_layer):
+            if key not in self._curves:
+                sc = self._marks_layer.pop(key)
+                self.removeItem(sc)
+        for key in self._curves:
+            if self._style.marks:
+                self._refresh_mark_layer(key)
+            else:
+                sc = self._marks_layer.get(key)
+                if sc is not None:
+                    sc.setVisible(False)
+
     def set_curve(
         self, key: str, x: np.ndarray, y: np.ndarray, color: str,
         name: str, tag: str = "", sig: tuple | None = None,
         lstyle: str = "solid", breaks: np.ndarray | None = None,
-        disp: np.ndarray | None = None,
+        disp: np.ndarray | None = None, mark: str = "",
     ) -> None:
         """喂一条曲线（有就更新、没有就新建）。"""
         if y.size == 0:
@@ -2897,6 +3019,7 @@ class PlotCanvas(pg.PlotWidget):
             return
         self._color[key] = color
         self._lstyle[key] = lstyle
+        self._mark[key] = mark
         self._meta[key] = (name, tag)
         item = self._curves.get(key)
         if item is None:
@@ -2935,6 +3058,8 @@ class PlotCanvas(pg.PlotWidget):
         # 拿它算读数会在窗口边缘取错点。
         self._data[key] = (x, y)
         self._disp[key] = yd_src
+        # 标记点铺在 _disp 上，必须等它落好再铺（否则第一次喂数据时还是旧值）
+        self._refresh_mark_layer(key)
         finite = yd_src[np.isfinite(yd_src)]
         if finite.size:
             self._yrange[key] = (float(finite.min()), float(finite.max()))
@@ -3011,6 +3136,7 @@ class PlotCanvas(pg.PlotWidget):
             xd, yd = x, disp
         item.setData(xd, yd, pen=self._pen(key))
         self._disp[key] = np.asarray(disp, dtype=float)
+        self._refresh_mark_layer(key)
         finite = disp[np.isfinite(disp)]
         if finite.size:
             self._yrange[key] = (float(finite.min()), float(finite.max()))
@@ -3094,12 +3220,17 @@ class PlotCanvas(pg.PlotWidget):
         item = self._curves.get(key)
         if item is not None and not item.isVisible():
             item.setVisible(True)
+        if self._style.marks:
+            self._refresh_mark_layer(key)
 
     def hide_curve(self, key: str) -> None:
         """只切可见性，量程缓存留着——再勾回来时不必重新切片。"""
         item = self._curves.get(key)
         if item is not None:
             item.setVisible(False)
+        sc = self._marks_layer.get(key)
+        if sc is not None:
+            sc.setVisible(False)
 
     def drop_curves(self, keys: set[str] | None = None) -> None:
         """删掉曲线（会话结束/组被移除时）。keys 为 None 表示全删。"""
@@ -3108,9 +3239,13 @@ class PlotCanvas(pg.PlotWidget):
             item = self._curves.pop(k, None)
             if item is not None:
                 self.removeItem(item)
+            sc = self._marks_layer.pop(k, None)
+            if sc is not None:
+                self.removeItem(sc)
             self._meta.pop(k, None)
             self._color.pop(k, None)
             self._lstyle.pop(k, None)
+            self._mark.pop(k, None)
             self._data.pop(k, None)
             self._disp.pop(k, None)
             self._base_disp.pop(k, None)
@@ -4443,16 +4578,20 @@ class FilterRule:
 
 
 class CurveStyleDialog(QDialog):
-    """单条曲线的颜色与线型：预设色板 + 预设线型，点一下就选。"""
+    """单条曲线的颜色、线型与数据点形状：预设色板 + 预设线型，点一下就选。"""
 
-    def __init__(self, name: str, color: str, lstyle: str, parent=None) -> None:
+    def __init__(self, name: str, color: str, lstyle: str, parent=None,
+                 mark: str = "") -> None:
         super().__init__(parent)
         self.setWindowTitle(f"曲线样式 — {name}")
         self.setMinimumWidth(360)
         self._color = color
         self._lstyle = lstyle if lstyle in _LS2QT else "solid"
+        # 认不出的形状（旧工程/手改的 json）退回第一档，不让按钮全部失去选中态
+        self._mark = mark if any(mark == k for _t, k in MARKER_STYLES) else _MARK_CYCLE[0]
         self._color_btns: dict[str, QPushButton] = {}
         self._style_btns: dict[str, QPushButton] = {}
+        self._mark_btns: dict[str, QPushButton] = {}
 
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
@@ -4495,6 +4634,25 @@ class CurveStyleDialog(QDialog):
         row.addStretch(1)
         lay.addLayout(row)
 
+        cap3 = QLabel("数据点形状")
+        cap3.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(cap3)
+
+        mrow = QHBoxLayout()
+        mrow.setSpacing(6)
+        for text, key in MARKER_STYLES:
+            b = QPushButton()
+            b.setFixedSize(40, 28)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(text)
+            b.setIcon(_mark_icon(key))
+            b.setIconSize(QSize(28, 16))
+            b.clicked.connect(lambda _c=False, k=key: self._set_mark(k))
+            mrow.addWidget(b)
+            self._mark_btns[key] = b
+        mrow.addStretch(1)
+        lay.addLayout(mrow)
+
         box = _ok_cancel(self)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
@@ -4511,8 +4669,12 @@ class CurveStyleDialog(QDialog):
         self._lstyle = key
         self._sync()
 
+    def _set_mark(self, key: str) -> None:
+        self._mark = key
+        self._sync()
+
     def _sync(self) -> None:
-        """选中的色块加一圈深色描边（其余保持细边），线型按钮同理。"""
+        """选中的色块加一圈深色描边（其余保持细边），线型/形状按钮同理。"""
         for hex_color, b in self._color_btns.items():
             on = hex_color.lower() == self._color.lower()
             b.setStyleSheet(
@@ -4525,9 +4687,54 @@ class CurveStyleDialog(QDialog):
                 f"QPushButton {{ background: {'#dfe9f7' if on else '#ffffff'};"
                 f" border: 1px solid {'#86aee2' if on else BORDER};"
                 f" border-radius: 6px; }}")
+        for key, b in self._mark_btns.items():
+            on = key == self._mark
+            b.setStyleSheet(
+                f"QPushButton {{ background: {'#dfe9f7' if on else '#ffffff'};"
+                f" border: 1px solid {'#86aee2' if on else BORDER};"
+                f" border-radius: 6px; }}")
 
     def result_style(self) -> tuple[str, str]:
         return self._color, self._lstyle
+
+    def result_mark(self) -> str:
+        """单独取形状：result_style 保持两元组，旧调用方不用改。"""
+        return self._mark
+
+
+def _mark_icon(mark: str) -> QIcon:
+    """标记形状小图标：30×18 的方格，按目标形状画一个。"""
+    pm = QPixmap(30, 18)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    symbol, filled = _mark_parts(mark)
+    p.setPen(QPen(QColor(FG), 1.6))
+    p.setBrush(QColor(FG) if filled else Qt.NoBrush)
+    cx, cy, r = 15.0, 9.0, 5.0
+    if symbol == "o":
+        p.drawEllipse(QPointF(cx, cy), r, r)
+    elif symbol == "s":
+        p.drawRect(QRectF(cx - r, cy - r, 2 * r, 2 * r))
+    elif symbol == "t":
+        p.drawPolygon(QPolygonF([QPointF(cx, cy - r - 1.0),
+                                 QPointF(cx + r + 1.0, cy + r),
+                                 QPointF(cx - r - 1.0, cy + r)]))
+    elif symbol == "d":
+        p.drawPolygon(QPolygonF([QPointF(cx, cy - r - 1.0),
+                                 QPointF(cx + r, cy),
+                                 QPointF(cx, cy + r + 1.0),
+                                 QPointF(cx - r, cy)]))
+    elif symbol == "x":
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(cx - r, cy - r), QPointF(cx + r, cy + r))
+        p.drawLine(QPointF(cx - r, cy + r), QPointF(cx + r, cy - r))
+    else:                                   # "+" 以及任何没认出来的形状
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(cx - r - 1.0, cy), QPointF(cx + r + 1.0, cy))
+        p.drawLine(QPointF(cx, cy - r - 1.0), QPointF(cx, cy + r + 1.0))
+    p.end()
+    return QIcon(pm)
 
 
 def _line_icon(key: str) -> QIcon:
@@ -5753,15 +5960,15 @@ class CurveConfigDialog(QDialog):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(6)
-        self.y_table = QTableWidget(0, 6, self)
+        self.y_table = QTableWidget(0, 7, self)
         self.y_table.setHorizontalHeaderLabels(
-            ["显示", "曲线", "颜色", "线型", "独立Y", "删除"])
+            ["显示", "曲线", "颜色", "线型", "标记", "独立Y", "删除"])
         self.y_table.verticalHeader().setVisible(False)
         self.y_table.setSelectionMode(QTableWidget.NoSelection)
         self.y_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.y_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         # 删除列要留出按钮 + 单元格内边距的余量，否则高分屏上"删除"两个字会被截掉
-        for col, width in ((0, 54), (2, 60), (3, 108), (4, 66), (5, 82)):
+        for col, width in ((0, 54), (2, 60), (3, 108), (4, 92), (5, 66), (6, 82)):
             self.y_table.setColumnWidth(col, width)
         lay.addWidget(self.y_table, 1)
 
@@ -5802,11 +6009,11 @@ class CurveConfigDialog(QDialog):
             g, s = by_key[key]
             self._y_add_row(key, f"{g.tag}/{s.name}" if g.tag else s.name,
                             s.color, s.lstyle, key in self.sp.indep_keys,
-                            key in self.sp.visible)
+                            key in self.sp.visible, s.mark)
         self._sync_y_count()
 
     def _y_add_row(self, key: str, name: str, color: str, lstyle: str,
-                   indep: bool, shown: bool) -> None:
+                   indep: bool, shown: bool, mark: str = "") -> None:
         row = self.y_table.rowCount()
         self.y_table.insertRow(row)
         entry = {"key": key, "name": name, "row": row}
@@ -5842,14 +6049,25 @@ class CurveConfigDialog(QDialog):
         indep_chk = QTableWidgetItem()
         indep_chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
         indep_chk.setCheckState(Qt.Checked if indep else Qt.Unchecked)
-        self.y_table.setItem(row, 4, indep_chk)
+        self.y_table.setItem(row, 5, indep_chk)
         entry["indep"] = indep_chk
+
+        mcombo = QComboBox()
+        mcombo.addItem(MARK_UNSET, "")
+        for text, mkey in MARKER_STYLES:
+            mcombo.addItem(_mark_icon(mkey), text, mkey)
+        mcombo.setCurrentIndex(max(0, mcombo.findData(mark or "")))
+        mcombo.setToolTip("数据点标记的形状（总开关在「绘图样式 → 数据点」）")
+        mcombo.currentIndexChanged.connect(
+            lambda _i, e=entry, c=mcombo: e.update(mark=c.currentData() or ""))
+        self.y_table.setCellWidget(row, 4, mcombo)
+        entry["mark"] = mark
 
         dele = QPushButton("删除")
         dele.setFixedSize(58, 24)
         dele.setToolTip("从本子图移除（工作区数据保留）")
         dele.clicked.connect(lambda _c=False, e=entry: self._y_delete(e))
-        self.y_table.setCellWidget(row, 5, dele)
+        self.y_table.setCellWidget(row, 6, dele)
         entry["deleted"] = False
         self.y_entries.append(entry)
 
@@ -5880,7 +6098,7 @@ class CurveConfigDialog(QDialog):
                 return
             g, s = hit
             self._y_add_row(key, f"{g.tag}/{s.name}" if g.tag else s.name,
-                            s.color, s.lstyle, False, True)
+                            s.color, s.lstyle, False, True, s.mark)
             self._sync_y_count()
 
     def _color_menu(self, entry: dict, btn: QPushButton) -> QMenu:
@@ -5937,6 +6155,7 @@ class CurveConfigDialog(QDialog):
                 "indep": e["indep"].checkState() == Qt.Checked,
                 "color": str(e["color"]),
                 "lstyle": str(e["lstyle"]),
+                "mark": str(e.get("mark") or ""),
             })
         return out
 
@@ -7032,8 +7251,11 @@ class SubPlot(QFrame):
             if hit is not None:
                 color = str(row.get("color", hit.color))
                 lstyle = str(row.get("lstyle", hit.lstyle))
-                if color != hit.color or lstyle != hit.lstyle:
+                mark = str(row.get("mark", hit.mark))
+                if (color != hit.color or lstyle != hit.lstyle
+                        or mark != hit.mark):
                     hit.color, hit.lstyle = color, lstyle
+                    hit.mark = mark
                     touched_styles.add(key)
 
         self.visible = new_visible
@@ -7176,7 +7398,7 @@ class SubPlot(QFrame):
                 if s.key not in self.visible:
                     self.canvas.hide_curve(s.key)
                     continue
-                sig = (xi, s.color, s.lstyle, s.name, tag, self._filter_ver,
+                sig = (xi, s.color, s.lstyle, s.mark, s.name, tag, self._filter_ver,
                        xgen[id(g)], self.view_mode, self.stack)
                 if self.canvas.has_curve(s.key, sig):
                     self.canvas.show_curve(s.key)
@@ -7187,7 +7409,7 @@ class SubPlot(QFrame):
         for i, (s, x, y, gaps, tag, sig) in enumerate(feeds):
             disp = self._display_y(y, i)
             self.canvas.set_curve(s.key, x, y, s.color, s.name, tag, sig,
-                                  s.lstyle, gaps, disp)
+                                  s.lstyle, gaps, disp, mark=s.mark)
         self.canvas.drop_curves(set(self.canvas._curves) - alive)
         # 每条曲线"这一行是什么时刻"：自定义横轴/兄弟子图要靠它打移动点
         self.canvas.mark_time_series(self._time_arrays_for(alive))
@@ -9574,6 +9796,34 @@ class StyleDialog(QDialog):
         self.lw_spin.setMaximumWidth(110)
         form.addRow("曲线线宽", self.lw_spin)
 
+        # 数据点标记：这里只有"画不画 / 多大 / 多密"，形状逐条在
+        # 「更改曲线 → Y 轴」里定——和颜色一样，形状是曲线自己的身份。
+        self.marks_chk = chk(
+            "显示数据点标记", style.marks,
+            "在每条曲线的采样点上打标记。\n"
+            "形状逐条不同，可在这条曲线的「曲线样式」里改；\n"
+            "点特别密时程序会自动拉大间隔，不会卡在几十万个散点上。")
+        form.addRow("数据点", self.marks_chk)
+
+        self.mark_size_spin = QSpinBox()
+        self.mark_size_spin.setRange(30, 300)
+        self.mark_size_spin.setSingleStep(10)
+        self.mark_size_spin.setValue(int(round(style.mark_size)))
+        self.mark_size_spin.setSuffix(" %")
+        self.mark_size_spin.setToolTip("相对大小：100 = 随子图大小自动，和线宽同一口径")
+        self.mark_size_spin.setMaximumWidth(110)
+        form.addRow("标记大小", self.mark_size_spin)
+
+        self.mark_stride_spin = QSpinBox()
+        self.mark_stride_spin.setRange(1, 500)
+        self.mark_stride_spin.setValue(max(1, int(style.mark_stride)))
+        self.mark_stride_spin.setSuffix(" 点")
+        self.mark_stride_spin.setToolTip(
+            "每隔几个采样点画一个标记。1 = 每个点都画；\n"
+            "数据几万行时调大一些，线才不会糊成一条带子。")
+        self.mark_stride_spin.setMaximumWidth(110)
+        form.addRow("标记间隔", self.mark_stride_spin)
+
         self.scope = QComboBox()
         names = {"sub": "当前子图", "area": "整个绘图区", "all": "所有绘图区"}
         for s in scopes:
@@ -9609,6 +9859,9 @@ class StyleDialog(QDialog):
             log_y=self.log_y.isChecked(),
             line_width=float(self.lw_spin.value()),
             legend_tag=self.legend_tag.isChecked(),
+            marks=self.marks_chk.isChecked(),
+            mark_size=float(self.mark_size_spin.value()),
+            mark_stride=int(self.mark_stride_spin.value()),
         )
 
     def scope_value(self) -> str:
@@ -9748,7 +10001,7 @@ class MainWindow(QMainWindow):
             for s in g.series:
                 series.append({"group": os.path.abspath(g.path),
                                "name": s.name, "color": s.color,
-                               "lstyle": s.lstyle})
+                               "lstyle": s.lstyle, "mark": s.mark})
         return {"current": self.tabs.currentIndex(),
                 "areas": [self._area_dict(a) for a in self.areas()],
                 "groups": [self._group_state(g) for g in self._groups],
@@ -9814,6 +10067,8 @@ class MainWindow(QMainWindow):
                                 s.color = str(rec["color"])
                             if rec.get("lstyle") in _LS2QT:
                                 s.lstyle = str(rec["lstyle"])
+                            if rec.get("mark") in _MARK_KEYS:
+                                s.mark = str(rec["mark"])
             cur = int(snap.get("current", 0))
             self.tabs.setCurrentIndex(max(0, min(cur, self.tabs.count() - 1)))
             for a in self.areas():
@@ -11069,9 +11324,11 @@ class MainWindow(QMainWindow):
         return f"g{self._uid}"
 
     def _assign_colors(self) -> None:
-        """给列名分配颜色。"""
+        """给列名分配颜色，顺手补上默认标记形状（两条一起区分"这是哪条"）。"""
         used = set(self._color_of.values())
         for g in self._groups:
+            # 同一份数据里形状不重样；用户改过的颜色/形状一律不动，只补空的
+            used_marks = {s.mark for s in g.series if s.mark}
             for s in g.series:
                 k = s.name.lower()
                 if k not in self._color_of:
@@ -11081,6 +11338,10 @@ class MainWindow(QMainWindow):
                     self._color_of[k] = pick
                     used.add(pick)
                 s.color = self._color_of[k]
+                if not s.mark:
+                    s.mark = next((m for m in _MARK_CYCLE if m not in used_marks),
+                                  _MARK_CYCLE[0])
+                    used_marks.add(s.mark)
 
     def _retag_groups(self) -> None:
         """给每组算显示名：先剥公共前缀，再给重名的加父目录后缀。"""
@@ -11372,14 +11633,15 @@ class MainWindow(QMainWindow):
             self._ask_clear_all()
 
     def _edit_curve_style(self, key: str) -> None:
-        """改一条曲线的颜色/线型。Series 是全局共享的，改完全部绘图区一起刷新。"""
+        """改一条曲线的颜色/线型/数据点形状。Series 是全局共享的，改完全部绘图区一起刷新。"""
         s = next((s for g in self._groups for s in g.series if s.key == key), None)
         if s is None:
             return
-        dlg = CurveStyleDialog(s.name, s.color, s.lstyle, self)
+        dlg = CurveStyleDialog(s.name, s.color, s.lstyle, self, mark=s.mark)
         if dlg.exec() != QDialog.Accepted:
             return
         s.color, s.lstyle = dlg.result_style()
+        s.mark = dlg.result_mark()
         # 签名里带颜色/线型，refresh 会自动重喂这几条；别的曲线不受影响
         for a in self.areas():
             for sp in a.subplots:
@@ -11481,9 +11743,9 @@ class MainWindow(QMainWindow):
         return obj
 
     def _project_dict(self) -> dict:
-        # 逐条曲线的颜色/线型：键（uid/idx）每次载入都会变，只能按"文件+列名"记
+        # 逐条曲线的颜色/线型/点形状：键（uid/idx）每次载入都会变，只能按"文件+列名"记
         series = [{"group": os.path.abspath(g.path), "name": s.name,
-                   "color": s.color, "lstyle": s.lstyle}
+                   "color": s.color, "lstyle": s.lstyle, "mark": s.mark}
                   for g in self._groups for s in g.series]
         return {
             "app": "curveview", "version": 3,
@@ -11554,6 +11816,8 @@ class MainWindow(QMainWindow):
                         s.color = str(rec["color"])
                     if rec.get("lstyle") in _LS2QT:
                         s.lstyle = str(rec["lstyle"])
+                    if rec.get("mark") in _MARK_KEYS:
+                        s.mark = str(rec["mark"])
 
     def collect_export_series(self, scope: str = "area",
                               ab_only: bool = False) -> list[dict]:
@@ -11727,7 +11991,7 @@ class MainWindow(QMainWindow):
             self._flash("数据文件不存在，无法重新载入", 6000)
             return
         keep = {n for n in g.header if n}
-        old_style = {s.name: (s.color, s.lstyle) for s in g.series}
+        old_style = {s.name: (s.color, s.lstyle, s.mark) for s in g.series}
         exprs = list(g.exprs)
         processed = list(g.processed)
         try:
@@ -11737,7 +12001,7 @@ class MainWindow(QMainWindow):
             return
         for s in ng.series:
             if s.name in old_style:
-                s.color, s.lstyle = old_style[s.name]
+                s.color, s.lstyle, s.mark = old_style[s.name]
         for name, expr in exprs:
             try:
                 self._append_derived(ng, name, expr)

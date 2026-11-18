@@ -502,6 +502,68 @@ v95 里 `show_readings = bool(readings) or simple` 强制打开，用户实测"�
 
 版本 1.2.2 → 1.2.3。仍未打包。
 
+### v98：数据点标记（总开关 + 逐条形状，1.2.4）
+
+用户问"marker 开关放哪、样式在哪改"，确认粒度后落地为：**开关是全局的（绘图样式，
+按子图/区/全部三档生效），形状是逐条曲线的（和颜色同级）**。
+
+**1. 数据模型**
+- `cvmodel.PlotStyle` 加三个字段：`marks: bool = False`、`mark_size: float = 100.0`、
+  `mark_stride: int = 1`。工程文件用 `asdict(pstyle)` 存、`fields(PlotStyle)` 过滤读，
+  **旧工程缺键自动落默认，不用写迁移**。
+- `Series.mark: str = ""`：形状键（`o_open/o/s/t/d/x/+`），`""` = 待分配。
+  `_assign_colors()` 顺手补：同一份数据内按 `_MARK_CYCLE` 取第一个没用过的形状，
+  已有值一律不动（用户改过的不覆盖）。
+- 常量：`MARKER_STYLES`（7 种，`_open` 结尾=空心）、`_MARK_CYCLE`（分配顺序）、
+  `_MARK_KEYS`（校验）、`_mark_parts()`（键 → `(symbol, filled)`）。
+
+**2. 画：单独一层 ScatterPlotItem，不用 PlotDataItem 自带 symbol**
+pyqtgraph 0.14 的 `PlotDataItem` 没有 `symbolStride`（0.12 有过，现已删；`opts` 里
+只剩 `symbol/symbolSize/symbolPen/symbolBrush`），所以"每隔 N 点"没法在一个 item 里
+实现。改为 `PlotCanvas._marks_layer: dict[key, ScatterPlotItem]`：
+- `_refresh_mark_layer(key)` 从 `_disp`（归一化/堆叠/独立轴后的显示值）取 y，
+  按 `mark_stride` 抽样、丢掉非有限点，再 `setData`；
+- **自动限流**：`n/stride > 6000` 时按 `ceil(n/6000)` 再拉大间隔——十几万行数据打开
+  开关也不会铺出几十万个散点（自测：10 万点 → 5883 个标记）；
+- z 值 6：曲线之上、游标/读数（20/21）之下；
+- 实心 `brush=曲线色` + `pen=MARKER_OUTLINE`，空心 `brush=None` + `pen=曲线色`；
+- **显隐跟着曲线走**：末尾 `sc.setVisible(item.isVisible())`，否则改样式会把已隐藏
+  曲线的点又画回来（自测有专门一条）。
+
+**3. 尺寸与形状**
+`eff_mark_size() = max(3, round(_base_lw() * 1.8 * mark_size/100, 2))`。系数从 1.35 起
+试过，600px 画布下只有 4.6px，方形/三角/菱形全糊成"线上的毛刺"；1.8 倍（约 6px）
+四种形状才一眼可分，180% 更清楚。
+
+**4. 入口**
+- 「绘图样式」对话框（顶部菜单）：`显示数据点标记` 复选框 + `标记大小 %` +
+  `标记间隔 N 点`，跟在「曲线线宽」后面——它和边框/网格/线宽同层，且该对话框自带
+  应用范围三档。
+- 「更改曲线 → Y 轴」表加第 5 列 **标记**（`QComboBox`：自动 / 7 种形状，带图标），
+  表格 6 列 → 7 列，独立Y 与删除列各右移一位。列宽 `(0,54)(2,60)(3,108)(4,92)(5,66)(6,82)`。
+- 工作区右键单条曲线 → `CurveStyleDialog` 加"数据点形状"一排按钮；`result_style()`
+  **仍是二元组**（旧调用不动），形状走新增的 `result_mark()`。
+
+**5. 一致性 / 持久化**
+- 缓签 `sig` 里加 `s.mark`（`:7179` 附近），改形状会自动重喂；
+- `_project_dict` / `_ui_snapshot` / `_apply_series_styles` / 撤销恢复 / `reload_group`
+  五处都带上 `mark`；
+- `drop_curves` 一并删标记层；`_apply_marks()` 挂在 `apply_style()` 末尾，切主题
+  跟着重铺（空心描边用曲线色、实心描边用 `MARKER_OUTLINE`，都是主题派生的）。
+
+**6. 已知边界**
+3D 视图（`Plot3DView._redraw`）**不画数据点标记**——它是另一套渲染路径，且没有
+`PlotStyle`（只有 `eff_line_width()`）。需要时再单独加，别指望复用 2D 这一层。
+
+**selftest 847 → 871**：新增 24 条——默认值、`_mark_parts` 解析、关着不建层、
+打开后每条一层且可见、间隔 10 → 12 个点、形状各走各的、实心填色/空心不填、z 值区间、
+200% 加倍、归一化后标记跟着显示值、十万点限流 ≤6000、关掉后图层留着只隐藏、
+隐藏曲线不被样式刷新画回来、删曲线清层、样式对话框读回、Y 页标记列与落地、
+载入后自动形状不重样、工程写入 mark、`CurveStyleDialog` 形状与二元组兼容。
+另改写 2 条旧断言（删除列列号 5 → 6；`_y_add_row` 手工调用补传形状）。
+
+版本 1.2.3 → 1.2.4。仍未打包。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
