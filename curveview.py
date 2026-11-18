@@ -7178,8 +7178,6 @@ class Curve3DView(pg.PlotWidget):
 
 # ------------------------------------------------------------------ 子图
 
-
-
 _SUBPLOT_MIME = "application/x-curveview-subplot"
 
 
