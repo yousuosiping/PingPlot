@@ -582,10 +582,17 @@ check("初始窗口不超屏", fresh.width() <= av.width() and fresh.height() <=
       f"{fresh.width()}x{fresh.height()} vs {av.width()}x{av.height()}")
 fresh.deleteLater()
 
-print("\n=== 16. 公共前缀剥离 ===")
-check("长前缀被剥掉", win._groups[0].tag in ("_t_num", "_t_date"), str([g.tag for g in win._groups]))
-check("短前缀不裁", cv.MainWindow._common_prefix(["a.csv", "b.csv"]) == "")
-check("单文件不裁", cv.MainWindow._common_prefix(["only.csv"]) == "")
+print("\n=== 16. 文件名不再剥公共前缀 ===")
+check("组名就是文件名（原样显示）",
+      [g.tag for g in win._groups] == ["_t_num", "_t_date"],
+      str([g.tag for g in win._groups]))
+check("样板上没有省略号（不再裁文件名）",
+      all(not it.text(0).startswith("…")
+          for it in (win.file_tree.topLevelItem(i)
+                     for i in range(win.file_tree.topLevelItemCount()))),
+      str([win.file_tree.topLevelItem(i).text(0)
+           for i in range(win.file_tree.topLevelItemCount())]))
+check("公共前缀工具已下线", not hasattr(cv.MainWindow, "_common_prefix"), "")
 
 print("\n=== 17. 移除单组 / 清空工作区 ===")
 uid = win._groups[0].uid
@@ -654,24 +661,71 @@ check("命名后标题画进图里",
       str(a.subplots[1].canvas._plot.titleLabel))
 check("状态栏名字跟着变", a.subplots[1].display_name() == "高度 / 空速")
 
-orig_input = cv.QInputDialog.getText
+orig_titledlg = cv.TitleDialog
+
+
+class _FakeTitleDlg(cv.TitleDialog):
+    """把"改标题"窗换成直接返回指定三个标题，不弹模态。"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._ret = ("", "", "")
+
+    def exec(self):
+        return cv.QDialog.Accepted
+
+    def result_titles(self):
+        return self._ret
+
+
 try:
-    cv.QInputDialog.getText = staticmethod(lambda *a, **k: ("惯导对比", True))
+    cv.TitleDialog = _FakeTitleDlg
     a.set_active(a.subplots[1])
-    a.subplots[1]._ask_rename()
-    check("菜单改名生效", a.subplots[1].name == "惯导对比", a.subplots[1].name)
-    win._rename_area(0)
+    # 1) 三个标题一起改
+    _dlg = _FakeTitleDlg("", "", "", "时间", "")
+    _dlg._ret = ("惯导对比", "时间 (s)", "高度 (m)")
+    cv.TitleDialog = lambda *args, **_k: _dlg
+    a.subplots[1]._ask_titles()
+    sp_t = a.subplots[1]
+    check("右键改名生效", sp_t.name == "惯导对比", sp_t.name)
+    check("横轴标题画进图里",
+          sp_t.canvas._plot.getAxis("bottom").labelText == "时间 (s)",
+          sp_t.canvas._plot.getAxis("bottom").labelText)
+    check("纵轴标题画进图里",
+          sp_t.canvas._plot.getAxis("left").labelText == "高度 (m)",
+          sp_t.canvas._plot.getAxis("left").labelText)
+    check("子图标题画进图里",
+          sp_t.canvas._plot.titleLabel is not None
+          and sp_t.canvas._plot.titleLabel.text == "惯导对比",
+          str(sp_t.canvas._plot.titleLabel))
+    check("标题对话框占位文字给的是自动标题",
+          _dlg.x_edit.placeholderText().startswith("自动："),
+          _dlg.x_edit.placeholderText())
+
+    _orig_input65 = cv.QInputDialog.getText
+    try:
+        cv.QInputDialog.getText = staticmethod(lambda *a, **k: ("惯导对比", True))
+        win._rename_area(0)
+    finally:
+        cv.QInputDialog.getText = _orig_input65
     check("绘图区可改名", win.tabs.tabText(0) == "惯导对比", win.tabs.tabText(0))
     check("改名同步进头部下拉", win.areas()[0].area_combo.currentText() == "惯导对比",
           win.areas()[0].area_combo.currentText())
-    cv.QInputDialog.getText = staticmethod(lambda *a, **k: ("", True))
-    a.subplots[1]._ask_rename()
+
+    # 2) 全部清空 = 回到自动（横轴用列名、纵轴不写、子图不写标题）
+    _dlg2 = _FakeTitleDlg("", "", "", "时间", "")
+    _dlg2._ret = ("", "", "")
+    cv.TitleDialog = lambda *args, **_k: _dlg2
+    a.subplots[1]._ask_titles()
     sp_t = a.subplots[1]
     check("清空标题后图上不写字",
           not sp_t.canvas._plot.titleLabel.isVisible()
           and sp_t.canvas._plot.titleLabel.maximumHeight() == 0
           and sp_t.display_name() == "子图 2",
           f"{sp_t.name!r}/{sp_t.display_name()!r}")
+    check("清空后轴标题回到自动",
+          sp_t.canvas._xtitle == "" and sp_t.canvas._ytitle == ""
+          and sp_t.x_title == "" and sp_t.y_title == "", "")
     # 标题行必须真的让位，否则坐标框上边会离格子边差 30px。
     # 现在上边留 2px（BOX_OUT*2），是给外移 1px 的框线腾地方——
     # 只留 1px 时框线正压在控件第 0 行，半个像素落在视口外。
@@ -679,7 +733,7 @@ try:
           abs(sp_t.canvas.getPlotItem().vb.sceneBoundingRect().top() - cv.BOX_OUT * 2) < 1.01,
           f"{sp_t.canvas.getPlotItem().vb.sceneBoundingRect().top()}")
 finally:
-    cv.QInputDialog.getText = orig_input
+    cv.TitleDialog = orig_titledlg
 
 a.subplots[1].set_style(cv.PlotStyle(font_size=150, grid="y", log_y=False))
 a.set_active(a.subplots[1])
@@ -1278,15 +1332,12 @@ try:
     check("文件夹和文件分开、文件夹排在前面",
           kinds14[:2] == ["dir", "dir"] and all(k in ("data", "other") for k in kinds14[2:]),
           str(rows14))
-    check("文件夹名不参与剥公共前缀（文件夹全名、数据文件剥掉 T20260805_）",
+    check("文件名原样列出（不再剥 T20260805_ 这种公共前缀）",
           "U" in names14 and "T20260805" in names14
-          and any(n.endswith("Alt.csv") for n in names14)
-          and any(n.endswith("Roll.csv") for n in names14)
-          and not any("T20260805_Alt" in n for n in names14), str(names14))
-    check("剥了前缀的数据文件名带「…」标记",
-          any(n.startswith("…") and "Alt.csv" in n for n in names14)
-          and not any(n.startswith("…") for n in names14 if n in ("run.log", "说明.md")),
-          str(names14))
+          and "T20260805_Alt.csv" in names14
+          and "T20260805_Roll.csv" in names14, str(names14))
+    check("列表里没有省略号（不裁名字）",
+          not any(n.startswith("…") for n in names14), str(names14))
     check("非数据文件照样列出来（.md / .log 都在，且不剥前缀）",
           "说明.md" in names14 and "run.log" in names14, str(names14))
     check("非数据文件是淡灰字", all(r[2] == cv.FG_FAINT for r in rows14 if r[1] == "other"),
@@ -5130,6 +5181,8 @@ try:
     _menu65 = sp65._build_menu()
     _acts65 = [a.text() for a in _menu65.actions()]
     check("子图右键有更改曲线入口", any("更改曲线" in t for t in _acts65), "")
+    check("右键是「更改标题…」而不是「重命名子图」",
+          "更改标题…" in _acts65 and "重命名子图…" not in _acts65, str(_acts65))
     check("子图右键不再有设置横轴/独立 Y 轴两项",
           not any("设置横轴" in t or "独立 Y 轴曲线" in t for t in _acts65),
           str(_acts65))
@@ -5143,87 +5196,131 @@ try:
           str(_acts65))
 
     dlg65 = cv.CurveConfigDialog(sp65, w65)
-    check("更改曲线分 X/Y 两页",
-          [dlg65.tabs.tabText(i) for i in range(dlg65.tabs.count())]
-          == ["X 轴", "Y 轴"], "")
-    check("更改曲线默认打开 Y 页", dlg65.tabs.currentIndex() == 1,
-          str(dlg65.tabs.currentIndex()))
-    check("X 页复用设置横轴的可筛选列表",
-          dlg65.x_edit is not None and dlg65.x_list is not None
-          and dlg65.x_list.count() >= 2, str(dlg65.x_list.count()))
-    check("Y 页只列本子图已有曲线",
-          [e["key"] for e in dlg65.y_entries] == [_k_alt],
-          str([e["key"] for e in dlg65.y_entries]))
-    _delbtn65 = dlg65.y_table.cellWidget(0, 6)
-    check("Y 页删除列宽得下按钮（高分屏不截字）",
+    _hdr65 = [dlg65.table.horizontalHeaderItem(i).text()
+              for i in range(dlg65.table.columnCount())]
+    check("更改曲线不再分页（X/Y 合成一张表）",
+          not hasattr(dlg65, "tabs") and dlg65.table.columnCount() == 9,
+          f"{dlg65.table.columnCount()} 列")
+    check("列顺序：显示/数据组/X 轴/Y 轴/颜色/线型/标记/独立Y/删除",
+          _hdr65 == list(cv.CC_COLUMNS), str(_hdr65))
+    check("数据组与列名分成两列（不再拼成「组/列」）",
+          dlg65.table.item(0, cv.CC_GROUP).text() == g65.tag
+          and dlg65.table.item(0, cv.CC_Y).text() == "Alt",
+          f"{dlg65.table.item(0, cv.CC_GROUP).text()}"
+          f" / {dlg65.table.item(0, cv.CC_Y).text()}")
+    check("只列本子图已有曲线",
+          [e["key"] for e in dlg65.entries] == [_k_alt],
+          str([e["key"] for e in dlg65.entries]))
+    _delbtn65 = dlg65.table.cellWidget(0, cv.CC_DEL)
+    check("删除列宽得下按钮（高分屏不截字）",
           _delbtn65 is not None
-          and dlg65.y_table.columnWidth(6) >= _delbtn65.minimumWidth() + 12,
-          f"col={dlg65.y_table.columnWidth(6)}")
-    # X 页：选 Roll 作为横轴（列表里找 UserRole 为 Roll 的项）
-    _xroll = next((i for i in range(dlg65.x_list.count())
-                   if dlg65.x_list.item(i).data(Qt.UserRole) == "Roll"), -1)
-    check("X 候选含数据列名 Roll", _xroll >= 0, str(_xroll))
-    if _xroll >= 0:
-        dlg65.x_list.setCurrentRow(_xroll)
+          and dlg65.table.columnWidth(cv.CC_DEL) >= _delbtn65.minimumWidth() + 12,
+          f"col={dlg65.table.columnWidth(cv.CC_DEL)}")
+    # 基准横轴：仍是"设置横轴"那套候选
+    _xroll = dlg65.x_base.findData("Roll")
+    check("基准横轴候选含数据列名 Roll", _xroll >= 0, str(_xroll))
+    dlg65.x_base.setCurrentIndex(_xroll)
+    check("selected_x 读回基准横轴", dlg65.selected_x() == "Roll",
+          dlg65.selected_x())
+    _e_alt = next(e for e in dlg65.entries if e["key"] == _k_alt)
+    check("逐行 X 默认「跟随子图」", _e_alt["xcombo"].currentData() is None,
+          str(_e_alt["xcombo"].currentData()))
+    check("逐行 X 候选含本文件各列",
+          _e_alt["xcombo"].findData("Pitch") >= 0, "")
 
-    # Y 页：勾选 Roll（新增）、隐藏 Alt、把 Roll 设独立轴并改色/线型
-    # 手工加一行要连形状一起带（真实路径从 Series 取，见 _seed_y/_y_add）
-    _mk_roll0 = next(s for s in g65.series if s.key == _k_roll).mark
-    dlg65._y_add_row(_k_roll, "Roll", "#123456", "solid", False, True, _mk_roll0)
-    _rows65 = dlg65.y_result()
-    check("Y 页新增曲线读回两条", len(_rows65) == 2, str(len(_rows65)))
-    _e_alt = next(e for e in dlg65.y_entries if e["key"] == _k_alt)
-    _e_roll = next(e for e in dlg65.y_entries if e["key"] == _k_roll)
+    # 添加曲线：走真实的 _add_curve（挑曲线那个窗换成直接返回）
+    _RealAxis65 = cv.AxisDialog
+
+    class _FakeAxis65(cv.AxisDialog):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.selected = ""
+
+        def exec(self):
+            return cv.QDialog.Accepted
+
+    _fake65 = _FakeAxis65([("x", "y")], "", w65)
+    _fake65.selected = _k_roll
+    cv.AxisDialog = lambda *a, **k: _fake65
+    dlg65._add_curve()
+    cv.AxisDialog = _RealAxis65
+    check("添加曲线进表（带数据组与列名两列）",
+          [e["key"] for e in dlg65.entries] == [_k_alt, _k_roll],
+          str([e["key"] for e in dlg65.entries]))
+    check("新加的曲线形状不与已有撞车",
+          len({e["mark"] for e in dlg65.entries}) == 2,
+          str([e["mark"] for e in dlg65.entries]))
+
+    _e_roll = next(e for e in dlg65.entries if e["key"] == _k_roll)
     _e_alt["chk"].setCheckState(Qt.Unchecked)      # Alt 隐藏但保留
     _e_roll["indep"].setCheckState(Qt.Checked)
     _e_roll["color"] = "#abcdef"
     _e_roll["lstyle"] = "dash"
-    # 用 apply_curve_config 直接落地（不弹模态框），验证两页意图都生效
-    sp65.apply_curve_config(dlg65.selected_x(), dlg65.y_result())
+    # 逐行 X：Roll 这条单独改用 Pitch 当横轴
+    _e_roll["xcombo"].setCurrentIndex(_e_roll["xcombo"].findData("Pitch"))
+    sp65.apply_curve_config(dlg65.result_rows(), dlg65.selected_x())
     app.processEvents()
-    check("X 页设置横轴生效", sp65.x_sel == "Roll", sp65.x_sel)
-    check("Y 页隐藏=移入 hidden_keys 而非删除",
+    check("基准横轴生效", sp65.x_sel == "Roll", sp65.x_sel)
+    check("隐藏=移入 hidden_keys 而非删除",
           _k_alt not in sp65.visible and _k_alt in sp65.hidden_keys, "")
-    check("Y 页新增曲线进入可见集合", _k_roll in sp65.visible, "")
-    check("Y 页独立 Y 轴生效", _k_roll in sp65.indep_keys, str(sp65.indep_keys))
+    check("新增曲线进入可见集合", _k_roll in sp65.visible, "")
+    check("独立 Y 轴生效", _k_roll in sp65.indep_keys, str(sp65.indep_keys))
     _s_roll = next(s for s in g65.series if s.key == _k_roll)
-    check("Y 页颜色/线型改到 Series",
+    _s_alt = next(s for s in g65.series if s.key == _k_alt)
+    check("颜色/线型改到 Series",
           _s_roll.color == "#abcdef" and _s_roll.lstyle == "dash",
           f"{_s_roll.color},{_s_roll.lstyle}")
-    # 标记形状列：和颜色一样逐条走，改一条、读回来、落地到 Series
+    check("逐行横轴落到 Series", _s_roll.xsel == "Pitch", str(_s_roll.xsel))
+    check("「跟随子图」的行不写死横轴", _s_alt.xsel is None, str(_s_alt.xsel))
+    check("_eff_xsel：跟随时用子图的、否则用自己的",
+          sp65._eff_xsel(_s_alt) == "Roll"
+          and sp65._eff_xsel(_s_roll) == "Pitch",
+          f"{sp65._eff_xsel(_s_alt)}/{sp65._eff_xsel(_s_roll)}")
+    _xi_pitch = g65.header.index("Pitch")
+    _exp_x, _exp_y = g65.xy(_s_roll.idx, _xi_pitch, None)
+    check("逐条横轴真的换了数据（Roll 那条按 Pitch 画）",
+          np.allclose(sp65.canvas._data[_k_roll][0], _exp_x)
+          and np.allclose(sp65.canvas._data[_k_roll][1], _exp_y),
+          f"{sp65.canvas._data[_k_roll][0][:3]} vs {_exp_x[:3]}")
+
+    # 标记形状列：和颜色一样逐条走
     _auto65 = [s.mark for s in g65.series]
     check("载入后每条曲线都有标记形状、互不重样",
           all(_auto65) and len(set(_auto65)) == len(_auto65), str(_auto65))
-    _mk_combo = dlg65.y_table.cellWidget(0, 4)
-    check("Y 页有标记形状下拉（当前值就是这条曲线的形状）",
+    _mk_combo = dlg65.table.cellWidget(0, cv.CC_MARK)
+    check("「标记」列是下拉、当前值就是这条曲线的形状",
           _mk_combo is not None and _mk_combo.currentData() in cv._MARK_KEYS,
           str(_mk_combo.currentData() if _mk_combo else None))
     _free65 = next((m for m in cv._MARK_CYCLE if m not in _auto65), "x")
-    _mk_combo_roll = dlg65.y_table.cellWidget(_e_roll["row"], 4)
+    _mk_combo_roll = dlg65.table.cellWidget(_e_roll["row"], cv.CC_MARK)
     _mk_combo_roll.setCurrentIndex(max(0, _mk_combo_roll.findData(_free65)))
-    sp65.apply_curve_config(dlg65.selected_x(), dlg65.y_result())
+    sp65.apply_curve_config(dlg65.result_rows(), dlg65.selected_x())
     app.processEvents()
     _s_roll = next(s for s in g65.series if s.key == _k_roll)
-    check("Y 页标记形状改到 Series", _s_roll.mark == _free65,
+    check("标记形状改到 Series", _s_roll.mark == _free65,
           f"{_s_roll.mark} vs {_free65}")
-    # 选「自动」= 交给本格轮流：应用后必须落成具体形状，且不和别的撞
     _mk_combo_roll.setCurrentIndex(0)
-    sp65.apply_curve_config(dlg65.selected_x(), dlg65.y_result())
+    sp65.apply_curve_config(dlg65.result_rows(), dlg65.selected_x())
     app.processEvents()
     _s_roll = next(s for s in g65.series if s.key == _k_roll)
     _others65 = [t.mark for t in g65.series
                  if t.key != _k_roll and t.key in sp65.visible]
-    check("Y 页选「自动」会落成本格没用过的形状",
+    check("选「自动」会落成本格没用过的形状",
           _s_roll.mark in cv._MARK_KEYS and _s_roll.mark not in _others65,
           f"{_s_roll.mark} / {_others65}")
+    # 逐行横轴在多次应用后仍然保留
+    check("再应用不会把逐行横轴冲掉", _s_roll.xsel == "Pitch", str(_s_roll.xsel))
     check("应用更改曲线不会误切到 3D", not sp65._in_3d, str(sp65._3d_cols))
+
     # 隐藏的曲线下次打开对话框仍在表里
     dlg65b = cv.CurveConfigDialog(sp65, w65)
     check("隐藏曲线下次打开对话框仍在表内",
-          any(e["key"] == _k_alt for e in dlg65b.y_entries), "")
+          any(e["key"] == _k_alt for e in dlg65b.entries), "")
+    check("再打开时逐行横轴读回 Pitch",
+          any(e["xcombo"].currentData() == "Pitch" for e in dlg65b.entries), "")
     # 颜色菜单：一格一色的色块网格，不再是 #rrggbb 文字列表
-    _e_sw = dlg65b.y_entries[0]
-    _cm65 = dlg65b._color_menu(_e_sw, _e_sw["btn"])
+    _e_sw = dlg65b.entries[0]
+    _cm65 = dlg65b._color_menu(_e_sw)
     _acts65c = _cm65.actions()
     _sw65 = [b for a in _acts65c if isinstance(a, cv.QWidgetAction)
              for b in a.defaultWidget().findChildren(QPushButton)]
@@ -5238,17 +5335,17 @@ try:
 
     # 删除：从可见与 hidden 里一并清掉，清掉独立轴引用
     dlg65c = cv.CurveConfigDialog(sp65, w65)
-    _e_del = next(e for e in dlg65c.y_entries if e["key"] == _k_alt)
-    dlg65c._y_delete(_e_del)
-    _rows_del = dlg65c.y_result()
-    sp65.apply_curve_config(sp65.x_sel, _rows_del)
+    _e_del = next(e for e in dlg65c.entries if e["key"] == _k_alt)
+    dlg65c._delete_row(_e_del)
+    sp65.apply_curve_config(dlg65c.result_rows(), dlg65c.selected_x())
     app.processEvents()
     check("删除曲线后可见与隐藏集合都无它",
           _k_alt not in sp65.visible and _k_alt not in sp65.hidden_keys, "")
     dlg65c.deleteLater()
 
-    # 工程保存/载入：hidden 字段往返
+    # 工程保存/载入：hidden / 逐条横轴 / 三个标题都要往返
     _proj65 = os.path.join(_root65, "p.json")
+    sp65.set_titles("测试标题", "时间 (s)", "高度 (m)")
     sp65.visible = {_k_pitch}
     sp65.hidden_keys = {_k_roll}
     w65.save_project(_proj65)
@@ -5260,12 +5357,69 @@ try:
     check("工程写入逐条标记形状",
           all("mark" in rec and rec["mark"] for rec in _pd65["series"]),
           str([rec.get("mark") for rec in _pd65["series"]]))
+    check("工程写入逐条横轴（只写设过的那条）",
+          [rec.get("xsel") for rec in _pd65["series"]].count("Pitch") == 1,
+          str([rec.get("xsel") for rec in _pd65["series"]]))
+    check("工程写入三个标题",
+          _sd65.get("title") == "测试标题"
+          and _sd65.get("x_title") == "时间 (s)"
+          and _sd65.get("y_title") == "高度 (m)", str(_sd65.get("title")))
     w65.load_project(_proj65)
     app.processEvents()
     _sp65r = w65.area().subplots[0]
     check("载入工程恢复隐藏集合",
           any(w65._key_for_ref(r) == _k_roll for r in _pd65["areas"][0]["subplots"][0]["hidden"])
           and _sp65r.hidden_keys, str(_sp65r.hidden_keys))
+    check("载入工程恢复三个标题",
+          _sp65r.title_text == "测试标题"
+          and _sp65r.canvas._xtitle == "时间 (s)"
+          and _sp65r.canvas._ytitle == "高度 (m)"
+          and _sp65r.canvas._plot.getAxis("left").labelText == "高度 (m)",
+          f"{_sp65r.title_text}/{_sp65r.canvas._xtitle}/{_sp65r.canvas._ytitle}")
+    _restored_roll = next((s for g in w65._groups for s in g.series
+                           if s.xsel == "Pitch"), None)
+    check("载入工程恢复逐条横轴", _restored_roll is not None,
+          str([s.xsel for g in w65._groups for s in g.series]))
+
+    # 超过标记上限：开关保持打开，只是这一屏不画（放大后自己回来）
+    _RealStyle = cv.StyleDialog
+
+    class _AutoStyle(_RealStyle):
+        def exec(self):
+            return cv.QDialog.Accepted
+
+        def result_style(self):
+            return cv.PlotStyle(marks=True)
+
+        def scope_value(self):
+            return "sub"
+
+    _RealMax = cv.MARK_POINT_MAX
+    cv.StyleDialog = _AutoStyle
+    cv.MARK_POINT_MAX = 0
+    w65.open_style_dialog(w65.area().active)
+    app.processEvents()
+    _sp65s = w65.area().active
+    check("超过上限仍保留标记开关（不再偷偷关掉）",
+          _sp65s.pstyle.marks is True, str(_sp65s.pstyle.marks))
+    check("这一屏的点被藏起来、状态栏说明会恢复",
+          _sp65s.canvas._mark_budget_ok is False
+          and "放大后自动恢复" in w65._hint.text(),
+          f"{_sp65s.canvas._mark_budget_ok} / {w65._hint.text()}")
+    _sym_hidden = [it.opts.get("symbol")
+                   for it in _sp65s.canvas._curves.values()]
+    check("超限时曲线上没有 symbol", all(s is None for s in _sym_hidden),
+          str(_sym_hidden))
+    check("超限时图例仍记得形状（样例照样画）",
+          all(getattr(it, "_legend_mark", None)
+              for it in _sp65s.canvas._curves.values()), "")
+    cv.MARK_POINT_MAX = _RealMax
+    _sp65s.canvas._sync_mark_budget()
+    _sym_back = [it.opts.get("symbol")
+                 for it in _sp65s.canvas._curves.values()]
+    check("上限恢复后标记自己回来", all(s is not None for s in _sym_back),
+          str(_sym_back))
+    cv.StyleDialog = _RealStyle
     dlg65.deleteLater()
     w65.close()
     w65.deleteLater()
@@ -5359,30 +5513,83 @@ check("自动形状本格内轮流、四条互不重样",
 _mk_cv.drop_curves()
 check("曲线删光后不留残余", not _mk_cv._curves, str(list(_mk_cv._curves)))
 
+# 画不画标记随视野实时判断（不是只在开样式时判一次）
+_rt_cv = cv.PlotCanvas()
+_rt_cv.resize(600, 400)
+_rtx = np.arange(4000, dtype=float)
+_rt_cv.set_curve("r1", _rtx, np.sin(_rtx / 50.0), "#d93b3b", "R1", mark="s")
+_rt_cv.set_curve("r2", _rtx, np.cos(_rtx / 50.0), "#3b7dd9", "R2", mark="t")
+_rt_cv.apply_style(cv.PlotStyle(marks=True))
+_rt_cv._sync_mark_budget()
+check("上限内正常画标记",
+      _rt_cv._curves["r1"].opts.get("symbol") == "s",
+      str(_rt_cv._curves["r1"].opts.get("symbol")))
+_rt_cv._plot.vb.setRange(xRange=(0, 3999), padding=0, disableAutoRange=True)
+app.processEvents()
+check("X 缩放后会排队重新判断点数", _rt_cv._mark_timer.isActive(), "")
+_rt_cv._sync_mark_budget()
+check("视野里点数超上限 → 这一屏不画点",
+      _rt_cv.visible_point_count() > cv.MARK_POINT_MAX
+      and _rt_cv._curves["r1"].opts.get("symbol") is None
+      and _rt_cv._curves["r2"].opts.get("symbol") is None,
+      f"pts={_rt_cv.visible_point_count()} sym="
+      f"{_rt_cv._curves['r1'].opts.get('symbol')}")
+check("超限也只是暂时藏，开关没被改", _rt_cv._style.marks is True, "")
+check("超限时图例仍拿到形状（图例和点解耦）",
+      _rt_cv._curves["r1"]._legend_mark is not None, "")
+_rt_cv._plot.vb.setRange(xRange=(0, 900), padding=0, disableAutoRange=True)
+app.processEvents()
+_rt_cv._sync_mark_budget()
+check("放回点数少的一段 → 标记自己回来",
+      _rt_cv._curves["r1"].opts.get("symbol") == "s"
+      and _rt_cv.visible_point_count() <= cv.MARK_POINT_MAX,
+      f"{_rt_cv._curves['r1'].opts.get('symbol')}/{_rt_cv.visible_point_count()}")
+
+# 图例样例：换成会画标记的自绘类，且始终按形状画（不看当前画不画点）
+_rt_cv._refresh_legend()
+check("图例样例是自绘的（会画标记）",
+      all(isinstance(smp, cv._MarkLegendSample) for smp, _lb in _rt_cv._legend.items),
+      str([type(smp).__name__ for smp, _lb in _rt_cv._legend.items]))
+_smp0 = _rt_cv._legend.items[0][0]
+check("图例样例带上了形状/笔刷",
+      isinstance(_smp0.item._legend_mark, tuple)
+      and _smp0.item._legend_mark[0] == "s",
+      str(_smp0.item._legend_mark))
+_pm0 = cv.QPixmap(40, 24)                          # 真画一遍，别只是存了字段
+_pnt0 = QPainter(_pm0)
+_smp0.paint(_pnt0)
+_pnt0.end()
+_rt_cv.apply_style(cv.PlotStyle(marks=False))
+check("关掉标记后图例也不画形状",
+      _rt_cv._curves["r1"]._legend_mark is None
+      and _rt_cv._curves["r1"].opts.get("symbol") is None, "")
+_rt_cv.drop_curves()
+_rt_cv.deleteLater()
+
 _mk_dlg = cv.StyleDialog(cv.PlotStyle(marks=True, mark_size=180.0), points=30000)
 _mk_rs = _mk_dlg.result_style()
 check("样式对话框读回标记设置",
       _mk_rs.marks and int(_mk_rs.mark_size) == 180,
       f"{_mk_rs.marks}/{_mk_rs.mark_size}")
-check("超过上限时明说会取消显示",
-      "超过最大显示数量" in _mk_dlg.mark_hint.text()
-      and "取消显示标记" in _mk_dlg.mark_hint.text()
+check("超过上限时说明这一屏不画、放大自动恢复",
+      "超过上限" in _mk_dlg.mark_hint.text()
+      and "自动恢复" in _mk_dlg.mark_hint.text()
       and "30,000" in _mk_dlg.mark_hint.text(),
       _mk_dlg.mark_hint.text())
 _mk_dlg.marks_chk.setChecked(False)
-check("提示不随勾选变化（反正都要取消）",
-      "取消显示标记" in _mk_dlg.mark_hint.text(),
+check("提示与勾选无关（说的是视野里的点数）",
+      "自动恢复" in _mk_dlg.mark_hint.text(),
       _mk_dlg.mark_hint.text())
 check("勾掉开关就走 result_style",
       _mk_dlg.result_style().marks is False, "")
 # 提示按"应用范围"报点数：本格不多、整区超了，也要说会取消
 _mk_dlg3 = cv.StyleDialog(cv.PlotStyle(marks=True), points=100,
                           scope_points={"sub": 100, "area": 9999, "all": 9999})
-check("点数按当前应用范围报（默认所有绘图区 → 会取消）",
-      "取消显示" in _mk_dlg3.mark_hint.text(), _mk_dlg3.mark_hint.text())
+check("点数按当前应用范围报（默认所有绘图区 → 超上限）",
+      "超过上限" in _mk_dlg3.mark_hint.text(), _mk_dlg3.mark_hint.text())
 _mk_dlg3.scope.setCurrentIndex(_mk_dlg3.scope.findData("sub"))
-check("切到当前子图就不劝退",
-      "取消显示" not in _mk_dlg3.mark_hint.text(), _mk_dlg3.mark_hint.text())
+check("切到当前子图就不提超限",
+      "超过上限" not in _mk_dlg3.mark_hint.text(), _mk_dlg3.mark_hint.text())
 _mk_dlg2 = cv.StyleDialog(cv.PlotStyle(marks=True), points=500)
 check("点不多时不劝退",
       "建议不要开启" not in _mk_dlg2.mark_hint.text(),

@@ -657,6 +657,64 @@ v98 的"每条曲线单独一层 `ScatterPlotItem`"被用户否掉：
 
 版本 1.2.5 → 1.2.6。仍未打包。
 
+### v101：更改曲线合并成一张表 + 更改标题 + 标记随视野实时（1.2.7）
+
+**1. 文件名不再剥公共前缀**
+`_refresh_files` 里"同目录数据文件取公共前缀、剥掉并在前面加 …"整套删掉
+（`_common_prefix` 一并下线）；`_retag_groups` 不再剥前缀，只在**真的重名**
+（`a/d/x.csv` 与 `b/d/x.csv`）时才加"（父目录）"和后缀编号。理由：剥完
+列表里全是半截名字，找文件反倒对不上。
+
+**2. 更改曲线：X/Y 两页合成一张表**
+列固定为 **显示 / 数据组 / X 轴 / Y 轴 / 颜色 / 线型 / 标记 / 独立Y / 删除**
+（`CC_COLUMNS` + `CC_SHOW…CC_DEL` 常量）。要点：
+- 数据组和 Y 轴拆成两列，`"组名/列名"` 不再拼进同一个格子；
+- 表格上方是 **本子图横轴**（`x_base`，候选仍是 `SubPlot.x_candidates()`），
+  逐行的 X 选"跟随子图"时用它；
+- 逐行 X 落到 **`Series.xsel`**（`None` = 跟随子图；`""` = 该文件自动时间列；
+  `X_INDEX`；其余为列名）。`SubPlot._eff_xsel(s)` 统一解析，
+  `refresh` / `x_axis_meta` / `x_date_only` / `_time_arrays_for` /
+  `_ab_rows` / `_ab_point_marks` / `_ab_snap_candidates` / `export` /
+  `_hover_time` 全部改成逐条取，混用时轴标题写"X（各曲线不同：…）"；
+- `apply_curve_config(y_rows, x_sel=None)`：`x_sel` 为 None 表示不动子图基准；
+  逐条 xsel 与颜色/线型/形状一起按 Series 落地（会连带刷新别处引用同一条的格子）；
+- 工程/撤销快照写 `xsel`（只在非 None 时写，旧文件缺键即"跟随子图"）；
+  `reload_group` 的 `old_style` 元组从 3 项扩到 4 项带上 xsel。
+
+**3. 重命名子图 → 更改标题**
+新增 `TitleDialog`（三个 `QLineEdit`，占位文字直接写自动值）。`SubPlot.set_titles()`
+同时落 `title_text` / `x_title` / `y_title`；画布新增 `_xtitle` / `_ytitle`
+覆盖 + `set_axis_titles()`，`_refresh_labels()` 里"人工填的优先，且不受
+`axis_labels` 开关牵制"。三个标题进 `_subplot_dict`（此前子图标题居然没存！
+关掉工程再开就丢）与 `_apply_subplot_state`。`_ask_rename` 保留成
+`_ask_titles` 的别名，旧的调用点不作废。
+
+**4. 标记是否显示改为随视野实时判断**
+画布新增 `_mark_budget_ok` + `_mark_timer`（单发 140ms）：
+- `_on_x_range` / `set_curve` → `_arm_mark_budget()`；`apply_style` 末尾直接
+  `_sync_mark_budget()`（免得刚开标记先闪一帧密集点）；
+- `_sync_mark_budget()` 只数**当前窗口**的点（`visible_point_count()`，递增曲线
+  走 searchsorted），超 `MARK_POINT_MAX` 就把 symbol 摘掉，缩回来再挂上；
+- `_apply_symbol()` 分两层：`_style.marks`（用户开关）与 `_mark_budget_ok`（这一屏）；
+- `open_style_dialog` 不再把 `style.marks` 偷偷置 False，只提示"这一屏先不画、
+  放大后自动恢复"；`StyleDialog._sync_mark_hint` 文案同步改掉。
+
+**5. 图例里画标记**
+pyqtgraph 的 `ItemSample` 只在 item **当前真带 symbol** 时才画点，被点数上限
+藏起来时图例就只剩一根线。改为 `addLegend(sampleType=_MarkLegendSample)`：
+自绘一小段线 + `item._legend_mark = (symbol, size, pen, brush)`（`_apply_symbol`
+里无条件写，图标直径压到 7~12px 免得顶出 20px 的样例框）。总开关关掉时
+`_legend_mark = None`，图例回到纯线。
+
+**selftest 884 → 917**：前缀两段重写（原样显示、无省略号、`_common_prefix` 已下线）；
+第 21 段改用 `TitleDialog` 假窗验证三个标题与清空回自动；第 65 段整体重写
+（9 列与列序、数据组/列名分列、基准横轴与 `selected_x`、逐行 X 默认跟随、
+真实 `_add_curve`、逐行 xsel 落地与数据真的换了列、再应用不冲掉 xsel、
+工程往返 xsel 与三个标题、超上限时不改开关只临时藏点且能自己回来）；
+第 63 段新增实时预算（超限藏点、缩回恢复、timer 排队）与图例样例断言。
+
+版本 1.2.6 → 1.2.7。仍未打包。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
