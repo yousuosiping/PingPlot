@@ -5213,9 +5213,9 @@ try:
     _hdr65 = [dlg65.table.horizontalHeaderItem(i).text()
               for i in range(dlg65.table.columnCount())]
     check("更改曲线不再分页（X/Y 合成一张表）",
-          not hasattr(dlg65, "tabs") and dlg65.table.columnCount() == 9,
+          not hasattr(dlg65, "tabs") and dlg65.table.columnCount() == 10,
           f"{dlg65.table.columnCount()} 列")
-    check("列顺序：显示/数据组/X 轴/Y 轴/颜色/线型/标记/独立Y/删除",
+    check("列顺序：显示/数据组/X 轴/Y 轴/图例名/颜色/线型/标记/独立Y/删除",
           _hdr65 == list(cv.CC_COLUMNS), str(_hdr65))
     _gc65 = dlg65.table.cellWidget(0, cv.CC_GROUP)
     _yc65 = dlg65.table.cellWidget(0, cv.CC_Y)
@@ -5909,6 +5909,110 @@ try:
     app.processEvents()
 finally:
     shutil.rmtree(_root67, ignore_errors=True)
+
+print("\n=== 68. v105：自定义数据可设X轴 / 图例名列 / 纵轴标题留宽 ===")
+_root68 = tempfile.mkdtemp(prefix="cv68_")
+try:
+    _p68 = os.path.join(_root68, "d.csv")
+    with open(_p68, "w", encoding="utf-8") as _f:
+        _f.write("t,A,B\n")
+        for _i in range(160):
+            _f.write(f"{_i*0.1:.2f},{np.sin(_i/9)*5:.3f},{np.cos(_i/13)*2:.3f}\n")
+
+    w68 = cv.MainWindow()
+    w68.resize(1100, 760)
+    w68.show()
+    app.processEvents()
+    w68.set_workdir(_root68)
+    w68.load_paths([_p68])
+    app.processEvents()
+    w68.select_columns({"a", "b"})
+    app.processEvents()
+    _sp68 = w68.area().active
+    _g68 = w68._groups[0]
+
+    # --- 1. 自定义数据可作为 X 轴 ---
+    _col68 = w68.add_derived_column(_g68, "自定义X", "A*2", activate=False)
+    app.processEvents()
+    check("自定义列进了横轴候选（x_any）",
+          any(_n == "自定义X" for _i, _n in _g68.x_any),
+          str([n for _i, n in _g68.x_any]))
+    check("自定义列出现在统一横轴/X轴候选项里",
+          any(_v == "自定义X" for _t, _v in cv.group_x_choices(_g68)), "")
+    _idx68 = next(_i for _i, _n in _g68.x_any if _n == "自定义X")
+    check("resolve_x 认得自定义列（不再退回默认轴）",
+          cv.resolve_x(_g68, "自定义X") == _idx68,
+          f"{cv.resolve_x(_g68, '自定义X')} vs {_idx68}")
+    # 逐条 X 轴选自定义列：数据真的换了横轴
+    _key68 = next(s.key for s in _g68.series if s.name == "A")
+    _sp68.visible = {_key68}
+    _x_before68 = _g68.x_arr(cv.resolve_x(_g68, "A"))[0]
+    _cfg68 = cv.CurveConfigDialog(_sp68, w68)
+    _e68 = next(e for e in _cfg68.entries if e["key"] == _key68)
+    _xc68 = _e68["xcombo"]
+    _xc68.setCurrentIndex(_xc68.findData("自定义X"))
+    _rows68 = _cfg68.result_rows()
+    check("更改曲线里逐条 X 轴能选自定义列",
+          _e68["xcombo"].currentData() == "自定义X", str(_e68["xcombo"].currentData()))
+    _sp68.apply_curve_config(_rows68)
+    _s68 = next(s for g in w68._groups for s in g.series if s.key == _key68)
+    check("自定义列为 X 轴后 xsel 落地",
+          _s68.xsel == "自定义X", str(_s68.xsel))
+    _x_after68 = _g68.x_arr(cv.resolve_x(_g68, _s68.xsel))[0]
+    check("自定义列确实改变了横轴数值",
+          not np.allclose(_x_before68, _x_after68), "")
+    _cfg68.deleteLater()
+
+    # --- 2. 图例名列 ---
+    _keyb68 = next(s.key for s in _g68.series if s.name == "B")
+    _sp68.visible = {_key68, _keyb68}
+    _sp68.refresh()
+    app.processEvents()
+    _cfg2 = cv.CurveConfigDialog(_sp68, w68)
+    check("更改曲线多一列「图例名」",
+          cv.CC_LEGEND < cv.CC_COLOR
+          and _cfg2.table.horizontalHeaderItem(cv.CC_LEGEND).text() == "图例名",
+          str([_cfg2.table.horizontalHeaderItem(i).text()
+               for i in range(_cfg2.table.columnCount())]))
+    _ea68 = next(e for e in _cfg2.entries if e["key"] == _key68)
+    check("图例名输入框占位是列名、初值为空",
+          _ea68["nameedit"].placeholderText() == "A"
+          and _ea68["nameedit"].text() == "",
+          f"{_ea68['nameedit'].placeholderText()}/{_ea68['nameedit'].text()}")
+    _ea68["nameedit"].setText("我的A曲线")
+    _rb68 = _cfg2.result_rows()
+    check("result_rows 带回自定义图例名",
+          next(r for r in _rb68 if r["key"] == _key68)["legend"] == "我的A曲线", "")
+    _sp68.apply_curve_config(_rb68)
+    check("自定义图例名落到 series",
+          _s68.legend == "我的A曲线", str(_s68.legend))
+    check("图例文字立即显示自定义名（不必缩放）",
+          any(lab.text == "我的A曲线" for _s, lab in _sp68.canvas._legend.items),
+          str([lab.text for _s, lab in _sp68.canvas._legend.items]))
+    proj = w68._project_dict()
+    check("自定义图例名写进工程（可持久化）",
+          any(r.get("legend") == "我的A曲线" for r in proj["series"]), "")
+    # 清空回到列名
+    _ea68["nameedit"].clear()
+    _sp68.apply_curve_config(_cfg2.result_rows())
+    check("清空图例名后回到列名", _s68.legend == "", str(_s68.legend))
+    _cfg2.deleteLater()
+
+    # --- 3. 自定义纵轴标题后轴宽自动补足 ---
+    _need68 = _sp68.canvas.left_axis_need()
+    _sp68.set_titles(_sp68.title_text, _sp68.x_title, "振动加速度幅值 (m/s²)")
+    app.processEvents()
+    _need268 = _sp68.canvas.left_axis_need()
+    check("自定义纵轴标题后左轴需要宽度变大（标题不压刻度）",
+          _need268 > _need68, f"{_need68} -> {_need268}")
+    check("纵轴标题落地到画布", _sp68.canvas._ytitle == "振动加速度幅值 (m/s²)",
+          _sp68.canvas._ytitle)
+
+    w68.close()
+    w68.deleteLater()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root68, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

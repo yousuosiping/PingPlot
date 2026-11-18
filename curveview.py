@@ -182,7 +182,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.10"     # 1.2.10：文件区三列恢复为可用鼠标拖动调宽
+APP_VERSION = "1.2.11"     # 1.2.11：自定义数据可设X轴、更改曲线加图例名列、自定义纵轴标题自动留宽
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -909,6 +909,9 @@ class Series:
     name: str
     y: np.ndarray
     color: str = PALETTE[0]
+    # 自定义图例名（"更改曲线"里逐条改）："" = 用列名。只影响图例文字，
+    # 不改曲线的列名/数据组归属，导出仍按原列名。
+    legend: str = ""
     # 线型（solid/dash/dot/…）：默认实线，可经工作区右键逐条改
     lstyle: str = "solid"
     # 数据点标记形状（见 MARKER_STYLES）。"" = 还没定，载入后由
@@ -2519,9 +2522,11 @@ class PlotCanvas(pg.PlotWidget):
             widest = 0
         if widest <= 0:
             widest = int(ax.textWidth)
-        if self._style.y_label and getattr(ax, "label", None) is not None:
-            # 固定轴宽时 pyqtgraph 不再给轴标题留位置（它只在自动宽度里算），
-            # 不补这一块，"幅值"就会压在刻度数字上
+        # 显示中的纵轴标题：自定义标题在 _ytitle（右击"更改标题"填的），
+        # 样式里的默认标题在 _style.y_label。任一非空都要给它留宽度，
+        # 否则固定轴宽时 pyqtgraph 不占位，标题就压在刻度数字上。
+        title_on = self._ytitle or (self._style.y_label if self._style.axis_labels else "")
+        if title_on and getattr(ax, "label", None) is not None:
             try:
                 widest += int(ax.label.boundingRect().height() * 0.8)
             except RuntimeError:
@@ -6268,8 +6273,8 @@ class TitleDialog(QDialog):
 # "更改曲线"表格的列：一个控件里把"画哪几条 + 各自对着什么画"全说清。
 # 颜色这一列用户没点名，但去掉就没地方改单条颜色了（右键那条路太深），
 # 所以留在 Y 轴与线型之间，其余顺序与需求一致。
-CC_COLUMNS = ("显示", "数据组", "X 轴", "Y 轴", "颜色", "线型", "标记", "独立Y", "删除")
-(CC_SHOW, CC_GROUP, CC_X, CC_Y, CC_COLOR, CC_LINE,
+CC_COLUMNS = ("显示", "数据组", "X 轴", "Y 轴", "图例名", "颜色", "线型", "标记", "独立Y", "删除")
+(CC_SHOW, CC_GROUP, CC_X, CC_Y, CC_LEGEND, CC_COLOR, CC_LINE,
  CC_MARK, CC_INDEP, CC_DEL) = range(len(CC_COLUMNS))
 
 
@@ -6322,8 +6327,8 @@ class CurveConfigDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(CC_Y, QHeaderView.Stretch)
         # 删除列要留出按钮 + 单元格内边距：高分屏上少 12px 就开始截字
         for col, width in ((CC_SHOW, 46), (CC_GROUP, 168), (CC_X, 150),
-                           (CC_COLOR, 46), (CC_LINE, 104), (CC_MARK, 96),
-                           (CC_INDEP, 60), (CC_DEL, 78)):
+                           (CC_LEGEND, 130), (CC_COLOR, 46), (CC_LINE, 104),
+                           (CC_MARK, 96), (CC_INDEP, 60), (CC_DEL, 78)):
             self.table.setColumnWidth(col, width)
         root.addWidget(self.table, 1)
 
@@ -6410,6 +6415,15 @@ class CurveConfigDialog(QDialog):
         self.table.setCellWidget(row, CC_X, combo)
         entry["xcombo"] = combo
         self._fill_series_combos(entry, g, s)
+
+        # 图例名：留空＝用列名；填了只改图例文字，导出仍按原列名
+        nameedit = QLineEdit(s.legend or "", self.table)
+        nameedit.setPlaceholderText(s.name)
+        nameedit.setToolTip(
+            "这一条在图例里显示的名字；留空＝用列名。"
+            "只改图例文字，不影响导出与数据组归属")
+        self.table.setCellWidget(row, CC_LEGEND, nameedit)
+        entry["nameedit"] = nameedit
 
         btn = QPushButton()
         btn.setFixedSize(26, 22)
@@ -6500,6 +6514,11 @@ class CurveConfigDialog(QDialog):
         xi = 0 if s.xsel is None else xcombo.findData(s.xsel)
         xcombo.setCurrentIndex(xi if xi >= 0 else 0)
         xcombo.blockSignals(False)
+
+        nameedit = entry.get("nameedit")
+        if nameedit is not None:
+            nameedit.setText(s.legend or "")
+            nameedit.setPlaceholderText(s.name)
 
     def _on_group_pick(self, entry: dict, uid: str) -> None:
         """换数据组：优先取同名列，该组没有同名列就取第一列。"""
@@ -6640,6 +6659,8 @@ class CurveConfigDialog(QDialog):
                 "color": str(e["color"]),
                 "lstyle": str(e["lstyle"]),
                 "mark": str(e.get("mark") or ""),
+                "legend": str(e["nameedit"].text()).strip()
+                if e.get("nameedit") is not None else "",
                 # None = 跟随子图；"" = 该文件自动时间列；X_INDEX = 行号
                 "xsel": e["xcombo"].currentData(),
             })
@@ -7749,12 +7770,15 @@ class SubPlot(QFrame):
                 color = str(row.get("color", hit.color))
                 lstyle = str(row.get("lstyle", hit.lstyle))
                 mark = str(row.get("mark", hit.mark))
+                legend = str(row.get("legend", hit.legend)).strip()
                 xsel = row.get("xsel", hit.xsel)
                 if (color != hit.color or lstyle != hit.lstyle
-                        or mark != hit.mark or xsel != hit.xsel):
+                        or mark != hit.mark or xsel != hit.xsel
+                        or legend != hit.legend):
                     hit.color, hit.lstyle = color, lstyle
                     hit.mark = mark
                     hit.xsel = xsel
+                    hit.legend = legend
                     touched_styles.add(key)
 
         self.visible = new_visible
@@ -7816,6 +7840,9 @@ class SubPlot(QFrame):
         self.y_title = (y_title or "").strip()
         self.canvas.set_title(self.title_text)
         self.canvas.set_axis_titles(self.x_title, self.y_title)
+        # 纵轴标题变了 → 这一格需要的左边距变了 → 同列子图重新取齐，
+        # 否则自定义标题会压在刻度数字上（见 canvas._base_left_need）
+        self.axes_dirty.emit()
 
     def _export_self(self) -> None:
         win = self.window()
@@ -7927,8 +7954,8 @@ class SubPlot(QFrame):
                 if s.key not in self.visible:
                     self.canvas.hide_curve(s.key)
                     continue
-                sig = (xi, s.color, s.lstyle, s.mark, s.name, tag, self._filter_ver,
-                       xgen[id(g)], self.view_mode, self.stack)
+                sig = (xi, s.color, s.lstyle, s.mark, s.name, s.legend, tag,
+                       self._filter_ver, xgen[id(g)], self.view_mode, self.stack)
                 if self.canvas.has_curve(s.key, sig):
                     self.canvas.show_curve(s.key)
                     continue
@@ -7937,7 +7964,8 @@ class SubPlot(QFrame):
                 feeds.append((s, x, y, g.gap_positions(s.idx, xi, mask), tag, sig))
         for i, (s, x, y, gaps, tag, sig) in enumerate(feeds):
             disp = self._display_y(y, i)
-            self.canvas.set_curve(s.key, x, y, s.color, s.name, tag, sig,
+            # 图例名：自定义了的用它，否则用列名（图例与独立轴标题都读 _meta）
+            self.canvas.set_curve(s.key, x, y, s.color, s.legend or s.name, tag, sig,
                                   s.lstyle, gaps, disp, mark=s.mark)
         self.canvas.drop_curves(set(self.canvas._curves) - alive)
         # 每条曲线"这一行是什么时刻"：自定义横轴/兄弟子图要靠它打移动点
@@ -10591,6 +10619,8 @@ class MainWindow(QMainWindow):
                 rec = {"group": os.path.abspath(g.path),
                        "name": s.name, "color": s.color,
                        "lstyle": s.lstyle, "mark": s.mark}
+                if s.legend:
+                    rec["legend"] = s.legend
                 if s.xsel is not None:
                     rec["xsel"] = s.xsel      # 只在逐条设过横轴时才写
                 series.append(rec)
@@ -10661,6 +10691,8 @@ class MainWindow(QMainWindow):
                                 s.lstyle = str(rec["lstyle"])
                             if rec.get("mark") in _MARK_KEYS:
                                 s.mark = str(rec["mark"])
+                            if "legend" in rec:
+                                s.legend = str(rec["legend"] or "")
                             if "xsel" in rec:
                                 s.xsel = rec["xsel"]
             cur = int(snap.get("current", 0))
@@ -12378,7 +12410,7 @@ class MainWindow(QMainWindow):
         # 逐条曲线的颜色/线型/点形状：键（uid/idx）每次载入都会变，只能按"文件+列名"记
         series = [{"group": os.path.abspath(g.path), "name": s.name,
                    "color": s.color, "lstyle": s.lstyle, "mark": s.mark,
-                   "xsel": s.xsel}
+                   "legend": s.legend, "xsel": s.xsel}
                   for g in self._groups for s in g.series]
         return {
             "app": "curveview", "version": 3,
@@ -12451,6 +12483,8 @@ class MainWindow(QMainWindow):
                         s.lstyle = str(rec["lstyle"])
                     if rec.get("mark") in _MARK_KEYS:
                         s.mark = str(rec["mark"])
+                    if "legend" in rec:
+                        s.legend = str(rec["legend"] or "")
                     if "xsel" in rec:
                         s.xsel = rec["xsel"]
 
@@ -12626,7 +12660,7 @@ class MainWindow(QMainWindow):
             self._flash("数据文件不存在，无法重新载入", 6000)
             return
         keep = {n for n in g.header if n}
-        old_style = {s.name: (s.color, s.lstyle, s.mark, s.xsel)
+        old_style = {s.name: (s.color, s.lstyle, s.mark, s.xsel, s.legend)
                      for s in g.series}
         exprs = list(g.exprs)
         processed = list(g.processed)
@@ -12637,7 +12671,7 @@ class MainWindow(QMainWindow):
             return
         for s in ng.series:
             if s.name in old_style:
-                s.color, s.lstyle, s.mark, s.xsel = old_style[s.name]
+                s.color, s.lstyle, s.mark, s.xsel, s.legend = old_style[s.name]
         for name, expr in exprs:
             try:
                 self._append_derived(ng, name, expr)
@@ -12694,6 +12728,11 @@ class MainWindow(QMainWindow):
         g.header.append(uniq)
         g.num.append(arr)
         g.exprs.append((uniq, expr))
+        # 自定义列也是数值列，同样能当横轴：加进 x_any 才会出现在
+        # 「统一横轴 / X 轴」候选项里，resolve_x 也认得它（不更新会退回默认轴）。
+        # 注意日期列在 x_any 里带"（日期）"后缀，自定义列不解析日期，直接用列名。
+        g.x_any.append((len(g.num) - 1, uniq))
+        g._xcache.clear()          # 横轴按列缓存，列数变了清掉重建
         build_series(g)
         return uniq
 

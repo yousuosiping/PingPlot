@@ -815,6 +815,35 @@ v103 给文件区加"修改时间"列时，为了避免 `ResizeToContents` 把�
 
 版本 1.2.9 → 1.2.10。仍未打包。
 
+### v105：自定义数据可设 X 轴 / 图例名列 / 纵轴标题留宽（1.2.11）
+
+**1. 自定义数据可作为横轴**
+`_append_derived` 过去追加自定义列后只 `build_series`，没把新列登记进
+`g.x_any`（横轴候选表）。于是 `group_x_choices` 列不出它、`resolve_x` 也
+不认它（退回文件默认轴）——表现就是自定义数据没法设为 X 轴。现在追加后
+补 `g.x_any.append((idx, uniq))` 并清 `_xcache`；重载工程 exprs 重算走同一条
+路径，自动带上。
+
+**2. 「更改曲线」加"图例名"列**
+`Series` 加 `legend: str=""`（空＝用列名）。表格第 5 列放 `QLineEdit`，
+占位文字是列名；`result_rows` → `apply_curve_config` 落地到 series，
+`refresh` 传给 `set_curve` 时显示名用 `s.legend or s.name`，
+`sig` 里也带上 legend（改名即触发重建，图例当场更新）。
+只影响图例文字与独立轴标题，导出/数据组归属不变。
+工程快照、撤销快照、重载文件三处持久化都带上 legend。
+
+**3. 自定义纵轴标题与刻度重合**
+`_base_left_need`（算固定轴宽）过去只看 `self._style.y_label`，
+而"更改标题"里填的自定义标题存在 `self._ytitle`——所以自定义标题时
+轴宽没给它留位置，标题压在刻度数字上。现在两者取其一：`_ytitle or
+(style.y_label if axis_labels)`。`SubPlot.set_titles` 末尾补发 `axes_dirty`，
+让同列子图重新取齐。实测轴宽 41 → 61。
+
+**selftest 954 → 969**：第 68 段新增 15 条（x_any/regolve/逐条 X/横轴数值真变、
+列名输入占位/落地/图例即时更新/工程持久化/清空回退、纵轴留宽）。
+
+版本 1.2.10 → 1.2.11。仍未打包。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
