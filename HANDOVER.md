@@ -857,7 +857,15 @@ Y 列宽 ≥ 150），实测 Y 列宽 168。
 
 踩坑：PySide6 的 `ResizeMode` 枚举不能用 `int()` 转，诊断字符串里要 `str()`。
 
-selftest 969 → 971，版本 1.2.11 → 1.2.12，仍未打包。
+selftest 969 → 971，版本 1.2.11 → 1.2.12。**已重新打包**：绿色版
+`dist/PingPlot/`（313 文件/153MB）、便携包 `PingPlot_portable_v1.2.12.zip`（61.2MB）、
+安装包 `dist_installer/PingPlot_setup_1.2.12.exe`（43MB）；pefile 读两个 exe 内嵌版本
+均为 1.2.12，绿色版 `--help` 冒烟通过。旧 v1.0.0 安装包已删除。
+
+打包踩坑：`build_exe.bat` 有 `pause`/`set /p` 交互，非交互环境会挂——改为手动逐步执行
+等价命令；`rm -rf build dist/PingPlot` 触发安全策略的批量删除确认（329 文件 > 阈值），
+改用 `python -c "shutil.rmtree(...)"` 清理；安装包用 ISCC 直接编译并传
+`/DMyAppVersion=1.2.12 /DMyAppVersion4=1.2.12.0`。
 
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 

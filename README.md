@@ -134,9 +134,10 @@ X 轴 / Y 轴 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数据组和列�
 | 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
 | 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
 
-> 当前源码版本是 **1.2.12**（自定义数据可选作 X 轴；「更改曲线」多一列"图例名"可逐条改；
-> 自定义纵轴标题后左轴自动留宽；更改曲线各列宽固定可拖动、Y 轴不再被挤窄）；
-> 下表里的打包产物还停在 v1.0.0，下次跑打包脚本时三样产物会一起变成 v1.2.12。
+> 当前版本是 **1.2.12**（自定义数据可选作 X 轴；「更改曲线」多一列"图例名"可逐条改；
+> 自定义纵轴标题后左轴自动留宽；更改曲线各列宽固定可拖动、Y 轴不再被挤窄）。
+> 三样产物已按 v1.2.12 重新打包：`dist/PingPlot/PingPlot.exe`（绿色版）、
+> `PingPlot_portable_v1.2.12.zip`（便携包）、`dist_installer/PingPlot_setup_1.2.12.exe`（安装包）。
 
 发版只改一处：
 
