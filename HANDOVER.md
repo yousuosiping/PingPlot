@@ -867,6 +867,39 @@ selftest 969 → 971，版本 1.2.11 → 1.2.12。**已重新打包**：绿色�
 改用 `python -c "shutil.rmtree(...)"` 清理；安装包用 ISCC 直接编译并传
 `/DMyAppVersion=1.2.12 /DMyAppVersion4=1.2.12.0`。
 
+### v107：中英文即时切换（1.2.13）
+
+用户要求"全部文本 + 即时切换"。规模：源码含 743 条去重中文串、126 处中文 f-string。
+
+**架构**：新建 `cvi18n.py`
+- `ZH2EN` 词典 613 条（中文→英文），`t(text)` 按**最长片段优先**替换——所以 f-string
+  拼的动态文本（如 `f"共 {n} 条候选"`）里的中文片段也能翻，不必逐条单列。
+- 反查表 `_SRC`（译文→中文原文）让即时切换可逆：`retranslate_tree(root)` 递归遍历
+  控件树的菜单/按钮/标签/表头/combo/tooltip/windowTitle，按当前语言重译。
+- `install_show_filter(app)` 给 QApplication 装 Show 事件过滤器：任何 QDialog/QMenu/
+  QMessageBox 弹出当下自动重译——**所有对话框源码无需逐个改**。
+- 语言写进 settings.json 的 `lang` 键；`main()` 在 argparse 之前 `init_from_settings()`，
+  所以 `--help` 也跟随语言；建窗后若非中文再 `retranslate_tree(win)` 翻主窗骨架。
+
+**安全网（关键）**：
+- 内部 key（solid/o_open/between/hann…）不进词典——显示名翻成英文也不影响逻辑，
+  因为读回一律走 currentData（已确认 currentText 仅 4 处且都是数据列/方法名）。
+- **数据文本保护集合** `_PROTECTED`：MainWindow `_protect_data_texts()` 把所有
+  `g.header`/tag/short/series 名/图例/子图标题登记为"永不翻译"，在 load_paths、
+  set_language 及 Show 过滤器兜底处调用。这样列名即使与词典 key 同名（如"日期"、
+  "范围"）也不会被 exact_only 误翻成 Date/Range，避免筛选/选轴按错名字找列。
+- combo 项与表格表头用 exact_only（整串匹配），纯界面控件才允许子串替换。
+
+**接入点**：视图菜单加「语言 → 中文/English」互斥子菜单 + `set_language()`；
+`_flash()` 状态栏统一入口包 `t()`；`set_theme()` 的提示包 `t()`。
+
+**坑**：QAction 在 PySide6 的 QtGui 不在 QtWidgets；Git Bash 里 `LOCALAPPDATA=/tmp/x`
+会被 MSYS 转成 `C:/.../Temp/x`，测试路径要用 Python 的 os.environ 统一；改完 argparse
+前置后真实偏好被测试写成 en，要记得移除 lang 键恢复默认中文。
+
+selftest 971 → **988**（第 69 段 17 条：词典/整串/动态片段/保护集合/偏好/即时切换/还原/
+数据不误翻），源码 ruff 全绿，版本 1.2.12 → 1.2.13。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：

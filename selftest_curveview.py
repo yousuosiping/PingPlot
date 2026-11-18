@@ -24,6 +24,7 @@ from PySide6.QtGui import (QColor, QDropEvent, QKeyEvent, QMouseEvent, QPainter,
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QPushButton
 
 import curveview as cv
+import cvi18n as i18n
 
 # 自测里不要弹“保存/恢复”框，也不写 recovery 文件
 cv.ASK_BEFORE_CLOSE = False
@@ -163,8 +164,9 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       str(menu_titles))
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 _view_actions = [a.text() for a in _view_menu.actions() if a.text()]
-check("视图菜单是左栏/底栏/界面主题三项（撤销/重做已移出菜单）",
-      _view_actions == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）", "界面主题"],
+check("视图菜单是左栏/底栏/界面主题/语言四项（撤销/重做已移出菜单）",
+      _view_actions == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）",
+                        "界面主题", "语言"],
       str(_view_actions))
 check("撤销/重做不在菜单里，但作为窗口动作保留",
       not any(a.text() in ("撤销", "重做") for a in _view_menu.actions())
@@ -6023,6 +6025,103 @@ try:
     app.processEvents()
 finally:
     shutil.rmtree(_root68, ignore_errors=True)
+
+# ---------------------------------------------------------------- 69. v106：中英文切换
+print("\n=== 69. v106：中英文切换（集中词典 / 即时生效 / 数据不误翻） ===")
+_i18n_root69 = tempfile.mkdtemp(prefix="i18n69_")
+_i18n_pref69 = os.path.join(_i18n_root69, "settings.json")
+_orig_path69 = i18n._settings_path
+_orig_lang69 = i18n.LANG
+_orig_src69 = dict(i18n._SRC)
+i18n._settings_path = lambda: _i18n_pref69
+try:
+    # --- 1. 词典与翻译函数 ---
+    check("i18n 词典成规模（>400 条）", len(i18n.ZH2EN) > 400, str(len(i18n.ZH2EN)))
+    check("内部 key 不进词典（solid/o_open/between 等）",
+          all(k not in i18n.ZH2EN for k in ("solid", "o_open", "between", "hann", "eq")), "")
+    i18n.LANG = "zh"
+    check("中文模式原样返回", i18n.t("确定") == "确定" and i18n.t("文件") == "文件",
+          i18n.t("确定"))
+    i18n.LANG = "en"
+    check("英文模式整串翻译", i18n.t("确定") == "OK" and i18n.t("文件") == "File"
+          and i18n.t("视图") == "View", f"{i18n.t('确定')}/{i18n.t('文件')}")
+    check("动态 f-string 片段翻译",
+          i18n.t("共 5 条候选") == "Total 5 candidates"
+          and i18n.t("当前视野约 1234 点，范围 ") == "Current view ≈ 1234 points, range ",
+          i18n.t("共 5 条候选"))
+    check("数据列名不进词典、原样返回",
+          i18n.t("高度") == "高度" and i18n.t("温度") == "温度"
+          and i18n.t("height_m") == "height_m", i18n.t("高度"))
+    # 保护集合：列名即使与词典 key 同名（"范围"在词典里）也不许翻
+    i18n.protect(["范围", "时刻"])
+    check("受保护的数据文本不被翻译",
+          i18n.t("范围") == "范围" and i18n.t("时刻") == "时刻",
+          f"{i18n.t('范围')}/{i18n.t('时刻')}")
+    i18n.clear_protected()
+
+    # --- 2. 偏好读写 ---
+    i18n.set_lang("en")
+    _pref69 = json.load(open(_i18n_pref69, encoding="utf-8"))
+    check("语言写进偏好文件 lang 键", _pref69.get("lang") == "en", str(_pref69))
+    i18n._settings_path = lambda: _i18n_pref69   # set_lang 不改 path
+    i18n.LANG = "zh"
+    check("从偏好恢复语言", i18n.init_from_settings() == "en" and i18n.LANG == "en",
+          i18n.LANG)
+
+    # --- 3. 主窗口即时切换（隔离偏好） ---
+    i18n.LANG = "zh"
+    i18n._SRC.clear()
+    w69 = cv.MainWindow()
+    winstalled = getattr(i18n, "_FILTER_INSTALLED", False)
+    if not winstalled:
+        i18n.install_show_filter(app)
+    _mb69 = [a.text() for a in w69.menuBar().actions()]
+    check("初始中文菜单栏", _mb69 == ["文件", "绘图样式", "导出图片", "视图", "帮助"],
+          str(_mb69))
+
+    # 载入一份数据（列名含"日期"这种恰好在词典里的中文，验证不误翻）
+    w69.load_paths(["samples/import/date_only.csv"])
+    app.processEvents()
+    _g69 = w69._groups[0]
+    _cols69 = list(_g69.header)
+
+    w69.set_language("en")
+    _mb69en = [a.text() for a in w69.menuBar().actions()]
+    check("切英文后菜单栏即时变化",
+          _mb69en == ["File", "Plot style", "Export image", "View", "Help"],
+          str(_mb69en))
+    check("window 标题随语言翻译入口保留",
+          w69.windowTitle().startswith("PingPlot"), w69.windowTitle())
+    check("切换后数据列名未被误翻",
+          list(_g69.header) == _cols69 and _cols69 == ["日期", "高度", "温度"],
+          str(_g69.header))
+    check("语言菜单存在且英文态显示 Language",
+          any(a.text() == "Language" for a in
+              next(m.menu() for m in w69.menuBar().actions()
+                   if m.text() == "View").actions()), "")
+    check("语言偏好为 en", i18n.LANG == "en", i18n.LANG)
+
+    # 切回中文：菜单应还原
+    w69.set_language("zh")
+    _mb69zh = [a.text() for a in w69.menuBar().actions()]
+    check("切回中文菜单栏还原",
+          _mb69zh == ["文件", "绘图样式", "导出图片", "视图", "帮助"], str(_mb69zh))
+    check("切回后数据列名仍未变", list(_g69.header) == _cols69, str(_g69.header))
+
+    w69.close()
+    w69.deleteLater()
+    app.processEvents()
+    # 恢复全局状态，避免影响后续（虽然本段已是倒数第二段）
+    i18n.LANG = _orig_lang69
+    i18n._SRC.clear()
+    i18n._SRC.update(_orig_src69)
+    i18n._settings_path = _orig_path69
+finally:
+    shutil.rmtree(_i18n_root69, ignore_errors=True)
+    i18n.LANG = _orig_lang69
+    i18n._SRC.clear()
+    i18n._SRC.update(_orig_src69)
+    i18n._settings_path = _orig_path69
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

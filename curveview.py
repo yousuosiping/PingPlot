@@ -20,6 +20,7 @@ import itertools
 import cvstats
 import cvxlsx
 import cvprocess
+import cvi18n as i18n
 from cvstream import (decode_bytes as _decode_bytes,
                       split_line as _split_line,
                       split_text_rows as _split_text_rows,
@@ -182,7 +183,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.12"     # 1.2.12：更改曲线各列宽均固定可拖动、Y轴给足初始宽度不再被挤
+APP_VERSION = "1.2.13"     # 1.2.13：中英文即时切换（集中词典/偏好持久化/数据不误翻）
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -11152,6 +11153,20 @@ class MainWindow(QMainWindow):
             m_theme.addAction(act)
             self._theme_acts[key] = act
 
+        # 语言：互斥勾选，即时生效（无需重启），写进偏好下次沿用
+        m_lang = m_view.addMenu(i18n.t("语言"))
+        self._lang_acts: dict[str, QAction] = {}
+        self._lang_group = QActionGroup(self)
+        self._lang_group.setExclusive(True)
+        for key, label in (("zh", "中文"), ("en", "English")):
+            act = QAction(i18n.t(label), self)
+            act.setCheckable(True)
+            act.setChecked(key == i18n.LANG)
+            act.triggered.connect(lambda _c=False, k=key: self.set_language(k))
+            self._lang_group.addAction(act)
+            m_lang.addAction(act)
+            self._lang_acts[key] = act
+
         m_help = mb.addMenu("帮助")
         act_about = QAction(f"关于 {APP_NAME}", self)
         act_about.triggered.connect(self._show_about)
@@ -11180,7 +11195,51 @@ class MainWindow(QMainWindow):
         act = self._theme_acts.get(key)
         if act is not None:
             act.setChecked(True)
-        self._hint.setText(f"界面主题：{cvtheme.theme_label(key)}")
+        self._hint.setText(i18n.t(f"界面主题：{cvtheme.theme_label(key)}"))
+
+    def _protect_data_texts(self) -> None:
+        """把当前所有数据列名/组名/图例名登记为"永不翻译"。
+
+        这些是用户数据，不是界面文案；即便恰好与词典 key 同名（如列名"日期"、
+        "范围"），也必须在切换语言时保持原样，否则筛选/选轴会按翻后的名字找列。
+        """
+        texts: list[str] = []
+        for g in self._groups:
+            texts.extend(g.header)
+            texts.append(g.tag)
+            texts.append(g.short)
+            texts.extend(s.name for s in g.series)
+            texts.extend(s.legend for s in g.series if s.legend)
+        for a in self.areas():
+            for sp in a.subplots:
+                if sp.title_text:
+                    texts.append(sp.title_text)
+                if sp.x_title:
+                    texts.append(sp.x_title)
+                if sp.y_title:
+                    texts.append(sp.y_title)
+        i18n.protect(texts)
+
+    def set_language(self, lang: str) -> None:
+        """切换界面语言：即时生效（重译当前窗口），写进偏好下次沿用。
+
+        只动经过 i18n 的文本——数据列名、文件名、图例、自定义标题不受影响。
+        对话框与右键菜单由全局 Show 过滤器在弹出时各自重译。
+        """
+        i18n.set_lang(lang)
+        self._protect_data_texts()      # 数据列名即便与词典 key 相同也不翻
+        # 重译主窗口整棵控件树（菜单、按钮、标签、表头、combo、tooltip…）
+        i18n.retranslate_tree(self)
+        # 语言菜单当前语言条目文字同步（English 两种语言下都一样，中文会变）
+        for key, label in (("zh", "中文"), ("en", "English")):
+            act = self._lang_acts.get(key)
+            if act is not None:
+                act.setText(i18n.t(label))
+                act.setChecked(key == i18n.LANG)
+        # 标题栏与状态栏提示
+        self.setWindowTitle(i18n.t(APP_TITLE))
+        self._hint.setText(i18n.t("界面语言：中文" if i18n.LANG == "zh"
+                                  else "Interface language: English"))
 
     def refresh_theme(self) -> None:
         """把当前主题刷到窗口里所有常驻控件（画布、图标、文件树）。"""
@@ -11964,6 +12023,7 @@ class MainWindow(QMainWindow):
                     sp.hidden_keys &= {s.key for g in self._groups for s in g.series}
             self._rebuild_tree()
             self._refresh_files()
+            self._protect_data_texts()               # 列名/组名登记为"永不翻译"
             self._sync_truth_ui(self.area())         # 新列可以当选真值
             QTimer.singleShot(0, self._autoscale_active)
             n = sum(len(s) for g in self._groups for s in g.series)
@@ -13442,7 +13502,7 @@ class MainWindow(QMainWindow):
     # -- 状态栏 --------------------------------------------------------
     def _flash(self, text: str, ms: int = 6000) -> None:
         """状态栏右侧临时提示。不能用 showMessage——那会盖掉左侧读数。"""
-        self._hint.setText(text)
+        self._hint.setText(i18n.t(text))
         def _clear_hint():
             # 窗口可能已经销毁（自测/关窗后定时器才到点），别让回调炸掉
             try:
@@ -13513,18 +13573,19 @@ def main(argv: list[str] | None = None) -> int:
         _install_log()
     except Exception:
         pass
+    i18n.init_from_settings()          # 早于 argparse：--help 也跟随语言
     ap = argparse.ArgumentParser(
-        description=f"{APP_NAME} {APP_VERSION} — 通用曲线查看器")
-    ap.add_argument("--csv", action="append", metavar="文件",
-                    help="载入数据文件（csv/txt/tsv/dat/xlsx），可重复给出多个")
-    ap.add_argument("--x", dest="x_col", help="指定 X 轴列名；none 表示用序号")
-    ap.add_argument("--columns", help="只画这些列，逗号分隔（列名）")
-    ap.add_argument("--select", help="载入后自动勾选这些列（逗号分隔）")
-    ap.add_argument("--rows", type=int, default=1, help="子图行数（默认 1）")
-    ap.add_argument("--cols", type=int, default=1, help="子图列数（默认 1）")
-    ap.add_argument("--keep-constant", action="store_true", help="保留全零/常量列")
-    ap.add_argument("--list-columns", action="store_true", help="列出 CSV 的列名后退出")
-    ap.add_argument("--workdir", help="启动时的工作目录")
+        description=i18n.t(f"{APP_NAME} {APP_VERSION} — 通用曲线查看器"))
+    ap.add_argument("--csv", action="append", metavar=i18n.t("文件"),
+                    help=i18n.t("载入数据文件（csv/txt/tsv/dat/xlsx），可重复给出多个"))
+    ap.add_argument("--x", dest="x_col", help=i18n.t("指定 X 轴列名；none 表示用序号"))
+    ap.add_argument("--columns", help=i18n.t("只画这些列，逗号分隔（列名）"))
+    ap.add_argument("--select", help=i18n.t("载入后自动勾选这些列（逗号分隔）"))
+    ap.add_argument("--rows", type=int, default=1, help=i18n.t("子图行数（默认 1）"))
+    ap.add_argument("--cols", type=int, default=1, help=i18n.t("子图列数（默认 1）"))
+    ap.add_argument("--keep-constant", action="store_true", help=i18n.t("保留全零/常量列"))
+    ap.add_argument("--list-columns", action="store_true", help=i18n.t("列出 CSV 的列名后退出"))
+    ap.add_argument("--workdir", help=i18n.t("启动时的工作目录"))
     args = ap.parse_args(argv)
 
     if args.list_columns:
@@ -13536,11 +13597,14 @@ def main(argv: list[str] | None = None) -> int:
 
     pg.setConfigOptions(antialias=True, useOpenGL=False)
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    # 先定主题再建窗口：新窗口的所有图元直接用目标配色，不会先白后黑闪一下
+    # 先定主题再建窗口：图元直接用目标配色（语言已在 argparse 前设好）
     apply_theme(str(load_settings().get("theme") or cvtheme.DEFAULT_THEME), app)
     app.setWindowIcon(_app_icon())
 
     win = MainWindow()
+    i18n.install_show_filter(app)   # 对话框/菜单弹出时自动翻译
+    if i18n.LANG != "zh":           # 英文偏好：主窗口骨架也即时翻一遍
+        i18n.retranslate_tree(win)
     if args.workdir:
         win.set_workdir(args.workdir)
 
