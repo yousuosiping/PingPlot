@@ -369,6 +369,46 @@ selftest 也回到 812 项。本节只记录这次尝试，避免以后重复踩
 
 版本 1.1.0 → 1.2.0。按要求**未打包**，产物仍是 v1.0.0。
 
+### v95：事件读数形态纠正 + 暗色复选框（1.2.1）
+
+v94 把"事件读数"理解错了：做成了名字/读数/时刻三块**同列竖排**，简化点做成**顶部小三角**。
+用户纠正为"读数与时刻都跟单 A 竖线完全一样，曲线上还要有个圆点"，简化形态则改成
+"取消时刻块和名字块、读数框换成三行"。逐项：
+
+**1. 常规形态回到单 A 的样式**（`_refresh_event_readings`）
+- 曲线交点打圆点：`ScatterPlotItem(size=7, symbol="o")`，brush 取曲线色、pen 取
+  `MARKER_OUTLINE`，与 `_ab_dots` 完全一致；
+- 读数框回数据坐标（`self.addItem`，父是 ViewBox），anchor=(1, ax_y)、位置
+  `px - span*0.006`、靠上下边缘时 `ax_y` 翻成 0/1 并让开 `vspan*0.05`——照抄
+  `_refresh_ab_marks()` 里 A 的那一套；
+- 时刻块 anchor 改回 (0.5, 0.0)，`_place_event_axis()` 用
+  `mapViewToScene(x, y0) + 2px` 贴在刻度行，与 `_place_ab_axis_texts()` 同款；
+- 名字块仍在绘图区左上（scene 坐标），简化形态不画。
+
+**2. 简化形态改三行框**
+不画整条线（pen alpha=0）、**不再有顶部小三角**、不画轴下时刻块与名字块；读数框
+贴曲线交点，内容三行：事件名 / `X: …` / `Y: …`（X 用 `_ab_fmt_x`，Y 用 `_fmt_label`）。
+事件名为空时首行退成曲线名，免得空一行。`readings=False` 在简化形态下被忽略
+（信息全在框里，关掉就什么都不剩），对话框里勾简化会同时把读数开关置灰并保持勾选。
+
+**3. 暗色对话框文字发黑**
+`cvtheme.qss` 从来没有 `QCheckBox`/`QRadioButton` 规则，Fusion 默认调色板是浅色的，
+复选框文字落成黑字、指示框是白方块。补一套：文字 `FG`、禁用 `FG_FAINT`，指示框
+13px、底色 `PANEL_BG`、描边 `mix(PANEL_BG, FG, 0.45)`，选中直接填 `ACCENT`
+（暗底上足够醒目），禁用态退到 `DISABLED_*`。
+
+**顺手**：`_html_escape()` 加在 `_fmt_label` 旁边，事件名进 TextItem 的 HTML 前先转义；
+`_refresh_event_readings` 里文本没变就跳过 `setHtml`（平移/缩放时每帧重建
+QTextDocument 太费）。
+
+**selftest 826 → 835**（+9）：时刻块贴刻度行、名字块仍在左上、简化形态无轴下块/无名字/
+强制读数、三行框内容与贴点位置、常规读数框贴点（左侧）与交点圆点、复选框文字色与
+选中态描边、复选框真渲染一次的亮度差、勾简化时读数开关联动。另改写 2 条旧断言
+（"时刻块与名字同列"→"贴刻度行"；"活动格 2px 边"从全表搜索收窄到 subFrame 规则内，
+因为指示框合法地用了 1px 强调色描边）。
+
+版本 1.2.0 → 1.2.1。仍未打包。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
@@ -632,7 +672,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 撤销/重做 | 快照式撤销：可见性、布局、筛选、显示方式、样式、标注、AB 模式；**文件增删、派生列、曲线处理、绘图区增删**也已纳入；**只在视图菜单外**，靠 `Ctrl+Z` / `Ctrl+Shift+Z` 快捷键（`self.addAction()` 挂窗口维持） | `_record_undo/_restore_ui` |
 | A-B 区间书签 | 保存/切换常用 A-B 区间；**切换时自动把视野缩到 A-B**（非时间横轴按对应点算）；书签下拉**只显示名字**（起止/时长在管理窗看）；管理窗可**重命名**（名称列双击/F2 或「重命名」按钮，空名回退）；视图菜单**不再有**快跳子菜单/Ctrl+1~9；随工程保存 | `PlotArea.goto_ab_bookmark/zoom_to_ab` / `BookmarkDialog._on_item_changed` |
-| 瞬时事件标记 | **v88**：区级时刻点打标（区别于区间书签），各 2D 子图画紫色虚线竖线+顶端名字。工具条「事件」按钮（当前 A 处添加/管理/点名字定位）+ 子图右键「在此刻添加事件…」；`EventDialog` 可改名/定位/删除；同名原地更新；随工程 `events` 字段保存。**v90**：拖动走 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（重建会断鼠标 grab 致卡住）；`_sync_events_all` 仅供增删/改名/加载；`_update_ab_cursor` 兼检事件线显示双箭头 | `PlotArea.add_event/goto_event/_sync_events_all/_sync_event_pos` / `PlotCanvas.set_events/_move_event_line` / `EventDialog` |
+| 瞬时事件标记 | **v88**：区级时刻点打标（区别于区间书签），各 2D 子图画紫色虚线竖线+顶端名字。工具条「事件」按钮（当前 A 处添加/管理/点名字定位）+ 子图右键「在此刻添加事件…」；`EventDialog` 可改名/定位/删除；同名原地更新；随工程 `events` 字段保存。**v90**：拖动走 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（重建会断鼠标 grab 致卡住）；`_sync_events_all` 仅供增删/改名/加载；`_update_ab_cursor` 兼检事件线显示双箭头。**v95**：读数与时刻照单 A（曲线交点圆点 + 贴点读数框 + 刻度行时刻块），简化形态＝无竖线/无名字/无时刻块 + 三行读数框（名字/X/Y） | `PlotArea.add_event/goto_event/_sync_events_all/_sync_event_pos` / `PlotCanvas.set_events/_move_event_line` / `EventDialog` |
 | 统计报告 | 一键导出 Excel：汇总、每区 A-B 统计、区间书签；批量图片功能已有。**菜单入口已删（v86），底层保留作编程入口** | `export_report()` / `cvxlsx` |
 | 曲线处理 | 低通/高通/带通、滑动平均、重采样；生成独立数据组，随工程恢复。**已并入「自定义数据」对话框的「滤波与重采样」页（v86 并入、v87 改名），无独立菜单/对话框** | `cvprocess` / `DerivedDialog` / `process_group_column` / `_append_processed_group` |
 | 测量 | 右键主菜单「峰谷值」**单一开关**（无子菜单）：点一次在可视范围标出每条曲线的峰/谷，再点一次清除；**开着时随缩放自动重标**（80ms 防抖）；文本与三角箭头错开不遮挡，数值最多 2 位小数、标签 `max (X, Y)` 避开边界。两点差值/定位最大最小等底层方法保留作编程入口，不再挂菜单 | `PlotCanvas.toggle_extremes/mark_extremes/_arm_extreme_remark` |

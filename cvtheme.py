@@ -403,6 +403,29 @@ QLabel {{ color: {c['FG']}; }}
 /* 小标题/提示文字：图注、字段名、"提示："这类说明性文字 */
 QLabel#capLabel {{ color: {c['FG_MUTED']}; font-size: 12px; }}
 QLabel#hintLabel {{ color: {c['FG_MUTED']}; }}
+/* 复选框/单选：QSS 不写颜色时走 Fusion 的浅色调色板，暗色主题下文字是黑的、
+   指示框是白的，跟底色撞在一起。文字跟前景色走，指示框自己描边填底：
+   选中直接填强调色（暗底上足够明显），悬停时描边提亮。 */
+QCheckBox, QRadioButton {{ color: {c['FG']}; spacing: 6px; }}
+QCheckBox:disabled, QRadioButton:disabled {{ color: {c['FG_FAINT']}; }}
+QCheckBox::indicator, QRadioButton::indicator {{
+    width: 13px; height: 13px; border-radius: 3px;
+    background: {c['PANEL_BG']};
+    border: 1px solid {mix(c['PANEL_BG'], c['FG'], 0.45)};
+}}
+QRadioButton::indicator {{ border-radius: 7px; }}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {{
+    border-color: {c['ACCENT']};
+}}
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
+    background: {c['ACCENT']}; border: 1px solid {c['ACCENT']};
+}}
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+    background: {c['DISABLED_BG']}; border-color: {c['DISABLED_BORDER']};
+}}
+QCheckBox::indicator:checked:disabled, QRadioButton::indicator:checked:disabled {{
+    background: {c['DISABLED_BORDER']}; border-color: {c['DISABLED_BORDER']};
+}}
 /* 子图头部与绘图区头部的图标按钮：‹ › 翻页、书签、事件、A/A-B */
 QToolButton#arrowBtn {{
     border: none; background: transparent; color: {c['FG_MUTED']}; padding: 0px;

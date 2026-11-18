@@ -699,8 +699,11 @@ check("绘图区底色 = 子图底色 = 画布底色",
 check("普通子图不画边框（相邻格子无分隔线）",
       "QFrame#subFrame[active=\"true\"]" in cv.QSS
       and f"border: 2px solid {cv.ACCENT}" in cv.QSS)
+_m_subframe = re.search(r'QFrame#subFrame\[active="true"\] \{[^}]*\}', cv.QSS)
 check("活动格强调用 2px 边，不是 1px 线",
-      f"1px solid {cv.ACCENT}" not in cv.QSS, f"1px solid {cv.ACCENT}")
+      bool(_m_subframe) and "2px solid" in _m_subframe.group(0)
+      and "1px solid" not in _m_subframe.group(0),
+      _m_subframe.group(0) if _m_subframe else "没找到 subFrame[active] 规则")
 
 a2 = win.area()
 a2.set_layout(2, 2, confirm=False)
@@ -2923,6 +2926,37 @@ try:
           and _lum(_m_dark.group(1)) < 0.4 and _lum(_m_light.group(1)) > 0.7,
           f"dark={_m_dark.group(1) if _m_dark else '?'} "
           f"light={_m_light.group(1) if _m_light else '?'}")
+    # 复选框/单选：不写 QSS 时走 Fusion 浅色调色板，暗色主题下文字是黑的
+    _qss_d = cv.cvtheme.qss("dark")
+    _m_chk = re.search(r"QCheckBox, QRadioButton \{ color: (#[0-9a-f]{6})", _qss_d)
+    _m_chk_bg = re.search(
+        r"QCheckBox::indicator:checked[^{]*\{\s*background: (#[0-9a-f]{6})", _qss_d)
+    check("复选框文字跟随主题（暗色不再黑字）",
+          bool(_m_chk) and _m_chk.group(1) == _tk_d["FG"]
+          and _lum(_m_chk.group(1)) > 0.7,
+          f"color={_m_chk.group(1) if _m_chk else '?'}, FG={_tk_d['FG']}")
+    check("复选框指示框选中态用强调色填底",
+          bool(_m_chk_bg) and _m_chk_bg.group(1) == _tk_d["ACCENT"],
+          f"checked-bg={_m_chk_bg.group(1) if _m_chk_bg else '?'}")
+    # 真拿一个复选框渲染一次：暗色下文字像素要比底色亮（黑字会与底同深）
+    _chk_dlg = cv.QDialog()
+    _chk_dlg.setStyleSheet(_qss_d)
+    _chk_lay = cv.QVBoxLayout(_chk_dlg)
+    _chk = cv.QCheckBox("按条件定位")
+    _chk_lay.addWidget(_chk)
+    _chk_dlg.resize(200, 54)
+    _chk_dlg.show()
+    app.processEvents()
+    _chk_img = _chk_dlg.grab().toImage()
+    _bg_l = _chk_img.pixelColor(3, 3).lightnessF()
+    _ink = [_chk_img.pixelColor(x, y).lightnessF()
+            for x in range(_chk_dlg.width() - 8)
+            for y in range(0, _chk_dlg.height(), 2)]
+    check("暗色对话框里的复选框文字看得清",
+          bool(_ink) and max(_ink) - _bg_l > 0.5,
+          f"ink_max={max(_ink) if _ink else 0:.2f}, bg={_bg_l:.2f}")
+    _chk_dlg.close()
+    _chk_dlg.deleteLater()
     w28.set_theme(_orig_theme if _orig_theme in _theme_names else "light")
     app.processEvents()
     check("切回原主题后全局名复原",
@@ -4612,29 +4646,33 @@ try:
     check("靠近事件竖线显示双箭头光标",
           _cursor_near == Qt.SplitHCursor and _cursor_far != Qt.SplitHCursor,
           f"near={_cursor_near}, far={_cursor_far}")
-    # v94：时刻块并入事件列（名字 → 读数 → 时刻），anchor=(0,0) 左上对齐
+    # v95：时刻块回到横轴刻度行（与单 A 的 A 时刻块同一位置、同一底/字色）
     _evax = sp62.canvas._event_items[1]["axis"]
     _evax_rgb = _evax.fill.color().getRgb() if _evax is not None else None
-    check("事件列末尾有时刻块",
+    _vb_bottom = sp62.canvas.getPlotItem().vb.sceneBoundingRect().bottom()
+    check("事件时刻块贴横轴刻度行（与单 A 一致）",
           _evax is not None
-          and abs(_evax.anchor.x()) < 1e-6
+          and abs(_evax.anchor.x() - 0.5) < 1e-6
           and abs(_evax.anchor.y()) < 1e-6
           and _evax_rgb[:3] == cv.QColor(cv.AXIS_CHIP_BG).getRgb()[:3]
           and _evax_rgb[3] == 245
-          and abs(_evax.zValue() - 60) < 1e-6,
-          f"anchor=({_evax.anchor.x():.1f},{_evax.anchor.y():.1f}), rgb={_evax_rgb}")
+          and abs(_evax.zValue() - 60) < 1e-6
+          and abs(_evax.scenePos().y() - (_vb_bottom + 2)) < 1.5,
+          f"anchor=({_evax.anchor.x():.1f},{_evax.anchor.y():.1f}), "
+          f"y={_evax.scenePos().y():.1f}, bottom={_vb_bottom:.1f}")
     check("事件时间块文本与单 A 同一格式",
           _evax.toPlainText() == sp62.canvas._ab_fmt_x(80.0),
           f"text={_evax.toPlainText()} want={sp62.canvas._ab_fmt_x(80.0)}")
-    # 同一列：时刻块与名字块同一个 x，y 落在名字下方
+    # 名字块仍贴绘图区左上（读数已改成贴点，不再和名字同列）
     _evlab2 = sp62.canvas._event_items[1]["label"]
     sp62.canvas._refresh_event_label_y()
     app.processEvents()
-    check("时刻块与名字同列且在下方",
-          abs(_evax.scenePos().x() - _evlab2.scenePos().x()) < 2.0
-          and _evax.scenePos().y() > _evlab2.scenePos().y(),
-          f"ax=({_evax.scenePos().x():.0f},{_evax.scenePos().y():.0f}) "
-          f"lab=({_evlab2.scenePos().x():.0f},{_evlab2.scenePos().y():.0f})")
+    _evrect2 = sp62.canvas.getPlotItem().vb.sceneBoundingRect()
+    check("事件名字块仍贴绘图区左上",
+          _evlab2.isVisible()
+          and abs(_evlab2.anchor.x()) < 1e-6 and abs(_evlab2.anchor.y()) < 1e-6
+          and abs(_evlab2.pos().y() - (_evrect2.top() + 3)) < 1.5,
+          f"y={_evlab2.pos().y():.1f}, top={_evrect2.top():.1f}")
     # 移动竖线后时间块位置与文本一起跟随
     _ax_before = _evax.scenePos().x()
     sp62.canvas._event_items[1]["line"].setPos(40.0)
@@ -4664,24 +4702,26 @@ try:
     check("事件可删除并同步竖线",
           len(a62.event_marks) == 1 and len(sp62.canvas._event_items) == 1,
           f"{len(a62.event_marks)}/{len(sp62.canvas._event_items)}")
-    # v94：事件读数（默认显示）、空名、简化点、同列竖排、条件定位
+    # v95：事件读数（默认显示）、空名、简化显示（三行读数框）、条件定位
     # 放在删除断言之后、工程往返之前：临时加的两个事件用完就删掉，
     # 否则会污染后面"事件随工程恢复"的数量断言。
     _n_ev_before = len(a62.event_marks)
     a62.add_event("", 70.0)
     app.processEvents()
-    _ev_empty = sp62.canvas._event_items[-1]
+    _ev_empty_i = len(a62.event_marks) - 1
+    _ev_empty = sp62.canvas._event_items[_ev_empty_i]
     check("事件名可留空（不画名字块）",
           a62.event_marks[-1]["name"] == "" and not _ev_empty["label"].isVisible(), "")
     a62.add_event("简化点", 75.0, simple=True)
     app.processEvents()
     _ev_s = sp62.canvas._event_items[-1]
     _ev_si = len(a62.event_marks) - 1
-    check("简化点不画整线，只留顶部小三角",
-          _ev_s["marker"] is not None
-          and _ev_s["line"].pen.color().alpha() == 0,
-          f"marker={_ev_s['marker'] is not None}, "
-          f"alpha={_ev_s['line'].pen.color().alpha()}")
+    check("简化显示不画整线、不画顶部名字与轴下时刻块",
+          _ev_s["line"].pen.color().alpha() == 0
+          and not _ev_s["label"].isVisible()
+          and _ev_s["axis"] is None,
+          f"alpha={_ev_s['line'].pen.color().alpha()}, "
+          f"name={_ev_s['name']!r}, axis={_ev_s['axis']}")
     check("事件默认显示曲线读数（与单 A 一致）",
           _ev_s["show_readings"] is True
           and len(_ev_s["readings"]) == len(sp62.canvas.visible_keys()) == 1,
@@ -4694,22 +4734,62 @@ try:
           bool(_rd_after) and all(t and t != "—" for t in _rd_after)
           and _rd_after != _rd_before,
           f"{_rd_before} -> {_rd_after}")
+    # 简化形态的信息都在这一个框里，读数关掉就什么都不剩 → 强制打开
     a62.set_event_flag(_ev_si, "readings", False)
     app.processEvents()
-    check("可关闭事件读数",
-          sp62.canvas._event_items[-1]["show_readings"] is False
-          and not sp62.canvas._event_items[-1]["readings"], "")
-    a62.set_event_flag(_ev_si, "readings", True)
+    check("简化显示强制保留读数（否则什么都不画）",
+          sp62.canvas._event_items[_ev_si]["show_readings"] is True
+          and len(sp62.canvas._event_items[_ev_si]["readings"]) == 1, "")
+    # 非简化的事件才允许关读数
+    a62.set_event_flag(_ev_empty_i, "readings", False)
     app.processEvents()
-    _col_items = [sp62.canvas._event_items[-1]["label"]]
-    _col_items += list(sp62.canvas._event_items[-1]["readings"])
-    _col_items += [sp62.canvas._event_items[-1]["axis"]]
-    _col_items = [it for it in _col_items if it.isVisible()]
-    _ys = [it.scenePos().y() for it in _col_items]
-    _xs = {round(it.scenePos().x(), 1) for it in _col_items}
-    check("名字 → 读数 → 时刻块同列竖排",
-          len(_xs) == 1 and _ys == sorted(_ys) and len(set(_ys)) == len(_ys),
-          f"xs={_xs}, ys={[round(v) for v in _ys]}")
+    check("可关闭事件读数",
+          sp62.canvas._event_items[_ev_empty_i]["show_readings"] is False
+          and not sp62.canvas._event_items[_ev_empty_i]["readings"], "")
+    a62.set_event_flag(_ev_empty_i, "readings", True)
+    app.processEvents()
+    # 简化读数框：三行，事件名 / X: … / Y: …
+    _s_rd = sp62.canvas._event_items[_ev_si]["readings"][0]
+    _s_lines = _s_rd.toPlainText().split("\n")
+    (_vx0, _vx1), (_vy0, _vy1) = sp62.canvas.getPlotItem().vb.viewRange()
+    _px, _py = sp62.canvas.ab_points_at(80.0)[0][1:]
+    _dy = sp62.canvas.disp_y(sp62.canvas.visible_keys()[0], _px, _py)
+    check("简化读数框三行：事件名 / X: / Y:",
+          len(_s_lines) == 3 and _s_lines[0] == "简化点"
+          and _s_lines[1].startswith("X:") and _s_lines[2].startswith("Y:"),
+          str(_s_lines))
+    check("简化读数框贴曲线交点（不占整列）",
+          abs(_s_rd.pos().x() - _px) <= (_vx1 - _vx0) * 0.01
+          and abs(_s_rd.pos().y() - _dy) <= (_vy1 - _vy0) * 0.06
+          and _s_rd.anchor.x() in (0.0, 1.0),
+          f"pos=({_s_rd.pos().x():.3f},{_s_rd.pos().y():.3f}) "
+          f"pt=({_px:.3f},{_dy:.3f}) anchor={_s_rd.anchor.x():.1f}")
+    # 常规形态：读数框贴点、在交点左侧（与单 A 的 A 读数同一条规则）
+    _ev1 = sp62.canvas._event_items[_ev_empty_i]
+    _pair1 = sp62.canvas.ab_points_at(float(_ev1["x"]))
+    _rd1 = (_ev1["readings"] or [None])[0]
+    _span1 = max(1e-12, _vx1 - _vx0)
+    _vspan1 = max(1e-12, _vy1 - _vy0)
+    _p1x, _p1y = _pair1[0][1], sp62.canvas.disp_y(
+        _pair1[0][0], _pair1[0][1], _pair1[0][2])
+    _f1 = (_p1y - _vy0) / _vspan1
+    _want_y = _p1y + (_vspan1 * 0.05 if _f1 < 0.16 else 0.0)
+    check("常规读数框贴曲线交点（左侧，与单 A 一致）",
+          _rd1 is not None and len(_pair1) == 1
+          and abs(_rd1.anchor.x() - 1.0) < 1e-6
+          and abs(_rd1.pos().x() - (_p1x - _span1 * 0.006)) < 1e-9
+          and abs(_rd1.pos().y() - _want_y) < 1e-9
+          and _rd1.toPlainText() not in ("", "—"),
+          f"pos=({_rd1.pos().x():.3f},{_rd1.pos().y():.3f}) "
+          f"want=({_p1x - _span1 * 0.006:.3f},{_want_y:.3f}) "
+          f"anchor={_rd1.anchor.x():.1f}")
+    _dots1 = _ev1["dots"]
+    _dd = _dots1.getData()
+    check("事件在曲线上打了交点圆点",
+          _dots1.isVisible() and len(_dd[0]) == 1
+          and abs(float(_dd[0][0]) - _p1x) < 1e-9
+          and abs(float(_dd[1][0]) - _p1y) < 1e-9,
+          f"dots={list(_dd[0])}/{list(_dd[1])} want={_p1x}/{_p1y}")
     _first = a62.first_x_where("Alt", "gt", 1050.0, 0.0)
     check("按条件取第一个满足条件的点",
           _first is not None and abs(_first - 51.0) < 1e-9, str(_first))
@@ -4717,6 +4797,13 @@ try:
     check("添加事件对话框带条件与读数/简化开关",
           _add_dlg.op_combo.count() >= 6 and _add_dlg.chk_readings.isChecked()
           and not _add_dlg.chk_simple.isChecked(), "")
+    _add_dlg.chk_simple.setChecked(True)
+    check("勾简化后读数开关置灰但仍按显示处理",
+          not _add_dlg.chk_readings.isEnabled()
+          and _add_dlg.chk_readings.isChecked() and _add_dlg.readings_on(), "")
+    _add_dlg.chk_simple.setChecked(False)
+    check("取消简化后读数开关恢复可用",
+          _add_dlg.chk_readings.isEnabled(), "")
     _add_dlg._col = "Alt"
     _add_dlg.chk_cond.setChecked(True)
     _add_dlg.op_combo.setCurrentIndex(_add_dlg.op_combo.findData("gt"))
