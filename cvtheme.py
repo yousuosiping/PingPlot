@@ -358,12 +358,17 @@ QPushButton#flatBtn:hover {{ background: {c['HOVER_BG']}; }}
 QPushButton#flatBtn:pressed {{ background: {c['PRESS_BG']}; }}
 /* 开关型头部按钮：开启时用强调色底 */
 QPushButton#flatBtn:checked {{ background: {c['SEL_BG']}; color: {c['SEL_FG']}; }}
-/* 不给 tab 部件的 pane 子控件写规则：只要写了（哪怕 border: none），Qt 就会在
-   tab 栏最顶上多画一条 1px 的白线——页面本身有自己的白底，这条线纯属多余。 */
+/* 标签页（更改曲线、派生列）：页框要跟主题走。以前不写 pane 规则，Fusion
+   的浅色页面底色会在暗色主题下漏出一大块白；标签底边又正好压在这块白边上，
+   看着像"按钮和方框边界重合"。现在 pane 给主题底色 + 细边，标签留 4px 下边距。 */
+QTabWidget::pane {{
+    border: 1px solid {c['BORDER']}; border-radius: 8px;
+    background: {c['UI_BG']};
+}}
 QTabBar {{ background: transparent; }}
 QTabBar::tab {{
     background: transparent; color: {c['FG_MUTED']}; border: none;
-    padding: 5px 14px; margin: 5px 3px 0px 3px; border-radius: 8px;
+    padding: 5px 14px; margin: 4px 3px 4px 3px; border-radius: 8px;
 }}
 QTabBar::tab:selected {{ background: {c['PANEL_BG']}; color: {c['FG']}; }}
 QTabBar::tab:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}

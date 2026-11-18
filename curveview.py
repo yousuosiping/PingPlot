@@ -177,7 +177,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.2"      # 1.2.2：取消单线 A；简化时间点可关读数；「事件」改名「时间点」
+APP_VERSION = "1.2.3"      # 1.2.3：时间点清空、悬停竖线即可方向键微调；AB 表加峰值点/谷值点
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -362,15 +362,17 @@ _LS2QT = {
 }
 
 # 底部 AB 统计表的列（标题, 字段名）
+# 标题尽量短：列多（21 列），长名字会把表撑出横向滚动条。
 AB_COLUMNS = (
     ("子图", "sub"), ("曲线", "name"),
-    ("开始时间", "t0"), ("结束时间", "t1"), ("间隔时间", "span"),
-    ("数据量", "n"), ("开始值", "y0"), ("结束值", "y1"),
-    ("变化量", "delta"),
-    ("最大值", "vmax"), ("最小值", "vmin"),
-    ("平均值", "mean"), ("中位数", "median"), ("标准差", "std"),
-    ("峰峰值", "p2p"), ("趋势斜率", "slope"),
-    ("均方根误差", "rmse"),
+    ("起点", "t0"), ("终点", "t1"), ("间隔", "span"),
+    ("数据量", "n"), ("初值", "y0"), ("终值", "y1"),
+    ("增量", "delta"),
+    ("峰值", "vmax"), ("谷值", "vmin"),
+    ("峰值点", "vmax_x"), ("谷值点", "vmin_x"),
+    ("均值", "mean"), ("中位数", "median"), ("标准差", "std"),
+    ("峰峰值", "p2p"), ("斜率", "slope"),
+    ("RMSE", "rmse"),
     ("主频", "fdom"), ("积分", "integ"),
 )
 
@@ -2045,6 +2047,17 @@ class PlotCanvas(pg.PlotWidget):
         self._selected_ann: dict | None = None
         self._event_items: list[dict] = []   # 时间点竖线（全区共享，各格各画一条）
         self._selected_event: int | None = None   # 当前选中时间点（方向键微调对象）
+        # 鼠标悬停在某条竖线上时，方向键就递给那条线（悬停优先于"上次拖过"）；
+        # _last_touch 记录最后一次交互对象，离开竖线后方向键仍按它走。
+        self._hover_ab: str | None = None
+        self._hover_event: int | None = None
+        self._last_touch = "ab"
+        self._event_dragging = False         # 拖时间点竖线期间：藏掉悬停十字线
+        self._event_drag_timer = QTimer(self)
+        self._event_drag_timer.setSingleShot(True)
+        self._event_drag_timer.setInterval(250)
+        self._event_drag_timer.timeout.connect(
+            lambda: setattr(self, "_event_dragging", False))
         self._event_sync = False             # 广播同步时屏蔽 sigPositionChanged
         self._ann_drag: dict | None = None
         self._ann_drag_off = None
@@ -3704,6 +3717,12 @@ class PlotCanvas(pg.PlotWidget):
         x = float(entry["line"].value())
         if not np.isfinite(x):
             return
+        # 拖动期间收掉悬停十字线与读数：不然两套竖线/读数叠在一起
+        self._event_dragging = True
+        self._event_drag_timer.start()
+        self._hide_cursor()
+        self._selected_event = index
+        self._last_touch = "event"
         entry["x"] = x
         ax = entry.get("axis")
         if ax is not None:
@@ -3719,6 +3738,7 @@ class PlotCanvas(pg.PlotWidget):
     def _on_event_line_clicked(self, index: int) -> None:
         """点中时间点竖线 → 记为当前时间点，左右方向键即可微调。"""
         self._selected_event = index
+        self._last_touch = "event"
         if 0 <= index < len(self._event_items):
             self.event_selected.emit(self, index)
 
@@ -3757,17 +3777,19 @@ class PlotCanvas(pg.PlotWidget):
         if ev.key() in (Qt.Key_Left, Qt.Key_Right):
             direction = -1 if ev.key() == Qt.Key_Left else 1
             area = getattr(getattr(self, "owner_sub", None), "owner_area", None)
-            # 选中了时间点竖线 → 左右键微调该时间点；否则走 A/B 游标
-            sel = getattr(self, "_selected_event", None)
-            if area is not None and sel is not None and 0 <= sel < len(area.event_marks):
-                if area.move_event_key(direction, sel):
+            target = self._arrow_target()
+            if area is not None and target is not None:
+                kind, which = target
+                if kind == "event":
+                    if area.move_event_key(direction, int(which)):
+                        ev.accept()
+                        return
+                elif area.ab_on:
+                    # Shift 仍按老习惯改成微调 B
+                    which = "b" if ev.modifiers() & Qt.ShiftModifier else str(which)
+                    area.move_ab_key(direction, which)
                     ev.accept()
                     return
-            if area is not None and area.ab_on:
-                which = ("b" if ev.modifiers() & Qt.ShiftModifier
-                         else getattr(self, "_ab_last", "a"))
-                area.move_ab_key(direction, which)
-                return
         super().keyPressEvent(ev)
 
     def mousePressEvent(self, ev) -> None:    # noqa: N802
@@ -3917,37 +3939,65 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_texts: list[pg.TextItem] = []
 
     def _update_ab_cursor(self, pos) -> None:
-        """鼠标靠近 A/B 或时间点竖线时换成左右双箭头：提示"这里可以拖"。"""
+        """鼠标靠近 A/B 或时间点竖线时换成左右双箭头：提示"这里可以拖"。
+
+        同时记下悬停的是哪条线——方向键优先递给它，这样不用先拖一下才能微调。
+        """
         scene_pos = self.mapToScene(pos.toPoint())
         (x0, x1), (y0, _y1) = self._plot.vb.viewRange()
         if x1 <= x0:
+            self._hover_ab = None
+            self._hover_event = None
             self.unsetCursor()
             return
-        near = False
+        near_ab: str | None = None
+        near_ev: int | None = None
         # A/B 游标线（开启且可见才算）
         if self._ab_on and self._ab_a is not None and self._ab_a.isVisible():
-            for line in (self._ab_a, self._ab_b):
+            for which, line in (("a", self._ab_a), ("b", self._ab_b)):
                 if line is None or not line.isVisible():
                     continue
                 p = self._plot.vb.mapViewToScene(QPointF(float(line.value()), y0))
                 if abs(p.x() - scene_pos.x()) <= 6:
-                    near = True
+                    near_ab = which
                     break
         # 时间点竖线（全区共享，各格都画）
-        if not near:
-            for entry in self._event_items:
+        if near_ab is None:
+            for i, entry in enumerate(self._event_items):
                 line = entry.get("line")
                 if line is None or not line.isVisible():
                     continue
                 p = self._plot.vb.mapViewToScene(
                     QPointF(float(line.value()), y0))
                 if abs(p.x() - scene_pos.x()) <= 6:
-                    near = True
+                    near_ev = i
                     break
-        if near:
+        self._hover_ab = near_ab
+        self._hover_event = near_ev
+        if near_ab is not None:
+            self._ab_last = near_ab
+            self._last_touch = "ab"
+        elif near_ev is not None:
+            self._selected_event = near_ev
+            self._last_touch = "event"
+        if near_ab is not None or near_ev is not None:
             self.setCursor(Qt.SplitHCursor)
+            # 只有拖过竖线画布才有焦点，悬停后按方向键才"能生效"；
+            # 悬停到竖线上就顺手把焦点收过来，免得按了没反应。
+            if not self.hasFocus():
+                self.setFocus(Qt.MouseFocusReason)
         else:
             self.unsetCursor()
+
+    def _arrow_target(self) -> tuple[str, str | int] | None:
+        """左右方向键该递给谁：悬停的线 → 最后动过的那一类 → A/B。"""
+        if self._hover_event is not None:
+            return ("event", self._hover_event)
+        if self._hover_ab is not None:
+            return ("ab", self._hover_ab)
+        if self._last_touch == "event" and self._selected_event is not None:
+            return ("event", self._selected_event)
+        return ("ab", getattr(self, "_ab_last", "a"))
 
     def _on_ab_move(self, which: str) -> None:
         if self._ab_sync:
@@ -3956,6 +4006,7 @@ class PlotCanvas(pg.PlotWidget):
         if line is None or not line.isVisible():
             return
         self._ab_last = which
+        self._last_touch = "ab"
         # 拖动期间把悬停竖线/读数收掉（它们会跟游标线抢画面）
         self._ab_dragging = True
         self._ab_drag_timer.start()
@@ -4161,7 +4212,8 @@ class PlotCanvas(pg.PlotWidget):
         if len(self._curves) > 30 and now - self._hover_last < 0.012:
             return
         self._hover_last = now
-        if getattr(self, "_ab_dragging", False):
+        if getattr(self, "_ab_dragging", False) or getattr(
+                self, "_event_dragging", False):
             self._hide_cursor()
             return
         if not self._curves or not self._plot.sceneBoundingRect().contains(pos):
@@ -6723,23 +6775,6 @@ class SubPlot(QFrame):
             self.canvas.add_annotation("text", text.strip())
             self.changed.emit()
 
-    def _add_event_at_cursor(self) -> None:
-        """在右键所指的时刻打点；取不到就用 A 游标/视野中心。"""
-        area = getattr(self, "owner_area", None)
-        if area is None:
-            return
-        x = getattr(self, "_ctx_x", None)
-        if x is None or not np.isfinite(x):
-            if area.ab_on and np.isfinite(area.ab_a):
-                x = float(area.ab_a)
-            else:
-                (x0, x1), _yr = self.canvas.getPlotItem().vb.viewRange()
-                x = (float(x0) + float(x1)) / 2.0
-        dlg = AddEventDialog(area, x, self.window())
-        if dlg.exec() == QDialog.Accepted:
-            area.add_event(dlg.event_name(), dlg.x_value,
-                           readings=dlg.readings_on(), simple=dlg.simple_on())
-
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。
 
@@ -6774,8 +6809,6 @@ class SubPlot(QFrame):
         # 方法保留作编程入口，但不再挂菜单。
         m.addAction("峰谷值", self.canvas.toggle_extremes)
         m.addAction("添加文字标注…", self._add_text_annotation)
-        if not self._in_3d:
-            m.addAction("在此刻添加时间点…", self._add_event_at_cursor)
         m.addAction("重命名子图…", self._ask_rename)
         m.addAction("清空本子图", self.clear_curves)
         m.addAction("复制子图到剪贴板", self._copy_self)
@@ -6790,13 +6823,6 @@ class SubPlot(QFrame):
         if self.canvas.take_panned():
             return
         self.activated.emit(self)               # 右键即切换活动子图
-        # pos 是 viewport 坐标（QAbstractScrollArea 把右键从 viewport 转发上来）
-        # 顺手记下右键处的数据 x，供「在此刻添加时间点」用
-        try:
-            scene = self.canvas.viewport().mapToScene(pos)
-            self._ctx_x = float(self.canvas.getPlotItem().vb.mapSceneToView(scene).x())
-        except (AttributeError, TypeError, ValueError):
-            self._ctx_x = None
         self._build_menu().exec(self.canvas.viewport().mapToGlobal(pos))
 
     def x_label(self) -> str:
@@ -7554,6 +7580,7 @@ class PlotArea(QWidget):
         ev_menu = QMenu(self.btn_ev)
         ev_menu.addAction("添加时间点", self._add_event_here)
         ev_menu.addAction("管理时间点…", self._manage_events)
+        ev_menu.addAction("清空时间点", self.clear_all_events)
         ev_menu.addSeparator()
         ev_menu.aboutToShow.connect(lambda: self._fill_event_menu(ev_menu))
         self.btn_ev.setMenu(ev_menu)
@@ -8414,14 +8441,35 @@ class PlotArea(QWidget):
                            readings=dlg.readings_on(), simple=dlg.simple_on())
 
     def _fill_event_menu(self, menu: QMenu) -> None:
-        """时间点下拉：保留前 3 项（添加/管理/分隔），其后填各时间点。"""
-        while len(menu.actions()) > 3:
+        """时间点下拉：保留前 4 项（添加/管理/清空/分隔），其后填各时间点。"""
+        while len(menu.actions()) > 4:
             menu.removeAction(menu.actions()[-1])
         for i, ev in enumerate(self.event_marks):
             # 空名字的时间点在下拉里用序号顶替，否则会出现一条看不见的空白项
             label = str(ev.get("name") or "").strip() or f"时间点 {i + 1}"
             menu.addAction(label,
                            lambda _=False, k=i: self.goto_event(k))
+
+    def clear_all_events(self, confirm: bool = True) -> None:
+        """清空本区所有时间点（清空前问一句；撤销栈里能回退）。"""
+        n = len(self.event_marks)
+        if not n:
+            self._notify("当前没有时间点")
+            return
+        if confirm:
+            ans = QMessageBox.question(
+                self.window(), "清空时间点",
+                f"删除全部 {n} 个时间点？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                return
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
+        self.event_marks = []
+        self._sync_events_all()
+        self.changed.emit()
+        self._notify(f"已清空 {n} 个时间点")
 
     def _manage_events(self) -> None:
         dlg = EventDialog(self, self.window())
@@ -8730,6 +8778,17 @@ class PlotArea(QWidget):
                     y = y[order]
                 n = int(y.size)
                 dx = np.diff(t_win) if n > 1 else np.empty(0)
+                # 峰值点/谷值点：取到极值的那一行的横轴值（时间轴就是时刻，
+                # 数值轴就是该轴上的值），跟着坐标系类型一起格式化
+                if time_axis:
+                    x_win = t_win
+                else:
+                    x_win = (x_all[m] if x_all.size == m.size
+                             else np.arange(n, dtype=float))
+                    if order is not None:
+                        x_win = x_win[order]
+                imax = int(np.argmax(y))
+                imin = int(np.argmin(y))
                 # 梯形积分自己算，不依赖 np.trapz（NumPy 2 已改名 trapezoid）
                 integ = float(np.sum(dx * (y[1:] + y[:-1]) / 2.0)) if n > 1 else 0.0
                 # 主频：去线性趋势后取谱峰（直流不算，否则永远是 0）
@@ -8758,6 +8817,7 @@ class PlotArea(QWidget):
                     "delta": extra["delta"],
                     "dt": float(dx.mean()) if dx.size else 0.0,
                     "vmax": float(y.max()), "vmin": float(y.min()),
+                    "vmax_x": float(x_win[imax]), "vmin_x": float(x_win[imin]),
                     "mean": float(y.mean()),
                     "median": extra["median"], "p2p": extra["p2p"],
                     "slope": extra["slope"],
@@ -10263,7 +10323,7 @@ class MainWindow(QMainWindow):
         self.btn_truth.setObjectName("flatBtn")
         self.btn_truth.setFixedHeight(24)
         self.btn_truth.setToolTip(
-            "为每条曲线分别设定均方根误差的参考真值：\n"
+            "为每条曲线分别设定 RMSE（均方根误差）的参考真值：\n"
             "不设 / 手动输入常量 / 选数据里的某一列"
         )
         self.btn_truth.clicked.connect(self._open_truth_dialog)
@@ -10363,7 +10423,12 @@ class MainWindow(QMainWindow):
             _fmt_ab_x(d["t1"], d["xkind"], bj, donly),
             _fmt_ab_span(d["span"], d["xkind"]),
             d.get("n"), d.get("y0"), d.get("y1"), d.get("delta"),
-            d.get("vmax"), d.get("vmin"), d.get("mean"), d.get("median"),
+            d.get("vmax"), d.get("vmin"),
+            (_fmt_ab_x(d["vmax_x"], d["xkind"], bj, donly)
+             if d.get("vmax_x") is not None else None),
+            (_fmt_ab_x(d["vmin_x"], d["xkind"], bj, donly)
+             if d.get("vmin_x") is not None else None),
+            d.get("mean"), d.get("median"),
             d.get("std"), d.get("p2p"), d.get("slope"), d.get("rmse"),
             d.get("fdom"), d.get("integ"),
         ]
@@ -10455,6 +10520,10 @@ class MainWindow(QMainWindow):
                         int(d["n"]) if d.get("n") is not None else "",
                         num(d["y0"]), num(d["y1"]), num(d.get("delta")),
                         num(d["vmax"]), num(d["vmin"]),
+                        (_fmt_ab_x(d["vmax_x"], d["xkind"], bj, donly)
+                         if d.get("vmax_x") is not None else ""),
+                        (_fmt_ab_x(d["vmin_x"], d["xkind"], bj, donly)
+                         if d.get("vmin_x") is not None else ""),
                         num(d["mean"]), num(d.get("median")), num(d["std"]),
                         num(d.get("p2p")), num(d.get("slope")),
                         num(d.get("rmse")), num(d.get("fdom")),
@@ -10487,6 +10556,10 @@ class MainWindow(QMainWindow):
                 "delta": cell(d.get("delta"), _fmt_stat),
                 "vmax": cell(d["vmax"], _fmt_stat),
                 "vmin": cell(d["vmin"], _fmt_stat),
+                "vmax_x": cell(d.get("vmax_x"),
+                               lambda v: _fmt_ab_x(v, kind, bj, donly)),
+                "vmin_x": cell(d.get("vmin_x"),
+                               lambda v: _fmt_ab_x(v, kind, bj, donly)),
                 "mean": cell(d["mean"], _fmt_stat),
                 "median": cell(d.get("median"), _fmt_stat),
                 "std": cell(d["std"], _fmt_stat),
@@ -10502,7 +10575,35 @@ class MainWindow(QMainWindow):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 t.setItem(r, c, item)
         if rows:
-            t.resizeColumnsToContents()
+            self._fit_ab_columns()
+
+    def _fit_ab_columns(self) -> None:
+        """列宽铺满表宽：内容比表窄时，把余量补到「曲线」列，右侧不留空白。
+
+        内容本身更宽（21 列挤不下）时保持内容宽度，让横向滚动条出现——
+        强行压缩会把数字截成省略号，比留个滚动条更难读。
+        """
+        t = self.ab_table
+        t.resizeColumnsToContents()
+        avail = t.viewport().width()
+        if avail <= 0:
+            return
+        n = t.columnCount()
+        widths = [t.columnWidth(c) for c in range(n)]
+        total = sum(widths)
+        if total <= 0:
+            return
+        delta = avail - total
+        if delta > 0:
+            # 余量按各列宽度等比摊开：只撑「曲线」一列会在表中间留一条大缝
+            acc = 0
+            for c in range(n - 1):
+                add = int(delta * widths[c] / total)
+                t.setColumnWidth(c, widths[c] + add)
+                acc += add
+            t.setColumnWidth(n - 1, widths[-1] + (delta - acc))
+        # 内容比表宽（窄窗口 + 21 列）时保持内容宽度，让它出横向滚动条：
+        # 硬压列宽会把曲线名/数字挤成两行，比滚动条更难读
 
 
     # -- 绘图区管理 ----------------------------------------------------

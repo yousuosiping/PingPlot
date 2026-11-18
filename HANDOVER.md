@@ -61,8 +61,8 @@ v77 实验仍在 `backup/v77-curve-dialog`，但**不要用它的设计**。
 - **瞬时事件标记**（区级，跨所有子图）：`PlotArea.event_marks: list[dict]`
   每项 `{"name","x","color"}`。每个 2D 画布 `PlotCanvas.set_events()` 画一条
   不可拖的紫色虚线竖线 + 顶端名字标签（y 随缩放重贴视野顶）。
-  入口：① 绘图区工具条「事件」按钮（添加在当前 A 时刻/视野中心、管理、点名字
-  定位）；② 子图右键「在此刻添加事件…」（右键落点的数据 x）。
+  入口：只有绘图区工具条「时间点」按钮（添加在当前 A 时刻/视野中心、管理、清空、
+  点名字定位）；子图右键那项已在 v97 撤掉。
   管理窗 `EventDialog`（名称可改、定位、删除），与 `BookmarkDialog` 同构。
   `add_event` **同名原地更新保留位置**（重新打点不跳到下拉末尾）；`goto_event`
   把各格视野中心移到该时刻。`_sync_events_all()` 下发到所有子图，`_new_subplot`
@@ -448,6 +448,60 @@ v95 里 `show_readings = bool(readings) or simple` 强制打开，用户实测"�
 
 版本 1.2.1 → 1.2.2。仍未打包。
 
+### v97：时间点清空 + 悬停即可方向键微调 + AB 表扩列（1.2.3）
+
+**1. 右键「在此刻添加时间点…」下线**
+`SubPlot._build_menu()` 删掉该项，`_add_event_at_cursor()` 与 `_show_menu()` 里记
+`_ctx_x` 的那段一起删除——添加时间点只保留工具条一条入口，省得两个入口的参数
+（右键位置 vs 当前 A）各说各话。
+
+**2. 时间点下拉加「清空时间点」**
+菜单顺序固定为 **添加 / 管理… / 清空 / ── / 各时间点**（`_fill_event_menu` 的
+保留阈值 3→4）。`PlotArea.clear_all_events(confirm=True)` 先 `QMessageBox.question`
+问一句，清空前后 `_sync_events_all()` + `changed`，并记一次撤销；
+`confirm=False` 供自测直接调用。
+
+**3. 拖时间点竖线时藏掉悬停十字线**
+`_on_event_line_moved()` 里补 `_hide_cursor()` + `_event_dragging` 标志（250ms 单发
+定时器复位，和 `_ab_dragging` 同款）；`_on_mouse_moved()` 的早退条件加上
+`_event_dragging`。原来拖 A/B 会藏，拖时间点不藏，两套竖线/读数会叠在屏幕上。
+
+**4. 方向键改为"跟着悬停走"**
+原实现只在 `_on_ab_move`（拖动）里记 `_ab_last`，且 `_selected_event` 一旦置位就
+永远优先——于是"存在时间点时 A/B 再也调不动""必须先拖一下才能用方向键"。
+现在画布记三件事：`_hover_ab` / `_hover_event`（`_update_ab_cursor` 每次移动重算）、
+`_last_touch`（最后动过的是 A/B 还是时间点）。`_arrow_target()` 的优先级是
+**悬停的线 → 最后动过的那一类 → A/B**，`keyPressEvent` 照它派发。悬停到竖线上时
+顺手 `setFocus(MouseFocusReason)`——以前只有拖过竖线画布才有焦点，按方向键没反应
+多半是焦点在别处。
+
+**5. 更改曲线对话框：标签压页框 / 暗色漏白底**
+`cvtheme.qss` 以前**故意不写** `QTabWidget::pane`（当时结论是"写了会在 tab 顶多一条
+白线，页面自己有白底"）。真因是 Fusion 的浅色调色板：页面 QWidget 没背景，暗色主题
+下整页白底，标签底边正好压在白色页框上，看着像按钮与边框重合。现改为 pane 给
+`UI_BG` 底 + `BORDER` 细边 + 8px 圆角，`QTabBar::tab` 的 margin 由 `5px 3px 0` 改成
+`4px 3px 4px`（下边距 4px 把标签抬离页框）。实测暗色渲染无白线、无白底。
+
+**6. AB 统计表：改名 + 两个新列 + 铺满**
+- 列名缩短：开始/结束时间→**起点/终点**，间隔时间→**间隔**，开始/结束值→**初值/终值**，
+  变化量→**增量**，最大/最小值→**峰值/谷值**，平均值→**均值**，趋势斜率→**斜率**，
+  均方根误差→**RMSE**。
+- 新增 **峰值点 / 谷值点**：`_ab_rows()` 里取 `argmax/argmin` 对应行的横轴值
+  （时间轴取时刻，数值轴取该轴的值），`vmax_x` / `vmin_x` 随 `AB_COLUMNS` 一起进
+  表格、CSV、Excel 报告（`_ab_row_values`、`export_ab_stats` 三处同步）。
+- 表格 21 列，`_fit_ab_columns()` 在 `resizeColumnsToContents()` 之后把余量**按列宽
+  等比摊开**（只撑「曲线」一列会在表中间留一条大缝）；内容比表宽时保持内容宽度、
+  让它出横向滚动条，不硬压列宽（压了会把曲线名挤成两行）。
+
+**selftest 832 → 847**：新增 13 条——右键菜单已无该项、下拉第 3 项是「清空时间点」、
+拖时间点时藏十字线、悬停 A/B 记下方向键对象、悬停 A/B 时方向键移动 A 且时间点不动、
+悬停时间点时方向键移动时间点且 A 不动、清空时间点清掉数据与各格竖线、标签页 pane
+配色与 tab 下边距、暗色标签页渲染是深色、AB 表列名、峰值点/谷值点落在区间内且单元格
+有值、列宽铺满。另改写 1 条旧断言（"QSS 不写 pane"→"写了 pane 且给主题底色"，渲染
+已验证不会多出白线）。
+
+版本 1.2.2 → 1.2.3。仍未打包。
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
@@ -711,7 +765,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 撤销/重做 | 快照式撤销：可见性、布局、筛选、显示方式、样式、标注、AB 模式；**文件增删、派生列、曲线处理、绘图区增删**也已纳入；**只在视图菜单外**，靠 `Ctrl+Z` / `Ctrl+Shift+Z` 快捷键（`self.addAction()` 挂窗口维持） | `_record_undo/_restore_ui` |
 | A-B 区间书签 | 保存/切换常用 A-B 区间；**切换时自动把视野缩到 A-B**（非时间横轴按对应点算）；书签下拉**只显示名字**（起止/时长在管理窗看）；管理窗可**重命名**（名称列双击/F2 或「重命名」按钮，空名回退）；视图菜单**不再有**快跳子菜单/Ctrl+1~9；随工程保存 | `PlotArea.goto_ab_bookmark/zoom_to_ab` / `BookmarkDialog._on_item_changed` |
-| 时间点标记 | **v88**：区级时刻点打标（区别于区间书签），各 2D 子图画紫色虚线竖线+顶端名字。工具条「时间点」按钮（当前 A 处添加/管理/点名字定位）+ 子图右键「在此刻添加时间点…」；`EventDialog` 可改名/定位/删除；同名原地更新；随工程 `events` 字段保存。**v90**：拖动走 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（重建会断鼠标 grab 致卡住）；`_sync_events_all` 仅供增删/改名/加载；`_update_ab_cursor` 兼检时间点竖线显示双箭头。**v95**：读数与时刻照 A-B 的 A（曲线交点圆点 + 贴点读数框 + 刻度行时刻块），简化形态＝无竖线/无名字/无时刻块 + 三行读数框（名称/X/Y）。**v96**：读数开关独立生效（简化也能关，关后只剩交点圆点）；「事件」全部改名「时间点」 | `PlotArea.add_event/goto_event/_sync_events_all/_sync_event_pos` / `PlotCanvas.set_events/_move_event_line` / `EventDialog` |
+| 时间点标记 | **v88**：区级时刻点打标（区别于区间书签），各 2D 子图画紫色虚线竖线+顶端名字。工具条「时间点」按钮（当前 A 处添加/管理/清空/点名字定位）；`EventDialog` 可改名/定位/删除；同名原地更新；随工程 `events` 字段保存。**v90**：拖动走 `_move_event_line`/`_sync_event_pos` 只 setPos 不重建（重建会断鼠标 grab 致卡住）；`_sync_events_all` 仅供增删/改名/加载；`_update_ab_cursor` 兼检时间点竖线显示双箭头。**v95**：读数与时刻照 A-B 的 A（曲线交点圆点 + 贴点读数框 + 刻度行时刻块），简化形态＝无竖线/无名字/无时刻块 + 三行读数框（名称/X/Y）。**v96**：读数开关独立生效（简化也能关，关后只剩交点圆点）；「事件」全部改名「时间点」。**v97**：右键入口撤掉；下拉加「清空时间点」；拖竖线时藏悬停十字线；悬停哪条竖线方向键就微调哪条（`_hover_ab`/`_hover_event`/`_last_touch` + `_arrow_target`） | `PlotArea.add_event/goto_event/clear_all_events/_sync_events_all/_sync_event_pos` / `PlotCanvas.set_events/_move_event_line/_update_ab_cursor/_arrow_target` / `EventDialog` |
 | 统计报告 | 一键导出 Excel：汇总、每区 A-B 统计、区间书签；批量图片功能已有。**菜单入口已删（v86），底层保留作编程入口** | `export_report()` / `cvxlsx` |
 | 曲线处理 | 低通/高通/带通、滑动平均、重采样；生成独立数据组，随工程恢复。**已并入「自定义数据」对话框的「滤波与重采样」页（v86 并入、v87 改名），无独立菜单/对话框** | `cvprocess` / `DerivedDialog` / `process_group_column` / `_append_processed_group` |
 | 测量 | 右键主菜单「峰谷值」**单一开关**（无子菜单）：点一次在可视范围标出每条曲线的峰/谷，再点一次清除；**开着时随缩放自动重标**（80ms 防抖）；文本与三角箭头错开不遮挡，数值最多 2 位小数、标签 `max (X, Y)` 避开边界。两点差值/定位最大最小等底层方法保留作编程入口，不再挂菜单 | `PlotCanvas.toggle_extremes/mark_extremes/_arm_extreme_remark` |

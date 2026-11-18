@@ -1243,8 +1243,8 @@ check("v15：tab 栏已藏掉，绘图区名并入头部工具条",
 
 # ---------------------------------------------------------------- 34. v14
 print("\n=== 34. v14：顶部白线 / 图标按钮 / 文件夹与其它文件 ===")
-check("QSS 不再写 QTabWidget::pane（写了就会在 tab 顶上多一条白线）",
-      "QTabWidget::pane" not in cv.QSS)
+check("标签页框写了 pane 规则（v97：给主题底色，不再漏 Fusion 白底）",
+      "QTabWidget::pane" in cv.QSS)
 check("路径栏两个按钮只有图标、没有字符（省略号会缩成一个黑点）",
       win.btn_up.text() == "" and win.btn_browse.text() == ""
       and not win.btn_up.icon().isNull() and not win.btn_browse.icon().isNull(),
@@ -2062,6 +2062,37 @@ try:
           w18.ab_table.item(0, fcol) is not None
           and "Hz" in w18.ab_table.item(0, fcol).text(),
           w18.ab_table.item(0, fcol).text() if w18.ab_table.item(0, fcol) else "")
+    # v97：列名缩短 + 新增峰值点/谷值点，21 列铺满面板
+    check("AB 表列名已缩短",
+          heads18[2:5] == ["起点", "终点", "间隔"]
+          and heads18[6:9] == ["初值", "终值", "增量"]
+          and heads18[9:11] == ["峰值", "谷值"]
+          and "均值" in heads18 and "斜率" in heads18 and "RMSE" in heads18
+          and not ({"开始时间", "结束时间", "间隔时间", "开始值", "结束值",
+                    "变化量", "最大值", "最小值", "平均值", "趋势斜率",
+                    "均方根误差"} & set(heads18)),
+          str(heads18))
+    _r18 = a18._ab_rows()[0]
+    _lo18 = min(_r18["t0"], _r18["t1"]) - 1e-6
+    _hi18 = max(_r18["t0"], _r18["t1"]) + 1e-6
+    check("新增峰值点/谷值点（落在区间内）",
+          _r18.get("vmax_x") is not None and _r18.get("vmin_x") is not None
+          and _lo18 <= _r18["vmax_x"] <= _hi18
+          and _lo18 <= _r18["vmin_x"] <= _hi18,
+          f"max@{_r18.get('vmax_x')} min@{_r18.get('vmin_x')} "
+          f"窗口 {_r18['t0']}..{_r18['t1']}")
+    _vx_col = heads18.index("峰值点")
+    check("峰值点单元格已填值（不是 —）",
+          w18.ab_table.item(0, _vx_col) is not None
+          and w18.ab_table.item(0, _vx_col).text() not in ("", "—"),
+          w18.ab_table.item(0, _vx_col).text()
+          if w18.ab_table.item(0, _vx_col) else "空")
+    _sumw = sum(w18.ab_table.columnWidth(c)
+                for c in range(w18.ab_table.columnCount()))
+    _availw = w18.ab_table.viewport().width()
+    check("AB 表列宽铺满面板（右侧不留白）",
+          _availw <= 0 or _sumw >= _availw - 2,
+          f"列宽合计 {_sumw} / 可视 {_availw}")
 
     # 默认样式：图例不带数据名；线宽 100%（基准已含原来的 3 倍粗细）
     check("默认图例不带数据名", cv.PlotStyle().legend_tag is False, "")
@@ -2946,6 +2977,32 @@ try:
           f"ink_max={max(_ink) if _ink else 0:.2f}, bg={_bg_l:.2f}")
     _chk_dlg.close()
     _chk_dlg.deleteLater()
+    # 标签页：不写 pane 规则时页面底色走 Fusion 的浅色，暗色主题下漏一大块白
+    _m_pane = re.search(r"QTabWidget::pane \{[^}]*background: (#[0-9a-f]{6})", _qss_d)
+    _m_tabm = re.search(r"QTabBar::tab \{[^}]*margin: ([^;]+);", _qss_d)
+    check("标签页框跟主题走（暗色不漏白底）",
+          bool(_m_pane) and _m_pane.group(1) == _tk_d["UI_BG"],
+          f"pane={_m_pane.group(1) if _m_pane else '?'}, UI_BG={_tk_d['UI_BG']}")
+    check("标签底边与页框留出间距（不再压线）",
+          bool(_m_tabm) and _m_tabm.group(1).split()[2:3] == ["4px"],
+          _m_tabm.group(1) if _m_tabm else "?")
+    _tab_dlg = cv.QDialog()
+    _tab_dlg.setStyleSheet(_qss_d)
+    _tab_lay = cv.QVBoxLayout(_tab_dlg)
+    _tab_w = cv.QTabWidget()
+    _tab_page = cv.QWidget()
+    cv.QVBoxLayout(_tab_page).addWidget(cv.QLabel("页"))
+    _tab_w.addTab(_tab_page, "X 轴")
+    _tab_lay.addWidget(_tab_w)
+    _tab_dlg.resize(320, 200)
+    _tab_dlg.show()
+    app.processEvents()
+    _tab_img = _tab_dlg.grab().toImage()
+    _page_px = _tab_img.pixelColor(16, _tab_img.height() - 8)
+    check("暗色标签页渲染出来是深色页底",
+          _page_px.lightnessF() < 0.3, _page_px.name())
+    _tab_dlg.close()
+    _tab_dlg.deleteLater()
     w28.set_theme(_orig_theme if _orig_theme in _theme_names else "light")
     app.processEvents()
     check("切回原主题后全局名复原",
@@ -4587,11 +4644,16 @@ try:
     check("时间点下拉首项文案为添加时间点",
           a62._ev_menu.actions()[0].text() == "添加时间点",
           a62._ev_menu.actions()[0].text())
+    check("时间点下拉有「清空时间点」（在分隔符之前）",
+          [ac.text() for ac in a62._ev_menu.actions()[:4]]
+          == ["添加时间点", "管理时间点…", "清空时间点", ""]
+          and a62._ev_menu.actions()[3].isSeparator(),
+          str([ac.text() for ac in a62._ev_menu.actions()[:4]]))
     check("工具条按钮已改叫「时间点」",
           a62.btn_ev.text() == "时间点", a62.btn_ev.text())
     _spmenu62 = sp62._build_menu()
-    check("2D 右键菜单有在此刻添加时间点",
-          any("在此刻添加时间点" in ac.text() for ac in _spmenu62.actions()),
+    check("2D 右键菜单已去掉「在此刻添加时间点」",
+          not any("在此刻添加时间点" in ac.text() for ac in _spmenu62.actions()),
           str([ac.text() for ac in _spmenu62.actions()]))
     # v89：事件竖线可拖动/方向键微调/线宽线型/标签位置
     _evline = sp62.canvas._event_items[1]["line"]
@@ -4625,6 +4687,55 @@ try:
     # v90：拖动时竖线不得重建——重建会让鼠标 grab 断掉，表现为"拖一下就卡住"
     check("拖动事件竖线不重建（grab 不断）",
           id(sp62.canvas._event_items[1]["line"]) == _evline_id)
+    # v97：拖时间点竖线时，悬停十字线要让位（和拖 A/B 一样）
+    sp62.canvas._vline.setVisible(True)
+    sp62.canvas._on_event_line_moved(1)
+    app.processEvents()
+    check("拖时间点竖线时隐藏悬停十字线",
+          sp62.canvas._event_dragging and not sp62.canvas._vline.isVisible(),
+          f"dragging={sp62.canvas._event_dragging} "
+          f"vline={sp62.canvas._vline.isVisible()}")
+    # v97：悬停哪条竖线，方向键就微调哪条——不用先拖一下才生效
+    _mid_y = sum(sp62.canvas.getPlotItem().vb.viewRange()[1]) / 2.0
+    a62.set_ab_mode("two")
+    a62.set_ab(30.0, 50.0)
+    app.processEvents()
+    _can62 = sp62.canvas
+    _ab_scene = _can62.getPlotItem().vb.mapViewToScene(QPointF(a62.ab_a, _mid_y))
+    _can62._update_ab_cursor(QPointF(_can62.mapFromScene(_ab_scene)))
+    check("悬停 A/B 竖线记下方向键对象",
+          _can62._hover_ab == "a" and _can62.cursor().shape() == Qt.SplitHCursor,
+          f"hover={_can62._hover_ab} cursor={_can62.cursor().shape()}")
+    _a_before = a62.ab_a
+    _ev_x_before = a62.event_marks[1]["x"]
+    _can62.keyPressEvent(QKeyEvent(
+        QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier))
+    app.processEvents()
+    check("悬停 A/B 时方向键微调 A（时间点在旁也不抢）",
+          a62.ab_a > _a_before
+          and abs(a62.event_marks[1]["x"] - _ev_x_before) < 1e-9,
+          f"a {_a_before}->{a62.ab_a}, ev={a62.event_marks[1]['x']}")
+    # 悬停时间点竖线 → 方向键微调该时间点
+    _ev_scene = _can62.getPlotItem().vb.mapViewToScene(
+        QPointF(float(a62.event_marks[1]["x"]), _mid_y))
+    _can62._update_ab_cursor(QPointF(_can62.mapFromScene(_ev_scene)))
+    check("悬停时间点竖线记下方向键对象",
+          _can62._hover_event == 1 and _can62._hover_ab is None,
+          f"hover_ev={_can62._hover_event} hover_ab={_can62._hover_ab}")
+    _ev_x_before = a62.event_marks[1]["x"]
+    _ab_before2 = a62.ab_a
+    _can62.keyPressEvent(QKeyEvent(
+        QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier))
+    app.processEvents()
+    check("悬停时间点时方向键微调时间点（A 不动）",
+          a62.event_marks[1]["x"] > _ev_x_before
+          and abs(a62.ab_a - _ab_before2) < 1e-9,
+          f"ev {_ev_x_before}->{a62.event_marks[1]['x']}, a={a62.ab_a}")
+    # 复位：A/B 与时间点位置都要回到后面断言依赖的值
+    a62.set_ab(30.0, 50.0)
+    a62.event_marks[1]["x"] = 80.0
+    a62._sync_events_all()
+    app.processEvents()
     # v90：鼠标靠近事件竖线显示左右双箭头（与 A/B 同一提示）
     (_vx0, _vx1), (_vy0, _vy1) = sp62.canvas.getPlotItem().vb.viewRange()
     _ecs = sp62.canvas.getPlotItem().vb.mapViewToScene(
@@ -4882,6 +4993,17 @@ try:
         _w62b.close()
         _w62b.deleteLater()
         app.processEvents()
+
+    # v97：时间点下拉的「清空时间点」
+    check("清空前有时间点可清", len(a62.event_marks) == 1,
+          str(len(a62.event_marks)))
+    a62.clear_all_events(confirm=False)
+    app.processEvents()
+    check("清空时间点：数据与各格竖线一起清掉",
+          not a62.event_marks
+          and all(not sp.canvas._event_items for sp in a62.subplots),
+          f"{len(a62.event_marks)} 个，"
+          f"{[len(sp.canvas._event_items) for sp in a62.subplots]}")
 
     # 测量菜单只暴露「峰谷值」开关：点一次出标记、再点一次清除
     sp62.canvas._plot.vb.setRange(xRange=(10, 20), yRange=(1000, 1100))
