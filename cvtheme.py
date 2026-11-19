@@ -155,6 +155,38 @@ def theme_label(name: str) -> str:
     return THEMES.get(name, THEMES[DEFAULT_THEME])["label"]
 
 
+# ------------------------------------------------- 当前主题（跨模块的唯一真源）
+# curveview.apply_theme() 会把 token 灌进自己的全局名，那是"快照"式更新；
+# 搬到别的模块的代码（如 cvmodel._color_for）拿不到那份快照，改读这里。
+# 两边同步由 apply_theme() 调 set_current() 保证。
+_CURRENT = DEFAULT_THEME
+_TOK_CACHE: dict[str, dict] = {}
+
+
+def set_current(name: str) -> str:
+    """记录当前主题名（非法名退回默认）。"""
+    global _CURRENT
+    _CURRENT = name if name in THEMES else DEFAULT_THEME
+    return _CURRENT
+
+
+def current() -> str:
+    return _CURRENT
+
+
+def current_tokens() -> dict:
+    """当前主题的 token 字典（按主题缓存，切换时才重建）。"""
+    got = _TOK_CACHE.get(_CURRENT)
+    if got is None:
+        got = _TOK_CACHE[_CURRENT] = tokens(_CURRENT)
+    return got
+
+
+def current_palette() -> list[str]:
+    """当前主题的曲线调色板（按列名取色用）。"""
+    return current_tokens()["PALETTE"]
+
+
 # ---------------------------------------------------------------- 颜色运算
 def _rgb(color: str) -> tuple[int, int, int]:
     c = color.lstrip("#")

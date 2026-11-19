@@ -1,10 +1,41 @@
-"""轻量数据模型：标注与绘图样式（无 Qt 依赖）。"""
+"""轻量数据模型：标注、绘图样式、曲线/数据组与横轴解析（无 Qt 依赖）。
+
+阶段 D 拆分第四刀：把 curveview.py 里的数据层搬到这里——标记形状常量、
+A/B 统计列定义、时间戳格式化与"时间列→秒"换算、横轴解析（x_values/resolve_x）、
+Series/Group 两个数据类，以及建组与流式读取。只依赖 numpy / cvdata / cvformat /
+cvstream / cvtheme，不碰 Qt，因此可以被任何模块安全导入。
+
+curveview.py 以原名 import 回来，cv.Series / cv.X_AUTO / cv.x_values 等
+既有引用（含自测）保持有效。
+
+版本 1.2.16（阶段 D / curveview 拆分第四刀）。
+"""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+import zlib
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
+import numpy as np
+
+import cvtheme
+from cvdata import (STREAM_MIN_BYTES, _as_float, _finalize_table,
+                    _looks_monotonic, _numeric_column, _parse_time,
+                    _time_column)
+from cvformat import _fmt_count, _fmt_stat, _fmt_value, _timeish
+from cvstream import (guess_encoding as _guess_encoding,
+                      split_line as _split_line,
+                      split_text_rows_ex as _split_text_rows_ex)
 from cvtheme import ACCENT
 
+# 子图 X 轴选择器的两个哨兵值（原 curveview 常量，随数据层一起搬来）
+X_AUTO = ""              # 跟随各文件自动识别的时间列
+X_INDEX = "\x00index"    # 行号
+
+# Series 的默认配色：与原实现一致，固定取浅色主题调色板首色。
+# （建组时 build_series 会立刻用 _color_for 按列名重新取色，这里只是兜底。）
+_DEFAULT_COLOR = cvtheme.tokens(cvtheme.DEFAULT_THEME)["PALETTE"][0]
 
 @dataclass
 class Annotation:
@@ -56,3 +87,640 @@ class PlotStyle:
         return (on, on)
 
 
+# ---------------------------------------------------------------- 标记与列定义
+MARKER_STYLES = (
+    ("空心圆", "o_open"),
+    ("实心圆", "o"),
+    ("方块", "s"),
+    ("三角", "t"),
+    ("菱形", "d"),
+    ("叉", "x"),
+    ("十字", "+"),
+)
+MARK_UNSET = "（自动）"          # 下拉里"交给自动分配"那一项
+# 当前可视范围里超过这么多采样点，标记就画不成"点"、只会连成一条粗带，
+# 索性直接不显示（见 open_style_dialog）。只数**当前横轴窗口里**的点，
+# 不数全量数据——十万行的曲线缩到一小段，照样只有几百个点。
+# 3000 ≈ "一格 800~1200px 宽时曲线比像素还密"。
+MARK_POINT_MAX = 3000
+_MARK_KEYS = tuple(k for _t, k in MARKER_STYLES)   # 校验用：认不认得出这个形状
+# 自动分配的顺序：空心圆/方块/三角比实心圆更"透气"，密集数据下先给它们
+_MARK_CYCLE = ("o_open", "s", "t", "d", "o", "x", "+")
+
+
+def _mark_parts(mark: str) -> tuple[str, bool]:
+    """标记键 -> (pyqtgraph symbol, 是否实心)。认不出的键退回空心圆。"""
+    if not mark:
+        return "o", False
+    if mark.endswith("_open"):
+        return (mark[:-5] or "o"), False
+    return mark, True
+
+
+def _next_free_mark(used) -> str:
+    """在"已经被占用"的形状里挑一个还没用过的，按 _MARK_CYCLE 顺序轮换。
+
+    七个形状全被占了就按已用数量错开——总比所有曲线挤在一个圆上好。
+    """
+    used = {m for m in used if m}
+    for m in _MARK_CYCLE:
+        if m not in used:
+            return m
+    return _MARK_CYCLE[len(used) % len(_MARK_CYCLE)]
+
+# ---------------------------------------------------------------- A/B 统计列
+AB_COLUMNS = (
+    ("子图", "sub"), ("曲线", "name"),
+    ("起点", "t0"), ("终点", "t1"), ("间隔", "span"),
+    ("数据量", "n"), ("初值", "y0"), ("终值", "y1"),
+    ("增量", "delta"),
+    ("峰值", "vmax"), ("谷值", "vmin"),
+    ("峰值点", "vmax_x"), ("谷值点", "vmin_x"),
+    ("均值", "mean"), ("中位数", "median"), ("标准差", "std"),
+    ("峰峰值", "p2p"), ("斜率", "slope"),
+    ("RMSE", "rmse"),
+    ("主频", "fdom"), ("积分", "integ"),
+)
+
+
+def _fmt_axis_time(v: float) -> str:
+    """日期轴的 A/B 文本：零点值只写日期，其它写时分秒（带 2 位小数）。"""
+    dt = datetime.fromtimestamp(float(v), tz=timezone.utc)
+    if (dt.hour, dt.minute, dt.second, dt.microsecond) == (0, 0, 0, 0):
+        return dt.strftime("%Y-%m-%d")
+    return dt.strftime("%H:%M:%S.%f")[:-4]
+
+
+def _fmt_ab_x(v: float, kind: str, bj: bool = False,
+             date_only: bool = False) -> str:
+    """AB 面板里的"时间"格，和图上刻度行的时间块**同格式**（2 位小数）。"""
+    if kind == "time":
+        if bj:
+            return _fmt_clock(v)
+        if date_only:
+            return datetime.fromtimestamp(float(v), tz=timezone.utc).strftime("%Y-%m-%d")
+        return _fmt_axis_time(v)
+    if kind == "value":
+        return _fmt_value(v, 2)
+    return f"#{int(round(v))}"
+
+
+def _ab_field(d: dict, key: str, *, for_excel: bool,
+              kind: str, bj: bool, donly: bool):
+    """按 AB_COLUMNS 的单个 key 从统计字典取一个字段。
+
+    两处调用（Excel 导出 / 表格填充）原先各手写 21 字段，字段顺序与格式化
+    容易漂移（优化项 #7）。这里统一字段取值规则，同时保留两条路径既有的
+    None 语义差异：Excel 路径数值列保留原值/None，表格路径 None 显示 "—"、
+    数值列格式化为字符串。时间列两条路径都走同一格式化器。
+    """
+    v = d.get(key)
+    # 时间与间隔列：两条路径都格式化为字符串；None 时 Excel 给 None、表格给 "—"
+    if key == "t0":
+        return _fmt_ab_x(d["t0"], kind, bj, donly)
+    if key in ("t1", "vmax_x", "vmin_x"):
+        if for_excel:
+            return (_fmt_ab_x(v, kind, bj, donly)
+                    if v is not None else None)
+        return "—" if v is None else _fmt_ab_x(v, kind, bj, donly)
+    if key == "span":
+        return (_fmt_ab_span(d["span"], kind) if d.get("span") is not None
+                else (None if for_excel else "—"))
+    # sub/name：文本原样
+    if key in ("sub", "name"):
+        return v
+    # 数值列
+    if v is None:
+        return None if for_excel else "—"
+    if key == "n":
+        return v if for_excel else _fmt_count(v)
+    if key == "fdom":
+        return v if for_excel else _fmt_stat(v) + " Hz"
+    return v if for_excel else _fmt_stat(v)
+
+
+# ---------------------------------------------------------------- 时间与格式化
+BJ_TZ = timezone(timedelta(hours=8))
+
+
+def _is_bj_time_col(name: str) -> bool:
+    """列名是不是"北京/本地时间"：BJTimeInt、BJTime、北京时间…（UTCTime 不算）。"""
+    s = (name or "").strip().lower()
+    if "bj" in s:
+        return True
+    if "北京" in (name or "") or "本地时间" in (name or ""):
+        return True
+    return any(k in s for k in ("localtime", "loc_time", "local_time"))
+
+
+def _fmt_clock(v: float, with_ms: bool | None = None) -> str:
+    """北京时间 → hh:mm:ss（时分秒之间加冒号：缺省正是"hhmmss"的要求，"""
+    if v is None or not np.isfinite(float(v)):
+        return "—"
+    try:
+        dt = datetime.fromtimestamp(float(v), tz=BJ_TZ)
+    except (OverflowError, OSError, ValueError):
+        return "—"
+    text = dt.strftime("%H:%M:%S")
+    if dt.microsecond and (with_ms is None or with_ms):
+        text += f".{dt.microsecond // 1000:03d}"
+    return text
+
+
+def _packed_sod(v: float) -> float | None:
+    """把一个"打包时刻"整数解析成当日秒数（含毫秒）；不是合法时刻返回 None。"""
+    n = int(round(v))
+    if n <= 0:
+        return None
+    digits = str(n)
+
+    def mk(h, mi, s, ms):
+        if 0 <= h < 24 and 0 <= mi < 60 and 0 <= s < 60 and 0 <= ms < 1000:
+            return h * 3600 + mi * 60 + s + ms / 1000.0
+        return None
+
+    L = len(digits)
+    cands = []
+    if L <= 4:
+        # 零点过后不到 10 秒：前导 0 全丢了（000000050 → 50，000000001000 → 1000），
+        # 这个量级只可能是"当日毫秒数"
+        cands.append(mk(0, 0, n // 1000, n % 1000))
+    if L >= 9:                                  # HHMMSSmmm
+        cands.append(mk(n // 10_000_000, (n // 100_000) % 100,
+                        (n // 1_000) % 100, n % 1000))
+    if L == 8:                                  # HHMMSScc 或 HMMSSmmm
+        cands.append(mk(n // 1_000_000, (n // 10_000) % 100,
+                        (n // 100) % 100, (n % 100) * 10))
+        cands.append(mk(n // 10_000_000, (n // 100_000) % 100,
+                        (n // 1_000) % 100, n % 1000))
+    if L == 7:                                  # HMMSScc
+        cands.append(mk(n // 1_000_000, (n // 10_000) % 100,
+                        (n // 100) % 100, (n % 100) * 10))
+    if L == 6:                                  # HHMMSS
+        cands.append(mk(n // 10_000, (n // 100) % 100, n % 100, 0))
+    if L == 5:                                  # HMMSS
+        cands.append(mk(n // 10_000, (n // 100) % 100, n % 100, 0))
+    for c in cands:
+        if c is not None:
+            return c
+    return None
+
+
+def _tod_to_epoch(sod: np.ndarray) -> np.ndarray:
+    """当日秒数 → epoch 秒（锚在固定日期 2000-01-01 的北京零点）。"""
+    base = datetime(2000, 1, 1, tzinfo=BJ_TZ).timestamp()
+    out = np.full(sod.shape, np.nan)
+    day = 0.0
+    prev = None
+    for i, v in enumerate(sod):
+        if not np.isfinite(v):
+            continue
+        if prev is not None and v - prev < -43200.0:
+            day += 86400.0
+        prev = v
+        out[i] = base + day + v
+    return out
+
+
+def _bj_time_array(vals: np.ndarray) -> np.ndarray:
+    """把"北京时间"列换成 epoch 秒（含时区，可直接按 hh:mm:ss 显示）。"""
+    a = np.asarray(vals, dtype=float)
+    out = np.full(a.shape, np.nan)
+    fin = a[np.isfinite(a) & (a > 0)]
+    if fin.size == 0:
+        return out
+    med = float(np.median(fin))
+    txt = f"{int(round(med))}"
+    packed = (1e13 <= med < 1e17 and len(txt) in (14, 17)
+              and 1990 <= int(txt[:4]) <= 2100)
+    if packed:
+        for i, v in enumerate(a):
+            if not np.isfinite(v) or v <= 0:
+                continue
+            s = f"{int(round(v))}"
+            if len(s) == 13:            # 到秒的 14 位被误写成 13 位（丢了一位）
+                s = s.zfill(14)
+            try:
+                if len(s) >= 17:
+                    dt = datetime(int(s[0:4]), int(s[4:6]), int(s[6:8]),
+                                  int(s[8:10]), int(s[10:12]), int(s[12:14]),
+                                  int(s[14:17]) * 1000, tzinfo=BJ_TZ)
+                else:
+                    dt = datetime(int(s[0:4]), int(s[4:6]), int(s[6:8]),
+                                  int(s[8:10]), int(s[10:12]), int(s[12:14]),
+                                  tzinfo=BJ_TZ)
+                out[i] = dt.timestamp()
+            except ValueError:
+                continue
+        return out
+
+    # 只有时分秒的打包时刻（BJTimeInt 的常见写法）：按位数解析
+    if 0 < med < 1e9 and len(txt) <= 9:
+        sod = np.array([_packed_sod(v) if np.isfinite(v) else np.nan for v in a],
+                       dtype=float)
+        if np.isfinite(sod).any():
+            return _tod_to_epoch(sod)
+
+    if med >= 1e14:
+        div = 1e6                  # 微秒
+    elif med >= 1e11:
+        div = 1e3                  # 毫秒
+    else:
+        div = 1.0                  # 秒
+    return a / div
+
+
+def group_time_arr(g: Group) -> tuple[np.ndarray, str]:
+    """该数据源的"时间轴"数组与标签：所有跨子图的时间对齐都走它。"""
+    idx = resolve_x(g, getattr(g, "x_col", X_AUTO))
+    arr, kind, label = g.x_arr(idx)
+    if kind == "time" or (kind == "value" and _timeish(label)):
+        return arr, label
+    if g.x_idx is not None:
+        arr2, kind2, label2 = g.x_arr(g.x_idx)
+        if kind2 == "time" or (kind2 == "value" and _timeish(label2)):
+            return arr2, label2
+    for i in list(g.times)[:1]:
+        arr3, _k, label3 = g.x_arr(i)
+        return arr3, label3
+    return np.arange(g.rows, dtype=np.float64), "序号"
+
+
+def _x_sel_meta(g: Group, sel: str) -> tuple[int | None, str]:
+    """把子图的横轴选择解析成 (列下标, kind)，不取数组。"""
+    idx = resolve_x(g, sel)
+    arr = g._xcache.get(idx)
+    if arr is not None:
+        return idx, arr[1]
+    return idx, x_values(g, idx)[1]
+
+
+def _fmt_ab_span(v: float, kind: str) -> str:
+    if kind == "time":
+        v = abs(v)
+        # 超过一天就别再写成 192:00:00.000：日期轴的间隔按"天"读才直观
+        if v >= 86400:
+            days = v / 86400.0
+            if abs(days - round(days)) < 1e-6:
+                return f"{int(round(days))} 天"
+            return f"{days:.2f} 天"
+        if v < 60:
+            return f"{v:.3f} s"
+        m, s = divmod(v, 60)
+        if m < 60:
+            return f"{int(m)}:{s:06.3f}"
+        h, m = divmod(int(m), 60)
+        return f"{h}:{int(m):02d}:{s:06.3f}"
+    return _fmt_value(v)
+
+# ---------------------------------------------------------------- 数据层
+@dataclass
+class Series:
+    """一条曲线。"""
+
+    key: str
+    uid: str
+    idx: int
+    name: str
+    y: np.ndarray
+    color: str = _DEFAULT_COLOR
+    # 自定义图例名（"更改曲线"里逐条改）："" = 用列名。只影响图例文字，
+    # 不改曲线的列名/数据组归属，导出仍按原列名。
+    legend: str = ""
+    # 线型（solid/dash/dot/…）：默认实线，可经工作区右键逐条改
+    lstyle: str = "solid"
+    # 数据点标记形状（见 MARKER_STYLES）。"" = 还没定，载入后由
+    # _assign_colors 按同一份数据内不重样的顺序补上（像颜色一样逐条区分）。
+    mark: str = ""
+    # 这条曲线自己的横轴列（"更改曲线"里逐行选）。None = 跟随子图；
+    # "" = 用该文件自动识别的时间列；"\x00index" = 行号；其余是列名。
+    xsel: str | None = None
+    # 有效值的上下界，载入时算一次。工作区树的 tooltip 每次重建都要显示范围，
+    # 原来在那里现算 nanmin/nanmax：几十列 × 上万行，一勾一选就白扫一遍。
+    lo: float = 0.0
+    hi: float = 0.0
+
+    def __len__(self) -> int:
+        return int(self.y.size)
+
+
+@dataclass
+class Group:
+    """一个数据文件对应的曲线组。"""
+
+    uid: str
+    path: str
+    short: str                          # 文件名（去扩展名）
+    rows: int = 0                       # 数据行数（首列可能是文本，不能靠 num[0] 取长度）
+    tag: str = ""                       # 界面显示名（剥掉公共前缀后）
+    header: list[str] = field(default_factory=list)
+    num: list[np.ndarray | None] = field(default_factory=list)
+    times: dict[int, np.ndarray] = field(default_factory=dict)   # 日期列解析缓存
+    candidates: list[tuple[int, str]] = field(default_factory=list)   # 单调列：自动挑轴的候选
+    x_any: list[tuple[int, str]] = field(default_factory=list)        # 全部可当横轴的列
+    x_idx: int | None = None            # 默认横轴（自动识别的时间列）
+    x_kind: str = "index"               # index | value | time
+    x_label: str = "序号"
+    # "data"=来自文件；"spectrum"=由频谱分析生成（不能再被频谱一次）
+    kind: str = "data"
+    series: list[Series] = field(default_factory=list)
+    skipped: int = 0
+    # 工作区里给这组数据选的"统一横轴"（列名；X_AUTO=跟随自动时间列）。
+    # 改它等于把整组数据的 X 换掉：所有"没自定义横轴"的子图跟着变。
+    x_col: str = X_AUTO
+    # 用户新增的自定义数据：(列名, 表达式)，工程文件里按这个顺序重算
+    exprs: list[tuple[str, str]] = field(default_factory=list)
+    processed: list[dict] = field(default_factory=list)
+    streamed: bool = False      # 是否走了流式读取
+    # 宽表载入时用户选中的列（None = 全列）。随工程保存，重新载入时免弹框、
+    # 且列选择不丢（优化项 M2）。保存时可据此判断该组是否曾做过列裁剪。
+    kept_columns: list[str] | None = None
+    _xcache: dict = field(default_factory=dict, repr=False)
+
+    def _valid_mask(self, col: int, x: np.ndarray, kind: str,
+                    mask: np.ndarray | None) -> np.ndarray:
+        """xy()/gap_positions() 共用的有效行掩码（优化项 #20）。"""
+        a = self.num[col]
+        m = np.isfinite(a)
+        if kind != "index":
+            m &= np.isfinite(x)
+        if mask is not None and mask.size == a.size:
+            m &= mask
+        return m
+
+    # -- 横轴 ----------------------------------------------------------
+    def x_arr(self, x_idx: int | None) -> tuple[np.ndarray, str, str]:
+        """取横轴数组，按列缓存（换轴频繁，避免每次重新解析日期列）。"""
+        got = self._xcache.get(x_idx)
+        if got is None:
+            got = x_values(self, x_idx)
+            self._xcache[x_idx] = got
+        return got
+
+    def xy(self, col: int, x_idx: int | None,
+           mask: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """取第 col 列在当前横轴下的 (x, y)，两侧非有限值的行一起剔除。"""
+        x, kind, _ = self.x_arr(x_idx)
+        a = self.num[col]
+        if a is None:
+            return np.empty(0), np.empty(0)
+        m = self._valid_mask(col, x, kind, mask)
+        return x[m], a[m]
+
+    def gap_positions(self, col: int, x_idx: int | None,
+                      mask: np.ndarray | None = None) -> np.ndarray | None:
+        """筛选在数据里"挖掉"的区段，相对于 xy() 返回数组的断点下标。"""
+        if mask is None or mask.all():
+            return None
+        x, kind, _ = self.x_arr(x_idx)
+        a = self.num[col]
+        if a is None:
+            return None
+        m = self._valid_mask(col, x, kind, mask)
+        idx = np.flatnonzero(m)
+        if idx.size < 2:
+            return None
+        gaps = np.flatnonzero(np.diff(idx) > 1) + 1
+        return gaps if gaps.size else None
+
+
+def _color_for(name: str) -> str:
+    """按列名取色：同一列名在不同文件里颜色一致，方便跨文件对比。
+
+    调色板取"当前主题"的（cvtheme.current_palette()），不能用 import 时的
+    快照——否则切主题后新载入的曲线还会用上一套主题的颜色。
+    """
+    pal = cvtheme.current_palette()
+    return pal[zlib.crc32(name.lower().encode("utf-8")) % len(pal)]
+
+
+def _pick_default_x(cands: list[tuple[int, str]], header: list[str]) -> int | None:
+    """默认 X 轴：优先时间味儿的列名，其次第一个候选。"""
+    if not cands:
+        return None
+    for kw in ("systime", "gpstime", "timestamp", "utctime", "time", "utc"):
+        for i, _ in cands:
+            if kw in header[i].lower():
+                return i
+    return cands[0][0]
+
+
+def x_date_only(g: Group, idx: int | None) -> bool:
+    """该横轴列是不是纯日期（解析出来全落在 UTC 零点）。"""
+    if idx is None or idx not in g.times:
+        return False
+    t = g.times[idx]
+    fin = t[np.isfinite(t)]
+    return fin.size >= 2 and bool(np.all(np.mod(fin, 86400.0) == 0.0))
+
+
+def x_values(g: Group, idx: int | None) -> tuple[np.ndarray, str, str]:
+    """取某一列的 X 值，返回 (数组, kind, 轴标签)。"""
+    if idx is None:
+        return np.arange(g.rows, dtype=np.float64), "index", "序号"
+    if idx in g.times:
+        return g.times[idx], "time", g.header[idx]
+    a = g.num[idx]
+    if a is None:
+        return np.arange(g.rows, dtype=np.float64), "index", "序号"
+    name = g.header[idx] if idx < len(g.header) else ""
+    if _is_bj_time_col(name):
+        # 北京时间列不要求单调：打包时刻跨零点会从 235959 跳回 000001，
+        # 单调性判断会把它当成"不能当时轴"；_tod_to_epoch 自己会补一天。
+        t = _bj_time_array(a)
+        if np.isfinite(t).any():
+            return t, "time", name
+    return a, "value", name
+
+
+def resolve_x(g: Group, sel: str) -> int | None:
+    """把子图的横轴选择解析成该文件的列下标。找不到就退回文件默认横轴。"""
+    if sel == X_INDEX:
+        return None
+    if not sel:
+        sel = getattr(g, "x_col", X_AUTO)
+    if not sel:
+        return g.x_idx
+    for i, n in g.x_any:
+        if n == sel:
+            return i
+    return g.x_idx
+
+
+def set_group_x(g: Group, sel: str) -> bool:
+    """设置该组数据的统一横轴（列名；"" 退回自动时间列）。返回是否真的变了。"""
+    sel = sel or X_AUTO
+    if sel and sel != X_INDEX and not any(n == sel for _i, n in g.x_any):
+        return False
+    if sel == g.x_col:
+        return False
+    g.x_col = sel
+    return True
+
+
+def group_x_choices(g: Group) -> list[tuple[str, str]]:
+    """工作区里"统一横轴"可选的值：(显示名, 选择值)。"""
+    # 叫"该文件默认横轴"而不是"时间列"：文件若指定过统一横轴，"" 解析出来
+    # 就是那一列，不一定是时间列。
+    out: list[tuple[str, str]] = [("自动（该文件默认横轴）", X_AUTO),
+                                  ("序号（行号）", X_INDEX)]
+    out.extend((n, n) for _i, n in g.x_any)
+    return out
+
+
+def group_x_label(g: Group) -> str:
+    """该组当前统一横轴的人类可读名字（树里作 tooltip）。"""
+    sel = getattr(g, "x_col", X_AUTO)
+    if not sel:
+        _, kind, label = x_values(g, g.x_idx)
+        return f"自动：{label}" + ("（北京时间）" if kind == "time" and _is_bj_time_col(label) else "")
+    if sel == X_INDEX:
+        return "序号"
+    return sel
+
+
+def build_series(g: Group) -> None:
+    """重建该组的曲线列表（只挑可用列，不涉及横轴）。"""
+    g.skipped = 0
+    g.series = []
+    for i, a in enumerate(g.num):
+        if a is None:
+            continue
+        fin = np.isfinite(a)
+        if not fin.any():
+            continue
+        vals = a[fin]
+        # 常量列判断（CONST_UNIQUE_MAX=1）：所有值相等即跳过。
+        # 用 min/max 等价替代 np.unique 的全排序，大文件每列省一次 O(n log n)。
+        if vals.min() == vals.max():
+            g.skipped += 1
+            continue
+        g.series.append(
+            Series(
+                key=f"{g.uid}/{i}", uid=g.uid, idx=i,
+                name=g.header[i], y=a, color=_color_for(g.header[i]),
+                lo=float(vals.min()), hi=float(vals.max()),
+            )
+        )
+
+
+def _assemble_group(uid: str, path: str, short: str, header: list[str],
+                    num_flags: list[bool], time_flags: list[bool],
+                    buckets: list[list[float]], nrows: int) -> Group | None:
+    """把逐列解析结果组装成 Group，并选默认 X。流式/文本/xlsx 共用。"""
+    ncol = len(header)
+    num: list[np.ndarray | None] = [None] * ncol
+    times: dict[int, np.ndarray] = {}
+    for i in range(ncol):
+        if num_flags[i]:
+            arr = np.asarray(buckets[i], dtype=float)
+            if arr.size == nrows:
+                num[i] = arr
+        elif time_flags[i]:
+            arr = np.asarray(buckets[i], dtype=float)
+            if arr.size == nrows:
+                times[i] = arr
+    if not any(a is not None for a in num):
+        return None
+    g = Group(uid=uid, path=path, short=short, rows=nrows,
+              header=header, num=num, times=times, streamed=True)
+    for i in range(ncol):
+        if num[i] is not None:
+            if _looks_monotonic(num[i]):
+                g.candidates.append((i, header[i]))
+        elif i in times:
+            g.candidates.append((i, f"{header[i]}（日期）"))
+    g.x_idx = _pick_default_x(g.candidates, header)
+    date_label = {i: n for i, n in g.candidates if i in g.times}
+    for i in range(ncol):
+        if i in g.times:
+            g.x_any.append((i, date_label.get(i, f"{header[i]}（日期）")))
+        elif num[i] is not None:
+            g.x_any.append((i, header[i]))
+    build_series(g)
+    if not g.series:
+        return None
+    g._xcache[g.x_idx] = x_values(g, g.x_idx)
+    g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
+    g.x_col = X_AUTO
+    return g
+
+# ---------------------------------------------------------------- 建组与流式读取
+def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Group | None:
+    """大文本文件的流式读取：样本判表头/分隔符，逐行只落数值/时间列。
+
+    数值列不再保存整份字符串；解析失败（脏表头/多行引号等）返回 None，
+    由调用方回退到原来的整表读取。
+    """
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".xlsx", ".xlsm", ".xls"):
+        return None
+    try:
+        if os.path.getsize(path) < STREAM_MIN_BYTES:
+            return None
+        with open(path, "rb") as fh:
+            raw = fh.read(131072)
+    except OSError:
+        return None
+    if not raw:
+        return None
+    sample_text, enc = _guess_encoding(raw)
+    rows, delim = _split_text_rows_ex(sample_text)
+    if not rows:
+        return None
+    try:
+        header, body = _finalize_table(rows)
+    except ValueError:
+        return None
+    all_header = list(header)
+    keep_idx = [i for i, n in enumerate(all_header)
+                if keep is None or n in keep]
+    if not keep_idx:
+        return None
+    header = [all_header[i] for i in keep_idx]
+    ncol = len(header)
+    if ncol < 1:
+        return None
+    skip = len(rows) - len(body)
+    if skip < 0:
+        return None
+    sample_cols = [[(r[i] if i < len(r) else "") for r in body[:200]]
+                   for i in keep_idx]
+    num_flags = [_numeric_column(c) is not None for c in sample_cols]
+    time_flags = [False if num_flags[i] else (_time_column(sample_cols[i]) is not None)
+                  for i in range(ncol)]
+    if not any(num_flags):
+        return None
+    buckets: list[list[float]] = [[] for _ in range(ncol)]
+    nrows = 0
+    seen = 0
+    try:
+        with open(path, encoding=enc, errors="replace", newline="") as fh:
+            for line in fh:
+                if not line.strip() or line.lstrip().startswith(("#", "//")):
+                    continue
+                if seen < skip:
+                    seen += 1
+                    continue
+                cells = _split_line(line.rstrip("\r\n"), delim)
+                if not any(cells):
+                    continue
+                if len(cells) < ncol:
+                    cells += [""] * (ncol - len(cells))
+                for j, i in enumerate(keep_idx):
+                    cell = cells[i] if i < len(cells) else ""
+                    if num_flags[j]:
+                        v = _as_float(cell)
+                        buckets[j].append(np.nan if v is None else float(v))
+                    elif time_flags[j]:
+                        v = _parse_time(cell)
+                        buckets[j].append(np.nan if v is None else float(v))
+                nrows += 1
+    except (OSError, UnicodeError):
+        return None
+    if nrows < 2:
+        return None
+    base = os.path.basename(path)
+    short = os.path.splitext(base)[0]
+    return _assemble_group(uid, path, short, header, num_flags,
+                           time_flags, buckets, nrows)
