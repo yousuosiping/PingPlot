@@ -16,7 +16,15 @@ import cvtheme
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QIcon, QImage, QPainter, QPen,
                            QPixmap)
-from PySide6.QtWidgets import QDialogButtonBox, QWidget
+from PySide6.QtWidgets import QDialogButtonBox, QPushButton, QWidget
+
+# SVG 矢量导出依赖 QtSvg；万一环境缺模块，栅格导出不受影响，只是少一个格式。
+try:
+    from PySide6.QtSvg import QSvgGenerator
+    HAVE_SVG = True
+except ImportError:            # pragma: no cover
+    QSvgGenerator = None       # type: ignore[assignment]
+    HAVE_SVG = False
 
 # ---------------------------------------------------------------- 主题色（会刷新）
 # 显式逐个赋值而不是 globals().update()：linter 才看得见这些名字。
@@ -295,3 +303,27 @@ BOX_OUT = 1.0
 # 独立 Y 轴曲线映射进左轴时，上下各留的余量（占左轴范围的比例）。给 0 会让
 # 峰谷正好压在绘图区上下边界上，看着像被裁掉了。
 INDEP_INSET = 0.04
+
+
+# ---------------------------------------------------------------- 布局常量
+# 子图布局上限
+MAX_ROWS = 8
+MAX_COLS = 8
+
+# 联动固定为"横轴同步"
+LINK_MODE_X = 1
+
+
+
+def _restyle_glyph_buttons(root: QWidget, color: str) -> None:
+    """把 root 下所有自绘小图标的按钮按新前景色重画。
+
+    图标是 QPainter 画的位图，颜色在 setIcon 那一刻就固定了：浅色主题的近黑
+    箭头换到暗色主题上等于消失了，必须重画一遍。
+    """
+    for btn in root.findChildren(QPushButton):
+        kind = btn.property("glyphKind")
+        if not kind:
+            continue
+        size = btn.iconSize().width() or 16
+        btn.setIcon(_glyph_icon(str(kind), size, color))

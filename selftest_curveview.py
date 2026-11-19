@@ -27,6 +27,7 @@ import curveview as cv
 import cvi18n as i18n
 import cvdialogs as cvd
 import cvcanvas as cvc
+import cvplot as cvp
 
 # 自测里不要弹“保存/恢复”框，也不写 recovery 文件
 cv.ASK_BEFORE_CLOSE = False
@@ -46,6 +47,20 @@ def check(name, cond, detail=""):
     print(("  PASS  " if cond else "  FAIL  ") + name + (f"  {detail}" if detail else ""))
     if not cond:
         fails.append(name)
+
+
+def patch(name, obj):
+    """把同名符号同时打到 curveview 和它下沉的模块里。
+
+    `cv.X = ...` 只覆盖 curveview 自己的命名空间。功能实现下沉之后它读的是
+    那个模块的全局名（cvplot/cvdialogs/cvcanvas），补丁只打一边等于没打，
+    真对话框照样弹出、测试会卡在模态循环里。凡是要替换 Qt 对话框或常量，
+    都走这个函数，别再直接赋值。
+    """
+    setattr(cv, name, obj)
+    for _m in (cvp, cvd, cvc):
+        if hasattr(_m, name):
+            setattr(_m, name, obj)
 
 
 def tree_on(win):
@@ -684,12 +699,12 @@ class _FakeTitleDlg(cv.TitleDialog):
 
 
 try:
-    cv.TitleDialog = _FakeTitleDlg
+    patch("TitleDialog", _FakeTitleDlg)
     a.set_active(a.subplots[1])
     # 1) 三个标题一起改
     _dlg = _FakeTitleDlg("", "", "", "时间", "")
     _dlg._ret = ("惯导对比", "时间 (s)", "高度 (m)")
-    cv.TitleDialog = lambda *args, **_k: _dlg
+    patch("TitleDialog", lambda *args, **_k: _dlg)
     a.subplots[1]._ask_titles()
     sp_t = a.subplots[1]
     check("右键改名生效", sp_t.name == "惯导对比", sp_t.name)
@@ -720,7 +735,7 @@ try:
     # 2) 全部清空 = 回到自动（横轴用列名、纵轴不写、子图不写标题）
     _dlg2 = _FakeTitleDlg("", "", "", "时间", "")
     _dlg2._ret = ("", "", "")
-    cv.TitleDialog = lambda *args, **_k: _dlg2
+    patch("TitleDialog", lambda *args, **_k: _dlg2)
     a.subplots[1]._ask_titles()
     sp_t = a.subplots[1]
     check("清空标题后图上不写字",
@@ -738,7 +753,7 @@ try:
           abs(sp_t.canvas.getPlotItem().vb.sceneBoundingRect().top() - cv.BOX_OUT * 2) < 1.01,
           f"{sp_t.canvas.getPlotItem().vb.sceneBoundingRect().top()}")
 finally:
-    cv.TitleDialog = orig_titledlg
+    patch("TitleDialog", orig_titledlg)
 
 a.subplots[1].set_style(cv.PlotStyle(font_size=150, grid="y", log_y=False))
 a.set_active(a.subplots[1])
@@ -5439,10 +5454,9 @@ try:
             return "sub"
 
     _RealMax = cv.MARK_POINT_MAX
-    cv.StyleDialog = _AutoStyle
-    # 画布已搬到 cvcanvas，它读自己模块的名字；两边一起改才真的"超限"
-    cv.MARK_POINT_MAX = 0
-    cvc.MARK_POINT_MAX = 0
+    # StyleDialog 与 MARK_POINT_MAX 分居 cvdialogs / cvcanvas，按名字一起打
+    patch("StyleDialog", _AutoStyle)
+    patch("MARK_POINT_MAX", 0)
     w65.open_style_dialog(w65.area().active)
     app.processEvents()
     _sp65s = w65.area().active
@@ -5459,14 +5473,13 @@ try:
     check("超限时图例仍记得形状（样例照样画）",
           all(getattr(it, "_legend_mark", None)
               for it in _sp65s.canvas._curves.values()), "")
-    cv.MARK_POINT_MAX = _RealMax
-    cvc.MARK_POINT_MAX = _RealMax
+    patch("MARK_POINT_MAX", _RealMax)
     _sp65s.canvas._sync_mark_budget()
     _sym_back = [it.opts.get("symbol")
                  for it in _sp65s.canvas._curves.values()]
     check("上限恢复后标记自己回来", all(s is not None for s in _sym_back),
           str(_sym_back))
-    cv.StyleDialog = _RealStyle
+    patch("StyleDialog", _RealStyle)
     dlg65.deleteLater()
     w65.close()
     w65.deleteLater()
@@ -6600,6 +6613,18 @@ try:
     cvtheme.set_current("light")
     check("cvcanvas 的主题色随切换刷新", _cv_dark != cvc.PLOT_BG,
           f"{_cv_dark} -> {cvc.PLOT_BG}")
+    # ⑤ 外壳层下沉后：子图/绘图区/[3D/频谱]来自 cvplot，主题色同样要跟着切
+    check("SubPlot/PlotArea 来自 cvplot（同一对象）",
+          cv.SubPlot is cvp.SubPlot and cv.PlotArea is cvp.PlotArea
+          and cv.Curve3DView is cvp.Curve3DView, "")
+    cvtheme.set_current("dark")
+    _cvv_dark = (cvp.PLOT_BG, cvp.EVENT_COLOR)
+    cvtheme.set_current("light")
+    check("cvplot 的主题色随切换刷新",
+          _cvv_dark[0] != cvp.PLOT_BG and _cvv_dark[1] != cvp.EVENT_COLOR,
+          f"{_cvv_dark} -> {(cvp.PLOT_BG, cvp.EVENT_COLOR)}")
+    cvtheme.set_current(_o73)
+    cv.apply_theme(_o73, QApplication.instance(), None)
 except Exception as exc:      # pragma: no cover - 出问题要看得到
     check("模块分层检查未抛异常", False, repr(exc))
 
