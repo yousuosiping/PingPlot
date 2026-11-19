@@ -120,7 +120,7 @@ class TreeControllerMixin:
                     sp.visible.clear()
                     sp.hidden_keys.clear()
                     sp.canvas.clear_data()
-                    sp.canvas.set_x_axis("index", "序号")
+                    sp.canvas.set_x_axis("index", i18n.tr("x.index_label"))
 
     def clear_all(self) -> None:
         """清空整个工作区（数据、色板、所有子图）。"""
@@ -135,14 +135,14 @@ class TreeControllerMixin:
                 sp.hidden_keys.clear()
                 sp.indep_keys.clear()
                 sp.canvas.clear_data()
-                sp.canvas.set_x_axis("index", "序号")
+                sp.canvas.set_x_axis("index", i18n.tr("x.index_label"))
         self.tree.clear()
         self.btn_fold.setEnabled(False)
         self._readout.setText("—")
         self.setWindowTitle(APP_TITLE)
         self._refresh_files()
         self._mark_dirty()
-        self._flash("工作区已清空", 4000)
+        self._flash(i18n.tr("tree.cleared"), 4000)
 
     def _rebuild_tree(self) -> None:
         """树上的勾选状态始终等于「当前活动子图」的可见集合。"""
@@ -155,15 +155,16 @@ class TreeControllerMixin:
             self.tree.clear()
             for g in self._groups:
                 arrow = "▸" if self._ws_folded else "▾"
-                top = QTreeWidgetItem([i18n.t(f"{arrow} {g.tag}  ({len(g.series)} 列)")])
+                top = QTreeWidgetItem([i18n.tr("tree.group", arrow=arrow, tag=g.tag,
+                                               n=len(g.series))])
                 top.setFlags(top.flags() & ~Qt.ItemIsUserCheckable)
                 top.setData(0, Qt.UserRole, ("group", g.uid))
-                top.setToolTip(0, f"{g.path}\n双击展开/收起该组")
+                top.setToolTip(0, i18n.tr("tree.group_tip", path=g.path))
                 f = top.font(0)
                 f.setBold(True)
                 top.setFont(0, f)
-                top.setToolTip(0, f"{g.path}\nX 轴：{group_x_label(g)}\n"
-                                   "右键可改 X 轴数据列；双击展开/收起")
+                top.setToolTip(0, i18n.tr("tree.group_x_tip", path=g.path,
+                                           x=group_x_label(g)))
                 self.tree.addTopLevelItem(top)
                 # 不单列"X 轴数据列"提示行：直接把被选作 X 轴的那一列图标
                 # 画成"色块 + X"，标记不显眼但一眼能认出来。
@@ -178,10 +179,8 @@ class TreeControllerMixin:
                     ch.setFlags(ch.flags() | Qt.ItemIsUserCheckable)
                     ch.setData(0, Qt.UserRole, ("series", s.key))
                     ch.setCheckState(0, Qt.Checked if s.key in vis else Qt.Unchecked)
-                    ch.setToolTip(
-                        0,
-                        f"{len(s)} 点，范围 {s.lo:.6g} ~ {s.hi:.6g}",
-                    )
+                    ch.setToolTip(0, i18n.tr("tree.series_tip", n=len(s),
+                                              lo=f"{s.lo:.6g}", hi=f"{s.hi:.6g}"))
                     pm = QPixmap(14, 14)
                     pm.fill(QColor(s.color))
                     if s.idx == x_idx:
@@ -199,7 +198,7 @@ class TreeControllerMixin:
                         painter.drawLine(11, 11, 8, 9)
                         painter.drawLine(11, 11, 8, 13)
                         painter.end()
-                        ch.setToolTip(0, ch.toolTip(0) + "\n当前用作 X 轴（右键组名可改）")
+                        ch.setToolTip(0, ch.toolTip(0) + i18n.tr("tree.x_mark_tip"))
                     ch.setIcon(0, QIcon(pm))
                     top.addChild(ch)
                 top.setExpanded(not self._ws_folded)
@@ -219,7 +218,7 @@ class TreeControllerMixin:
             return
         items = group_x_choices(g)
         dlg = AxisDialog(items, getattr(g, "x_col", X_AUTO), self)
-        dlg.setWindowTitle(f"X 轴数据列 — {g.tag}")
+        dlg.setWindowTitle(i18n.tr("tree.x_axis_title", tag=g.tag))
         if dlg.exec() == QDialog.Accepted:
             self._set_group_x(uid, dlg.selected)
 
@@ -229,11 +228,10 @@ class TreeControllerMixin:
         if g is None or not set_group_x(g, sel):
             return
         if sel == X_AUTO:
-            self._flash(f"{g.tag}：横轴恢复为自动时间列", 5000)
+            self._flash(i18n.tr("tree.x_auto_restored", tag=g.tag), 5000)
         else:
-            self._flash(f"{g.tag}：横轴 = {group_x_label(g)}"
-                        + ("（北京时间，按 hh:mm:ss 显示）" if _is_bj_time_col(sel) else ""),
-                        5000)
+            key = ("tree.x_set_bj" if _is_bj_time_col(sel) else "tree.x_set")
+            self._flash(i18n.tr(key, tag=g.tag, label=group_x_label(g)), 5000)
         for a in self.areas():
             if g not in a._groups:
                 continue
@@ -253,14 +251,16 @@ class TreeControllerMixin:
         if g is None:
             return
         arrow = "▾" if item.isExpanded() else "▸"
-        item.setText(0, i18n.t(f"{arrow} {g.tag}  ({len(g.series)} 列)"))
+        item.setText(0, i18n.tr("tree.group", arrow=arrow, tag=g.tag,
+                                     n=len(g.series)))
 
     def _toggle_fold_all(self) -> None:
         """一键折叠 / 展开工作区里所有文件分组。"""
         self._ws_folded = not self._ws_folded
         # 动态设的文本要过 i18n.t()：否则 Show 过滤器之后才触发的折叠切换
         # 会把按钮文字写回中文，英文态残留（同树 item tooltip 的成因）。
-        self.btn_fold.setText(i18n.t("全部展开" if self._ws_folded else "全部折叠"))
+        self.btn_fold.setText(i18n.tr("tree.expand_all" if self._ws_folded
+                                       else "tree.collapse_all"))
         for i in range(self.tree.topLevelItemCount()):
             self.tree.topLevelItem(i).setExpanded(not self._ws_folded)
 
@@ -327,7 +327,8 @@ class TreeControllerMixin:
         self._hl_owner = sp
         if sp is not None:
             sp.canvas.set_highlight(self._hl_key)
-        self._flash(f"高亮：{item.text(0)}（再双击取消）" if self._hl_key else "", 2500)
+        self._flash(i18n.tr("tree.highlight", name=item.text(0))
+                    if self._hl_key else "", 2500)
 
     def _build_tree_menu(self, pos) -> QMenu | None:
         """工作区右键菜单（构建与弹出分开：测试可以只建菜单、不弹模态框）。"""
@@ -337,15 +338,15 @@ class TreeControllerMixin:
             return None
         menu = QMenu(self)
         if item is None:
-            menu.addAction("清空整个工作区…", self._ask_clear_all)
+            menu.addAction(i18n.tr("tree.menu.clear"), self._ask_clear_all)
             return menu
         if data and data[0] == "group":
             g = self._group_by_uid(data[1])
-            menu.addAction("重新载入该文件", lambda: self.reload_group(g))
-            menu.addAction("自定义数据…", lambda: self.open_derived_dialog(g))
-            menu.addAction("设置 X 轴数据列…", lambda: self._ask_group_x(data[1]))
-            menu.addAction("从工作区移除该文件", lambda: self.remove_group(data[1]))
-            act = menu.addAction("恢复为自动时间列",
+            menu.addAction(i18n.tr("tree.menu.reload"), lambda: self.reload_group(g))
+            menu.addAction(i18n.tr("tree.menu.derived"), lambda: self.open_derived_dialog(g))
+            menu.addAction(i18n.tr("tree.menu.set_x"), lambda: self._ask_group_x(data[1]))
+            menu.addAction(i18n.tr("tree.menu.remove"), lambda: self.remove_group(data[1]))
+            act = menu.addAction(i18n.tr("tree.menu.auto_x"),
                                  lambda: self._set_group_x(data[1], X_AUTO))
             act.setEnabled(g is not None and getattr(g, "x_col", X_AUTO) != X_AUTO)
             return menu
@@ -353,7 +354,7 @@ class TreeControllerMixin:
 
     def _ask_clear_all(self) -> None:
         if QMessageBox.question(
-            self, "清空工作区", "移除全部已载入的数据？",
+            self, i18n.tr("tree.clear_title"), i18n.tr("tree.clear_ask"),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         ) == QMessageBox.Yes:
             self._record_undo()
@@ -370,7 +371,7 @@ class TreeControllerMixin:
         if menu is None:
             return
         act = menu.exec(self.tree.viewport().mapToGlobal(pos))
-        if act is not None and act.text() == "清空整个工作区…":
+        if act is not None and act.text() == i18n.tr("tree.menu.clear"):
             self._ask_clear_all()
 
     def _edit_curve_style(self, key: str) -> None:

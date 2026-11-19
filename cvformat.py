@@ -133,4 +133,5 @@ def _timeish(name: str) -> bool:
     s = (name or "").strip().lower()
     if s in ("t", "s", "sec", "secs", "second", "seconds"):
         return True
-    return any(k in s for k in ("time", "时间", "秒"))
+    _TIME_WORDS = ("time", chr(0x65F6) + chr(0x95F4), chr(0x79D2))
+    return any(k in s for k in _TIME_WORDS)

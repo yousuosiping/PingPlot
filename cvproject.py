@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import cvi18n as i18n
 from dataclasses import asdict, fields
 from typing import TYPE_CHECKING
 
@@ -204,12 +205,12 @@ class ProjectStoreMixin:
     def save_project(self, path: str | None = None) -> str | None:
         """把文件列表 + 布局 + 数据范围 + AB 区间 + 颜色线型存成工程文件。"""
         if not self._groups:
-            self._flash("还没有数据可存", 5000)
+            self._flash(i18n.tr("proj.no_data"), 5000)
             return None
         if path is None:
             base = os.path.join(self._last_export_dir, "curveview.cvproj.json")
             path, _ = QFileDialog.getSaveFileName(
-                self, "保存绘图设置", base, "曲线工程 (*.json);;所有文件 (*)")
+                self, i18n.tr("proj.save_title"), base, i18n.tr("proj.filter"))
             if not path:
                 return None
         if not path.lower().endswith(".json"):
@@ -218,13 +219,13 @@ class ProjectStoreMixin:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(self._project_dict(), f, ensure_ascii=False, indent=2)
         except OSError as e:
-            self._flash(f"保存失败：{e}", 8000)
+            self._flash(i18n.tr("proj.save_failed", exc=e), 8000)
             return None
         self._project_path = path
         self._last_export_dir = os.path.dirname(path)
         self._dirty = False
         cvconfig.remove_recovery()
-        self._flash(f"绘图设置已保存：{os.path.basename(path)}", 6000)
+        self._flash(i18n.tr("proj.saved", name=os.path.basename(path)), 6000)
         return path
 
     def _reset_for_project(self) -> None:
@@ -422,15 +423,15 @@ class ProjectStoreMixin:
         """载入工程：重新读数据文件，再把布局/范围/AB/颜色线型还原。"""
         if path is None:
             path, _ = QFileDialog.getOpenFileName(
-                self, "载入绘图设置", self._last_export_dir,
-                "曲线工程 (*.json);;所有文件 (*)")
+                self, i18n.tr("proj.load_title"), self._last_export_dir,
+                i18n.tr("proj.filter"))
             if not path:
                 return False
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
         except (OSError, ValueError) as e:
-            self._flash(f"载入失败：{e}", 8000)
+            self._flash(i18n.tr("proj.load_failed", exc=e), 8000)
             return False
         raw_files = [p for p in (data.get("files") or []) if p]
         missing = [p for p in raw_files
@@ -438,7 +439,7 @@ class ProjectStoreMixin:
         if missing:
             if relocate_dir is None:
                 relocate_dir = QFileDialog.getExistingDirectory(
-                    self, "数据文件已移动，请选择新的数据目录",
+                    self, i18n.tr("proj.relocate_prompt"),
                     os.path.dirname(path))
             if relocate_dir and os.path.isdir(relocate_dir):
                 found = {}
@@ -450,10 +451,10 @@ class ProjectStoreMixin:
                     data = self._replace_paths(data, found)
                     raw_files = [found.get(os.path.normcase(os.path.abspath(p)), p)
                                  for p in raw_files]
-                    self._flash(f"已重新定位 {len(found)} 个数据文件", 6000)
+                    self._flash(i18n.tr("proj.relocated_n", n=len(found)), 6000)
         files = [p for p in raw_files if p and os.path.exists(p)]
         if not files:
-            self._flash("工程文件里记的数据文件都不在了", 9000)
+            self._flash(i18n.tr("proj.data_missing"), 9000)
             return False
         self._last_export_dir = os.path.dirname(path)
         self._project_path = path
@@ -481,5 +482,5 @@ class ProjectStoreMixin:
             self._loading = False
         self._dirty = False
         cvconfig.remove_recovery()
-        self._flash(f"已载入绘图设置：{os.path.basename(path)}", 7000)
+        self._flash(i18n.tr("proj.loaded", name=os.path.basename(path)), 7000)
         return True

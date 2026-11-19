@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import time
 
 import numpy as np
+import cvi18n as i18n
 import pyqtgraph as pg
 from pyqtgraph.graphicsItems.LegendItem import ItemSample as _LegendSample
 from pyqtgraph.graphicsItems.ScatterPlotItem import drawSymbol as _draw_symbol
@@ -1067,7 +1068,7 @@ class PlotCanvas(pg.PlotWidget):
         kw = getattr(self, "_label_kw", {})
         show = self._style.axis_labels
         if self._stacked:
-            left = "归一化（堆叠）" if show else ""
+            left = i18n.tr("plot.stacked_norm") if show else ""
         else:
             left = self._style.y_label if show else ""
         if self._ytitle:
@@ -1090,7 +1091,7 @@ class PlotCanvas(pg.PlotWidget):
     def auto_axis_titles(self) -> tuple[str, str]:
         """当前自动算出来的 (横轴标题, 纵轴标题)：对话框里做占位提示用。"""
         if self._stacked:
-            left = "归一化（堆叠）"
+            left = i18n.tr("plot.stacked_norm")
         else:
             left = self._style.y_label or ""
         return self._xlabel or "", left
@@ -1273,11 +1274,8 @@ class PlotCanvas(pg.PlotWidget):
         if not ok:
             win = self.window()
             if hasattr(win, "_flash"):
-                win._flash(
-                    f"当前视野约 {n:,} 个点，超过标记上限 "
-                    f"{MARK_POINT_MAX:,}，已暂时隐藏数据点标记（放大后自动恢复）",
-                    6000,
-                )
+                win._flash(i18n.tr("hint.marks_budget", n=f"{n:,}",
+                                  max=f"{MARK_POINT_MAX:,}"), 6000)
 
     def y_view(self) -> tuple[float, float]:
         """当前纵轴显示范围：改样式前存一下，改完原样还回去。"""
@@ -1744,7 +1742,8 @@ class PlotCanvas(pg.PlotWidget):
         if hasattr(w, "_record_undo"):
             w._record_undo()
         text, ok = QInputDialog.getText(
-            w, "编辑文字标注", "文字：", text=entry["ann"].text)
+            w, i18n.tr("dlg.annotation.edit"), i18n.tr("dlg.annotation.prompt"),
+            text=entry["ann"].text)
         if ok and text.strip():
             self.set_annotation_text(entry, text)
 
@@ -1846,7 +1845,7 @@ class PlotCanvas(pg.PlotWidget):
             self.mark_extremes()
 
     def _ann_html(self, ann: Annotation) -> str:
-        label = (ann.text or "标注").replace("\n", "<br>")
+        label = (ann.text or i18n.tr("btn.annotation")).replace("\n", "<br>")
         size = max(8, int(round(self.eff_font_pt() - 1)))
         # 文字色若在当前画布底上读不清（暗色主题里的近黑标注），自动换成前景色
         return (f"<span style='color:{_readable_ink(ann.color)}; "

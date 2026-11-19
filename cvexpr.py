@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import ast
+import cvi18n as i18n
 import keyword
 from typing import TYPE_CHECKING
 
@@ -31,7 +32,7 @@ def _eval_derived(g: Group, expr: str) -> np.ndarray:
     """把用户表达式算成与 g.rows 等长的数组（受限 AST，不执行任意代码）。"""
     expr = (expr or "").strip()
     if not expr:
-        raise ValueError("表达式为空")
+        raise ValueError(i18n.tr("expr.empty"))
     ns: dict[str, object] = {}
     for i, name in enumerate(g.header):
         arr = g.num[i] if i < len(g.num) else None
@@ -41,7 +42,7 @@ def _eval_derived(g: Group, expr: str) -> np.ndarray:
     def col(name: str):
         i = next((i for i, h in enumerate(g.header) if h == name), None)
         if i is None or g.num[i] is None:
-            raise ValueError(f"没有数值列：{name}")
+            raise ValueError(i18n.tr("expr.no_column", name=name))
         return g.num[i]
 
     def xbase() -> np.ndarray:
@@ -96,22 +97,22 @@ def _eval_derived(g: Group, expr: str) -> np.ndarray:
     tree = ast.parse(expr, mode="eval")
     for node in ast.walk(tree):
         if not isinstance(node, _EXPR_NODES):
-            raise ValueError(f"表达式里不允许：{type(node).__name__}")
+            raise ValueError(i18n.tr("expr.not_allowed", node=type(node).__name__))
         if isinstance(node, ast.Call):
             if not isinstance(node.func, ast.Name) or node.func.id not in funcs:
-                raise ValueError("只能调用 sin/cos/col/deriv/smooth 等内置函数")
+                raise ValueError(i18n.tr("expr.only_builtins"))
     try:
-        val = eval(compile(tree, "<表达式>", "eval"),
+        val = eval(compile(tree, "<expression>", "eval"),
                    {"__builtins__": {}}, {**ns, **funcs})
     except ValueError:
         raise
     except Exception as exc:            # noqa: BLE001
-        raise ValueError(f"表达式算不了：{exc}") from exc
+        raise ValueError(i18n.tr("expr.eval_failed", exc=exc)) from exc
     arr = np.asarray(val, dtype=float)
     if arr.ndim == 0:
         arr = np.full(g.rows, float(arr))
     if arr.shape != (g.rows,):
-        raise ValueError(f"结果长度 {arr.shape} 与数据行数 {g.rows} 不一致")
+        raise ValueError(i18n.tr("expr.length_mismatch", shape=arr.shape, rows=g.rows))
     return arr
 
 

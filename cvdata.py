@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import os
+import cvi18n as i18n
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -157,7 +158,7 @@ def _unique_header(names: list[str], width: int) -> list[str]:
         s = _clean_cell(names[i]) if i < len(names) else ""
         s = s.strip("\"'").strip()
         if not s or s.casefold() in _NULL_TOKENS:
-            s = f"列{i + 1}"
+            s = i18n.tr("hdr.column", n=i + 1)
         key = s.casefold()
         if key in seen:
             seen[key] += 1
@@ -176,7 +177,7 @@ def _finalize_table(rows: list[list[str]]) -> tuple[list[str], list[list[str]]]:
     while len(rows) > 1 and sum(1 for c in rows[0] if c) <= 1:
         rows.pop(0)
     if not rows:
-        raise ValueError("文件里没有可用的表格数据")
+        raise ValueError(i18n.tr("err.data.no_table"))
     widths = [len(r) for r in rows]
     maxw = max(widths)
     # 表头前的"设备/导出时间"这类杂行通常只有一列：从第一行够宽的地方开始
@@ -190,13 +191,13 @@ def _finalize_table(rows: list[list[str]]) -> tuple[list[str], list[list[str]]]:
         rows = [r[:width] for r in rows]
 
     if _row_is_data(rows[0]):
-        header = [f"列{i + 1}" for i in range(width)]
+        header = [i18n.tr("hdr.column", n=i + 1) for i in range(width)]
         body = rows
     else:
         header = _unique_header(rows[0], width)
         body = rows[1:]
     if not body:
-        raise ValueError("只有表头，没有数据行")
+        raise ValueError(i18n.tr("err.data.header_only"))
     return header, body
 
 
@@ -291,7 +292,7 @@ def _xlsx_meta(path: str):
     with zipfile.ZipFile(path) as z:
         names = set(z.namelist())
         if "xl/workbook.xml" not in names:
-            raise ValueError(f"{os.path.basename(path)}：不是有效的 xlsx")
+            raise ValueError(i18n.tr("err.data.bad_xlsx", name=os.path.basename(path)))
         wb = ET.fromstring(z.read("xl/workbook.xml"))
         rels: dict[str, str] = {}
         rel_path = "xl/_rels/workbook.xml.rels"
@@ -366,7 +367,7 @@ def _xlsx_peek_header(path: str) -> tuple[list[str], str, int]:
                 return header, name, len(sheets)
             except ValueError:
                 continue
-    raise ValueError(f"{os.path.basename(path)}：工作簿里没有数据")
+    raise ValueError(i18n.tr("err.data.workbook_empty", name=os.path.basename(path)))
 
 
 def _time_column(cells: list[str]) -> np.ndarray | None:
@@ -397,15 +398,15 @@ def _read_table(path: str, keep: set[str] | None = None) -> tuple[list[str], lis
     """读任意支持的数据文件 → (表头, 数据行, 备注)；keep 为列裁剪集合。"""
     ext = os.path.splitext(path)[1].lower()
     if ext == ".xls":
-        raise ValueError(f"{os.path.basename(path)}：旧版 .xls 不支持，"
-                         "请另存为 .xlsx 或 CSV")
+        raise ValueError(i18n.tr("err.data.xls_unsupported",
+                                 name=os.path.basename(path)))
     with open(path, "rb") as fh:
         rows = _split_text_rows(_decode_bytes(fh.read()))
     header, body = _finalize_table(rows)
     if keep is not None:
         idx = [i for i, n in enumerate(header) if n in keep]
         if not idx:
-            raise ValueError("没有选择任何列")
+            raise ValueError(i18n.tr("err.data.no_columns"))
         header = [header[i] for i in idx]
         body = [[row[i] if i < len(row) else "" for i in idx] for row in body]
     return header, body, ""

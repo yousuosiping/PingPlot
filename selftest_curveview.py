@@ -7864,6 +7864,47 @@ try:
     i18n.LANG = "zh"
     check("同一 key 可切回中文",
           i18n.tr("main.status.undone") == "已撤销", "")
+    # P3-4 收口：全部生产模块（除 docstring）都不该再有裸中文字面量。
+    # cvi18n（旧词典）与 cvstrings（双语词表）按设计就是中文数据源；
+    # P4 删旧词典后 cvi18n 也会变成无中文字面量。
+    _mods87 = ["curveview.py"] + [
+        os.path.basename(p) for p in __import__("glob").glob(
+            os.path.join(os.path.dirname(_f87), "cv*.py"))
+        if os.path.basename(p) not in ("cvi18n.py", "cvstrings.py", "cvtheme.py")]
+    _left_all87 = []
+    _used_all87 = set()
+    for _fn in _mods87:
+        _t = _ast87.parse(open(os.path.join(os.path.dirname(_f87), _fn),
+                               encoding="utf-8").read())
+        _d = set()
+        for _n in _ast87.walk(_t):
+            if isinstance(_n, (_ast87.Module, _ast87.FunctionDef,
+                               _ast87.AsyncFunctionDef, _ast87.ClassDef)) and _n.body:
+                _b = _n.body[0]
+                if (isinstance(_b, _ast87.Expr)
+                        and isinstance(_b.value, _ast87.Constant)
+                        and isinstance(_b.value.value, str)):
+                    _d.add(id(_b.value))
+        for _n in _ast87.walk(_t):
+            if (isinstance(_n, _ast87.Constant) and isinstance(_n.value, str)
+                    and id(_n) not in _d
+                    and any("\u4e00" <= c <= "\u9fff" for c in _n.value)):
+                _left_all87.append(f"{_fn}:{_n.lineno}")
+            if isinstance(_n, _ast87.Call):
+                _fn2 = _n.func
+                if (isinstance(_fn2, _ast87.Attribute)
+                        and isinstance(_fn2.value, _ast87.Name)
+                        and _fn2.value.id == "i18n"
+                        and _fn2.attr in ("tr", "set_text")
+                        and _n.args and isinstance(_n.args[0], _ast87.Constant)
+                        and isinstance(_n.args[0].value, str)):
+                    _used_all87.add(_n.args[0].value)
+    check("20 个 UI 生产模块均无裸中文字面量",
+          not _left_all87, str(_left_all87[:6]))
+    _miss_all87 = sorted(k for k in _used_all87 if k not in cvstrings.TEXT)
+    check("全部生产模块引用的字面量 key 都在词表",
+          not _miss_all87, str(_miss_all87[:8]))
+
 finally:
     i18n.LANG = _orig_lang87
 

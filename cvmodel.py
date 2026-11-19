@@ -213,7 +213,9 @@ def _is_bj_time_col(name: str) -> bool:
     s = (name or "").strip().lower()
     if "bj" in s:
         return True
-    if "北京" in (name or "") or "本地时间" in (name or ""):
+    _bj = chr(0x5317) + chr(0x4EAC)
+    _local = chr(0x672C) + chr(0x5730) + chr(0x65F6) + chr(0x95F4)
+    if _bj in (name or "") or _local in (name or ""):
         return True
     return any(k in s for k in ("localtime", "loc_time", "local_time"))
 
@@ -348,7 +350,7 @@ def group_time_arr(g: Group) -> tuple[np.ndarray, str]:
     for i in list(g.times)[:1]:
         arr3, _k, label3 = g.x_arr(i)
         return arr3, label3
-    return np.arange(g.rows, dtype=np.float64), "序号"
+    return np.arange(g.rows, dtype=np.float64), i18n.tr("x.index_label")
 
 
 def _x_sel_meta(g: Group, sel: str) -> tuple[int | None, str]:
@@ -367,8 +369,8 @@ def _fmt_ab_span(v: float, kind: str) -> str:
         if v >= 86400:
             days = v / 86400.0
             if abs(days - round(days)) < 1e-6:
-                return f"{int(round(days))} 天"
-            return f"{days:.2f} 天"
+                return i18n.tr("span.days_int", n=int(round(days)))
+            return i18n.tr("span.days_float", n=f"{days:.2f}")
         if v < 60:
             return f"{v:.3f} s"
         m, s = divmod(v, 60)
@@ -425,7 +427,7 @@ class Group:
     x_any: list[tuple[int, str]] = field(default_factory=list)        # 全部可当横轴的列
     x_idx: int | None = None            # 默认横轴（自动识别的时间列）
     x_kind: str = "index"               # index | value | time
-    x_label: str = "序号"
+    x_label: str = i18n.tr("x.index_label")
     # "data"=来自文件；"spectrum"=由频谱分析生成（不能再被频谱一次）
     kind: str = "data"
     series: list[Series] = field(default_factory=list)
@@ -641,12 +643,12 @@ def _assemble_group(uid: str, path: str, short: str, header: list[str],
             if _looks_monotonic(num[i]):
                 g.candidates.append((i, header[i]))
         elif i in times:
-            g.candidates.append((i, f"{header[i]}（日期）"))
+            g.candidates.append((i, header[i] + i18n.tr("lbl.date_suffix")))
     g.x_idx = _pick_default_x(g.candidates, header)
     date_label = {i: n for i, n in g.candidates if i in g.times}
     for i in range(ncol):
         if i in g.times:
-            g.x_any.append((i, date_label.get(i, f"{header[i]}（日期）")))
+            g.x_any.append((i, date_label.get(i, header[i] + i18n.tr("lbl.date_suffix"))))
         elif num[i] is not None:
             g.x_any.append((i, header[i]))
     build_series(g)

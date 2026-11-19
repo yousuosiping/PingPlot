@@ -2024,7 +2024,8 @@ class CurveConfigDialog(QDialog):
                     continue
                 rows.append((g.tag or g.short, s.name, s.key))
         if not rows:
-            QMessageBox.information(self, "添加曲线", "工作区里没有可添加的曲线了")
+            QMessageBox.information(self, i18n.tr("dlg.add_curve.title"),
+                                    i18n.tr("dlg.add_curve.empty"))
             return
         dlg = AddCurveDialog(rows, self)
         if dlg.exec() != QDialog.Accepted or not dlg.selected:
@@ -2123,9 +2124,8 @@ class Plot3DDialog(QDialog):
         # 三个轴都走"按钮 + 可搜索滚动列表"（和筛选/真值选列同一个窗口），
         # 列多的时候不用在长下拉里翻
         self.pickers: list[ColumnPickerButton] = []
-        for i, (label_key, cap) in enumerate((("lbl.plot3d.x", "X 轴列"),
-                                              ("lbl.plot3d.y", "Y 轴列"),
-                                              ("lbl.plot3d.z", "Z 轴列"))):
+        for i, label_key in enumerate(("lbl.plot3d.x", "lbl.plot3d.y",
+                                       "lbl.plot3d.z")):
             cur_col = cur[i] if cur[i] in columns else (
                 columns[min(i, len(columns) - 1)] if columns else "")
             btn = ColumnPickerButton(columns, cur_col, self, "dlg.cols.pick_axis",
@@ -2276,11 +2276,11 @@ class DerivedDialog(QDialog):
     # 第三项是固定中文而不是界面文案：它拼出来的是"数据"（新列名），会写进
     # 工程文件，绝不能随界面语言变——否则同一个工程在中英文下会生成两个
     # 不同的列名，来回切语言就多出重复列。
-    METHODS = (("m.lowpass", "lowpass", "低通滤波"),
-               ("m.highpass", "highpass", "高通滤波"),
-               ("m.bandpass", "bandpass", "带通滤波"),
-               ("m.smooth", "smooth", "滑动平均"),
-               ("m.resample", "resample", "重采样"))
+    METHODS = (("m.lowpass", "lowpass", cvstrings.zh("m.lowpass")),
+               ("m.highpass", "highpass", cvstrings.zh("m.highpass")),
+               ("m.bandpass", "bandpass", cvstrings.zh("m.bandpass")),
+               ("m.smooth", "smooth", cvstrings.zh("m.smooth")),
+               ("m.resample", "resample", cvstrings.zh("m.resample")))
 
     def __init__(self, groups: list[Group], index: int = 0, parent=None,
                  tab: str = "expr") -> None:

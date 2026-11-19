@@ -63,13 +63,10 @@ cvtheme.add_refresher(refresh_tokens)
 # ---------------------------------------------------------------- 导出参数
 # 导出图片可选的格式（栅格部分的实际可用性在运行时按 QImageWriter 探测）
 EXPORT_FILTERS = (
-    ("PNG 图片 (*.png)", "png"),
-    ("SVG 矢量图 (*.svg)", "svg"),
-    ("PDF 文档 (*.pdf)", "pdf"),
-    ("JPEG 图片 (*.jpg *.jpeg)", "jpg"),
-    ("BMP 图片 (*.bmp)", "bmp"),
-    ("TIFF 图片 (*.tif *.tiff)", "tif"),
-    ("WebP 图片 (*.webp)", "webp"),
+    ("exp.filter.png", "png"), ("exp.filter.svg", "svg"),
+    ("exp.filter.pdf", "pdf"), ("exp.filter.jpg", "jpg"),
+    ("exp.filter.bmp", "bmp"), ("exp.filter.tif", "tif"),
+    ("exp.filter.webp", "webp"),
 )
 _EXT2FMT = {
     "png": "png", "jpg": "jpg", "jpeg": "jpg", "bmp": "bmp",
@@ -109,7 +106,7 @@ class ExportMixin:
         if path is None:
             base = os.path.join(self._last_export_dir, "curveview_report.xlsx")
             path, _ = QFileDialog.getSaveFileName(
-                self, "导出统计报告", base, "Excel 工作簿 (*.xlsx)")
+                self, i18n.tr("exp.report.dialog"), base, i18n.tr("exp.report.filter"))
             if not path:
                 return None
             self._last_export_dir = os.path.dirname(path)
@@ -160,21 +157,21 @@ class ExportMixin:
         try:
             cvxlsx.write_xlsx(path, sheets)
         except (OSError, ValueError) as exc:
-            self._flash(f"导出报告失败：{exc}", 8000)
+            self._flash(i18n.tr("exp.report.failed", exc=exc), 8000)
             return None
-        self._flash(f"统计报告已导出：{os.path.basename(path)}", 6000)
+        self._flash(i18n.tr("exp.report.saved", name=os.path.basename(path)), 6000)
         return path
 
     def export_ab_stats(self, path: str | None = None) -> str | None:
         """把 AB 统计表导出成 CSV（原始数值，不做万分隔，Excel 可直接算）。"""
         rows = list(getattr(self, "_ab_rows_cache", []) or [])
         if not rows:
-            self._flash("当前没有可导出的 AB 统计（先打开 AB 分析）", 6000)
+            self._flash(i18n.tr("exp.ab.none"), 6000)
             return None
         if path is None:
             base = os.path.join(self._last_export_dir, "ab_stats.csv")
             path, _ = QFileDialog.getSaveFileName(
-                self, "导出统计结果", base, "CSV (*.csv)")
+                self, i18n.tr("exp.ab.dialog"), base, "CSV (*.csv)")
             if not path:
                 return None
             self._last_export_dir = os.path.dirname(path)
@@ -210,9 +207,9 @@ class ExportMixin:
                         num(d["integ"]),
                     ])
         except OSError as e:
-            self._flash(f"导出失败：{e}", 8000)
+            self._flash(i18n.tr("exp.ab.failed", exc=e), 8000)
             return None
-        self._flash(f"统计已导出：{os.path.basename(path)}", 6000)
+        self._flash(i18n.tr("exp.ab.saved", name=os.path.basename(path)), 6000)
         return path
 
     def _fill_ab_table(self, rows: list[dict]) -> None:
@@ -323,7 +320,7 @@ class ExportMixin:
         data = [(s, *clip(s)) for s in series]
         data = [(s, x, y) for s, x, y in data if x.size]
         if not data:
-            raise ValueError("没有可导出的数据点")
+            raise ValueError(i18n.tr("exp.err.no_points"))
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             w = csvmod.writer(f)
             base_s, base_x, _base_y = data[0]
@@ -354,25 +351,25 @@ class ExportMixin:
                 return None
             scope, ab_only = dlg.options()
         if path is None:
-            base = os.path.join(self._last_export_dir, "曲线数据.csv")
+            base = os.path.join(self._last_export_dir, i18n.tr("exp.data.default_name"))
             path, _ = QFileDialog.getSaveFileName(
-                self, "导出数据", base, "CSV (*.csv);;所有文件 (*)")
+                self, i18n.tr("exp.data.dialog"), base, i18n.tr("exp.data.filter"))
             if not path:
                 return None
         if not path.lower().endswith(".csv"):
             path += ".csv"
         series = self.collect_export_series(scope, ab_only)
         if not series:
-            self._flash("没有可导出的曲线（先勾选曲线）", 6000)
+            self._flash(i18n.tr("exp.no_curves"), 6000)
             return None
         try:
             self.write_data_csv(path, series)
         except (OSError, ValueError) as e:
-            self._flash(f"导出失败：{e}", 8000)
+            self._flash(i18n.tr("exp.data.failed", exc=e), 8000)
             return None
         self._last_export_dir = os.path.dirname(path)
-        self._flash(f"数据已导出：{os.path.basename(path)}"
-                    f"（{len(series)} 条曲线）", 7000)
+        self._flash(i18n.tr("exp.data.saved", name=os.path.basename(path),
+                            n=len(series)), 7000)
         return path
 
     @staticmethod
@@ -386,13 +383,13 @@ class ExportMixin:
         """按 绘图区/子图 批量出图，文件名自动带区名与子图名。"""
         if folder is None:
             fmt, ok = QInputDialog.getItem(
-                self, "批量导出图片", "图片格式：",
+                self, i18n.tr("exp.batch.dialog"), i18n.tr("exp.batch.format"),
                 ["PNG", "PDF", "SVG", "JPEG"], 0, False)
             if not ok:
                 return None
             fmt = fmt.lower()
             folder = QFileDialog.getExistingDirectory(
-                self, "选择导出文件夹", self._last_export_dir)
+                self, i18n.tr("exp.batch.folder"), self._last_export_dir)
             if not folder:
                 return None
         fmt = (fmt or "png").lower()
@@ -424,10 +421,10 @@ class ExportMixin:
         finally:
             QApplication.restoreOverrideCursor()
         if not made:
-            self._flash("没有导出任何图片", 6000)
+            self._flash(i18n.tr("exp.batch.none"), 6000)
             return None
         self._last_export_dir = folder
-        self._flash(f"批量导出完成：{len(made)} 张图 → {folder}", 9000)
+        self._flash(i18n.tr("exp.batch.done", n=len(made), folder=folder), 9000)
         return made
 
     def _render_widget(self, target: QWidget, scale: float = 2.0,
@@ -448,10 +445,7 @@ class ExportMixin:
 
         w, h = max(1, target.width()), max(1, target.height())
         if w < MIN_EXPORT_W or h < MIN_EXPORT_H:
-            self._flash(
-                f"绘图区只有 {w}×{h}，导出会缺内容：请把窗口或分隔条拉大后再导",
-                9000,
-            )
+            self._flash(i18n.tr("exp.too_small", w=w, h=h), 9000)
             return None
         img = QImage(
             int(round((w + margin * 2) * scale)),
@@ -470,7 +464,7 @@ class ExportMixin:
             p.end()
         if not _edge_is_clean(img):
             # 外圈被画到了，说明内容比画布大——出图会缺边，宁可不留白边也先提醒
-            self._flash("导出图边缘有内容溢出，若有缺边请调大窗口后重导", 9000)
+            self._flash(i18n.tr("exp.edge"), 9000)
         return img
 
     def _render_plot(self, widget: QWidget | None = None, scale: float = 2.0,
@@ -490,15 +484,15 @@ class ExportMixin:
         """问路径 + 定格式；用户取消返回 None。"""
         raster = {bytes(f).decode().lower() for f in QImageWriter.supportedImageFormats()}
         filters = [
-            (t, f) for t, f in EXPORT_FILTERS
-            if f in raster or (f == "svg" and HAVE_SVG) or f == "pdf"
+            (i18n.tr(key), fmt) for key, fmt in EXPORT_FILTERS
+            if fmt in raster or (fmt == "svg" and HAVE_SVG) or fmt == "pdf"
         ]
         if not filters:
-            self._flash("当前环境没有可用的图片写入器", 8000)
+            self._flash(i18n.tr("exp.no_writer"), 8000)
             return None
         default = os.path.join(self._last_export_dir, f"{stem}.{filters[0][1]}")
         path, chosen = QFileDialog.getSaveFileName(
-            self, "导出图片", default, ";;".join(t for t, _ in filters)
+            self, i18n.tr("exp.img.dialog"), default, ";;".join(t for t, _ in filters)
         )
         if not path:
             return None
@@ -512,15 +506,13 @@ class ExportMixin:
     def _save_image(self, img: QImage, path: str, fmt: str) -> bool:
         try:
             if not img.save(path, fmt.upper()):
-                raise OSError("写入失败")
+                raise OSError(i18n.tr("exp.write_failed"))
         except OSError as exc:
-            self._flash(f"导出失败：{exc}", 9000)
+            self._flash(i18n.tr("exp.failed", exc=exc), 9000)
             return False
         self._last_export_dir = os.path.dirname(os.path.abspath(path))
-        self._flash(
-            f"已导出 {os.path.basename(path)}（{fmt.upper()} "
-            f"{img.width()}×{img.height()}）", 6000
-        )
+        self._flash(i18n.tr("exp.saved_img", name=os.path.basename(path),
+                            fmt=fmt.upper(), w=img.width(), h=img.height()), 6000)
         return True
 
     def _render_vector(self, target: QWidget, path: str, fmt: str,
@@ -528,7 +520,7 @@ class ExportMixin:
         """矢量导出（SVG/PDF）：widget 经 QPainter 画进矢量设备。"""
         w, h = target.width(), target.height()
         if fmt == "svg" and not HAVE_SVG:
-            self._flash("当前环境没有 QtSvg，无法导出 SVG", 8000)
+            self._flash(i18n.tr("exp.no_svg"), 8000)
             return False
         if fmt == "svg":
             dev = QSvgGenerator()
@@ -555,12 +547,11 @@ class ExportMixin:
         except OSError:
             ok = False
         if not ok:
-            self._flash(f"导出失败：{path}", 9000)
+            self._flash(i18n.tr("exp.failed", exc=path), 9000)
             return False
         self._last_export_dir = os.path.dirname(os.path.abspath(path))
-        self._flash(
-            f"已导出 {os.path.basename(path)}（{fmt.upper()} 矢量，{w}×{h}）", 6000
-        )
+        self._flash(i18n.tr("exp.vector_saved", name=os.path.basename(path),
+                            fmt=fmt.upper(), w=w, h=h), 6000)
         return True
 
     def export_image(self) -> None:
@@ -569,10 +560,8 @@ class ExportMixin:
         a = self.area()
         target = a.body if a is not None else self
         if target.width() < MIN_EXPORT_W or target.height() < MIN_EXPORT_H:
-            self._flash(
-                f"绘图区只有 {target.width()}×{target.height()}，导出会缺内容："
-                f"请把窗口或分隔条拉大后再导", 9000,
-            )
+            self._flash(i18n.tr("exp.too_small", w=target.width(),
+                                h=target.height()), 9000)
             return
         base = (a.area_name if a else "curve").replace(" ", "_")
         if self._groups:
@@ -692,6 +681,6 @@ class ExportMixin:
                 # 个别老版本只认裸名 "SVG"
                 md.setData("image/svg+xml", svg)
                 md.setData("SVG", svg)
-                vec_note = "＋SVG 矢量"
+                vec_note = i18n.tr("exp.vector_note")
         QApplication.clipboard().setMimeData(md)
-        self._flash(f"已复制到剪贴板（2 倍位图{vec_note}），可粘贴到 Word", 5000)
+        self._flash(i18n.tr("exp.clipboard", note=vec_note), 5000)

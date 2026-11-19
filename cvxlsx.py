@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import zipfile
+import cvi18n as i18n
 from xml.sax.saxutils import escape
 
 
@@ -45,7 +46,7 @@ def _sheet_xml(rows: list[list]) -> str:
 def write_xlsx(path: str, sheets: list[tuple[str, list[list]]]) -> None:
     """sheets: [(工作表名, 二维行数据), ...]。"""
     if not sheets:
-        raise ValueError("没有可写的工作表")
+        raise ValueError(i18n.tr("err.xlsx.no_sheets"))
     names = []
     for i, (name, _rows) in enumerate(sheets, start=1):
         clean = "".join(ch for ch in str(name) if ch not in '[]:*?/\\').strip()
