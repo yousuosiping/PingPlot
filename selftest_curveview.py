@@ -28,6 +28,8 @@ import cvi18n as i18n
 import cvdialogs as cvd
 import cvcanvas as cvc
 import cvplot as cvp
+import cvtree as cvt
+import cvexport as cve
 
 # 自测里不要弹“保存/恢复”框，也不写 recovery 文件
 cv.ASK_BEFORE_CLOSE = False
@@ -58,7 +60,7 @@ def patch(name, obj):
     都走这个函数，别再直接赋值。
     """
     setattr(cv, name, obj)
-    for _m in (cvp, cvd, cvc):
+    for _m in (cvp, cvd, cvc, cvt, cve):
         if hasattr(_m, name):
             setattr(_m, name, obj)
 
@@ -6631,6 +6633,9 @@ try:
     check("MainWindow 继承 ExportMixin（导出方法只此一份）",
           issubclass(cv.MainWindow, cvexport.ExportMixin)
           and cv.MainWindow.export_image is cvexport.ExportMixin.export_image, "")
+    check("MainWindow 继承 TreeControllerMixin（树方法只此一份）",
+          issubclass(cv.MainWindow, cvt.TreeControllerMixin)
+          and cv.MainWindow.remove_group is cvt.TreeControllerMixin.remove_group, "")
     cvtheme.set_current("dark")
     _ex_dark = cvexport.PLOT_BG
     cvtheme.set_current("light")

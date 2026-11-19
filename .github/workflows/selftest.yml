@@ -18,7 +18,7 @@ jobs:
       - name: Lint
         # 覆盖全部生产模块（含 cvi18n/cvprocess/cvxlsx）；selftest 有历史遗留
         # lint 债务，暂不纳入，否则 CI 会红。
-        run: python -m ruff check curveview.py cvi18n.py cvconfig.py cvformat.py cvdata.py cvexpr.py cvui.py cvdialogs.py cvcanvas.py cvplot.py cvapp.py cvexport.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvprocess.py cvxlsx.py
+        run: python -m ruff check curveview.py cvi18n.py cvconfig.py cvformat.py cvdata.py cvexpr.py cvui.py cvdialogs.py cvcanvas.py cvplot.py cvapp.py cvexport.py cvtree.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvprocess.py cvxlsx.py
       - name: Run offscreen self-test
         env:
           QT_QPA_PLATFORM: offscreen
