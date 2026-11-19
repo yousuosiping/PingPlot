@@ -30,6 +30,7 @@ import cvcanvas as cvc
 import cvplot as cvp
 import cvtree as cvt
 import cvexport as cve
+import cvproject as cvj
 
 # 自测里不要弹“保存/恢复”框，也不写 recovery 文件
 cv.ASK_BEFORE_CLOSE = False
@@ -60,7 +61,7 @@ def patch(name, obj):
     都走这个函数，别再直接赋值。
     """
     setattr(cv, name, obj)
-    for _m in (cvp, cvd, cvc, cvt, cve):
+    for _m in (cvp, cvd, cvc, cvt, cve, cvj):
         if hasattr(_m, name):
             setattr(_m, name, obj)
 
@@ -6636,6 +6637,10 @@ try:
     check("MainWindow 继承 TreeControllerMixin（树方法只此一份）",
           issubclass(cv.MainWindow, cvt.TreeControllerMixin)
           and cv.MainWindow.remove_group is cvt.TreeControllerMixin.remove_group, "")
+    check("MainWindow 继承 ProjectStoreMixin（工程存取只此一份）",
+          issubclass(cv.MainWindow, cvj.ProjectStoreMixin)
+          and cv.MainWindow.save_project is cvj.ProjectStoreMixin.save_project
+          and cv.MainWindow._replace_paths is cvj.ProjectStoreMixin._replace_paths, "")
     cvtheme.set_current("dark")
     _ex_dark = cvexport.PLOT_BG
     cvtheme.set_current("light")
