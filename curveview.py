@@ -16,7 +16,6 @@ from __future__ import annotations
 import argparse
 import time
 import itertools
-import cvxlsx
 import cvprocess
 import cvconfig
 import cvi18n as i18n
@@ -40,7 +39,6 @@ from cvformat import (  # noqa: F401
     _fmt_stat, _nearest_index, _fmt_small_at_least, _fmt_label, _html_escape,
     _fmt_count, _timeish,
 )
-import csv as csvmod
 import json
 import difflib
 import os
@@ -76,19 +74,14 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QIcon,
-    QImage,
-    QImageWriter,
+    QImage,          # noqa: F401  自测用 cv.QImage 读导出图片
     QKeySequence,
     QPainter,
-    QPageSize,
     QPalette,
-    QPdfWriter,
     QPen,
     QPixmap,
 )
 from PySide6.QtWidgets import (  # noqa: F401
-    QGraphicsItem,
-
     QApplication,
     QComboBox,
     QDialog,
@@ -147,8 +140,8 @@ from cvdialogs import (  # noqa: F401
     ColumnPickerButton, ColumnSelectDialog, CurveConfigDialog, CurveStyleDialog,
     DerivedDialog, EventDialog, ExportDataDialog, FilterDialog, FilterRule,
     FilterRuleDialog, IndepAxisDialog, Plot3DDialog, SpectrumDialog, SpectrumOptions,
-    StyleDialog, TitleDialog, TruthDialog, _ColumnList, _dedupe_rules,
-    _font_families_for_dialog, _line_icon, _mark_icon,
+    StyleDialog, TitleDialog, TruthDialog, _ColumnList, _VARIANT_TAILS,
+    _dedupe_rules, _font_families_for_dialog, _line_icon, _mark_icon,
 )
 # 第六刀：通用 Qt/主题小件下沉 cvui、绘图层（PlotCanvas 及卫星类）下沉 cvcanvas。
 from cvui import (  # noqa: F401
@@ -160,6 +153,8 @@ from cvcanvas import (  # noqa: F401
     FrameItem, PlotCanvas, RubberViewBox, _ClockAxisItem, _DateAxisItem,
     _MarkLegendSample, _NoZeroTicksMixin, _OneStepSpinBox, _ValueAxisItem,
 )
+# 自测按 cv.QGraphicsItem 取枚举标志位（图例可拖动校验），运行时不直接用
+from PySide6.QtWidgets import QGraphicsItem  # noqa: F401
 # 第七刀：绘图区层（SubPlot/PlotArea/3D 视图）下沉 cvplot，布局常量与图标重绘
 # 下沉 cvui；曲线视图/绘图区类原名 import 回来，cv.SubPlot 等引用保持有效。
 from cvui import (  # noqa: F401
@@ -169,6 +164,12 @@ from cvui import (  # noqa: F401
 from cvplot import (  # noqa: F401
     Curve3DView, PlotArea, SubPlot, _DragGrip, _spectrum_compute,
     _spectrum_window, _SUBPLOT_MIME,
+)
+# 第八刀：导出层（统计报告/AB表/数据CSV/图片/剪贴板）下沉 cvexport，以 export
+# mixin 的形式挂回 MainWindow——方法体里仍是 self，调用点一个都不用改。
+from cvexport import (  # noqa: F401
+    EXPORT_FILTERS, MIN_EXPORT_H, MIN_EXPORT_W, ExportMixin, _EXT2FMT,
+    _filter_ext,
 )
 
 # 主题 token 逐个绑成本模块的全局名：绘制代码直接写 PLOT_BG / DIM_LINE。
@@ -218,12 +219,10 @@ QSS = cvtheme.qss(cvtheme.DEFAULT_THEME)
 del _T
 
 # ---------------------------------------------------------------- 版本与标识
-# 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
-# 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
-APP_NAME = "PingPlot"
-APP_VERSION = "1.2.16"     # 1.2.16：修排查报告确定性bug——M1译文碰撞往返错乱(词典消歧)、M4保护集合只增不减(重建)、M5移除组真值/独立轴残留(清理)；#2#3两处np.unique全排序；CI lint全模块+pyproject版本同步+去重_group_state
-# 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
-APP_TITLE = APP_NAME
+# 版本/名称的唯一来源已下沉到 cvapp.py（MainWindow 拆成多个 mixin 后，cvtree
+# 也要用标题，反向 import 会成环）。这里原名转发，cv.APP_VERSION 等写法不变；
+# 打包脚本经 tools/read_version.py 读取，同样指回 cvapp.py。
+from cvapp import APP_NAME, APP_TITLE, APP_VERSION  # noqa: E402,F401
 
 # 少于等于这个唯一值的列，视为常量/状态位，默认跳过。
 # build_series 用 min/max 等价实现（见该处注释）；改大此值需同步改判断逻辑。
@@ -231,21 +230,7 @@ CONST_UNIQUE_MAX = 1
 
 # 子图 X 轴选择器的哨兵值 X_AUTO / X_INDEX 随数据层搬到了 cvmodel（已 import 回来）。
 
-# 导出图片可选的格式（栅格部分的实际可用性在运行时按 QImageWriter 探测）
-EXPORT_FILTERS = (
-    ("PNG 图片 (*.png)", "png"),
-    ("SVG 矢量图 (*.svg)", "svg"),
-    ("PDF 文档 (*.pdf)", "pdf"),
-    ("JPEG 图片 (*.jpg *.jpeg)", "jpg"),
-    ("BMP 图片 (*.bmp)", "bmp"),
-    ("TIFF 图片 (*.tif *.tiff)", "tif"),
-    ("WebP 图片 (*.webp)", "webp"),
-)
-_EXT2FMT = {
-    "png": "png", "jpg": "jpg", "jpeg": "jpg", "bmp": "bmp",
-    "tif": "tif", "tiff": "tif", "webp": "webp",
-    "svg": "svg", "pdf": "pdf",
-}
+# 导出格式/最小导出尺寸/过滤器解析已随导出层搬到 cvexport（已 import 回来）。
 
 # 关窗提示 / 自动保存 / 崩溃恢复：自测与截图脚本可关掉，避免弹框和残留文件
 ASK_BEFORE_CLOSE = True
@@ -254,10 +239,7 @@ RECOVERY_PROMPT = True
 
 
 def _remove_recovery() -> None:
-    try:
-        os.remove(_recovery_path())
-    except OSError:
-        pass
+    cvconfig.remove_recovery()
 
 
 def _recovery_path() -> str:
@@ -372,24 +354,11 @@ def _apply_tooltip_palette(app: QApplication) -> None:
     app.setPalette(pal)
 
 
-# 导出图片时，绘图区小于这个尺寸就没有导出价值（说明窗口/分隔条把画布压没了）
-MIN_EXPORT_W = 120
-MIN_EXPORT_H = 90
-
 # 联动固定为"横轴同步"（常量随布局常量搬到 cvui，已 import 回来）
 
 # 文件列表里"能载入"的扩展名。其余文件照样列出来，只是灰着、双击不载入——
 # 目录里一半是说明文档和 log，藏起来反而让人以为文件没了。
 DATA_EXTS = (".csv", ".txt", ".tsv", ".dat", ".tab", ".xlsx", ".xlsm")
-
-def _filter_ext(text: str) -> str | None:
-    """从文件对话框返回的过滤器串里取出扩展名，如 'BMP 图片 (*.bmp)' → 'bmp'。"""
-    for token in text.replace(")", " ").replace("(", " ").split():
-        if token.startswith("*.") and len(token) > 2:
-            ext = token[2:].lower()
-            return _EXT2FMT.get(ext)
-    return None
-
 
 def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None) -> Group:
     """xlsx 流式载入：只按选中列落数组，不把 1.7GB XML 变成整表字符串。"""
@@ -517,7 +486,7 @@ def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
 # ------------------------------------------------------------------ 外壳层
 
 
-class MainWindow(QMainWindow):
+class MainWindow(ExportMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(APP_TITLE)
@@ -1403,163 +1372,6 @@ class MainWindow(QMainWindow):
         a._ab_update()
         self._sync_truth_ui(a)
 
-    @staticmethod
-    def _ab_row_values(d: dict) -> list:
-        """AB 统计字典 → Excel 行（时间列保持可读字符串，数值列保留数字）。"""
-        bj = bool(d.get("bj"))
-        donly = bool(d.get("date_only"))
-        kind = d["xkind"]
-        return [_ab_field(d, key, for_excel=True, kind=kind, bj=bj, donly=donly)
-                for _title, key in AB_COLUMNS]
-
-    def export_report(self, path: str | None = None) -> str | None:
-        """一键统计报告：汇总 + 每区 AB 统计 + 区间书签，写入 .xlsx。"""
-        if path is None:
-            base = os.path.join(self._last_export_dir, "curveview_report.xlsx")
-            path, _ = QFileDialog.getSaveFileName(
-                self, "导出统计报告", base, "Excel 工作簿 (*.xlsx)")
-            if not path:
-                return None
-            self._last_export_dir = os.path.dirname(path)
-        sheets: list[tuple[str, list[list]]] = []
-        files = [os.path.basename(g.path) for g in self._groups]
-        summary = [["CurveView 统计报告"], [],
-                   ["生成时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S")],
-                   ["数据文件", "；".join(files) or "—"],
-                   ["组数", len(self._groups)],
-                   ["绘图区数", len(self.areas())]]
-        summary += [[], ["绘图区", "子图数", "可见曲线", "A/B 区间", "书签数"]]
-        for a in self.areas():
-            vis = sum(len(sp.canvas.visible_keys()) for sp in a.subplots)
-            ab = (f"{_fmt_value(a.ab_a, 3)} … {_fmt_value(a.ab_b, 3)}"
-                  if a.ab_on and a.ab_mode == "two" else "—")
-            summary.append([a.area_name, len(a.subplots), vis, ab,
-                            len(a.ab_bookmarks)])
-        sheets.append(("汇总", summary))
-        for ai, a in enumerate(self.areas(), start=1):
-            old = (a.ab_on, a.ab_mode, a.ab_a, a.ab_b)
-            rows: list[list] = []
-            if a.ab_on and a.ab_mode == "two":
-                rows = [[c for c, _ in AB_COLUMNS]] + [
-                    self._ab_row_values(d) for d in a._ab_rows()]
-            if rows:
-                name = f"AB_{ai}_{a.area_name}"[:31]
-                sheets.append((name, rows))
-            bm_rows = [["书签", *[c for c, _ in AB_COLUMNS]]]
-            for bm in a.ab_bookmarks:
-                try:
-                    a.ab_a, a.ab_b = float(bm["a"]), float(bm["b"])
-                    for d in a._ab_rows():
-                        bm_rows.append([bm["name"], *self._ab_row_values(d)])
-                except Exception:      # noqa: BLE001
-                    pass
-            if len(bm_rows) > 1:
-                sheets.append((f"书签_{ai}_{a.area_name}"[:31], bm_rows))
-            a.ab_on, a.ab_mode, a.ab_a, a.ab_b = old
-        try:
-            cvxlsx.write_xlsx(path, sheets)
-        except (OSError, ValueError) as exc:
-            self._flash(f"导出报告失败：{exc}", 8000)
-            return None
-        self._flash(f"统计报告已导出：{os.path.basename(path)}", 6000)
-        return path
-
-    def export_ab_stats(self, path: str | None = None) -> str | None:
-        """把 AB 统计表导出成 CSV（原始数值，不做万分隔，Excel 可直接算）。"""
-        rows = list(getattr(self, "_ab_rows_cache", []) or [])
-        if not rows:
-            self._flash("当前没有可导出的 AB 统计（先打开 AB 分析）", 6000)
-            return None
-        if path is None:
-            base = os.path.join(self._last_export_dir, "ab_stats.csv")
-            path, _ = QFileDialog.getSaveFileName(
-                self, "导出统计结果", base, "CSV (*.csv)")
-            if not path:
-                return None
-            self._last_export_dir = os.path.dirname(path)
-        def num(v):
-            if v is None:
-                return ""
-            v = float(v)
-            if v != 0 and (abs(v) >= 1e6 or abs(v) < 1e-3):
-                return f"{v:.2e}"
-            return f"{v:.2f}".rstrip("0").rstrip(".") or "0"
-        try:
-            with open(path, "w", encoding="utf-8-sig", newline="") as f:
-                w = csvmod.writer(f)
-                w.writerow([c for c, _ in AB_COLUMNS])
-                for d in rows:
-                    bj = bool(d.get("bj"))
-                    donly = bool(d.get("date_only"))
-                    w.writerow([
-                        d["sub"], d["name"],
-                        _fmt_ab_x(d["t0"], d["xkind"], bj, donly),
-                        _fmt_ab_x(d["t1"], d["xkind"], bj, donly),
-                        _fmt_ab_span(d["span"], d["xkind"]),
-                        int(d["n"]) if d.get("n") is not None else "",
-                        num(d["y0"]), num(d["y1"]), num(d.get("delta")),
-                        num(d["vmax"]), num(d["vmin"]),
-                        (_fmt_ab_x(d["vmax_x"], d["xkind"], bj, donly)
-                         if d.get("vmax_x") is not None else ""),
-                        (_fmt_ab_x(d["vmin_x"], d["xkind"], bj, donly)
-                         if d.get("vmin_x") is not None else ""),
-                        num(d["mean"]), num(d.get("median")), num(d["std"]),
-                        num(d.get("p2p")), num(d.get("slope")),
-                        num(d.get("rmse")), num(d.get("fdom")),
-                        num(d["integ"]),
-                    ])
-        except OSError as e:
-            self._flash(f"导出失败：{e}", 8000)
-            return None
-        self._flash(f"统计已导出：{os.path.basename(path)}", 6000)
-        return path
-
-    def _fill_ab_table(self, rows: list[dict]) -> None:
-        self._ab_rows_cache = list(rows)
-        t = self.ab_table
-        t.setRowCount(len(rows))
-        for r, d in enumerate(rows):
-            kind = d["xkind"]
-            bj = bool(d.get("bj"))
-            donly = bool(d.get("date_only"))
-            texts = {
-                key: str(_ab_field(d, key, for_excel=False,
-                                   kind=kind, bj=bj, donly=donly))
-                for _title, key in AB_COLUMNS
-            }
-            for c, (_title, key) in enumerate(AB_COLUMNS):
-                item = QTableWidgetItem(texts[key])
-                if key not in ("sub", "name"):
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                t.setItem(r, c, item)
-        if rows:
-            self._fit_ab_columns()
-
-    def _fit_ab_columns(self) -> None:
-        """列宽铺满表宽：内容比表窄时，把余量补到「曲线」列，右侧不留空白。
-
-        内容本身更宽（21 列挤不下）时保持内容宽度，让横向滚动条出现——
-        强行压缩会把数字截成省略号，比留个滚动条更难读。
-        """
-        t = self.ab_table
-        t.resizeColumnsToContents()
-        avail = t.viewport().width()
-        if avail <= 0:
-            return
-        n = t.columnCount()
-        widths = [t.columnWidth(c) for c in range(n)]
-        total = sum(widths)
-        if total <= 0:
-            return
-        delta = avail - total
-        if delta > 0:
-            # 余量按各列宽度等比摊开：只撑「曲线」一列会在表中间留一条大缝
-            acc = 0
-            for c in range(n - 1):
-                add = int(delta * widths[c] / total)
-                t.setColumnWidth(c, widths[c] + add)
-                acc += add
-            t.setColumnWidth(n - 1, widths[-1] + (delta - acc))
         # 内容比表宽（窄窗口 + 21 列）时保持内容宽度，让它出横向滚动条：
         # 硬压列宽会把曲线名/数字挤成两行，比滚动条更难读
 
@@ -2587,172 +2399,6 @@ class MainWindow(QMainWindow):
                     if "xsel" in rec:
                         s.xsel = rec["xsel"]
 
-    def collect_export_series(self, scope: str = "area",
-                              ab_only: bool = False) -> list[dict]:
-        """收集要导出的曲线：去重、带上各自的时间/数值数组和 X 轴类型。"""
-        areas = self.areas() if scope == "all" else (
-            [self.area()] if self.area() is not None else [])
-        out: list[dict] = []
-        seen: set[str] = set()
-        for area in areas:
-            ab = None
-            if ab_only and area.ab_on and area.ab_mode == "two":
-                ab = (min(area.ab_a, area.ab_b), max(area.ab_a, area.ab_b))
-            sps = area.subplots if scope in ("area", "all") else (
-                [area.active] if area.active in area.subplots else [])
-            for sp in sps:
-                for key in sp.canvas.visible_keys():
-                    if key in seen:
-                        continue
-                    pair = sp.canvas._data.get(key)
-                    if pair is None or pair[0].size == 0:
-                        continue
-                    g = next((g for g in self._groups
-                              if any(s.key == key for s in g.series)), None)
-                    if g is None:
-                        continue
-                    ser = next((s for s in g.series if s.key == key), None)
-                    if ser is None:
-                        continue
-                    _arr, kind, xlabel = g.x_arr(resolve_x(g, sp._eff_xsel(ser)))
-                    seen.add(key)
-                    out.append({
-                        "label": f"{g.short}/{ser.name}",
-                        "group": g.short, "name": ser.name,
-                        "x": pair[0], "y": pair[1], "kind": kind,
-                        "xlabel": xlabel, "ab": ab,
-                    })
-        return out
-
-    @staticmethod
-    def _fmt_export_x(v: float, kind: str) -> str:
-        if kind == "time":
-            dt = datetime.fromtimestamp(float(v), tz=timezone.utc)
-            return dt.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
-        return f"{float(v):.10g}"
-
-    def write_data_csv(self, path: str, series: list[dict]) -> None:
-        """写 CSV：按第一条曲线的时间对齐，其余曲线线性插值。"""
-        def clip(s: dict) -> tuple[np.ndarray, np.ndarray]:
-            x = np.asarray(s["x"], dtype=float)
-            y = np.asarray(s["y"], dtype=float)
-            ab = s.get("ab")
-            if ab:
-                m = (x >= ab[0]) & (x <= ab[1])
-                x, y = x[m], y[m]
-            if x.size >= 2 and not bool(np.all(np.diff(x) >= 0)):
-                order = np.argsort(x)
-                x, y = x[order], y[order]
-            return x, y
-
-        data = [(s, *clip(s)) for s in series]
-        data = [(s, x, y) for s, x, y in data if x.size]
-        if not data:
-            raise ValueError("没有可导出的数据点")
-        with open(path, "w", encoding="utf-8-sig", newline="") as f:
-            w = csvmod.writer(f)
-            base_s, base_x, _base_y = data[0]
-            w.writerow([base_s["xlabel"] or "时间"]
-                       + [s["label"] for s, _x, _y in data])
-            interp: list[np.ndarray] = []
-            for s, x, y in data:
-                if x.size >= 2 and x.size == y.size:
-                    vals = np.interp(base_x, x, y, left=np.nan, right=np.nan)
-                else:
-                    vals = np.full(base_x.shape, np.nan)
-                interp.append(vals)
-            for i, xv in enumerate(base_x):
-                w.writerow([self._fmt_export_x(xv, base_s["kind"])]
-                           + [("" if not np.isfinite(v) else f"{float(v):.10g}")
-                              for v in (col[i] for col in interp)])
-
-    def export_data(self, path: str | None = None, scope: str | None = None,
-                    ab_only: bool = False) -> str | None:
-        """导出选中曲线数据：默认弹选项框，再选保存路径。"""
-        if scope is None:
-            a = self.area()
-            has_ab = bool(a is not None and a.ab_on and a.ab_mode == "two")
-            dlg = ExportDataDialog(has_ab, self)
-            if dlg.exec() != QDialog.Accepted:
-                return None
-            scope, ab_only = dlg.options()
-        if path is None:
-            base = os.path.join(self._last_export_dir, "曲线数据.csv")
-            path, _ = QFileDialog.getSaveFileName(
-                self, "导出数据", base, "CSV (*.csv);;所有文件 (*)")
-            if not path:
-                return None
-        if not path.lower().endswith(".csv"):
-            path += ".csv"
-        series = self.collect_export_series(scope, ab_only)
-        if not series:
-            self._flash("没有可导出的曲线（先勾选曲线）", 6000)
-            return None
-        try:
-            self.write_data_csv(path, series)
-        except (OSError, ValueError) as e:
-            self._flash(f"导出失败：{e}", 8000)
-            return None
-        self._last_export_dir = os.path.dirname(path)
-        self._flash(f"数据已导出：{os.path.basename(path)}"
-                    f"（{len(series)} 条曲线）", 7000)
-        return path
-
-    @staticmethod
-    def _safe_name(text: str, fallback: str) -> str:
-        name = re.sub(r'[\\/:*?"<>|\s]+', "_", (text or "").strip())
-        name = name.strip("_")
-        return name[:60] or fallback
-
-    def batch_export_images(self, folder: str | None = None, fmt: str = "png",
-                            scale: float = 2.0) -> list[str] | None:
-        """按 绘图区/子图 批量出图，文件名自动带区名与子图名。"""
-        if folder is None:
-            fmt, ok = QInputDialog.getItem(
-                self, "批量导出图片", "图片格式：",
-                ["PNG", "PDF", "SVG", "JPEG"], 0, False)
-            if not ok:
-                return None
-            fmt = fmt.lower()
-            folder = QFileDialog.getExistingDirectory(
-                self, "选择导出文件夹", self._last_export_dir)
-            if not folder:
-                return None
-        fmt = (fmt or "png").lower()
-        if fmt == "jpeg":
-            fmt = "jpg"
-        made: list[str] = []
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            for a in self.areas():
-                a.set_export_mode(True)
-                try:
-                    for i, sp in enumerate(a.subplots):
-                        base = "_".join(x for x in (
-                            self._safe_name(a.area_name, "area"),
-                            f"{i + 1:02d}",
-                            self._safe_name(sp.display_name(), f"sub{i + 1}"),
-                        ) if x)
-                        path = os.path.join(folder, f"{base}.{fmt}")
-                        if fmt in ("svg", "pdf"):
-                            self._render_vector(sp, path, fmt)
-                        else:
-                            img = self._render_widget(sp, scale=scale)
-                            if img is not None:
-                                self._save_image(img, path, fmt)
-                        if os.path.exists(path):
-                            made.append(path)
-                finally:
-                    a.set_export_mode(False)
-        finally:
-            QApplication.restoreOverrideCursor()
-        if not made:
-            self._flash("没有导出任何图片", 6000)
-            return None
-        self._last_export_dir = folder
-        self._flash(f"批量导出完成：{len(made)} 张图 → {folder}", 9000)
-        return made
-
     def reload_group(self, g: Group | None) -> None:
         """重新读同一文件：保留颜色/线型、可见曲线、派生/处理定义。"""
         if g is None or not os.path.exists(g.path):
@@ -3271,273 +2917,7 @@ class MainWindow(QMainWindow):
         self._select_file_in_tree(paths[-1])
         self.setWindowTitle(f"{APP_NAME} — {len(self._groups)} 组数据")
 
-    def _render_widget(self, target: QWidget, scale: float = 2.0,
-                       margin: int = 14) -> QImage | None:
-        """把任意控件按 scale 倍矢量重绘成图片。"""
-        # 先让布局落地：祖先自上而下激活，target 自己的几何也才是最终值；
-        # 再激活 target 的子树，把子图里的画布一起撑到应有尺寸。
-        chain: list[QWidget] = []
-        node: QWidget | None = target
-        while node is not None:
-            chain.append(node)
-            node = node.parentWidget()
-        for anc in reversed(chain):
-            lay = anc.layout()
-            if lay is not None:
-                lay.activate()
-        _activate_tree(target)
-
-        w, h = max(1, target.width()), max(1, target.height())
-        if w < MIN_EXPORT_W or h < MIN_EXPORT_H:
-            self._flash(
-                f"绘图区只有 {w}×{h}，导出会缺内容：请把窗口或分隔条拉大后再导",
-                9000,
-            )
-            return None
-        img = QImage(
-            int(round((w + margin * 2) * scale)),
-            int(round((h + margin * 2) * scale)),
-            QImage.Format_ARGB32,
-        )
-        img.fill(QColor(PLOT_BG))
-        p = QPainter(img)
-        try:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-            p.scale(scale, scale)
-            # 子图是普通 QWidget（内含 QGraphicsView）：painter + QPoint 重载
-            # 才能吃到 p.scale 的放大倍率；传 QRectF 会直接 TypeError。
-            target.render(p, QPoint(margin, margin))
-        finally:
-            p.end()
-        if not _edge_is_clean(img):
-            # 外圈被画到了，说明内容比画布大——出图会缺边，宁可不留白边也先提醒
-            self._flash("导出图边缘有内容溢出，若有缺边请调大窗口后重导", 9000)
-        return img
-
-    def _render_plot(self, widget: QWidget | None = None, scale: float = 2.0,
-                     margin: int = 14) -> QImage | None:
-        """导出整个绘图区（body 里的全部子图）。"""
-        a = self.area()
-        target = widget or (a.body if a else self)
-        if a is not None:
-            a.set_export_mode(True)
-        try:
-            return self._render_widget(target, scale, margin)
-        finally:
-            if a is not None:
-                a.set_export_mode(False)
-
-    def _ask_save_path(self, stem: str) -> tuple[str, str] | None:
-        """问路径 + 定格式；用户取消返回 None。"""
-        raster = {bytes(f).decode().lower() for f in QImageWriter.supportedImageFormats()}
-        filters = [
-            (t, f) for t, f in EXPORT_FILTERS
-            if f in raster or (f == "svg" and HAVE_SVG) or f == "pdf"
-        ]
-        if not filters:
-            self._flash("当前环境没有可用的图片写入器", 8000)
-            return None
-        default = os.path.join(self._last_export_dir, f"{stem}.{filters[0][1]}")
-        path, chosen = QFileDialog.getSaveFileName(
-            self, "导出图片", default, ";;".join(t for t, _ in filters)
-        )
-        if not path:
-            return None
-        ext = os.path.splitext(path)[1].lower().lstrip(".")
-        if ext in _EXT2FMT:
-            return path, _EXT2FMT[ext]
-        # 没写扩展名（或写了不支持的）：按对话框选中的格式补上
-        fmt = _filter_ext(chosen) or filters[0][1]
-        return f"{path}.{fmt}", fmt
-
-    def _save_image(self, img: QImage, path: str, fmt: str) -> bool:
-        try:
-            if not img.save(path, fmt.upper()):
-                raise OSError("写入失败")
-        except OSError as exc:
-            self._flash(f"导出失败：{exc}", 9000)
-            return False
-        self._last_export_dir = os.path.dirname(os.path.abspath(path))
-        self._flash(
-            f"已导出 {os.path.basename(path)}（{fmt.upper()} "
-            f"{img.width()}×{img.height()}）", 6000
-        )
-        return True
-
-    def _render_vector(self, target: QWidget, path: str, fmt: str,
-                       margin: int = 14) -> bool:
-        """矢量导出（SVG/PDF）：widget 经 QPainter 画进矢量设备。"""
-        w, h = target.width(), target.height()
-        if fmt == "svg" and not HAVE_SVG:
-            self._flash("当前环境没有 QtSvg，无法导出 SVG", 8000)
-            return False
-        if fmt == "svg":
-            dev = QSvgGenerator()
-            dev.setFileName(path)
-            dev.setSize(QSize(w + margin * 2, h + margin * 2))
-            dev.setViewBox(QRect(0, 0, w + margin * 2, h + margin * 2))
-            dev.setTitle("curveview")
-        else:
-            dev = QPdfWriter(path)
-            dev.setResolution(96)          # 1 设备像素 = 1 逻辑像素
-            dev.setPageMargins(QMarginsF(0, 0, 0, 0))
-            # 页面尺寸单位是磅（1/72 英寸）：96dpi 下 像素 × 0.75 = 磅
-            dev.setPageSize(QPageSize(
-                QSizeF((w + margin * 2) * 0.75, (h + margin * 2) * 0.75),
-                QPageSize.Point))
-        p = QPainter(dev)
-        try:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-            target.render(p, QPoint(margin, margin))
-        finally:
-            p.end()
-        try:
-            ok = os.path.getsize(path) > 0
-        except OSError:
-            ok = False
-        if not ok:
-            self._flash(f"导出失败：{path}", 9000)
-            return False
-        self._last_export_dir = os.path.dirname(os.path.abspath(path))
-        self._flash(
-            f"已导出 {os.path.basename(path)}（{fmt.upper()} 矢量，{w}×{h}）", 6000
-        )
-        return True
-
-    def export_image(self) -> None:
-        """导出当前绘图区，栅格/矢量格式可选。"""
-        # 先验尺寸再问路径：画布被压没时不用让人白选一次文件名
-        a = self.area()
-        target = a.body if a is not None else self
-        if target.width() < MIN_EXPORT_W or target.height() < MIN_EXPORT_H:
-            self._flash(
-                f"绘图区只有 {target.width()}×{target.height()}，导出会缺内容："
-                f"请把窗口或分隔条拉大后再导", 9000,
-            )
-            return
-        base = (a.area_name if a else "curve").replace(" ", "_")
-        if self._groups:
-            base = f"{base}_{self._groups[0].tag}"
-        got = self._ask_save_path(base)
-        if got is None:
-            return
-        path, fmt = got
-        if fmt in ("svg", "pdf"):
-            if a is not None:
-                a.set_export_mode(True)
-            try:
-                self._render_vector(target, path, fmt)
-            finally:
-                if a is not None:
-                    a.set_export_mode(False)
-            return
-        img = self._render_plot()
-        if img is None:
-            return
-        self._save_image(img, path, fmt)
-
-    def export_subplot(self, sp: SubPlot) -> None:
-        """只导出这一格（子图右键菜单里的「导出子图…」）。"""
-        # 光标、参考线、活动外框都是交互态，不该进图
-        sp.canvas._hide_cursor()
-        sp.canvas.show_guide(None)
-        sp.clear_mark()
-        was_active = bool(sp.property("active"))
-        sp.set_active(False)
-        try:
-            base = "_".join(
-                x for x in ((self.area().area_name if self.area() else ""),
-                            sp.display_name()) if x
-            )
-            got = self._ask_save_path(base.replace(" ", "_") or "subplot")
-            if got is None:
-                return
-            path, fmt = got
-            if fmt in ("svg", "pdf"):
-                self._render_vector(sp, path, fmt)
-                return
-            # 渲染子图这个 QFrame 而不是里面的 canvas：
-            # PlotWidget 是 QGraphicsView，它的 render 只收 QRectF 目标矩形，
-            # 走 QWidget 的 (QPainter, QPoint) 重载才能吃到 2 倍放大。
-            img = self._render_widget(sp)
-            if img is None:
-                return
-            self._save_image(img, path, fmt)
-        finally:
-            sp.set_active(was_active)
-
     # -- 剪贴板 --------------------------------------------------------
-    def copy_area_image(self) -> None:
-        """整个绘图区一键进剪贴板：2 倍位图＋SVG（有 QtSvg 时）。"""
-        a = self.area()
-        if a is None:
-            return
-        img = self._render_plot()
-        if img is None:
-            return
-        # SVG 那份也要在导出态下画：光标、活动蓝框不该进图
-        a.set_export_mode(True)
-        try:
-            self._put_clipboard(img, a.body)
-        finally:
-            a.set_export_mode(False)
-
-    def copy_subplot_image(self, sp: SubPlot) -> None:
-        """单格子图进剪贴板（子图右键菜单）。"""
-        sp.canvas._hide_cursor()
-        sp.canvas.show_guide(None)
-        sp.clear_mark()
-        was_active = bool(sp.property("active"))
-        sp.set_active(False)
-        try:
-            img = self._render_widget(sp)
-            if img is None:
-                return
-            self._put_clipboard(img, sp)
-        finally:
-            sp.set_active(was_active)
-
-    def _put_clipboard(self, img: QImage, vector_src: QWidget) -> None:
-        """一份内容两种格式进剪贴板：位图（声明 2 倍 DPI）＋SVG 矢量。"""
-        dpm = round(2 * 96 / 0.0254)
-        img.setDotsPerMeterX(dpm)
-        img.setDotsPerMeterY(dpm)
-        md = QMimeData()
-        md.setImageData(img)
-        png = QByteArray()
-        buf = QBuffer(png)
-        buf.open(QIODevice.WriteOnly)
-        img.save(buf, "PNG")
-        buf.close()
-        if not png.isEmpty():
-            md.setData("PNG", png)
-        vec_note = ""
-        if HAVE_SVG:
-            svg = QByteArray()
-            sbuf = QBuffer(svg)
-            sbuf.open(QIODevice.WriteOnly)
-            dev = QSvgGenerator()
-            dev.setOutputDevice(sbuf)
-            w, h = vector_src.width(), vector_src.height()
-            m = 14
-            dev.setSize(QSize(w + m * 2, h + m * 2))
-            dev.setViewBox(QRect(0, 0, w + m * 2, h + m * 2))
-            p = QPainter(dev)
-            try:
-                p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-                vector_src.render(p, QPoint(m, m))
-            finally:
-                p.end()
-            sbuf.close()
-            if not svg.isEmpty():
-                # 格式名两种都挂上：Office 认 image/svg+xml，
-                # 个别老版本只认裸名 "SVG"
-                md.setData("image/svg+xml", svg)
-                md.setData("SVG", svg)
-                vec_note = "＋SVG 矢量"
-        QApplication.clipboard().setMimeData(md)
-        self._flash(f"已复制到剪贴板（2 倍位图{vec_note}），可粘贴到 Word", 5000)
-
     # -- 状态栏 --------------------------------------------------------
     def _flash(self, text: str, ms: int = 6000) -> None:
         """状态栏右侧临时提示。不能用 showMessage——那会盖掉左侧读数。"""

@@ -30,3 +30,15 @@ def settings_path() -> str:
 def recovery_path() -> str:
     """崩溃恢复文件位置。"""
     return os.path.join(app_dir(), "recovery.json")
+
+
+def remove_recovery() -> None:
+    """删掉崩溃恢复文件（不存在算成功）。
+
+    curveview 里的 ``_remove_recovery`` 只是这个的薄委托；工程保存/载入的
+    mixin（cvproject）也直接调这里，省得反向 import curveview 成环。
+    """
+    try:
+        os.remove(recovery_path())
+    except OSError:
+        pass

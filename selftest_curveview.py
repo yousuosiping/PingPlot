@@ -6625,6 +6625,19 @@ try:
           f"{_cvv_dark} -> {(cvp.PLOT_BG, cvp.EVENT_COLOR)}")
     cvtheme.set_current(_o73)
     cv.apply_theme(_o73, QApplication.instance(), None)
+    # ⑥ 导出层以 mixin 挂回 MainWindow：方法只有一份，self 语义没变，
+    #    所以 cv.MainWindow.xxx 这类按类调用的写法（自测里有）依然有效。
+    import cvexport
+    check("MainWindow 继承 ExportMixin（导出方法只此一份）",
+          issubclass(cv.MainWindow, cvexport.ExportMixin)
+          and cv.MainWindow.export_image is cvexport.ExportMixin.export_image, "")
+    cvtheme.set_current("dark")
+    _ex_dark = cvexport.PLOT_BG
+    cvtheme.set_current("light")
+    check("cvexport 的主题色随切换刷新", _ex_dark != cvexport.PLOT_BG,
+          f"{_ex_dark} -> {cvexport.PLOT_BG}")
+    cvtheme.set_current(_o73)
+    cv.apply_theme(_o73, QApplication.instance(), None)
 except Exception as exc:      # pragma: no cover - 出问题要看得到
     check("模块分层检查未抛异常", False, repr(exc))
 
