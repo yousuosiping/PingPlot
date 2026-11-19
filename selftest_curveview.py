@@ -6648,6 +6648,40 @@ try:
           f"{_ex_dark} -> {cvexport.PLOT_BG}")
     cvtheme.set_current(_o73)
     cv.apply_theme(_o73, QApplication.instance(), None)
+
+    # ⑦ 3D 纯数学已抽到 cv3dmath：不建窗口就能断言（这正是抽它的理由）
+    import cv3dmath
+    _corners = cv3dmath.corner_points()
+    check("立方体 8 角全为 ±1、棱 12 条",
+          _corners.shape == (8, 3) and abs(abs(_corners).sum() - 24.0) < 1e-9
+          and len(cv3dmath.EDGES) == 12, str(_corners.shape))
+    _sx0, _sy0, _d0 = cv3dmath.project(np.zeros((1, 3)), 30, 40, 1.0, 2.0, -3.0)
+    check("原点投影 = 平移量、深度 0",
+          abs(float(_sx0[0]) - 2.0) < 1e-9 and abs(float(_sy0[0]) + 3.0) < 1e-9
+          and abs(float(_d0[0])) < 1e-9, f"{_sx0}/{_sy0}/{_d0}")
+    _sx1, _sy1, _d1 = cv3dmath.project(np.array([[1.0, 0.0, 0.0]]), 90, 0, 1.0, 0, 0)
+    check("yaw 90° 把 x 轴转到正对屏幕（sx=0、depth=1）",
+          abs(float(_sx1[0])) < 1e-9 and abs(float(_d1[0]) - 1.0) < 1e-9,
+          f"{_sx1[0]}/{_d1[0]}")
+    _tk = cv3dmath.nice_ticks(0.0, 9530.0)
+    check("刻度值 1/2/2.5/5 序列、不超目标数",
+          bool(_tk) and len(_tk) <= 6 and _tk[0] >= 0
+          and len({round(_tk[i + 1] - _tk[i], 6) for i in range(len(_tk) - 1)}) == 1,
+          str(_tk))
+    check("刻度文字按步长定位数",
+          cv3dmath.tick_text(9530, 1000) == "9530"
+          and cv3dmath.tick_text(1.25, 0.1) == "1.2", cv3dmath.tick_text(1.25, 0.1))
+    check("框重叠判定（贴合算叠、拉开算不叠）",
+          cv3dmath.boxes_overlap((0, 0, 1, 1), (1.0, 1.0, 2, 2))
+          and not cv3dmath.boxes_overlap((0, 0, 1, 1), (1.5, 1.5, 2, 2)), "")
+    check("最近底角一定在 z<0 的四个角里",
+          cv3dmath.corner_points()[cv3dmath.front_corner()][2] < 0, "")
+    check("cvplot 的数学方法只是委托（同一套结果）",
+          cvp.Curve3DView._nice_ticks(0.0, 100.0) == cv3dmath.nice_ticks(0.0, 100.0)
+          and cvp.Curve3DView._tick_text(3.14159, 0.001)
+          == cv3dmath.tick_text(3.14159, 0.001)
+          and cvp.Curve3DView._EDGES is cv3dmath.EDGES
+          and tuple(cvp.Curve3DView._corner_points()[0]) == (-1.0, -1.0, -1.0), "")
 except Exception as exc:      # pragma: no cover - 出问题要看得到
     check("模块分层检查未抛异常", False, repr(exc))
 

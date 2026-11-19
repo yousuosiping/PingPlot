@@ -9,7 +9,6 @@ curveview.py 以原名 import 回来，cv.SubPlot / cv.PlotArea 等引用保持�
 """
 from __future__ import annotations
 
-import math
 import os
 import re
 from dataclasses import replace
@@ -24,6 +23,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame,
                                QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 import cvi18n as i18n
+import cv3dmath
 import cvstats
 import cvtheme
 from cvcanvas import PlotCanvas, _OneStepSpinBox
@@ -177,8 +177,7 @@ class Curve3DView(pg.PlotWidget):
     """子图的 3D 曲线视图：正交投影自己算，不依赖 OpenGL。"""
 
     # 立方体 12 条棱（顶点按 x,y,z ∈ {0,1} 编号）
-    _EDGES = ((0, 1), (0, 2), (1, 3), (2, 3), (4, 5), (4, 6),
-              (5, 7), (6, 7), (0, 4), (1, 5), (2, 6), (3, 7))
+    _EDGES = cv3dmath.EDGES
 
     # 三维框的配色：黑框、浅灰网格、刻度字。跟主题走，refresh_theme() 会更新
     C_BOX = "#1a1a1a"
@@ -328,16 +327,8 @@ class Curve3DView(pg.PlotWidget):
             self.set_hover_point([])
 
     def _project(self, P: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        yaw = np.radians(self._yaw)
-        pitch = np.radians(self._pitch)
-        cy, sy = np.cos(yaw), np.sin(yaw)
-        cp, sp = np.cos(pitch), np.sin(pitch)
-        X = P[:, 0] * cy - P[:, 1] * sy
-        Y = P[:, 0] * sy + P[:, 1] * cy
-        sx = X * self._zoom + self._panx
-        sy2 = (P[:, 2] * cp - Y * sp) * self._zoom + self._pany
-        depth = Y * cp + P[:, 2] * sp
-        return sx, sy2, depth
+        return cv3dmath.project(P, self._yaw, self._pitch, self._zoom,
+                                self._panx, self._pany)
 
     def _clear_items(self) -> None:
         for it in self._items:
@@ -428,58 +419,32 @@ class Curve3DView(pg.PlotWidget):
 
     @staticmethod
     def _corner_points() -> np.ndarray:
-        """立方体 8 个角：索引 = x*4 + y*2 + z（与 _EDGES 的编号一致）。"""
-        return np.array([[x, y, z] for x in (-1.0, 1.0)
-                         for y in (-1.0, 1.0) for z in (-1.0, 1.0)], dtype=float)
+        """立方体 8 个角（定义在 cv3dmath，这里只做委托）。"""
+        return cv3dmath.corner_points()
 
     def _box_segments(self) -> list:
         """坐标框的 12 条棱（MATLAB 的 box on 是整框都画，不再分深/浅边）。"""
-        corners = self._corner_points()
-        return [(corners[i], corners[j]) for i, j in self._EDGES]
+        return cv3dmath.box_segments()
 
     def _front_corner(self) -> int:
         """离视点最近的底角（depth 最大）：X/Y 两条轴的刻度都从这里出发。"""
-        corners = self._corner_points()
-        _sx, _sy, depth = self._project(corners)
-        bottom = [i for i in range(len(corners)) if corners[i][2] < 0]
-        return max(bottom, key=lambda i: float(depth[i]))
+        return cv3dmath.front_corner(self._yaw, self._pitch, self._zoom,
+                                     self._panx, self._pany)
 
     @staticmethod
     def _nice_ticks(lo: float, hi: float, target: int = 6) -> list[float]:
-        """按 1 / 2 / 2.5 / 5 序列取"好看"的刻度值（1000、2000…），最多 target 个。"""
-        span = float(hi - lo)
-        if not np.isfinite(span) or span <= 0:
-            return []
-        mag = 10.0 ** math.floor(math.log10(span / max(2.0, target - 1.0)))
-        step = mag
-        for m in (1.0, 2.0, 2.5, 5.0, 10.0):
-            step = m * mag
-            if span / step <= target:
-                break
-        v = math.ceil(lo / step) * step
-        out: list[float] = []
-        # 浮点累加会漂（0.30000000000000004），round 到 10 位再收
-        while v <= hi + step * 1e-6 and len(out) < 64:
-            out.append(round(v, 10))
-            v += step
-        return out
+        """按 1 / 2 / 2.5 / 5 序列取"好看"的刻度值（实现见 cv3dmath）。"""
+        return cv3dmath.nice_ticks(lo, hi, target)
 
     @staticmethod
     def _tick_text(value: float, step: float) -> str:
         """刻度数字：整数不带小数点（9530 而不是 9530.00），小数按步长定位数。"""
-        if step >= 1.0:
-            return f"{value:.0f}"
-        if step >= 0.1:
-            return f"{value:.1f}"
-        if step >= 0.01:
-            return f"{value:.2f}"
-        return f"{value:.3g}"
+        return cv3dmath.tick_text(value, step)
 
     def _norm_t(self, axis: int, value: float) -> float:
         """真实值 → [-1, 1] 归一化坐标（和曲线的投影共用一把尺）。"""
         lo, hi = self._real_ranges[axis]
-        span = hi - lo
-        return (float(value) - lo) / span * 2.0 - 1.0 if span else 0.0
+        return cv3dmath.norm_t(value, lo, hi)
 
     def _edge_defs(self) -> dict:
         """三条带刻度的轴边：X/Y 走"近底角"的两条底边，Z 走最左边的竖边。"""
@@ -549,9 +514,7 @@ class Curve3DView(pg.PlotWidget):
     @staticmethod
     def _anchor_for(dx: float, dy: float) -> tuple[float, float]:
         """文字往哪边偏，就用哪边的锚点（右偏左对齐、左偏右对齐、下偏顶对齐）。"""
-        if abs(dx) >= abs(dy):
-            return (0.0, 0.5) if dx > 0 else (1.0, 0.5)
-        return (0.5, 1.0) if dy > 0 else (0.5, 0.0)
+        return cv3dmath.anchor_for(dx, dy)
 
     def _tick_labels(self) -> list[tuple[str, tuple[float, float],
                                          tuple[float, float], float]]:
@@ -651,8 +614,7 @@ class Curve3DView(pg.PlotWidget):
     @staticmethod
     def _boxes_overlap(a, b, pad: float = 0.015) -> bool:
         """两个框是否相交（pad 是留白；小格子里宁可少标一个数字也不叠字）。"""
-        return not (a[2] + pad < b[0] or a[0] - pad > b[2]
-                    or a[3] + pad < b[1] or a[1] - pad > b[3])
+        return cv3dmath.boxes_overlap(a, b, pad)
 
     def _seg_item(self, segments: list, pen) -> None:
         """把一组三维线段合成**一个**图元（NaN 断开）。"""
