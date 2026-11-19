@@ -467,8 +467,13 @@ ZH2EN: dict[str, str] = {
 
 
 def _ensure_keys() -> list[str]:
+    """按长度排序的键缓存（长键优先，避免短片段先吃掉长片段的一部分）。
+
+    数量对不上就重建：ZH2EN 在运行期被增删时（自测、未来的动态词条），
+    缓存里的旧键可能已不在词典里。P4 拆掉旧机制后此函数一并删除。
+    """
     global _KEYS
-    if _KEYS is None:
+    if _KEYS is None or len(_KEYS) != len(ZH2EN):
         _KEYS = sorted(ZH2EN, key=len, reverse=True)
     return _KEYS
 
@@ -553,7 +558,12 @@ def t(text: Any) -> Any:
     if LANG == "en":
         for k in _ensure_keys():
             if k in out and _substring_safe(k, text):
-                out = out.replace(k, ZH2EN[k])
+                en = ZH2EN.get(k)
+                # 键缓存与词典偶发不同步时（运行期增删词条）宁可漏翻一句，
+                # 也不能让 KeyError 冒到界面线程上。
+                if en is None:
+                    continue
+                out = out.replace(k, en)
     for ph, frag in slots.items():
         out = out.replace(ph, frag)
     # 登记：只有走到这里的文本才参与即时切换（数据文本从不经过 t）。

@@ -938,41 +938,47 @@ class SubPlot(QFrame):
         主菜单不画分隔线：去掉"设置横轴/独立 Y 轴"后各组只剩一两项，
         横线反把菜单切得零碎。"显示方式"子菜单内部那条仍保留。
         """
+        # 菜单每次右键现建（见 _show_menu），所以直接 tr() 渲染即可，
+        # 不必 set_text 绑定：下次弹出自然用新语言。
         m = QMenu(self)
-        m.addAction("更改曲线…", self._edit_curves)
+        m.addAction(i18n.tr("sub.edit_curves"), self._edit_curves)
         if self._in_3d:
-            view = m.addMenu("3D 视角")
-            view.addAction("等轴（iso）", lambda: self.view3d.set_view("iso"))
-            view.addAction("XY 平面", lambda: self.view3d.set_view("xy"))
-            view.addAction("XZ 平面", lambda: self.view3d.set_view("xz"))
-            view.addAction("YZ 平面", lambda: self.view3d.set_view("yz"))
-            view.addAction("复位视角", self.view3d.reset_view)
-            m.addAction("转为二维曲线（保留 X/Y 轴）", self._back_to_2d_keep_xy)
+            view = m.addMenu(i18n.tr("sub.view3d"))
+            view.addAction(i18n.tr("sub.iso"),
+                           lambda: self.view3d.set_view("iso"))
+            view.addAction(i18n.tr("sub.xy"),
+                           lambda: self.view3d.set_view("xy"))
+            view.addAction(i18n.tr("sub.xz"),
+                           lambda: self.view3d.set_view("xz"))
+            view.addAction(i18n.tr("sub.yz"),
+                           lambda: self.view3d.set_view("yz"))
+            view.addAction(i18n.tr("sub.reset_view"), self.view3d.reset_view)
+            m.addAction(i18n.tr("sub.to_2d"), self._back_to_2d_keep_xy)
         else:
-            m.addAction("3D 曲线（指定 X / Y / Z 列）…", self._ask_3d)
-        disp = m.addMenu("显示方式")
-        for text, mode in (("原始值", "raw"), ("归一化 0-1", "norm")):
-            act = disp.addAction(text)
+            m.addAction(i18n.tr("sub.to_3d"), self._ask_3d)
+        disp = m.addMenu(i18n.tr("sub.display"))
+        for key, mode in (("sub.raw", "raw"), ("sub.norm", "norm")):
+            act = disp.addAction(i18n.tr(key))
             act.setCheckable(True)
             act.setChecked(self.view_mode == mode)
             act.triggered.connect(lambda _c=False, m=mode: self.set_view_mode(m))
         disp.addSeparator()
-        act_st = disp.addAction("堆叠显示（各曲线错开）")
+        act_st = disp.addAction(i18n.tr("sub.stack"))
         act_st.setCheckable(True)
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
         # 测量简化为「峰谷值」单一开关，直接放主菜单、不再套子菜单：
         # 点一次标出峰谷值、再点一次清除。两点差值/定位最大最小等底层
         # 方法保留作编程入口，但不再挂菜单。
-        m.addAction("峰谷值", self.canvas.toggle_extremes)
-        m.addAction("添加文字标注…", self._add_text_annotation)
-        m.addAction("更改标题…", self._ask_titles)
-        m.addAction("清空本子图", self.clear_curves)
-        m.addAction("复制子图到剪贴板", self._copy_self)
+        m.addAction(i18n.tr("sub.extremes"), self.canvas.toggle_extremes)
+        m.addAction(i18n.tr("sub.annotation"), self._add_text_annotation)
+        m.addAction(i18n.tr("sub.titles"), self._ask_titles)
+        m.addAction(i18n.tr("sub.clear"), self.clear_curves)
+        m.addAction(i18n.tr("sub.copy"), self._copy_self)
         # 复制逻辑的入口（截图脚本直接调方法，所以没露馅）。
         # 3D 页的右键也转发到这里，格子看大图不用先切回 2D。
-        m.addAction("复制到新绘图区（放大观察）", self._copy_to_new_area)
-        m.addAction("导出子图…", self._export_self)
+        m.addAction(i18n.tr("sub.copy_new"), self._copy_to_new_area)
+        m.addAction(i18n.tr("sub.export"), self._export_self)
         return m
 
     def _show_menu(self, pos) -> None:
@@ -985,14 +991,15 @@ class SubPlot(QFrame):
     def x_label(self) -> str:
         """当前横轴的人类可读名字（菜单里显示用）。"""
         if self.x_sel == X_AUTO:
-            return "时间列（自动）"
+            return i18n.tr("x.auto_short")
         if self.x_sel == X_INDEX:
-            return "序号"
-        return self.x_sel or "时间列（自动）"
+            return i18n.tr("x.index")
+        return self.x_sel or i18n.tr("x.auto_short")
 
     def x_candidates(self) -> list[tuple[str, str]]:
         """横轴候选：(显示名, 选择值)。"""
-        out: list[tuple[str, str]] = [("时间列（自动）", X_AUTO), ("序号（行号）", X_INDEX)]
+        out: list[tuple[str, str]] = [(i18n.tr("x.auto_short"), X_AUTO),
+                                      (i18n.tr("x.index"), X_INDEX)]
         cols: list[str] = []
         for g in self._groups:
             for _, n in g.x_any:
@@ -1342,21 +1349,23 @@ class SubPlot(QFrame):
                 kinds.append(kind)
                 labels.append(label)
         if not labels:
-            return "index", "序号"
+            return "index", i18n.tr("x.index_label")
         if len(set(labels)) == 1 and len(set(kinds)) == 1:
             return kinds[0], labels[0]
         # 同一格里混了"秒"和"日期"这类不同轴时，量级能差出 6 个数量级，
         # 图会被压平。轴标题上直接写出来，省得人去猜为什么是平的。
-        words = {"index": "序号", "time": "日期", "value": "数值"}
+        words = {"index": i18n.tr("x.index_label"),
+                 "time": i18n.tr("x.kind_time"),
+                 "value": i18n.tr("x.kind_value")}
         mixed = "/".join(dict.fromkeys(words.get(k, k) for k in kinds))
-        return "value", f"X（各曲线不同：{mixed}）"
+        return "value", i18n.tr("x.mixed", kinds=mixed)
 
     # -- 刷新 ----------------------------------------------------------
     def refresh(self) -> None:
         """按当前可见集合与横轴重建画布内容。"""
         if not self._groups:
             self.canvas.clear_data()
-            self.canvas.set_x_axis("index", "序号")
+            self.canvas.set_x_axis("index", i18n.tr("x.index_label"))
             self.canvas.set_empty_y()
             self._sync_events_here()
             return
@@ -1683,16 +1692,17 @@ class PlotArea(QWidget):
         h.setContentsMargins(10, 5, 10, 5)
         h.setSpacing(6)
 
-        def cap(text: str) -> QLabel:
-            lb = QLabel(i18n.t(text))
+        def cap(key: str) -> QLabel:
+            lb = QLabel()
             lb.setObjectName("capLabel")     # 颜色交给 QSS，切主题自动生效
+            i18n.set_text(lb, key)
             return lb
 
         # —— 绘图区选择：tab 栏已隐藏，切换/新增/关闭/改名都走这组控件 ——
-        def nav(text: str, tip: str, w: int, fs: int) -> QToolButton:
+        def nav(glyph: str, key: str, w: int, fs: int) -> QToolButton:
             b = QToolButton()
-            b.setText(text)
-            b.setToolTip(i18n.t(tip))
+            b.setText(glyph)                 # ‹ › + × 是符号，语言无关
+            i18n.set_text(b, key, slot="tooltip")
             b.setCursor(Qt.PointingHandCursor)
             b.setFixedSize(w, 24)
             b.setObjectName("arrowBtn")
@@ -1701,60 +1711,61 @@ class PlotArea(QWidget):
             b.setFont(font)
             return b
 
-        self.btn_prev_area = nav("‹", "上一个绘图区", 20, 14)
+        self.btn_prev_area = nav("‹", "area.prev", 20, 14)
         h.addWidget(self.btn_prev_area)
 
         self.area_combo = QComboBox()
         self.area_combo.setFixedHeight(24)
         self.area_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.area_combo.setMinimumContentsLength(6)
-        self.area_combo.setToolTip(
-            i18n.t("切换绘图区\n右键：重命名 / 新建 / 关闭")
-        )
+        i18n.set_text(self.area_combo, "area.combo_tip", slot="tooltip")
         self.area_combo.setContextMenuPolicy(Qt.CustomContextMenu)
         h.addWidget(self.area_combo)
 
-        self.btn_next_area = nav("›", "下一个绘图区", 20, 14)
+        self.btn_next_area = nav("›", "area.next", 20, 14)
         h.addWidget(self.btn_next_area)
-        self.btn_add_area = nav("+", "新建绘图区", 24, 16)
+        self.btn_add_area = nav("+", "area.add", 24, 16)
         h.addWidget(self.btn_add_area)
-        self.btn_close_area = nav("×", "关闭本绘图区（至少保留一个）", 24, 15)
+        self.btn_close_area = nav("×", "area.close", 24, 15)
         h.addWidget(self.btn_close_area)
 
 
-        h.addWidget(cap(i18n.t("布局")))
-        def layout_spin(value: int, limit: int, tip: str) -> QSpinBox:
+        h.addWidget(cap("area.layout"))
+        def layout_spin(value: int, limit: int, key: str) -> QSpinBox:
             sp = _OneStepSpinBox()
             sp.setRange(1, limit)
             sp.setValue(value)
             sp.setFixedSize(46, 24)
-            sp.setToolTip(i18n.t(tip))
+            i18n.set_text(sp, key, slot="tooltip")
             sp.setKeyboardTracking(False)
             sp.setAccelerated(False)
             sp.valueChanged.connect(self._on_layout_spin)
             return sp
 
-        self.spin_rows = layout_spin(self.rows, MAX_ROWS, "子图行数")
-        self.spin_cols = layout_spin(self.cols, MAX_COLS, "子图列数")
+        self.spin_rows = layout_spin(self.rows, MAX_ROWS, "area.rows_tip")
+        self.spin_cols = layout_spin(self.cols, MAX_COLS, "area.cols_tip")
         h.addWidget(self.spin_rows)
-        h.addWidget(cap("×"))
+        h.addWidget(cap("area.times"))
         h.addWidget(self.spin_cols)
 
         # 有下拉菜单的一律写成文字（不带下拉的小按钮才用图标）：
         # 「调整栏数」点开是三种自定义布局，写成图标没人猜得到是干什么的。
         self.btn_layout = QToolButton()
-        self.btn_layout.setText(i18n.t("调整栏数"))
+        i18n.set_text(self.btn_layout, "area.grid")
         self.btn_layout.setAutoRaise(True)
         self.btn_layout.setCursor(Qt.PointingHandCursor)
         self.btn_layout.setFixedHeight(24)
         self.btn_layout.setObjectName("chipMuted")
         self.btn_layout.setPopupMode(QToolButton.InstantPopup)
-        self.btn_layout.setToolTip(
-            "自定义布局：每行/每列的格数可以不同\n拖子图右上角的 ⠿ 还能交换位置")
+        i18n.set_text(self.btn_layout, "area.grid_tip", slot="tooltip")
         menu = QMenu(self.btn_layout)
-        menu.addAction("自定义每行列数…", lambda: self._ask_layout_counts(True))
-        menu.addAction("自定义每列行数…", lambda: self._ask_layout_counts(False))
-        menu.addAction("恢复等分网格", lambda: self.set_layout(self.rows, self.cols))
+        for _key, _slot in (("area.grid.rows",
+                             lambda: self._ask_layout_counts(True)),
+                            ("area.grid.cols",
+                             lambda: self._ask_layout_counts(False)),
+                            ("area.grid.equal",
+                             lambda: self.set_layout(self.rows, self.cols))):
+            i18n.set_text(menu.addAction("", _slot), _key)
         self.btn_layout.setMenu(menu)
         h.addWidget(self.btn_layout)
 
@@ -1765,46 +1776,42 @@ class PlotArea(QWidget):
 
 
         # —— 数据分析：筛选 / 频谱 / 游标（小图标按钮，悬停看说明）——
-        self.btn_filter = self._icon_btn(
-            "filter", "筛选数据（整区跨数据源，按横轴区间生效）")
+        self.btn_filter = self._icon_btn("filter", "area.filter_tip")
         self.btn_filter.clicked.connect(self._open_filter_dialog)
         h.addWidget(self.btn_filter)
 
-        self.btn_spec = self._icon_btn(
-            "spectrum",
-            "对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区\n"
-            "AB 分析开启时只对 [A, B] 区间做谱")
+        self.btn_spec = self._icon_btn("spectrum", "area.spec_tip")
         self.btn_spec.clicked.connect(self._ask_spectrum)
         h.addWidget(self.btn_spec)
 
         # 游标只有 A-B 一档（单线 A 已取消）：点一下开启，再点一下关闭
         self._ab_btns: dict[str, QToolButton] = {}
-        for key, text, tip in (
-            ("two", "A-B", "双线 A-B：点一下开启，再点一下关闭\n区间统计（拖动竖线，其它子图跟着走）"),
-        ):
+        for key, glyph in (("two", "A-B"),):
             b = QToolButton()
-            b.setText(text)
+            b.setText(glyph)                 # A-B 是术语缩写，语言无关
             b.setCheckable(True)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
             b.setFixedHeight(24)
-            b.setToolTip(tip)
+            i18n.set_text(b, "area.ab_tip", slot="tooltip")
             b.clicked.connect(lambda _c=False, k=key: self._toggle_ab_mode(k))
             b.setObjectName("chipBtn")       # 开关态配色在 QSS 里，跟主题走
             self._ab_btns[key] = b
             h.addWidget(b)
 
         self.btn_bm = QToolButton()
-        self.btn_bm.setText(i18n.t("书签"))
+        i18n.set_text(self.btn_bm, "area.bm")
         self.btn_bm.setAutoRaise(True)
         self.btn_bm.setCursor(Qt.PointingHandCursor)
         self.btn_bm.setFixedHeight(24)
-        self.btn_bm.setToolTip("保存/切换常用的 A-B 区间")
+        i18n.set_text(self.btn_bm, "area.bm_tip", slot="tooltip")
         self.btn_bm.setObjectName("chipMuted")
         self.btn_bm.setPopupMode(QToolButton.InstantPopup)
         bm_menu = QMenu(self.btn_bm)
-        bm_menu.addAction("保存当前 A-B…", self._save_ab_bookmark)
-        bm_menu.addAction("管理书签…", self._manage_ab_bookmarks)
+        i18n.set_text(bm_menu.addAction("", self._save_ab_bookmark),
+                      "area.bm.save")
+        i18n.set_text(bm_menu.addAction("", self._manage_ab_bookmarks),
+                      "area.bm.manage")
         bm_menu.addSeparator()
         bm_menu.aboutToShow.connect(lambda: self._fill_bm_menu(bm_menu))
         self.btn_bm.setMenu(bm_menu)
@@ -1813,17 +1820,19 @@ class PlotArea(QWidget):
 
         # 时间点：添加（当前 A 处）/管理/点名字定位，跨所有子图画竖线
         self.btn_ev = QToolButton()
-        self.btn_ev.setText(i18n.t("时间点"))
+        i18n.set_text(self.btn_ev, "area.ev")
         self.btn_ev.setAutoRaise(True)
         self.btn_ev.setCursor(Qt.PointingHandCursor)
         self.btn_ev.setFixedHeight(24)
-        self.btn_ev.setToolTip("在时刻点上打标记（起飞/着陆/拉杆…），各子图同步竖线")
+        i18n.set_text(self.btn_ev, "area.ev_tip", slot="tooltip")
         self.btn_ev.setObjectName("chipMuted")
         self.btn_ev.setPopupMode(QToolButton.InstantPopup)
         ev_menu = QMenu(self.btn_ev)
-        ev_menu.addAction("添加时间点", self._add_event_here)
-        ev_menu.addAction("管理时间点…", self._manage_events)
-        ev_menu.addAction("清空时间点", self.clear_all_events)
+        i18n.set_text(ev_menu.addAction("", self._add_event_here), "area.ev.add")
+        i18n.set_text(ev_menu.addAction("", self._manage_events),
+                      "area.ev.manage")
+        i18n.set_text(ev_menu.addAction("", self.clear_all_events),
+                      "area.ev.clear")
         ev_menu.addSeparator()
         ev_menu.aboutToShow.connect(lambda: self._fill_event_menu(ev_menu))
         self.btn_ev.setMenu(ev_menu)
@@ -1833,26 +1842,21 @@ class PlotArea(QWidget):
         h.addStretch(1)
 
         self.btn_copy = self._icon_btn(
-            "copy",
-            "复制整个绘图区到剪贴板：2 倍分辨率位图"
-            + ("＋SVG 矢量" if HAVE_SVG else "")
-            + "，可直接粘贴进 Word/WPS")
+            "copy", "area.copy_tip_svg" if HAVE_SVG else "area.copy_tip")
         h.addWidget(self.btn_copy)
 
-        self.btn_clear = self._icon_btn(
-            "trash", "清空本区：清掉本绘图区所有子图的曲线（数据仍留在工作区）")
+        self.btn_clear = self._icon_btn("trash", "area.clear_tip")
         self.btn_clear.clicked.connect(self.clear_all_curves)
         h.addWidget(self.btn_clear)
 
-        self.btn_scale = self._icon_btn(
-            "fit", "自动缩放：把本绘图区所有子图缩放到各自数据的范围")
+        self.btn_scale = self._icon_btn("fit", "area.scale_tip")
         self.btn_scale.clicked.connect(self._autoscale_all)
         h.addWidget(self.btn_scale)
 
         return bar
 
     @staticmethod
-    def _icon_btn(kind: str, tip: str) -> QPushButton:
+    def _icon_btn(kind: str, key: str) -> QPushButton:
         """头部/工具条的纯图标按钮：悬停给说明，不占文字宽。"""
         b = QPushButton()
         b.setObjectName("flatBtn")
@@ -1861,7 +1865,7 @@ class PlotArea(QWidget):
         b.setIconSize(QSize(16, 16))
         b.setFixedSize(26, 24)
         b.setCursor(Qt.PointingHandCursor)
-        b.setToolTip(tip)
+        i18n.set_text(b, key, slot="tooltip")
         return b
 
     @staticmethod

@@ -7669,6 +7669,74 @@ try:
 finally:
     i18n.LANG = _orig_lang84
 
+print("\n=== 85. i18n P3-2：绘图区表头与子图右键菜单 ===")
+_orig_lang85 = i18n.LANG
+_w85 = cv.MainWindow()
+try:
+    _w85.set_language("zh")
+    _a85 = _w85.area()
+    _sp85 = _a85.subplots[0]
+    check("表头：导航/新建/关闭按钮 tooltip 由 key 渲染",
+          [_a85.btn_prev_area.toolTip(), _a85.btn_next_area.toolTip(),
+           _a85.btn_add_area.toolTip(), _a85.btn_close_area.toolTip()]
+          == ["上一个绘图区", "下一个绘图区", "新建绘图区",
+              "关闭本绘图区（至少保留一个）"], _a85.btn_prev_area.toolTip())
+    check("表头：文字按钮（布局/书签/时间点）由 key 渲染",
+          [_a85.btn_layout.text(), _a85.btn_bm.text(), _a85.btn_ev.text()]
+          == ["调整栏数", "书签", "时间点"],
+          str([_a85.btn_layout.text(), _a85.btn_bm.text()]))
+    check("表头：行/列数微调框 tooltip 由 key 渲染",
+          _a85.spin_rows.toolTip() == "子图行数"
+          and _a85.spin_cols.toolTip() == "子图列数", _a85.spin_rows.toolTip())
+    check("表头：书签/时间点下拉菜单项绑定 key（不是一次性字面量）",
+          [i18n.text_of(_a85._bm_menu.actions()[0]),
+           i18n.text_of(_a85._bm_menu.actions()[1]),
+           i18n.text_of(_a85._ev_menu.actions()[0])]
+          == ["area.bm.save", "area.bm.manage", "area.ev.add"], "")
+    check("表头：复制按钮按有无 SVG 选不同 key（不用译文当参数）",
+          i18n.text_of(_a85.btn_copy, "tooltip")
+          == ("area.copy_tip_svg" if cv.HAVE_SVG else "area.copy_tip"),
+          i18n.text_of(_a85.btn_copy, "tooltip"))
+    check("子图菜单：中文态由 key 渲染",
+          _sp85._build_menu().actions()[0].text() == "更改曲线…",
+          _sp85._build_menu().actions()[0].text())
+
+    _w85.set_language("en")
+    check("表头切英文：tooltip 与按钮文字都变",
+          _a85.btn_prev_area.toolTip() == "Previous plot area"
+          and _a85.btn_bm.text() == "Bookmark"
+          and _a85.btn_layout.text() == "Adjust grid",
+          f"{_a85.btn_prev_area.toolTip()} / {_a85.btn_bm.text()}")
+    check("表头切英文：下拉菜单项也变",
+          [a.text() for a in _a85._bm_menu.actions()][:2]
+          == ["Save current A-B…", "Manage bookmarks…"],
+          str([a.text() for a in _a85._bm_menu.actions()][:2]))
+    check("子图右键菜单每次重建，切语言后立刻是英文",
+          _sp85._build_menu().actions()[0].text() == "Change curves…",
+          _sp85._build_menu().actions()[0].text())
+    check("横轴显示名随语言切换",
+          _sp85.x_label() == "Time column (auto)"
+          and _sp85.x_candidates()[1][0] == "Index (row no.)",
+          f"{_sp85.x_label()} / {_sp85.x_candidates()[1][0]}")
+
+    # 独立性证明：清空旧词典与反查表，表头仍须正确——证明它只依赖 key
+    _zh85, _src85 = dict(i18n.ZH2EN), dict(i18n._SRC)
+    i18n.ZH2EN.clear()
+    i18n._SRC.clear()
+    try:
+        _w85.set_language("zh")
+        _w85.set_language("en")
+        check("清空旧词典后表头仍正确（不依赖子串替换）",
+              _a85.btn_bm.text() == "Bookmark"
+              and _a85.btn_prev_area.toolTip() == "Previous plot area",
+              _a85.btn_bm.text())
+    finally:
+        i18n.ZH2EN.update(_zh85)
+        i18n._SRC.update(_src85)
+finally:
+    i18n.set_lang(_orig_lang85)     # 连偏好文件一起还原，别把测试语言留给用户
+    _w85.deleteLater()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

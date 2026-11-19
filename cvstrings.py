@@ -535,6 +535,10 @@ _RAW: dict[str, tuple[str, str]] = {
     "ab.fdom": ("主频", "Dominant freq"),
     "ab.integ": ("积分", "Integral"),
     "x.auto": ("自动（该文件默认横轴）", "Auto (file default X)"),
+    "x.auto_short": ("时间列（自动）", "Time column (auto)"),
+    "x.kind_time": ("日期", "Date"),
+    "x.kind_value": ("数值", "Value"),
+    "x.mixed": ("X（各曲线不同：{kinds}）", "X (differs per curve: {kinds})"),
     "x.index": ("序号（行号）", "Index (row no.)"),
     "x.index_label": ("序号", "No."),
     "x.auto_prefix": ("自动：{label}", "Auto: {label}"),
@@ -556,6 +560,86 @@ _RAW: dict[str, tuple[str, str]] = {
     "exp.report.sheet": ("汇总", "Summary"),
     "exp.report.sheet_bm": ("书签_{n}_{area}", "Bookmarks {n} {area}"),
     "x.time": ("时间", "Time"),
+    # ===== 绘图区表头（P3-2）。这些控件长期存活，必须 set_text 绑定 =====
+    "area.prev": ("上一个绘图区", "Previous plot area"),
+    "area.next": ("下一个绘图区", "Next plot area"),
+    "area.add": ("新建绘图区", "New plot area"),
+    "area.close": ("关闭本绘图区（至少保留一个）",
+                   "Close this plot area (keep at least one)"),
+    "area.combo_tip": ("切换绘图区\n右键：重命名 / 新建 / 关闭",
+                       "Switch plot area\nRight-click: rename / new / close"),
+    "area.layout": ("布局", "Layout"),
+    "area.times": ("×", "×"),
+    "area.rows_tip": ("子图行数", "Subplot rows"),
+    "area.cols_tip": ("子图列数", "Subplot columns"),
+    "area.grid": ("调整栏数", "Adjust grid"),
+    "area.grid_tip": (
+        "自定义布局：每行/每列的格数可以不同\n拖子图右上角的 ⠿ 还能交换位置",
+        "Custom layout: rows and columns can have different cell counts\n"
+        "Drag the ⠿ handle at a subplot's top-right corner to swap positions"),
+    "area.grid.rows": ("自定义每行列数…", "Custom rows/columns…"),
+    "area.grid.cols": ("自定义每列行数…", "Custom columns/rows…"),
+    "area.grid.equal": ("恢复等分网格", "Restore equal grid"),
+    "area.filter_tip": ("筛选数据（整区跨数据源，按横轴区间生效）",
+                        "Filter data (area-wide, across sources, by X range)"),
+    "area.spec_tip": (
+        "对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区\n"
+        "AB 分析开启时只对 [A, B] 区间做谱",
+        "One-sided amplitude spectrum of this subplot's visible curves, "
+        "in a new plot area\nWith A-B on, only the [A, B] range is analyzed"),
+    "area.ab_tip": (
+        "双线 A-B：点一下开启，再点一下关闭\n区间统计（拖动竖线，其它子图跟着走）",
+        "A-B cursors: click to turn on, click again to turn off\n"
+        "Interval statistics (drag a line and other subplots follow)"),
+    "area.bm": ("书签", "Bookmark"),
+    "area.bm_tip": ("保存/切换常用的 A-B 区间",
+                    "Save / switch frequently used A-B ranges"),
+    "area.bm.save": ("保存当前 A-B…", "Save current A-B…"),
+    "area.bm.manage": ("管理书签…", "Manage bookmarks…"),
+    "area.ev": ("时间点", "Time point"),
+    "area.ev_tip": ("在时刻点上打标记（起飞/着陆/拉杆…），各子图同步竖线",
+                    "Mark moments (takeoff / landing / stick input…); "
+                    "a vertical line appears in every subplot"),
+    "area.ev.add": ("添加时间点", "Add time point"),
+    "area.ev.manage": ("管理时间点…", "Manage time points…"),
+    "area.ev.clear": ("清空时间点", "Clear time points"),
+    "area.copy_tip": (
+        "复制整个绘图区到剪贴板：2 倍分辨率位图，可直接粘贴进 Word/WPS",
+        "Copy the whole plot area to the clipboard: 2x bitmap, "
+        "ready to paste into Word/WPS"),
+    # 有 SVG 时换用这条，而不是把译文当参数拼进去——参数不会跟着切语言
+    "area.copy_tip_svg": (
+        "复制整个绘图区到剪贴板：2 倍分辨率位图＋SVG 矢量，可直接粘贴进 Word/WPS",
+        "Copy the whole plot area to the clipboard: 2x bitmap + SVG vector, "
+        "ready to paste into Word/WPS"),
+    "area.clear_tip": ("清空本区：清掉本绘图区所有子图的曲线（数据仍留在工作区）",
+                       "Clear this area: remove every curve in this plot area "
+                       "(data stays in the workspace)"),
+    "area.scale_tip": ("自动缩放：把本绘图区所有子图缩放到各自数据的范围",
+                       "Auto-scale: fit every subplot in this area to its data"),
+    # ===== 子图右键菜单（P3-2）。每次弹出重建，用 tr() 直接渲染 =====
+    "sub.edit_curves": ("更改曲线…", "Change curves…"),
+    "sub.view3d": ("3D 视角", "3D view"),
+    "sub.iso": ("等轴（iso）", "Isometric"),
+    "sub.xy": ("XY 平面", "XY plane"),
+    "sub.xz": ("XZ 平面", "XZ plane"),
+    "sub.yz": ("YZ 平面", "YZ plane"),
+    "sub.reset_view": ("复位视角", "Reset view"),
+    "sub.to_2d": ("转为二维曲线（保留 X/Y 轴）", "Convert to 2D (keep X/Y axes)"),
+    "sub.to_3d": ("3D 曲线（指定 X / Y / Z 列）…",
+                  "3D curve (specify X / Y / Z columns)…"),
+    "sub.display": ("显示方式", "Display mode"),
+    "sub.raw": ("原始值", "Raw values"),
+    "sub.norm": ("归一化 0-1", "Normalize 0-1"),
+    "sub.stack": ("堆叠显示（各曲线错开）", "Stacked (offset curves)"),
+    "sub.extremes": ("峰谷值", "Peak / valley"),
+    "sub.annotation": ("添加文字标注…", "Add text annotation…"),
+    "sub.titles": ("更改标题…", "Change titles…"),
+    "sub.clear": ("清空本子图", "Clear this subplot"),
+    "sub.copy": ("复制子图到剪贴板", "Copy subplot to clipboard"),
+    "sub.copy_new": ("复制到新绘图区（放大观察）",
+                     "Copy to new plot area (zoom in)"),
+    "sub.export": ("导出子图…", "Export subplot…"),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}
