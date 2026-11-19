@@ -1,8 +1,8 @@
 # PingPlot 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**PingPlot 1.2.16**（源码版本；**尚未打包**，已发布产物仍是 1.2.14）
-> 分支：**`refactor/optimize`**（`83667fc`），**未合并到 `main`**（main 停在 `582457c` = 1.2.16 修 bug 那次）
+> 当前版本：**PingPlot 1.2.17**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
+> 分支：**`refactor/optimize`**（打包提交见 git log），**未合并到 `main`**（main 停在 `582457c` = 1.2.16 修 bug 那次）
 > 自测：**1201 条 PASS / 87 节**（`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` 2302 行 + 22 个 `cv*.py` 模块（合计 25531 行，含自测 7930）
 > 最后更新：**2026-11-19**
@@ -19,7 +19,7 @@
 - 自测基线：**1201 PASS / 87 节 / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`，约 40 秒）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在；CI lint 已覆盖**全部 23 个生产模块**。
-- **未打包**：`APP_VERSION` 已是 1.2.16，但 `dist/`、`dist_installer/` 仍是 1.2.14。按用户要求，重构与 i18n 全部收口后才打包。
+- **已打包 1.2.17**：`dist/PingPlot/`（绿色目录）、`PingPlot_portable_v1.2.17.zip`、`dist_installer/PingPlot_setup_1.2.17.exe`。P4 尚未做，本次是用户要求先出包。产物不入 git。
 - 两件在办的事没做完，接手的第一个问题是「继续还是收口」，见 §9.1。
 
 ### 一次读懂的现状（三条线）
@@ -1637,9 +1637,9 @@ python -c "import cvstrings; print(len(cvstrings.TEXT), 'keys;', cvstrings.probl
 - **撤销**：快照式，覆盖可见性/布局/筛选/样式/标注/AB/文件增删/派生/处理/绘图区增删；
   曲线数据本身（大数组）不做深拷贝，不要在撤销栈里放会修改原数组的操作。
 - **两文件对比**：尚未实现（用户之前明确说暂不需要）。
-- **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip + Inno Setup 安装包，
-  **产物仍是 1.2.14**（源码 1.2.16）。发版流程：`build_exe.bat` → `build_installer.bat`；
-  版本号只改 `cvapp.py` 的 `APP_VERSION`，三个产物自动跟随。产物都不入 git。
+- **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip + Inno Setup 安装包，**1.2.17 已生成**。
+  发版流程：`build_exe.bat` → `build_installer.bat`；版本号只改 `cvapp.py` 的 `APP_VERSION`，
+  三个产物自动跟随。`curveview.spec` 已修正为从 `cvapp.py` 读版本（阶段 D 后不能再读 curveview.py）。产物都不入 git。
 - **UI 核心拆分**：已拆到「一个类一个模块」（`cvcanvas` / `cvplot`），不再按 mixin 细拆
   `PlotArea`/`SubPlot`——收益低、回归风险高（#16 已放弃）。
 - **国际化未完成**：已迁 **626 条** key；20 个 UI 模块裸中文清零；旧 `t()` 与子串替换仍在兜底。
@@ -1653,10 +1653,10 @@ python -c "import cvstrings; print(len(cvstrings.TEXT), 'keys;', cvstrings.probl
 1. **i18n P4 是否现在做？**
    P3-4 已完成（20 个 UI 模块 0 条裸中文）；用户已明确「目标按国际化发布看待」，所以答案是**继续做 P4**。但如果目标变了，
    停在这里的代价是「两套机制长期并存」——比全做完更糟（谁也说不清某条文本走哪条路）。
-2. **何时合并到 `main`、何时打包？**
-   当前 `refactor/optimize` 领先 `main` 34 个提交。建议：P4 完成后一次性验收合并，
-   再统一改版本号打包（1.2.17 或 2.0.0 由用户定）。**不要在 P4 之前打包**，
-   否则用户看到的仍是旧行为，会以为改了个寂寞。
+2. **何时合并到 `main`？**
+   当前 `refactor/optimize` 领先 `main` 34 个提交。1.2.17 已按用户要求先出包；
+   剩余 P4 是结构清理，不改变界面行为。建议 P4 完成并回归后再合并 `main`，
+   合并后重新打包一次（版本号由用户定）。
 
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
@@ -1884,4 +1884,16 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 误判的地方：买的是结构，不是效果。
 
 **下一步**：P4（拆旧 `ZH2EN`/子串替换/扫树，净删约 700 行）→ 全量回归 →
-验收合并 → 打 1.2.17（或 2.0.0，由用户定）。**每一步都保持「不打包」直到 P4 收口。**
+验收合并 `main` → 合并后再打一次最终包。1.2.17 已先行出包，不影响 P4 继续进行。
+
+
+### v1.2.17：打包（2026-11-19，用户要求先出包）
+
+- 版本 `cvapp.APP_VERSION` 1.2.16 → **1.2.17**，`pyproject.toml` 同步。
+- `curveview.spec` 修正：版本/名称从 `cvapp.py` 读（阶段 D 后 `curveview.py` 已无 `APP_NAME` 常量，旧正则打包直接失败）。
+- 产物：
+  - `dist/PingPlot/PingPlot.exe`（6.4MB，冒烟：空启动与临时 CSV 启动均存活 8 秒）；
+  - `PingPlot_portable_v1.2.17.zip`（61.3MB / 313 文件）；
+  - `dist_installer/PingPlot_setup_1.2.17.exe`（44.6MB，Inno Setup LZMA2，51 秒编译成功）。
+- 自测 1201 全通过；23 模块 ruff 全绿。
+- **P4 未做**：本次只是先出可交付包；P4 完成后应重新打包并合并 main。

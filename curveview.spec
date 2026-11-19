@@ -6,8 +6,8 @@
 
 产物：dist/PingPlot/ 目录，PingPlot.exe 双击即可运行。
 
-应用名、版本号、图标都由 curveview.py / assets 提供，本文件不硬编码：
-  APP_NAME / APP_VERSION  ── 从 curveview.py 顶部常量正则读取（唯一来源）
+应用名、版本号、图标都由 cvapp.py / assets 提供，本文件不硬编码：
+  APP_NAME / APP_VERSION  ── 从 cvapp.py 顶部常量正则读取（唯一来源）
   assets/pingplot.ico     ── tools/make_icon.py 生成（exe 内嵌图标）
 """
 import os
@@ -16,7 +16,8 @@ import re
 from PyInstaller.utils.hooks import collect_submodules
 
 # ---- 从源码读取唯一版本来源（不 import，避免打包时拉起 PySide6）----------
-_src = open("curveview.py", encoding="utf-8").read()
+_src_path = "cvapp.py" if os.path.exists("cvapp.py") else "curveview.py"
+_src = open(_src_path, encoding="utf-8").read()
 APP_NAME = re.search(r'^APP_NAME = "(.+?)"', _src, re.M).group(1)
 APP_VERSION = re.search(r'^APP_VERSION = "(.+?)"', _src, re.M).group(1)
 
