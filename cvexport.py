@@ -30,9 +30,10 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
 
 import csv as csvmod
 
-import cvstrings
+import cvi18n as i18n
 import cvtheme
 import cvxlsx
+from cvapp import APP_NAME
 from cvdialogs import ExportDataDialog
 from cvformat import _fmt_value
 from cvmodel import (AB_COLUMNS, _ab_field, _fmt_ab_span, _fmt_ab_x,
@@ -114,30 +115,36 @@ class ExportMixin:
             self._last_export_dir = os.path.dirname(path)
         sheets: list[tuple[str, list[list]]] = []
         files = [os.path.basename(g.path) for g in self._groups]
-        summary = [["CurveView 统计报告"], [],
-                   ["生成时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S")],
-                   ["数据文件", "；".join(files) or "—"],
-                   ["组数", len(self._groups)],
-                   ["绘图区数", len(self.areas())]]
-        summary += [[], ["绘图区", "子图数", "可见曲线", "A/B 区间", "书签数"]]
+        summary = [[i18n.tr("exp.report.title", app=APP_NAME)], [],
+                   [i18n.tr("exp.report.generated"),
+                    datetime.now().strftime("%Y-%m-%d %H:%M:%S")],
+                   [i18n.tr("exp.report.files"),
+                    i18n.tr("exp.report.files_sep").join(files) or "—"],
+                   [i18n.tr("exp.report.groups"), len(self._groups)],
+                   [i18n.tr("exp.report.areas"), len(self.areas())]]
+        summary += [[], [i18n.tr("exp.report.area"),
+                         i18n.tr("exp.report.subplots"),
+                         i18n.tr("exp.report.visible"),
+                         i18n.tr("exp.report.ab"),
+                         i18n.tr("exp.report.bookmarks")]]
         for a in self.areas():
             vis = sum(len(sp.canvas.visible_keys()) for sp in a.subplots)
             ab = (f"{_fmt_value(a.ab_a, 3)} … {_fmt_value(a.ab_b, 3)}"
                   if a.ab_on and a.ab_mode == "two" else "—")
             summary.append([a.area_name, len(a.subplots), vis, ab,
                             len(a.ab_bookmarks)])
-        sheets.append(("汇总", summary))
+        sheets.append((i18n.tr("exp.report.sheet"), summary))
         for ai, a in enumerate(self.areas(), start=1):
             old = (a.ab_on, a.ab_mode, a.ab_a, a.ab_b)
             rows: list[list] = []
             if a.ab_on and a.ab_mode == "two":
-                rows = [[cvstrings.zh(c) for c, _ in AB_COLUMNS]] + [
+                rows = [[i18n.tr(c) for c, _ in AB_COLUMNS]] + [
                     self._ab_row_values(d) for d in a._ab_rows()]
             if rows:
                 name = f"AB_{ai}_{a.area_name}"[:31]
                 sheets.append((name, rows))
-            bm_rows = [[cvstrings.zh("exp.bookmark"),
-                        *[cvstrings.zh(c) for c, _ in AB_COLUMNS]]]
+            bm_rows = [[i18n.tr("exp.bookmark"),
+                        *[i18n.tr(c) for c, _ in AB_COLUMNS]]]
             for bm in a.ab_bookmarks:
                 try:
                     a.ab_a, a.ab_b = float(bm["a"]), float(bm["b"])
@@ -146,7 +153,9 @@ class ExportMixin:
                 except Exception:      # noqa: BLE001
                     pass
             if len(bm_rows) > 1:
-                sheets.append((f"书签_{ai}_{a.area_name}"[:31], bm_rows))
+                bm_name = i18n.tr("exp.report.sheet_bm", n=ai,
+                                  area=a.area_name)[:31]
+                sheets.append((bm_name, bm_rows))
             a.ab_on, a.ab_mode, a.ab_a, a.ab_b = old
         try:
             cvxlsx.write_xlsx(path, sheets)
@@ -179,7 +188,7 @@ class ExportMixin:
         try:
             with open(path, "w", encoding="utf-8-sig", newline="") as f:
                 w = csvmod.writer(f)
-                w.writerow([cvstrings.zh(c) for c, _ in AB_COLUMNS])
+                w.writerow([i18n.tr(c) for c, _ in AB_COLUMNS])
                 for d in rows:
                     bj = bool(d.get("bj"))
                     donly = bool(d.get("date_only"))
@@ -318,8 +327,9 @@ class ExportMixin:
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             w = csvmod.writer(f)
             base_s, base_x, _base_y = data[0]
-            # 没设轴标题时兜底"时间"：导出文件的表头恒中文，不跟界面语言
-            w.writerow([base_s["xlabel"] or cvstrings.zh("x.time")]
+            # 没设轴标题时兜底"时间"：这是界面语义的列名，随界面语言走；
+            # 用户自己起的轴标题属于数据，原样导出。
+            w.writerow([base_s["xlabel"] or i18n.tr("x.time")]
                        + [s["label"] for s, _x, _y in data])
             interp: list[np.ndarray] = []
             for s, x, y in data:

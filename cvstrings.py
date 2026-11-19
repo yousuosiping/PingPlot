@@ -539,8 +539,22 @@ _RAW: dict[str, tuple[str, str]] = {
     "x.index_label": ("序号", "No."),
     "x.auto_prefix": ("自动：{label}", "Auto: {label}"),
     "x.bj_suffix": ("（北京时间）", "(Beijing time)"),
-    # 导出表里那一列的前缀，导出恒用中文（见 zh()）
+    # 导出报告：表头与 sheet 名属界面语义，跟随界面语言；数据本身（文件名、
+    # 曲线名、用户设的轴标题）永不翻译。
     "exp.bookmark": ("书签", "Bookmark"),
+    "exp.report.title": ("{app} 统计报告", "{app} statistics report"),
+    "exp.report.generated": ("生成时间", "Generated"),
+    "exp.report.files": ("数据文件", "Data files"),
+    "exp.report.files_sep": ("；", "; "),
+    "exp.report.groups": ("组数", "Groups"),
+    "exp.report.areas": ("绘图区数", "Plot areas"),
+    "exp.report.area": ("绘图区", "Plot area"),
+    "exp.report.subplots": ("子图数", "Subplots"),
+    "exp.report.visible": ("可见曲线", "Visible curves"),
+    "exp.report.ab": ("A/B 区间", "A-B range"),
+    "exp.report.bookmarks": ("书签数", "Bookmarks"),
+    "exp.report.sheet": ("汇总", "Summary"),
+    "exp.report.sheet_bm": ("书签_{n}_{area}", "Bookmarks {n} {area}"),
     "x.time": ("时间", "Time"),
 }
 
@@ -553,9 +567,9 @@ DEFAULT_LANG = "zh"
 def zh(key: str, **kw: object) -> str:
     """取固定中文，不看当前语言。
 
-    导出用：导出的 CSV/Excel 是拿去和别人对齐的**数据产物**，不该因为界面
-    语言变了就换一套表头——和"列名不随语言变"是同一个道理。界面文本仍走
-    cvi18n.tr()，两者互不影响。
+    **注意：导出表头不再用它。** 导出的是给人看的表，表头属界面语义，
+    必须跟随界面语言（见 cvexport 里各 export_* 用 i18n.tr）。这个函数只留给
+    "明知要中文、与界面无关"的少数场景（如生成中文模板）。
     """
     ent = TEXT.get(key)
     return (ent.zh if ent else key).format(**kw)

@@ -2340,8 +2340,22 @@ try:
     with open(csv22, encoding="utf-8-sig") as f:
         lines22 = f.read().strip().splitlines()
     check("CSV 表头与表格列一致",
-          lines22[0].split(",") == [cvstrings.zh(c) for c, _ in cv.AB_COLUMNS],
+          lines22[0].split(",") == [i18n.tr(c) for c, _ in cv.AB_COLUMNS],
           lines22[0][:60])
+    # 表头是界面语义：切到英文后导出，第一列应是 Subplot 而不是"子图"。
+    _orig_lang22 = i18n.LANG
+    csv22en = os.path.join(_root22, "stats_en.csv")
+    try:
+        i18n.LANG = "en"
+        w23.export_ab_stats(csv22en)
+        with open(csv22en, encoding="utf-8-sig") as f:
+            _head_en = f.read().strip().splitlines()[0]
+        check("英文界面导出的表头也是英文",
+              _head_en.split(",")[:2] == ["Subplot", "Curve"], _head_en[:60])
+        check("导出表头随界面语言走、不用固定中文",
+              i18n.tr("ab.sub") == "Subplot", i18n.tr("ab.sub"))
+    finally:
+        i18n.LANG = _orig_lang22
     check("CSV 行数 = 统计行数 + 表头",
           len(lines22) == w23.ab_table.rowCount() + 1,
           f"{len(lines22)} vs {w23.ab_table.rowCount() + 1}")
@@ -7607,12 +7621,12 @@ try:
           == ["子图", "曲线", "起点", "终点", "间隔"]
           and len(cv.AB_COLUMNS) == 21, str([i18n.tr(k) for k, _ in cv.AB_COLUMNS][:5]))
 
-    # 导出的表格是拿去和别人对齐的数据产物，表头必须与界面语言解耦。
-    # 这条是结构断言：导出路径里出现 i18n.tr 就说明有人把界面文案接进来了。
+    # 表头属界面语义：导出必须跟随界面语言（用户明确要求英文界面导出英文表头），
+    # 数据本身（文件名/曲线名/用户设的轴标题）仍不翻译。
     for _fn84 in ("export_ab_stats", "export_report", "write_data_csv"):
         _src84 = inspect.getsource(getattr(cve.ExportMixin, _fn84))
-        check(f"导出 {_fn84} 的表头用固定中文、不跟界面语言",
-              "cvstrings.zh(" in _src84 and "i18n.tr(" not in _src84, "")
+        check(f"导出 {_fn84} 的表头跟随界面语言",
+              "i18n.tr(" in _src84 and "cvstrings.zh(" not in _src84, "")
 
     # 下拉：文本来自词表，值仍是内部值
     _csd84 = cv.CurveStyleDialog("Alt", "#123456", "dash")
