@@ -7185,6 +7185,150 @@ finally:
     _dlg79d.deleteLater()
 i18n.LANG = _orig_lang79
 
+print("\n=== 80. i18n P2：筛选 / 真值 / 频谱三窗 + 运算符表去中文 ===")
+_orig_lang80 = i18n.LANG
+try:
+    import cvstrings
+    # 结构断言：OPS 的值只能是词表 key，不能是成品中文。这条一红就说明有人
+    # 图省事又把译文写回常量里了，那次英文态下运算符下拉会整体退回中文。
+    check("运算符表存的是词表 key，不是成品文案",
+          all(v in cvstrings.TEXT for v in cv.FilterRule.OPS.values())
+          and not any(any("\u4e00" <= c <= "\u9fff" for c in v)
+                      for v in cv.FilterRule.OPS.values()),
+          str(list(cv.FilterRule.OPS.values())[:3]))
+
+    # describe() 走 i18n：中文态是中文，切英文后同一对象重新描述就是英文。
+    # tooltip 里拼"条件：…"用的正是这个方法，所以它必须跟着语言走。
+    i18n.LANG = "zh"
+    _r80 = cv.FilterRule("Band", "between", 1, 2)
+    _zh80 = _r80.describe()
+    i18n.LANG = "en"
+    _en80 = _r80.describe()
+    check("FilterRule.describe 随语言切换（中文 介于 / 英文 Between）",
+          _zh80 == "Band 介于 [1.00, 2.00]" and _en80 == "Band Between [1.00, 2.00]",
+          f"{_zh80!r} / {_en80!r}")
+    # 手改坏的工程文件里 op 可能是任意串：原样回显，不去查词典，
+    # 否则 MISSING 里会混进脏数据，真正该补的译文反而被淹掉。
+    _bad80 = cv.FilterRule("Band", "weird_op", 1, 2)
+    _miss_before80 = i18n.missing_keys()
+    _bad_txt80 = _bad80.describe()
+    check("非法运算符原样回显、不污染 MISSING",
+          _bad_txt80 == "Band weird_op 1.00"
+          and i18n.missing_keys() == _miss_before80, _bad_txt80)
+
+    i18n.LANG = "zh"
+    _dlg80 = cv.FilterDialog(["甲", "乙"], [cv.FilterRule("甲", "gt", 5, 0)], None,
+                             source_name="a.csv")
+    try:
+        _hdr80 = [_dlg80.table.horizontalHeaderItem(i).text()
+                  for i in range(_dlg80.table.columnCount())]
+        check("数据筛选窗：标题/表头/按钮由 key 渲染",
+              _dlg80.windowTitle() == "数据筛选（整区跨数据源，按横轴区间生效）"
+              and _hdr80 == ["选", "列", "条件", "值 1", "值 2"]
+              and _dlg80.btn_add.text() == "添加条件"
+              and _dlg80.btn_del.text() == "删除所选",
+              str(_hdr80))
+        # 运算符下拉：文本来自词表，值来自 key
+        _opw80 = _dlg80.table.cellWidget(0, 2)
+        check("数据筛选窗：运算符下拉显示中文、值是内部运算符",
+              _opw80.currentText() == "大于" and _opw80.currentData() == "gt", "")
+        # 勾选列的 tooltip 绑在 table 的 cell_tip 槽上（item 不是 QObject，
+        # 绑在它自己身上切语言时永远刷不到）
+        _pick80 = _dlg80.table.item(0, 0)
+        check("数据筛选窗：勾选列 tooltip 由 key 渲染",
+              _pick80.toolTip() == "勾选后可点「删除所选」", _pick80.toolTip())
+
+        i18n.retranslate_keys(_dlg80)
+        i18n.LANG = "en"
+        i18n.retranslate_keys(_dlg80)
+        _hdr80e = [_dlg80.table.horizontalHeaderItem(i).text()
+                   for i in range(_dlg80.table.columnCount())]
+        check("数据筛选窗切英文：表头/按钮/运算符/提示同时变",
+              _hdr80e == ["Pick", "Column", "Condition", "Value 1", "Value 2"]
+              and _dlg80.btn_add.text() == "Add condition"
+              and _opw80.currentText() == "Greater than"
+              and _dlg80.table.item(0, 0).toolTip() == "Check rows, then 'Delete selected'",
+              str(_hdr80e))
+        # 读值永远走 currentData，翻译成什么都不影响解析出的规则
+        _rules80 = _dlg80.rules()
+        check("数据筛选窗切英文后读出的规则不变（op 仍是 gt）",
+              len(_rules80) == 1 and _rules80[0].op == "gt"
+              and _rules80[0].col == "甲", str(_rules80))
+    finally:
+        _dlg80.deleteLater()
+
+    i18n.LANG = "zh"
+    _dlg80b = cv.TruthDialog([("k1", "甲曲线")], ["甲", "乙"],
+                             {"k1": ("col", "乙")}, None)
+    try:
+        _hdr80b = [_dlg80b.table.horizontalHeaderItem(i).text()
+                   for i in range(_dlg80b.table.columnCount())]
+        _cb80b = _dlg80b.table.cellWidget(0, 1)
+        check("真值窗：标题/表头/三项固定模式由 key 渲染",
+              _dlg80b.windowTitle() == "真值设置（均方根误差的参考）"
+              and _hdr80b == ["曲线", "真值来源", "常量值"]
+              and [_cb80b.itemText(i) for i in range(3)]
+              == ["不设（RMSE 显示 —）", "手动输入常量", "选数据列（可搜索）…"],
+              str(_hdr80b))
+        # 已选列折回下拉的那一项带占位符：绑定时要带上 val，切语言才不会丢列名
+        check("真值窗：已选列项的列名走占位符、切语言不丢",
+              _cb80b.itemText(3) == "列：乙" and _cb80b.currentData() == ("col", "乙"),
+              _cb80b.itemText(3))
+        i18n.retranslate_keys(_dlg80b)
+        i18n.LANG = "en"
+        i18n.retranslate_keys(_dlg80b)
+        check("真值窗切英文：表头/模式项/列项都变，列名原样保留",
+              _dlg80b.table.horizontalHeaderItem(1).text() == "Reference source"
+              and _cb80b.itemText(0) == "None (RMSE shows —)"
+              and _cb80b.itemText(3) == "Column: 乙", _cb80b.itemText(3))
+        # 读回设定只认 currentData 的 kind，与显示文本无关
+        check("真值窗切英文后读回的设定不变",
+              _dlg80b.modes() == {"k1": ("col", "乙")}, str(_dlg80b.modes()))
+    finally:
+        _dlg80b.deleteLater()
+
+    i18n.LANG = "zh"
+    _dlg80c = cv.SpectrumDialog(cv.SpectrumOptions())
+    try:
+        _labels80c = [w.text() for w in _dlg80c.findChildren(_QL76)]
+        check("频谱窗：标题/五个标签由 key 渲染",
+              _dlg80c.windowTitle() == "频谱分析设置"
+              and _labels80c[:5] == ["窗函数", "去趋势", "输出",
+                                     "分段平均段数", "分段重叠"],
+              str(_labels80c[:5]))
+        # 选项表的第一列改成了词表 key（不再是中文），下拉文本仍要正确
+        check("频谱窗：三个下拉的选项文本由词表渲染、值是内部值",
+              _dlg80c.win.currentText() == "汉宁窗" and _dlg80c.win.currentData() == "hann"
+              and _dlg80c.detr.currentText() == "去线性趋势"
+              and _dlg80c.out.currentText() == "幅值谱"
+              and _dlg80c.out.currentData() == "amp",
+              f"{_dlg80c.win.currentText()}/{_dlg80c.out.currentText()}")
+        i18n.retranslate_keys(_dlg80c)
+        i18n.LANG = "en"
+        i18n.retranslate_keys(_dlg80c)
+        _labels80e = [w.text() for w in _dlg80c.findChildren(_QL76)]
+        check("频谱窗切英文：标签与三个下拉同时变",
+              _labels80e[:5] == ["Window function", "Detrend", "Output",
+                                 "Welch segments", "Segment overlap"]
+              and _dlg80c.win.currentText() == "Hann"
+              and _dlg80c.detr.currentText() == "Remove linear trend"
+              and _dlg80c.out.currentText() == "Amplitude spectrum",
+              str(_labels80e[:5]))
+        # options() 是写进工程文件的：内部值绝不能跟着语言变
+        _o80 = _dlg80c.options()
+        check("频谱窗切英文后 options() 的内部值不变",
+              (_o80.window, _o80.detrend, _o80.output) == ("hann", "linear", "amp"),
+              str(_o80.to_dict()))
+        # 三张选项表本身不该再含任何中文（第一列已经是 key）
+        check("频谱选项表已无中文残留",
+              not any(any("\u4e00" <= c <= "\u9fff" for c in k)
+                      for t in (cv.SPECTRUM_WINDOWS, cv.SPECTRUM_DETRENDS,
+                                cv.SPECTRUM_OUTPUTS) for k, _v in t), "")
+    finally:
+        _dlg80c.deleteLater()
+finally:
+    i18n.LANG = _orig_lang80
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

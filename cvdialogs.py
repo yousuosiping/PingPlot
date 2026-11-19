@@ -276,11 +276,13 @@ class FilterRule:
     v2: float = 0.0
     by_group: dict[str, str] = field(default_factory=dict)
 
+    # 值不是成品文案而是词表 key：这里只回答"哪个运算符"，显示名由 i18n 决定。
+    # 逻辑与工程文件读写的都是键（self.op），所以译文怎么改都不影响筛选结果。
     OPS = {
-        "eq": "等于", "ne": "不等于",
-        "gt": "大于", "ge": "大于等于",
-        "lt": "小于", "le": "小于等于",
-        "between": "介于", "notbetween": "不介于",
+        "eq": "op.eq", "ne": "op.ne",
+        "gt": "op.gt", "ge": "op.ge",
+        "lt": "op.lt", "le": "op.le",
+        "between": "op.between", "notbetween": "op.notbetween",
     }
 
     def col_for(self, g: Group) -> str | None:
@@ -315,7 +317,9 @@ class FilterRule:
         return m & ok
 
     def describe(self, col: str | None = None) -> str:
-        name = self.OPS.get(self.op, self.op)
+        # op 不在表里（工程文件被手改过）时原样回显，不去查词典——否则 MISSING
+        # 会被这种脏数据污染，真正该补的译文反而看不出来。
+        name = i18n.tr(k) if (k := self.OPS.get(self.op)) else self.op
         col = self.col if col is None else col
         if self.op in ("between", "notbetween"):
             return f"{col} {name} [{_fmt_value(self.v1)}, {_fmt_value(self.v2)}]"
@@ -1204,7 +1208,7 @@ class FilterDialog(QDialog):
                  sources: list[tuple[str, str, list[str]]] | None = None,
                  source_uid: str = "") -> None:
         super().__init__(parent)
-        self.setWindowTitle("数据筛选（整区跨数据源，按横轴区间生效）")
+        i18n.set_text(self, "dlg.filter.window", slot="window_title")
         self.setMinimumSize(560, 390)
         self._columns = list(columns)
         self._source_name = source_name
@@ -1216,7 +1220,9 @@ class FilterDialog(QDialog):
         lay = QVBoxLayout(self)
         if self._sources:
             row_src = QHBoxLayout()
-            row_src.addWidget(QLabel("筛选依据数据源："))
+            _lbl_src = QLabel()
+            i18n.set_text(_lbl_src, "lbl.filter.source")
+            row_src.addWidget(_lbl_src)
             self.source_combo = QComboBox()
             for uid, tag, _cols in self._sources:
                 self.source_combo.addItem(tag, uid)
@@ -1225,14 +1231,18 @@ class FilterDialog(QDialog):
             self.source_combo.currentIndexChanged.connect(self._switch_source)
             row_src.addWidget(self.source_combo, 1)
             lay.addLayout(row_src)
-        tip = QLabel("规则在所选数据源上计算，转成横轴区间后作用于整个绘图区的"
-                     "所有数据源；没有该横轴列的数据源会跳过、不筛选。")
+        tip = QLabel()
+        i18n.set_text(tip, "dlg.filter.tip")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(tip)
 
         self.table = QTableWidget(0, 5, self)
-        self.table.setHorizontalHeaderLabels(["选", "列", "条件", "值 1", "值 2"])
+        self.table.setHorizontalHeaderLabels(["", "", "", "", ""])
+        for _i, _k in enumerate(("hdr.filter.pick", "hdr.filter.col",
+                                 "hdr.filter.op", "hdr.filter.v1",
+                                 "hdr.filter.v2")):
+            i18n.set_text(self.table, _k, slot=f"header:{_i}")
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         # 值 1 / 值 2 平分剩余宽度；原来只让最后一列 stretch，值 2 比值 1 宽出一截
@@ -1249,8 +1259,10 @@ class FilterDialog(QDialog):
         lay.addWidget(self.table, 1)
 
         row = QHBoxLayout()
-        self.btn_add = QPushButton("添加条件")
-        self.btn_del = QPushButton("删除所选")
+        self.btn_add = QPushButton()
+        self.btn_del = QPushButton()
+        i18n.set_text(self.btn_add, "btn.filter.add")
+        i18n.set_text(self.btn_del, "btn.filter.del")
         self.btn_add.clicked.connect(lambda: self._add_rule(FilterRule(self._columns[0] if self._columns else "", "between")))
         self.btn_del.clicked.connect(self._del_selected)
         row.addWidget(self.btn_add)
@@ -1295,16 +1307,17 @@ class FilterDialog(QDialog):
         pick = QTableWidgetItem()
         pick.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
         pick.setCheckState(Qt.Unchecked)
-        pick.setToolTip("勾选后可点「删除所选」")
         self.table.setItem(r, 0, pick)
-
+        # 必须等 item 进了表格再绑：cell_tip 槽是靠 table.item(r,c) 找到它的
+        i18n.set_text(self.table, "tip.filter.pick", slot=f"cell_tip:{r}:0")
         col_combo = ColumnPickerButton(self._columns, rule.col, self,
                                        "dlg.cols.pick_filter")
         self.table.setCellWidget(r, 1, col_combo)
 
         op_combo = QComboBox()
-        for key, text in FilterRule.OPS.items():
-            op_combo.addItem(text, key)
+        for i, (key, s_key) in enumerate(FilterRule.OPS.items()):
+            op_combo.addItem("", key)
+            i18n.set_text(op_combo, s_key, slot=f"item:{i}")
         op_combo.setCurrentIndex(list(FilterRule.OPS).index(rule.op) if rule.op in FilterRule.OPS else list(FilterRule.OPS).index("between"))
         self.table.setCellWidget(r, 2, op_combo)
 
@@ -1331,7 +1344,9 @@ class FilterDialog(QDialog):
         op = row.currentData()
         two = op in ("between", "notbetween")
         v2.setEnabled(two)
-        v2.setToolTip("介于/不介于的第二个值" if two else "仅介于/不介于需要第二个值")
+        # 两句话押在同一个槽上，谁最后设谁作数；切语言按当前状态重渲染
+        i18n.set_text(v2, "tip.filter.v2" if two else "tip.filter.v2_off",
+                      slot="tooltip")
 
     def _del_selected(self) -> None:
         """删掉勾选的条件；一个都没勾时退回"当前行"的选择。"""
@@ -1365,27 +1380,30 @@ class TruthDialog(QDialog):
     def __init__(self, curves: list[tuple[str, str]], columns: list[str],
                  modes: dict[str, tuple[str, object]], parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("真值设置（均方根误差的参考）")
+        i18n.set_text(self, "dlg.truth.window", slot="window_title")
         self.setMinimumSize(620, 420)
         self._columns = list(columns)
         self._rows: list[tuple[str, str, QComboBox, QDoubleSpinBox]] = []
         self._pick_prev = ""
 
         lay = QVBoxLayout(self)
-        tip = QLabel("每条曲线单独设真值；不设的曲线，均方根误差显示「—」。"
-                     "常量与所选列都按 AB 区间内的同一批行对齐。")
+        tip = QLabel()
+        i18n.set_text(tip, "dlg.truth.tip")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(tip)
 
         self.edit = QLineEdit()
-        self.edit.setPlaceholderText("过滤曲线…")
+        i18n.set_text(self.edit, "dlg.truth.filter_ph", slot="placeholder")
         self.edit.setClearButtonEnabled(True)
         self.edit.textChanged.connect(self._refilter)
         lay.addWidget(self.edit)
 
         self.table = QTableWidget(0, 3, self)
-        self.table.setHorizontalHeaderLabels(["曲线", "真值来源", "常量值"])
+        self.table.setHorizontalHeaderLabels(["", "", ""])
+        for _i, _k in enumerate(("hdr.truth.curve", "hdr.truth.src",
+                                 "hdr.truth.const")):
+            i18n.set_text(self.table, _k, slot=f"header:{_i}")
         self.table.verticalHeader().setVisible(False)
         hh = self.table.horizontalHeader()
         hh.setStretchLastSection(False)
@@ -1414,16 +1432,21 @@ class TruthDialog(QDialog):
         self.table.setItem(r, 0, it)
 
         combo = QComboBox()
-        combo.addItem("不设（RMSE 显示 —）", ("none", None))
-        combo.addItem("手动输入常量", ("const", None))
-        # 选列走"搜索列名…"：列多时下拉会排到屏幕外（和设置横轴同一套窗口）
-        combo.addItem("选数据列（可搜索）…", ("pick", None))
+        # (词表 key, 逻辑值)：文本由 key 决定，读值一律走 currentData，
+        # 所以翻译成什么语言都不影响 modes() 的返回。
+        for _i, (_k, _d) in enumerate(
+                (("dlg.truth.mode_none", ("none", None)),
+                 ("dlg.truth.mode_const", ("const", None)),
+                 ("dlg.truth.mode_pick", ("pick", None)))):
+            combo.addItem("", _d)
+            i18n.set_text(combo, _k, slot=f"item:{_i}")
         kind, val = mode
         idx = 0
         if kind == "col" and val:
             # 当前选中的列直接作为一个下拉项显示，免得每次都要再点开搜索框
-            combo.addItem(f"列：{val}", ("col", val))
+            combo.addItem("", ("col", val))
             idx = combo.count() - 1
+            i18n.set_text(combo, "dlg.truth.mode_col", slot=f"item:{idx}", val=val)
         elif kind == "const":
             idx = 1
         combo.setCurrentIndex(idx)
@@ -1449,12 +1472,13 @@ class TruthDialog(QDialog):
         if data and data[0] == "pick":
             prev = self._pick_prev or (self._columns[0] if self._columns else "")
             dlg = FilterRuleDialog(self._columns, prev, self)
-            dlg.setWindowTitle("选择真值来源列")
+            i18n.set_text(dlg, "dlg.truth.pick_title", slot="window_title")
             combo.blockSignals(True)
             if dlg.exec() == QDialog.Accepted and dlg.selected:
                 self._pick_prev = dlg.selected
                 combo.setItemData(combo.currentIndex(), ("col", dlg.selected))
-                combo.setItemText(combo.currentIndex(), f"列：{dlg.selected}")
+                i18n.set_text(combo, "dlg.truth.mode_col",
+                              slot=f"item:{combo.currentIndex()}", val=dlg.selected)
             else:
                 # 取消：退回上一个有效选择（不设/常量/某列），不留一个悬空的"选…"
                 back = next((i for i in range(combo.count())
@@ -1486,19 +1510,23 @@ class TruthDialog(QDialog):
 # ------------------------------------------------------------------ 频谱辅助
 
 
+# 每项是 (词表 key, 内部值)。内部值写进工程文件、参与算法分派，永不翻译；
+# 显示名由 key 决定，所以这三张表本身不含任何语言相关内容。
 SPECTRUM_WINDOWS = (
-    ("矩形（无窗）", "rect"),
-    ("汉宁窗", "hann"),
-    ("汉明窗", "hamming"),
-    ("布莱克曼窗", "blackman"),
-    ("平顶窗", "flattop"),
+    ("spec.win.rect", "rect"),
+    ("spec.win.hann", "hann"),
+    ("spec.win.hamming", "hamming"),
+    ("spec.win.blackman", "blackman"),
+    ("spec.win.flattop", "flattop"),
 )
-SPECTRUM_DETRENDS = (("去线性趋势", "linear"), ("去均值", "mean"), ("不处理", "none"))
+SPECTRUM_DETRENDS = (("spec.detrend.linear", "linear"),
+                     ("spec.detrend.mean", "mean"),
+                     ("spec.detrend.none", "none"))
 SPECTRUM_OUTPUTS = (
-    ("幅值谱", "amp"),
-    ("功率谱", "power"),
-    ("功率谱密度 PSD", "psd"),
-    ("幅值 (dB)", "db"),
+    ("spec.out.amp", "amp"),
+    ("spec.out.power", "power"),
+    ("spec.out.psd", "psd"),
+    ("spec.out.db", "db"),
 )
 
 
@@ -1538,38 +1566,44 @@ class SpectrumDialog(QDialog):
 
     def __init__(self, opt: SpectrumOptions, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("频谱分析设置")
+        i18n.set_text(self, "dlg.spec.window", slot="window_title")
         self.setMinimumWidth(380)
         form = QFormLayout(self)
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         form.setSpacing(8)
-        self.win = QComboBox()
-        for text, key in SPECTRUM_WINDOWS:
-            self.win.addItem(text, key)
-        self.win.setCurrentIndex(max(0, self.win.findData(opt.window)))
-        form.addRow("窗函数", self.win)
-        self.detr = QComboBox()
-        for text, key in SPECTRUM_DETRENDS:
-            self.detr.addItem(text, key)
-        self.detr.setCurrentIndex(max(0, self.detr.findData(opt.detrend)))
-        form.addRow("去趋势", self.detr)
-        self.out = QComboBox()
-        for text, key in SPECTRUM_OUTPUTS:
-            self.out.addItem(text, key)
-        self.out.setCurrentIndex(max(0, self.out.findData(opt.output)))
-        form.addRow("输出", self.out)
+
+        def _combo(table, cur, label_key):
+            """建一个"选项来自词表"的下拉，标签也绑 key，一并挂进表单。"""
+            c = QComboBox()
+            for i, (k, val) in enumerate(table):
+                c.addItem("", val)
+                i18n.set_text(c, k, slot=f"item:{i}")
+            c.setCurrentIndex(max(0, c.findData(cur)))
+            lab = QLabel()
+            i18n.set_text(lab, label_key)
+            form.addRow(lab, c)
+            return c
+
+        self.win = _combo(SPECTRUM_WINDOWS, opt.window, "lbl.spec.win")
+        self.detr = _combo(SPECTRUM_DETRENDS, opt.detrend, "lbl.spec.detrend")
+        self.out = _combo(SPECTRUM_OUTPUTS, opt.output, "lbl.spec.output")
         self.seg = QSpinBox()
         self.seg.setRange(1, 32)
         self.seg.setValue(max(1, int(opt.segments)))
-        self.seg.setToolTip("1 = 整段；>1 用 Welch 分段平均（重叠 50%）")
-        form.addRow("分段平均段数", self.seg)
+        i18n.set_text(self.seg, "tip.spec.segments", slot="tooltip")
+        _lbl_seg = QLabel()
+        i18n.set_text(_lbl_seg, "lbl.spec.segments")
+        form.addRow(_lbl_seg, self.seg)
         self.ov = QComboBox()
+        # 百分比是数字+符号，各语言一致，不进词表
         for text, val in (("50%", 0.5), ("0%", 0.0), ("75%", 0.75)):
             self.ov.addItem(text, val)
         self.ov.setCurrentIndex(max(0, self.ov.findData(opt.overlap)))
-        form.addRow("分段重叠", self.ov)
-        tip = QLabel("分段 >1 时按 Welch 平均，频谱更平滑、频率分辨率下降。\n"
-                     "PSD 单位是 值²/Hz；dB 以 1 为参考。")
+        _lbl_ov = QLabel()
+        i18n.set_text(_lbl_ov, "lbl.spec.overlap")
+        form.addRow(_lbl_ov, self.ov)
+        tip = QLabel()
+        i18n.set_text(tip, "dlg.spec.tip")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         form.addRow("", tip)

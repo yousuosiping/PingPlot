@@ -631,6 +631,13 @@ def _render_slot(obj: Any, slot: str, key: str, kw: dict) -> None:
         elif slot.startswith("table_item:"):   # QTableWidgetItem: row:col
             r, c = slot[11:].split(":")
             obj.setText(int(r), int(c), text)
+        elif slot.startswith("cell_tip:"):      # QTableWidget 某个格子的 tooltip
+            # 为什么挂在 table 上而不是那个 QTableWidgetItem 上：item 不是 QObject，
+            # findChildren 找不到它，绑定在它身上切语言时永远不会被重渲染。
+            r, c = slot[9:].split(":")
+            it = obj.item(int(r), int(c))
+            if it is not None:
+                it.setToolTip(text)
         elif slot.startswith("header:"):        # QTableWidget 表头某一列
             from PySide6.QtWidgets import QTableWidgetItem
             obj.setHorizontalHeaderItem(int(slot[7:]), QTableWidgetItem(text))
@@ -643,7 +650,8 @@ def set_text(obj: Any, key: str, slot: str = "text", **kw: Any) -> str:
     """把控件的一个文本槽绑到稳定 key 上并立即渲染，返回渲染结果。
 
     slot 取值：text / tooltip / window_title / title / placeholder /
-    ``tab:<i>`` / ``item:<i>`` / ``table_item:<r>:<c>``。
+    ``tab:<i>`` / ``item:<i>`` / ``header:<i>`` / ``table_item:<r>:<c>`` /
+    ``cell_tip:<r>:<c>``。
     绑定信息挂在控件自身的 ``_tr_bind`` 上（不是全局表），所以切语言时无需
     反查、也不会随运行时间增长。
     """

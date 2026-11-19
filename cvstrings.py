@@ -246,6 +246,83 @@ _RAW: dict[str, tuple[str, str]] = {
                                   "First matching point: {x}"),
     "err.addevent.bad_time": ("时刻需要是数字。", "Time must be a number."),
     "err.addevent.finite": ("时刻需要是有限数值。", "Time must be a finite number."),
+
+    # ---- P2-5 比较运算符（FilterRule.OPS 的显示名，筛选/真值/派生列共用一个）
+    "op.eq": ("等于", "Equal"),
+    "op.ne": ("不等于", "Not equal"),
+    "op.gt": ("大于", "Greater than"),
+    "op.ge": ("大于等于", "Greater or equal"),
+    "op.lt": ("小于", "Less than"),
+    "op.le": ("小于等于", "Less or equal"),
+    "op.between": ("介于", "Between"),
+    "op.notbetween": ("不介于", "Not between"),
+
+    # ---- P2-5 FilterDialog
+    "dlg.filter.window": ("数据筛选（整区跨数据源，按横轴区间生效）",
+                          "Data filter (area-wide, by X range)"),
+    "dlg.filter.tip": (
+        "规则在所选数据源上计算，转成横轴区间后作用于整个绘图区的所有数据源；"
+        "没有该横轴列的数据源会跳过、不筛选。",
+        "Rules are evaluated on the selected source, converted to X ranges, then "
+        "applied to all sources; sources without that X column are skipped."),
+    "lbl.filter.source": ("筛选依据数据源：", "Filter reference source: "),
+    "hdr.filter.pick": ("选", "Pick"),
+    "hdr.filter.col": ("列", "Column"),
+    "hdr.filter.op": ("条件", "Condition"),
+    "hdr.filter.v1": ("值 1", "Value 1"),
+    "hdr.filter.v2": ("值 2", "Value 2"),
+    "btn.filter.add": ("添加条件", "Add condition"),
+    "btn.filter.del": ("删除所选", "Delete selected"),
+    "tip.filter.pick": ("勾选后可点「删除所选」", "Check rows, then 'Delete selected'"),
+    # v2 是有值/无值两种说法，各占一条；不要用 f-string 拼，切语言时拼不回来
+    "tip.filter.v2": ("介于/不介于的第二个值",
+                      "Second value for between/not-between"),
+    "tip.filter.v2_off": ("仅介于/不介于需要第二个值",
+                          "Only between/not-between needs a second value"),
+
+    # ---- P2-5 TruthDialog
+    "dlg.truth.window": ("真值设置（均方根误差的参考）", "Reference values (for RMSE)"),
+    "dlg.truth.tip": (
+        "每条曲线单独设真值；不设的曲线，均方根误差显示「—」。"
+        "常量与所选列都按 AB 区间内的同一批行对齐。",
+        "Each curve has its own reference; unset curves show '—' for RMSE. "
+        "Constants and selected columns align to the same A-B rows."),
+    "dlg.truth.filter_ph": ("过滤曲线…", "Filter curves…"),
+    "hdr.truth.curve": ("曲线", "Curve"),
+    "hdr.truth.src": ("真值来源", "Reference source"),
+    "hdr.truth.const": ("常量值", "Constant"),
+    "dlg.truth.mode_none": ("不设（RMSE 显示 —）", "None (RMSE shows —)"),
+    "dlg.truth.mode_const": ("手动输入常量", "Enter constant"),
+    "dlg.truth.mode_pick": ("选数据列（可搜索）…", "Select data column (searchable)…"),
+    "dlg.truth.mode_col": ("列：{val}", "Column: {val}"),
+    "dlg.truth.pick_title": ("选择真值来源列", "Select reference column"),
+
+    # ---- P2-5 SpectrumDialog
+    "dlg.spec.window": ("频谱分析设置", "Spectrum settings"),
+    "lbl.spec.win": ("窗函数", "Window function"),
+    "lbl.spec.detrend": ("去趋势", "Detrend"),
+    "lbl.spec.output": ("输出", "Output"),
+    "lbl.spec.segments": ("分段平均段数", "Welch segments"),
+    "lbl.spec.overlap": ("分段重叠", "Segment overlap"),
+    "tip.spec.segments": ("1 = 整段；>1 用 Welch 分段平均（重叠 50%）",
+                          "1 = whole segment; >1 uses Welch averaging (50% overlap)"),
+    "dlg.spec.tip": ("分段 >1 时按 Welch 平均，频谱更平滑、频率分辨率下降。\n"
+                     "PSD 单位是 值²/Hz；dB 以 1 为参考。",
+                     "Segments > 1 average by Welch: smoother spectrum, "
+                     "lower frequency resolution.\n"
+                     "PSD is in value²/Hz; dB is referenced to 1."),
+    "spec.win.rect": ("矩形（无窗）", "Rectangular (no window)"),
+    "spec.win.hann": ("汉宁窗", "Hann"),
+    "spec.win.hamming": ("汉明窗", "Hamming"),
+    "spec.win.blackman": ("布莱克曼窗", "Blackman"),
+    "spec.win.flattop": ("平顶窗", "Flat top"),
+    "spec.detrend.linear": ("去线性趋势", "Remove linear trend"),
+    "spec.detrend.mean": ("去均值", "Remove mean"),
+    "spec.detrend.none": ("不处理", "None"),
+    "spec.out.amp": ("幅值谱", "Amplitude spectrum"),
+    "spec.out.power": ("功率谱", "Power spectrum"),
+    "spec.out.psd": ("功率谱密度 PSD", "Power spectral density (PSD)"),
+    "spec.out.db": ("幅值 (dB)", "Amplitude (dB)"),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}
