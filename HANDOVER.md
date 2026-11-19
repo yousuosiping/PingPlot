@@ -1,11 +1,13 @@
 # PingPlot 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**PingPlot 1.0.0**（`curveview.py` + `cvtheme/cvmodel/cvstats/cvstream/cvlog/cvprocess/cvxlsx`，自测 **802 条全通过**）
-> 最后更新：**2026-11-17**
-> 工作树：v88（`18891ca`）之上叠加 v89/v90 修订 + v92 产品化改名（**产品名 PingPlot、版本 1.0.0、统一版本源与图标**）；交付物已按 PingPlot 1.0.0 重打（exe / 便携 zip / Inno Setup 安装包）；实验分支：`backup/v77-curve-dialog`
+> 当前版本：**PingPlot 1.2.16**（源码版本；**尚未打包**，已发布产物仍是 1.2.14）
+> 分支：**`refactor/optimize`**（`d9ed411`），**未合并到 `main`**（main 停在 `582457c` = 1.2.16 修 bug 那次）
+> 自测：**1197 条 PASS / 86 节**（`QT_QPA_PLATFORM=offscreen`）
+> 模块：`curveview.py` 2315 行 + 22 个 `cv*.py` 模块（合计 25169 行，含自测 7834）
+> 最后更新：**2026-11-19**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
-> **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
+> 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
 
 ---
 
@@ -13,11 +15,20 @@
 
 ### 当前状态
 
-- 工作树 = v88（`18891ca`）之上**叠加 v89/v90 修订**（见下）。
-- 自测基线：**802 PASS / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`）。
+- 工作树在 **`refactor/optimize`**，比 `main` 多 **32 个提交**：阶段 A–D 架构重构（`b80a9f4`…`bd8f7b9`）+ i18n 稳定 key 迁移 P0–P3-2（`73abae1`…`d9ed411`）。**`main` 未合并**，因为它还没验收过。
+- 自测基线：**1197 PASS / 86 节 / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`，约 40 秒）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
-- 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在。
-- 备份分支 `backup/v77-curve-dialog` 保留了 v74～v77 被放弃的曲线管理对话框实验；**不要默认切回去**。
+- 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在；CI lint 已覆盖**全部 23 个生产模块**。
+- **未打包**：`APP_VERSION` 已是 1.2.16，但 `dist/`、`dist_installer/` 仍是 1.2.14。按用户要求，重构与 i18n 全部收口后才打包。
+- 两件在办的事没做完，接手的第一个问题是「继续还是收口」，见 §9.1。
+
+### 一次读懂的现状（三条线）
+
+| 线 | 状态 | 在哪看 |
+|---|---|---|
+| **功能**（v78→v1.2.16 的用户可见改动） | 稳定，已交付到 1.2.14 | 本文档 v78～v1.2.16 各节 |
+| **架构**（阶段 A–D 拆分，`#14/#15/#19/#17` 等） | **完成** | §0.1、`优化排查报告_20261119.md` |
+| **国际化**（`#8/#18` 稳定 key） | **已迁 431 条、剩 257 条，P4 未动** | §0.2、`设计_i18n稳定key迁移_20261119.md` |
 
 ### v78 → v85：更改曲线（两段式 X / Y）+ 书签 + 测量
 
@@ -924,6 +935,12 @@ placeholder 是中英夹杂（"点击折叠/展开File区""筛Pick"）。静态�
 用户数据列名"日期/高度/温度"按设计保持原样。selftest 988 → **995**（第 70 段 7 条），
 源码 ruff 全绿，版本 1.2.13 → 1.2.14。**已重新打包**三样产物（详见文首版本号段）。
 
+> 1.2.14 之后还有 **1.2.15**（英文本地化两处真 bug：表头枚举、cell widget 漏译、侧栏拖不动）
+> 与 **1.2.16**（M1/M4/M5 + 两处全排序 + 工程项）两版，正文放在 §11 末尾，本文档后面
+> 还有详述；此处不重复，只提醒：**这两版都未打包**。
+
+---
+
 ### 仓库维护：清除历史中的大样本（2026-11-17，不改代码）
 
 `.git` 曾达 **437MB**，94.7% 来自三个飞行数据快照（`samples/import/` 下）：
@@ -944,18 +961,170 @@ commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容�
 **教训**：大二进制文件（xlsx/zip/视频）一旦提交就永久占用仓库体积，删文件不缩 `.git`。
 新增样本数据前先确认是否真的需要入库。
 
+---
+
+## 0.1 阶段 A–D：架构重构（2026-11-19，`b80a9f4`…`bd8f7b9`）
+
+来源是 `优化排查报告_20261119.md` 的 B 部分（#14/#15/#19/#17 等）。用户当时的指令是
+「按顺序做，独立分支、分阶段提交、每阶段跑自测、**绝不打包**」。分支 `refactor/optimize`。
+
+| 阶段 | 内容 | 提交 | 自测 |
+|---|---|---|---|
+| **A** | 抽 `cvconfig.py` 统一配置目录读写（保留 patch 兼容）；抽 `_ab_field` 统一 A/B 统计行的 21 个字段（原先三份平行实现） | `b80a9f4` | 1015→1024 |
+| **B** | M2 宽表列选择随工程保存（`column_keeps`），载入工程不再弹列选择框；M3 拼接文本里的数据名占位保护（列名叫「绘图区」不再被翻） | `33a0f7e` | 1024→1031 |
+| **C** | #10 统一 `_nearest_index()`（收掉 8 处重复）并修非单调 X 取错行；`xy`/`gap_positions` 复用同一有效值掩码（#20）；鼠标热路径上最近点/disp_y 三查合一（#9） | `893a744` | 1031→1037 |
+| **D** | **拆 `curveview.py`：13739 → 2315 行（−83%）**，13 个新模块，11 刀见下 | `34c40ab`…`bd8f7b9` | 1037→1060 |
+
+**阶段 D 的 11 刀**（每刀独立提交、独立跑自测，任何一刀可单独 revert）：
+
+| 刀 | 模块 | 行数 | 内容 |
+|---|---|---|---|
+| 1 | `cvformat.py` | 136 | 纯格式化：数值/时间/计数显示、最近点索引。无 Qt |
+| 2 | `cvdata.py` | 444 | 解码/分隔符/表头探测/脏数据清洗/列裁剪。无 Qt |
+| 3 | `cvexpr.py` | 117 | 受限 AST 表达式求值（不执行任意代码） |
+| 4 | `cvmodel.py` | 738 | `Series`/`Group`/横轴解析/时间换算/AB 列/标记常量/建组与流式读取 |
+| 5 | `cvui.py` + `cvdialogs.py` | 337 + 2706 | 通用小件（线型表/网格选项/确定取消/预设色板）+ **21 个对话框** |
+| 6 | `cvcanvas.py` | 2752 | `PlotCanvas` 及卫星类（各 AxisItem/FrameItem/RubberViewBox/图例样例） |
+| 7 | `cvplot.py` | 3435 | `SubPlot`/`PlotArea`/`Curve3DView`/拖拽柄/频谱/子图 MIME |
+| 8 | `cvexport.py` | 697 | `ExportMixin`（21 方法）：统计报告/A-B 统计/CSV/图片/剪贴板 |
+| 9 | `cvtree.py` | 411 | `TreeControllerMixin`（21 方法）：组增删/配色/树重建/右键菜单 |
+| 10 | `cvproject.py` | 485 | `ProjectStoreMixin`（15 方法）：`.cvproj` 存取 |
+| 11 | `cv3dmath.py` | 110 | 3D 纯数学：投影/棱角/刻度/锚点/重叠判定（不碰 Qt，可直接断言） |
+
+另有 `cvapp.py`（22 行）：`APP_NAME`/`APP_VERSION`/`APP_TITLE` 的**唯一来源**。
+原先写在 `curveview.py` 顶部，拆分后 `cvtree` 这类模块要用窗口标题，反向 import 会成环。
+
+**关键做法与两个坑**（都已写进代码注释）：
+
+1. **三 mixin 而非"传 win 的自由函数"**：`MainWindow(ExportMixin, TreeControllerMixin,
+   ProjectStoreMixin, QMainWindow)`。方法体缩进不变，`self.xxx` 调用点零改动，
+   `cv.MainWindow._ab_row_values` 这类按类调用照旧。
+2. **坑一：模块级 `__getattr__` 救不了函数内的全局名查找**（实测无效）。主题 token
+   原先靠 `globals().update()` 注入，跨模块失效。改用「每模块自留 token 全局名 +
+   `cvtheme.add_refresher(fn)` 回调」，#17 以另一种方案解决（没有下沉 `ThemeTokens` 对象）。
+3. **坑二：自测的 monkey-patch 会失效**。`cv.TitleDialog = fake` 只覆盖 `curveview`
+   命名空间，代码搬到 `cvplot` 后它读的是那边的 `TitleDialog` → 真对话框弹出、测试卡在
+   模态循环里（现象：section 21 静默卡死）。收口成 `patch()`，一次打到
+   `(cvp, cvd, cvc, cvt, cve, cvj)` 六处。
+4. **`cv.X` 命名空间对 1060+ 断言仍然有效**：`curveview.py` 顶部把下沉的名字全部
+   `from cvxxx import *` 原名导回。ruff 会把这些"看似未使用"的导入误删，所以加了
+   `# noqa: F401`，并用脚本校验 144 个 `cv.*` 符号一个不少。
+
+**收益要说实话**：没有性能收益，启动时间没变，总行数还多了 800 行（模块头与兼容层）。
+回报全在维护性——改导出只碰 697 行的 `cvexport.py`；`cv3dmath` 能脱离 GUI 单测；
+依赖方向显式化；`hiddenimports`/lint 列表逐模块列明，漏了立刻报错。
+
+---
+
+## 0.2 国际化：稳定 key 迁移（P0–P3-2，2026-11-19）
+
+> 完整方案见 `设计_i18n稳定key迁移_20261119.md`（现状实测、四条硬规则、P0–P4 分期、风险回退）。
+> 这里只写接手要用的部分。
+
+**为什么重做**：1.2.13 那版是「中文原文当键 + show 时扫全树 + 子串替换」。加了 870 行，
+之后为修它花了 5 个提交、2533 行（1.2.14/15/16 三个版本全在补这个洞），还没修完。
+355 个片段键、`_substring_safe`、`_PROTECTED` 黑名单、`_SRC` 无界表都是这笔账的利息。
+用户确认「目标是国际通用」，所以按 B 方案做到 P4，不停在半成品。
+
+**四条硬规则**（违反任何一条，M1/M3 那类 bug 就会回来）：
+
+1. **不做子串替换**。`tr()` 只查表 + `format(**kw)`；查不到返回 key 本身并记 `MISSING`。
+2. **词表双语并列**，缺一边自测直接报错（`cvstrings.problems()`）。
+3. **切换靠控件自身属性**，不靠全局反查表。key 存在 `widget._tr_bind` 上，有界、幂等。
+4. **数据文本永不进 `tr()`**。列名/文件名/曲线名/用户设的轴标题都不参与重译。
+
+**文本分三类，处理方式不同**（P3-2 定的规矩，后面各模块照办）：
+
+| 类型 | 例子 | 做法 |
+|---|---|---|
+| 长期存活的控件 | 表头按钮、常驻菜单项、下拉 | `set_text(w, key, slot=..., **kw)` 绑定 |
+| 一次性临时对象 | 子图右键菜单、消息框、`QInputDialog` | `tr(key)` 直接渲染（下次弹出重建） |
+| 按状态拼装 | 筛选条件列表、书签清单 | `tr()` 拼 + 切语言时 `retranslate_dynamic()` |
+
+数据性文本（默认名「绘图区 1」「子图 2」、轴标题）在**生成那一刻**用 `tr()` 渲染一次，
+之后就是数据，切语言不改已起好的名字。
+
+**已完成的期**（每期一个提交，可单独 revert）：
+
+| 期 | 提交 | 内容 | 自测 |
+|---|---|---|---|
+| P0 地基 | `73abae1` | `tr()/set_text()/retranslate_keys()`，与旧 `t()` 并存 | 1060→1073 |
+| P1 菜单 | `10498fe` | 菜单栏 29 条 key，并**证明已脱离旧词典** | 1073→1077 |
+| P2 对话框 | `dba2bbf`…`3fc24e8`（8 个） | **21 个对话框全部迁完** | 1077→1161 |
+| P3-1 基础词表 | `ecbc000` | 线型/标记/A-B 列/横轴/网格/刻度/运算符等八张常量表第一列改 key | 1161→1172 |
+| 导出表头 | `c5476dd` | **导出表头跟随界面语言**（不再固定中文），顺修旧品牌名残留 | 1172→1175 |
+| P3-2a | `e82120c` | 绘图区表头 32 条 + 子图右键菜单 20 条 | 1175→1186 |
+| P3-2b | `c83d58e` | 频谱/筛选/时间点/书签提示，**cvplot 裸中文 134→0** | 1186→1197 |
+
+**当前进度**：词表 **431 条**（zh/en 双语齐全，`problems()` 为空），自测 **1197**。
+**剩余 257 条**（不含 docstring）：
+
+| 模块 | 条数 | 主要是什么 |
+|---|---|---|
+| `curveview.py` | 126 | 状态栏、树区标签、主窗口动态提示、关于框 |
+| `cvexport.py` | 46 | 导出对话框选项、失败提示 |
+| `cvtree.py` | 27 | 右键菜单、组/列提示 |
+| `cvproject.py` | 13 | 载入/保存工程的报错与询问 |
+| `cvdialogs.py` | 10 | P2 漏网的零星 |
+| `cvexpr.py` | 9 | 表达式求值报错（会显示给用户） |
+| `cvcanvas.py` / `cvdata.py` / `cvmodel.py` | 8 / 8 / 8 | 画布提示、导入容错提示、轴标签 |
+| `cvformat.py` | 2 | 时间/计数格式 |
+
+**P4 未动**：删 `ZH2EN`(653)/`_substring_safe`/`_SRC`/`_PROTECTED`/show 扫树，
+`retranslate_tree` 只认 key，预计净删约 700 行。**P4 之前界面表现和迁移前完全一样**
+（旧 `t()` 还在兜底），所以至今没有可见变化——这是判断"这活值不值"时最容易误判的地方。
+
+**新增的两类槽**（做 P2 时才发现缺，补在地基里）：
+
+- `cell_tip:<r>:<c>` —— `QTableWidgetItem` **不是 QObject**，存不了绑定，只能按行列寻址。
+- `header:<i>` —— 表头文字不在 item 上，得按列下标绑。
+
+（其余槽：`text` / `tooltip` / `window_title` / `placeholder` / `title` / `tab:<i>` /
+`item:<i>` / `table_item:<r>:<c>`。）
+
+**顺带修的 8 个真缺陷**（都是迁移时被断言逼出来的，不是重构引入的）：
+`t()` 里 `ZH2EN[k]` 直接索引会 KeyError；`_KEYS` 缓存永不失效；三处 docstring 被
+`_record_undo()` 挤到后面（`__doc__` 为空 + 三条无效字符串表达式）；AddEventDialog
+的列提示被覆盖；DerivedDialog 的可用列提示从未显示；DerivedDialog 清空后文字复活；
+StyleDialog/3D 的选列按钮中文残留；`f"共 N 条候选"` 语序拼接。
+
 ### 下一任最值得做的方向
 
-1. **两文件对比**（按时间对齐叠加/差值）——用户之前明确说暂不需要，做前先确认。
-2. **大 xlsx 优化**——用户说不是重点，别主动做。
-3. ~~打包/安装包~~ —— **已完成**：绿色 exe + 便携 zip（v88 起）+ Inno Setup 安装包（v91）；
-   v92 起产品名统一为 PingPlot、版本单源化（改 `APP_VERSION` 一处即可发版）。
-   若要 `.msi`（企业域部署 GPO/SCCM 需要）仍需另装 WiX；代码签名证书仍未办，
-   对外分发会遇 SmartScreen。崩溃日志收集仍未做。
-   **发版检查清单**：改 `APP_VERSION` → `build_exe.bat` → `build_installer.bat`
-   → 三样产物（exe 目录 / 便携 zip / setup）版本号与文件名应自动一致。
-4. **UI 核心拆分**（`PlotCanvas/PlotArea/SubPlot`）——高回归风险，非必要不拆。
-5. 继续做用户逐条提出的 UI/交互小改动；保持小步提交、每步自测。
+**在办的事（先问用户，别自作主张）**
+
+1. **i18n P3-3 起继续**（`curveview.py` 126 条最重），然后 **P4 拆旧机制**——见 §0.2。
+   做完才第一次能用肉眼看出区别（英文语序、无漏译）。
+2. **P4 之后一次性验收合并到 `main`**：分支上功能一直能跑（旧机制兜底），但不能算可交付。
+   合并前要跑全量自测 + 中英各截一轮图。
+3. **英文文案质量**：`python tools/export_strings.py` 能导出 431 条中英对照 CSV，
+   值得抽几十条给母语者过一遍——现有英文是自撰，难免中式表达。
+4. **README 英文版**：目前纯中文，是外国用户看到的第一屏，与「国际通用」的目标不符。
+5. **打包**：`APP_VERSION` 已 1.2.16，产物仍是 1.2.14。按用户要求等重构 + i18n
+   全部收口后再打，否则版本号会跳着发。
+
+**用户明确说不需要的**
+
+- **两文件对比**（按时间对齐叠加/差值）——之前明确说暂不需要，做前先确认。
+- **大 xlsx 优化**——用户说不是重点，别主动做。
+
+**已完成，别重复做**
+
+- ~~打包/安装包~~：绿色 exe + 便携 zip（v88）+ Inno Setup 安装包（v91）；
+  v92 起产品名统一 PingPlot、版本单源化。若要 `.msi`（企业域 GPO/SCCM）仍需装 WiX；
+  代码签名证书未办，对外分发会遇 SmartScreen；崩溃日志收集未做。
+  **发版检查清单**：改 `APP_VERSION` → `build_exe.bat` → `build_installer.bat`
+  → 三样产物（exe 目录 / 便携 zip / setup）版本号与文件名应自动一致。
+- ~~UI 核心拆分~~：已拆到「一个类一个模块」（`cvcanvas` / `cvplot`），再用 mixin 拆
+  `PlotArea`/`SubPlot` 收益低、风险高，**不建议再拆**（#16 已放弃）。
+
+**排查报告里还剩的**（`优化排查报告_20261119.md`）
+
+| 条目 | 现状 | 备注 |
+|---|---|---|
+| #11 抽 `_ListPickDialog` 基类 | 未做 | 21 个对话框里「筛选框+列表+计数+ok/cancel」样板重复 4 次 |
+| #12 流式读取向量化 | 未做 | 逐单元格 Python 循环，大文件是瓶颈 |
+| #13 拆 `selftest_curveview.py` | 未做 | 已 7834 行线性脚本、无隔离；改动面大 |
+| L4/L5/L6/L7/L8/L9/L10 等低危项 | 未核 | 多为「代码分析成立但未复现」，做前先写脚本确认 |
 
 ### 用户偏好（很重要）
 
@@ -965,6 +1134,7 @@ commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容�
 - 每次改动追加 `.workbuddy/memory/YYYY-MM-DD.md`，记录方法、坑、验证条数。
 - 不要申请 sandbox 权限升级；输出中文；提交信息中文，不要 Co-authored-by。
 - 测试偶尔在 Qt finalize 阶段返回 `0xC0000005`，但断言全绿；以 PASS/FAIL 和“全部通过”为准。
+- **不要在没被要求时打包**（这条用户反复强调过；产物至今仍是 1.2.14）。
 
 ---
 
@@ -1010,47 +1180,87 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 ## 3. 文件清单
 
+> 行数是 2026-11-19 的实际值（`wc -l`）。架构重构后**一个类一个模块**，
+> 找代码先按「类名/函数名」搜，不要按行号找。
+
+**入口与界面层**
+
+| 文件 | 行 | 作用 |
+|---|---|---|
+| `curveview.py` | 2315 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/底栏装配、载入与选列、撤销、状态栏）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
+| `cvapp.py` | 22 | `APP_NAME` / `APP_VERSION` / `APP_TITLE` 的**唯一来源**（打包脚本从这里读版本） |
+| `cvtheme.py` | 513 | 5 套主题的 token、QSS、`add_refresher()` 跨模块主题传播 |
+| `cvui.py` | 337 | 通用小件：线型表、网格/刻度选项、`_ok_cancel`、预设色板、`GRID_CHOICES`/`TICK_CHOICES` |
+| `cvdialogs.py` | 2706 | **21 个对话框**（更改曲线/样式/筛选/真值/频谱/导出/书签/时间点/列选择…） |
+| `cvcanvas.py` | 2752 | `PlotCanvas` 及卫星类（各 AxisItem、`FrameItem`、`RubberViewBox`、图例样例） |
+| `cvplot.py` | 3435 | `SubPlot` / `PlotArea` / `Curve3DView` / 子图拖拽柄 / 频谱生成 |
+
+**MainWindow 的三个 mixin**（与 `cvplot` 同层，`self` 语义不变）
+
+| 文件 | 行 | 作用 |
+|---|---|---|
+| `cvexport.py` | 697 | `ExportMixin`（21 方法）：统计报告 / A-B 统计 / 数据 CSV / 图片与矢量 / 剪贴板 |
+| `cvtree.py` | 411 | `TreeControllerMixin`（21 方法）：组增删、配色、树重建、横轴选择、折叠、右键菜单 |
+| `cvproject.py` | 485 | `ProjectStoreMixin`（15 方法）：`.cvproj` 序列化与反序列化 |
+
+**数据层与纯函数**（除 `cvmodel` 外都无 Qt 依赖）
+
+| 文件 | 行 | 作用 |
+|---|---|---|
+| `cvmodel.py` | 738 | `Series` / `Group` / 横轴解析（`x_values`/`resolve_x`）/ 时间换算 / `AB_COLUMNS` / 标记常量 / 建组与流式读取 |
+| `cvformat.py` | 136 | 数值/时间/计数格式化、`_nearest_index` |
+| `cvdata.py` | 444 | 解码、分隔符判定、表头探测与清洗、脏数据、列裁剪 |
+| `cvexpr.py` | 117 | 受限 AST 表达式求值（不执行任意代码） |
+| `cvstats.py` | 68 | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率） |
+| `cvstream.py` | 94 | 文本解码/切行/分隔符识别、流式读取共用 |
+| `cvprocess.py` | 87 | 滤波 / 平滑 / 重采样 |
+| `cv3dmath.py` | 110 | 3D 纯数学：投影、棱角、刻度取值、文字锚点、框重叠判定 |
+| `cvxlsx.py` | 87 | 极简 .xlsx 写出（标准库，多工作表） |
+| `cvlog.py` / `cvconfig.py` | 29 / 44 | 运行日志与未捕获异常；配置目录统一读写 |
+
+**国际化**
+
+| 文件 | 行 | 作用 |
+|---|---|---|
+| `cvstrings.py` | 772 | **词表**：431 条 key × (zh, en)，`problems()` 自检、`keys()`、`zh()` |
+| `cvi18n.py` | 936 | 旧机制（`t()` / `ZH2EN` 653 条 / show 扫树 / `_PROTECTED`）+ **新通道**（`tr` / `set_text` / `retranslate_keys` / `unbind`）。P4 时只删前者 |
+
+**自测与工具**
+
 | 文件 | 作用 |
 |---|---|
-| `curveview.py` | **主程序**（UI、绘图、工程存取；主题/模型/统计/流式已拆模块） |
-| `cvtheme.py` | 颜色、调色板、全局 QSS（无 Qt 依赖） |
-| `cvprocess.py` | 滤波/平滑/重采样纯函数（无 Qt） |
-| `cvxlsx.py` | 极简 .xlsx 写出（标准库，多工作表） |
-| `cvmodel.py` | `Annotation` / `PlotStyle` 轻量模型 |
-| `cvlog.py` | 运行日志与未捕获异常记录 |
-| `pyproject.toml` / `requirements.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测 |
-| `cvstats.py` | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率），无 Qt |
-| `cvstream.py` | 文本解码/切行/分隔符识别、流式读取共用；无 Qt |
-| `selftest_curveview.py` | **自测**，64 节 / 802 条断言，offscreen 跑 |
-| `shot_v10.py` … `shot_v36.py` / `shot_v78.py` … `shot_v89.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84.py` 出右键主菜单 / 峰谷标记开关，`shot_v85.py` 出极值标签错开 / 缩放重标 / 默认 Y 页，`shot_v86.py` 出自定义数据双页 / 精简后的文件与视图菜单，`shot_v87.py` 出改名后的「滤波与重采样」页签，`shot_v88.py` 出瞬时事件竖线 / 事件下拉，`shot_v89.py` 出改进后的疏虚线 + 下移标签 /「添加事件」菜单 |
-| `curveview.spec` / `build_exe.bat` | **打包（绿色版）**：PyInstaller 配置（onedir，应用名/版本/图标均从源码与 `assets/` 读）+ 一键脚本；产物 `dist/PingPlot/PingPlot.exe`、`PingPlot_portable_v<版本>.zip` |
-| `installer/pingplot.iss` / `installer/ChineseSimplified.isl` / `build_installer.bat` | **打包（安装包）**：Inno Setup 脚本 + 简体中文消息 + 一键脚本；产物 `dist_installer/PingPlot_setup_<版本>.exe`（43MB，默认免管理员安装） |
-| `assets/pingplot.ico` / `tools/make_icon.py` | **图标**：从 `_app_icon_pixmap()` 逐尺寸渲染合成 7 尺寸 ico，供 exe 内嵌与 setup.exe 使用 |
-| `tools/read_version.py` / `tools/make_zip.py` | **发版辅助**：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
-| `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv），可直接打开对照 |
-| `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列：SysTime/FlightState/Alt/AirSpeed/Mach/Pitch/Roll/Yaw/Nz/InTmp/ExTmp/Fuel） |
+| `selftest_curveview.py` | **自测**，86 节 / **1197 条断言**，offscreen 跑（7834 行） |
+| `tools/read_version.py` / `tools/make_zip.py` | 发版辅助：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
+| `tools/export_strings.py` | 把 431 条词表导出成中英对照 CSV，供校对/翻译 |
+| `pyproject.toml` / `requirements.txt` / `requirements-dev.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测（CI lint 覆盖全部 23 个生产模块） |
+| `shot_v10.py` … `shot_v89.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84`～`shot_v89` 分别出右键菜单/峰谷开关、极值标签、自定义数据双页、改名页签、事件竖线、疏虚线 |
+| `curveview.spec` / `build_exe.bat` | **打包（绿色版）**：PyInstaller 配置（onedir，应用名/版本/图标从源码与 `assets/` 读）+ 一键脚本 |
+| `installer/pingplot.iss` / `installer/ChineseSimplified.isl` / `build_installer.bat` | **打包（安装包）**：Inno Setup 脚本 + 简体中文消息 + 一键脚本 |
+| `assets/pingplot.ico` / `tools/make_icon.py` | 图标：逐尺寸渲染合成 7 尺寸 ico |
+| `samples/import/` | 脏导入样例（无表头 dat、脏表头 txt、分号+小数逗号 csv、UTF-16 tsv、多工作表 xlsx、纯日期 csv） |
+| `demo_flight.csv` / `demo_telemetry.py` | 示例数据（12122 行 × 12 列） |
 | `run_curveview.bat` / `run_telemetry_demo.bat` | 启动脚本 |
-| `curveview.cvproj.json` | 一份示例工程（早期版本存的，字段不全，仅作参考） |
-| `curveview_v1_backup.py`、`plot_demo.py`、`bench_backends.py`、`out_*.png`、`crop_*.png` | **历史产物，可忽略**（v1 备份 / 早期后端对比 / 局部裁图） |
-| `.workbuddy/memory/2026-11-15.md`、`2026-11-16.md` | **按版本记录的实现要点与踩坑**，改动前建议先读 11-16 那份 |
+| `curveview.cvproj.json` | 示例工程（早期版本，字段不全，仅作参考） |
+| `优化排查报告_20261119.md` / `设计_i18n稳定key迁移_20261119.md` | **这两轮工作的原始方案与进度**，接手先读它们 |
+| `curveview_v1_backup.py`、`plot_demo.py`、`bench_backends.py`、`out_*.png`、`crop_*.png` | 历史产物，可忽略 |
 
 ---
 
 ## 4. 代码结构地图
 
-行号已严重漂移（原标注是 v26），**只用来找大致位置，实际请按符号搜索**。
+行号一律不写（重构后全变），**只按符号搜索**。每个符号后面标它所在的模块。
 
-### 4.1 数据层
+### 4.1 数据层（`cvdata.py` / `cvmodel.py`）
 
-| 符号 | 行 | 说明 |
+| 符号 | 模块 | 说明 |
 |---|---|---|
-| `_read_table` | — | 文本统一入口：解码 → 切行 → 清洗表头/数据行；xlsx 走独立流式路径 |
-| `_split_text_rows` | 892 | 编码、分隔符识别（逗号/分号/Tab/竖线/空白），跳过 `#` `//` 注释行 |
-| `_finalize_table` | 954 | 跳表头前杂行、判无表头、清洗/去重表头、补列裁空列 |
-| `_xlsx_peek_header` / `_load_group_xlsx` | — | 标准库 xlsx：表头只读前 80 行；载入按选中列流式解析（旧整表 `_read_xlsx` 已在 v67 删除） |
-| `load_group` / `build_series` | 1274 / 1250 | 读成 `Group`；`build_series` 会**跳过常量列**（`CONST_UNIQUE_MAX`） |
-| `Group` | 684 | `uid / path / short / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")` |
-| `Series` | 663 | `key="uid/idx"`、`idx`、`name`、`y`、`color`、`lstyle`、`lo/hi` |
+| `_read_table` | `cvdata.py` | 文本统一入口：解码 → 切行 → 清洗表头/数据行；xlsx 走独立流式路径 |
+| `_split_text_rows` | `cvdata.py` | 编码、分隔符识别（逗号/分号/Tab/竖线/空白），跳过 `#` `//` 注释行 |
+| `_finalize_table` | `cvdata.py` | 跳表头前杂行、判无表头、清洗/去重表头、补列裁空列 |
+| `_xlsx_peek_header` / `_load_group_xlsx` | `cvdata.py` | 标准库 xlsx：表头只读前 80 行；载入按选中列流式解析（旧整表 `_read_xlsx` 已在 v67 删除） |
+| `load_group` / `build_series` | `cvmodel.py` | 读成 `Group`；`build_series` 会**跳过常量列**（`CONST_UNIQUE_MAX`） |
+| `Group` | `cvmodel.py` | `uid / path / short / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")` |
+| `Series` | `cvmodel.py` | `key="uid/idx"`、`idx`、`name`、`y`、`color`、`lstyle`、`lo/hi` |
 | `PlotStyle` | `cvmodel.py` | 字号(相对%)、线宽(相对%)、网格、边框、轴标题、logY、`legend_tag`、`y_label` |
 
 **列解析规则**：数值列进 `num`；能解析成时间的进 `times`（同时在 `x_any` 里带「（日期）」后缀）；
@@ -1069,7 +1279,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | 宽窄不一 | 短行补空、多余列补表头、整列为空的尾列自动裁掉 |
 | XLSX | 共享字符串/内联字符串/日期格式（1899-12-30 序列）→ 日期文本；多工作表选数据最多的一张，`short` 里带 `[表名]` |
 
-### 4.2 画布 `PlotCanvas(pg.PlotWidget)` —— 1128
+### 4.2 画布 `PlotCanvas(pg.PlotWidget)` —— `cvcanvas.py`
 
 职责：单张图。核心成员：
 
@@ -1086,7 +1296,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 - 纵轴自适应：`fit_y_to_view()` / `_span_in()`；`left_axis_need()` 算轴宽（含轴标题）。
 - 脚本/交互：`RubberViewBox` 框选、右键平移、`_mark_busy` 缩放降画质。
 
-### 4.3 子图 `SubPlot(QFrame)` —— 3129
+### 4.3 子图 `SubPlot(QFrame)` —— `cvplot.py`
 
 一张子图 = `QStackedWidget`（第 0 页 2D `PlotCanvas`，第 1 页 3D `Curve3DView`）+ 标题条。
 
@@ -1101,7 +1311,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
   `_ask_3d()`、`_show_3d(x,y,z)`（3317）、`_back_to_2d()`、`set_ab3d(a,b)`、
   `_copy_to_new_area()`。
 
-### 4.4 绘图区 `PlotArea(QWidget)` —— 3543
+### 4.4 绘图区 `PlotArea(QWidget)` —— `cvplot.py`
 
 一个标签页 = 头部工具条（绘图区下拉、行列、筛选/AB/频谱、复制图/清空/自动缩放）+ 子图网格。
 
@@ -1115,7 +1325,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
   `_on_hover()`（同轴参考线 / 异轴与 3D 移动点）。
 - 通知链：子图 `changed` → `_on_sub_changed()` → `changed`（窗口重建树）+ `_ab_update()`。
 
-### 4.5 3D `Curve3DView(pg.PlotWidget)` —— 2782
+### 4.5 3D `Curve3DView(pg.PlotWidget)` —— `cvplot.py`（纯数学在 `cv3dmath.py`）
 
 纯 Qt 正交投影（**不用 OpenGL**），v26 起版式对齐 MATLAB：
 
@@ -1135,23 +1345,87 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 - `resizeEvent` 里 0ms 补一次 `_redraw()`：刻度数量按格子大小算，3D 页刚建时
   拿不到最终尺寸，否则会按"小格子"只标 4 个。
 
-### 4.6 窗口 `MainWindow(QMainWindow)` —— 4822
+### 4.6 窗口 `MainWindow(QMainWindow)` —— `curveview.py` + 三个 mixin
 
 - 顶部：工作目录栏；工具条（**文件**下拉 / 绘图样式 / 导出图片 / **视图**下拉）。
 - 左栏：文件树 + 工作区树（两节都可折叠，整栏 F9 收起）。
 - 中间：`QTabWidget`（tab 头隐藏，切换走每个绘图区头部的下拉）。
 - 底部：AB 统计面板（真值按钮 / 导出统计 / 表格），与主区放在**竖向 QSplitter** 里可拖高。
 - 重要方法：`load_paths`、`select_columns`、`_on_tree_changed`、`_rebuild_tree`、
-  `add_area`、`_close_area`、`copy_subplot_to_new_area`（5471）、
-  `_on_ab_stats` / `_fill_ab_table` / `export_ab_stats`（5322）、
-  `save_project`（6171）/ `load_project`（6315）/ `_apply_project`。
+  `add_area`、`_close_area`、`copy_subplot_to_new_area`、`_on_ab_stats` / `_fill_ab_table`、
+  `_record_undo` / `_restore_ui`（撤销栈在 curveview.py）；
+  `export_ab_stats`/`export_report`/`write_data_csv` 在 `cvexport.py`；
+  `_rebuild_tree`/`_group_state`/组右键 在 `cvtree.py`；
+  `save_project`/`load_project`/`_apply_project`/`_project_dict` 在 `cvproject.py`。
 
-### 4.7 对话框
+### 4.7 对话框（`cvdialogs.py`，21 个）
 
-`AxisDialog`（挑横轴，可过滤）· `FilterRuleDialog`（**可搜索的选列窗口**，筛选/真值/3D 共用）·
-`ColumnPickerButton`（表格里的"按钮 + ▾"，点开就是上面那个窗口）·
-`FilterDialog`（筛选条件表，带勾选列）· `TruthDialog`（逐曲线真值）·
+| 对话框 | 干什么 |
+|---|---|
+| `CurveConfigDialog` | 更改曲线：X 页选横轴、Y 页表格（显示/颜色/线型/独立Y/删除），默认打开 Y 页 |
+| `StyleDialog` | 全局绘图样式：字号/线宽/网格/刻度/边框/轴标题/logY |
+
+> 共 19 个 `QDialog` + 1 个 `ColumnPickerButton`。所有窗的文案都已走 `cvstrings` key（P2 完成）。
+| `CurveStyleDialog` | 单条曲线的颜色（24 格预设色板）+ 线型 |
+| `FilterDialog` | 筛选条件表（列/运算符/值，带勾选列），运算符走 `op.*` key |
+| `FilterRuleDialog` | **可搜索的选列窗口**，筛选/真值/3D/导出共用 |
+| `ColumnPickerButton` | 表格里的「按钮 + ▾」，点开就是上面那个窗口（不是对话框，但同一套） |
+| `ColumnSelectDialog` | 宽表 >200 列时的双栏选列（Shift/Ctrl/拖选、批量移动） |
+| `AddCurveDialog` | 从可搜索列表加曲线（已显示的置灰） |
+| `AxisDialog` | 挑横轴（可过滤），被更改曲线的 X 页复用 |
+| `IndepAxisDialog` | 独立 Y 轴分配（已并入更改曲线 Y 页，此窗仅自测用） |
+| `Plot3DDialog` | X/Y/Z 三列选择（可搜索） |
+| `TruthDialog` | 逐曲线设真值（求相对误差用） |
+| `SpectrumDialog` | 频谱设置：窗函数/去趋势/输出/Welch 分段 |
+| `DerivedDialog` | 自定义数据：表达式页 + 滤波与重采样页（双页共用顶部数据组） |
+| `ExportDataDialog` | 导出数据：范围（全部/A-B）、列、格式 |
+| `BookmarkDialog` | A-B 区间书签管理（可重命名、定位、删除） |
+| `EventDialog` | 时间点管理（改名/定位/删除） |
+| `AddEventDialog` | 添加时间点（名称 + 时刻） |
+| `TitleDialog` | 改绘图区/子图标题 |
 `CurveStyleDialog`（预设色板+线型）· `Plot3DDialog`（X/Y/Z 三列）· `StyleDialog`（全局绘图样式）。
+
+### 4.8 国际化通道（`cvi18n.py` + `cvstrings.py`）
+
+**两套机制并存**，新旧互不相交（`tr()` 的输出**不再经过** `t()`）：
+
+| | 旧（待 P4 删除） | 新（目标机制） |
+|---|---|---|
+| 入口 | `i18n.t("中文原文")` | `i18n.tr("语义.key", **kw)` |
+| 数据 | `cvi18n.ZH2EN` 653 条 + 355 片段键 | `cvstrings.TEXT` 431 条 (zh, en) |
+| 生效 | show 时扫全树 + 子串替换 + `_substring_safe` 启发式 | 控件 `_tr_bind` 存 key，`retranslate_keys(root)` 按 key 重渲染 |
+| 数据文本 | `_PROTECTED` 黑名单 + 仅整串匹配 | **根本不进 `tr()`**，无需判断 |
+| 查不到时 | 原样返回中文 | 返回 key 本身 + 记 `MISSING` |
+
+**绑定的槽类型**（`set_text(w, key, slot=...)` 的 `slot`）：
+
+`text` · `tooltip` · `window_title` · `placeholder` · `title` · `tab:<i>` ·
+`item:<i>`（下拉项）· `table_item:<r>:<c>` · `header:<i>`（表头）· `cell_tip:<r>:<c>`
+
+后两个是 P2 过程中补的：`QTableWidgetItem` **不是 QObject**，存不了绑定，只能按行列寻址；
+表头文字也不在 item 上。
+
+**切语言的完整链路**（`set_language("en")`）：
+
+1. `retranslate_tree(root)` —— 旧机制，扫树做子串替换（P4 删除）；
+2. `retranslate_keys(root)` —— 按 `_tr_bind` 重渲染已迁移的控件；
+3. 各绘图区/对话框调 `retranslate_dynamic()` 重算按状态拼装的提示（筛选条件、书签清单）；
+4. 写偏好到 `settings.json`。
+
+**加一条新文案的标准动作**（照做就不会把 M1/M3 那类 bug 带回来）：
+
+1. 在 `cvstrings.py` 加 `"域.名字": ("中文", "English"),`。key 用语义分级：
+   `menu.` `dlg.` `btn.` `tip.` `hint.` `lbl.` `err.` `q.` `x.` `ab.` `spec.` `area.` `sub.` `exp.`；
+2. 长期控件用 `i18n.set_text(w, key, slot=...)`；临时对象（右键菜单/消息框）用 `i18n.tr(key)`；
+3. 带变量的文案**一律写占位符**：`tr("hint.filter.applied", n=..., kept=...)`。
+   不要用 f-string 拼——英文语序会崩，旧机制 355 个片段键就是这么长出来的；
+4. `python -c "import cvstrings; print(cvstrings.problems())"` 必须为空（缺 zh 或缺 en 都报）；
+5. 自测补一条**独立性断言**：清空 `ZH2EN` + `_SRC` 后切英文仍必须正确——
+   证明这块真迁干净了，而不是旧机制在兜底。
+
+**导出文本是特例**：CSV/Excel 的表头**跟随界面语言**（`c5476dd` 起），
+数据本身（文件名、曲线名、用户设的轴标题）永不翻译。`cvstrings.zh(key)` 仍在，
+但只作模板工具，导出路径不再依赖它。
 
 ---
 
@@ -1263,20 +1537,26 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行："全部通过"；正常 802 条 PASS
+python selftest_curveview.py      # 期望最后一行「全部通过」；正常 1197 条 PASS / 86 节
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
 python shot_v36.py
 ```
 
-- 断言写法：`check("描述", 条件, "失败时打印的值")`，按 `=== N. 标题 ===` 分节（1~62）。
+- 断言写法：`check("描述", 条件, "失败时打印的值")`，按 `=== N. 标题 ===` 分节（当前 1~86）。
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 800）与"全部通过"，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 **1197**）与「全部通过」，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
+- **分节顺序即历史**：1~72 是功能（v10~v1.2.16），73 是模块分层不变量，74~79 是阶段 A–D 拆分，
+  80~86 是 i18n P2/P3。新增断言**追加在末尾**，不要插到中间（大量 `=== N` 注释会错位）。
+- **`patch()` 不是可选的**：`cv.Foo = fake` 只覆盖 `curveview` 命名空间，下沉模块读的是自己的
+  `Foo`。所有替换类断言必须走 `patch(名字, 假对象)`，它一次打到 `(cvp, cvd, cvc, cvt, cve, cvj)`。
+- **`cv.*` 符号有 144 个**：拆分后由 `curveview.py` 的 `from cvxxx import *` 保住。ruff 会把这些
+  「看似未使用」的导入删掉，所以都带 `# noqa: F401`。改动后跑一遍符号校验（脚本在 §8 末尾）。
 
 ---
 
@@ -1298,9 +1578,30 @@ python shot_v36.py
 9. **布局 1px 取整**：网格按比例分配，列宽可能差 1px；断言请比"边框占宽"而不是绝对宽度。
 10. **切换绘图区时当前页未必是源**：`copy_subplot_to_new_area` 必须用 `sp.owner_area` 找源区。
 
+**拆分与 i18n 这两轮新增的（2026-11-19）**：
+
+11. **模块级 `__getattr__` 救不了函数内的全局名查找**（实测无效）。代码下沉后，
+    模块里读 `FG`/`PLOT_BG` 这类 token，拿不到 `curveview` 里被 `globals().update()` 改过的值。
+    正确做法：每个下沉模块自留一份 token 全局名 + `cvtheme.add_refresher(fn)`，切主题时回调重设。
+12. **自测的 monkey-patch 会静默失效**：`cv.TitleDialog = fake` 只覆盖 `curveview` 命名空间。
+    代码搬进 `cvplot` 后，那边读的是真类 → 真对话框弹出 → 测试卡在模态循环里（现象是「卡死」，
+    不是报错，极难定位）。统一收口到 `patch()`。**新写的断言如果替换了函数/类，一律用 `patch()`。**
+13. **`QTableWidgetItem` 不是 QObject**：`findChildren(QObject)` 遍历不到，`setProperty` 也存不住。
+    表头同理（文字在 model 上）。所以 i18n 的绑定要按行列寻址（`table_item:<r>:<c>` / `header:<i>`）。
+14. **`headerData(i, orient)` 的 orient 必须传 `Qt.Horizontal`/`Qt.Vertical`**，传整数 `1`/`2` 会抛
+    `TypeError`，被 `try/except` 吞掉后表现为「表头永远不翻译」。这是 1.2.15 那个 bug 的根因。
+15. **`obj.children()` 不等于整棵控件树**：`setCellWidget` 放进去的控件、经 `QStackedWidget`/
+    `QTabWidget` 隔开的工具条都不在里面。扫 UI 用 `findChildren(QObject)`（带 seen 去重）。
+16. **临时对话框不留引用会被 GC**：`QInputDialog.getText(...)` 一行写法没问题，但
+    `d = SomeDialog(...)` 之后不 `exec()` 又不保存引用，测试里会拿到半死对象。
+17. **插入代码时 docstring 会被挤到语句后面**：`_record_undo()` 插到函数第一行之后，
+    原 docstring 变成普通字符串表达式，`__doc__` 为空，ruff 也不报。cvplot 里发现过三处。
+18. **反引号路径别写进 `python -c`**：Git Bash 会把反引号当命令替换，产生空文件。
+    含反引号/中文路径的脚本一律写成 `.py` 文件再执行。
+
 ---
 
-## 8.5 v33 清理说明（改代码前先看）
+### 8.5 v33 清理说明（改代码前先看）
 
 - **行数**：8382 → 7494（-10.6%）。docstring 1060 → 278 行，注释基本没动（只删历史版本号）。
 - **删掉的无用代码**：`_asia_shanghai`、`_time_axis_kind`、`_on_color`、`_pick_into_combo`、
@@ -1312,6 +1613,27 @@ python shot_v36.py
 - **实测**（20k 行 × 4 子图，同机多次取最好值，虚拟机动静大、只看趋势）：
   载入 543→465ms，连续滚轮 60 次 74~126ms→43~74ms；悬停/刷新在噪声范围内。
 
+### 8.6 两条自检命令（改完必跑）
+
+```bash
+# ① 自测里用到的每个 cv.X 都必须还在（拆分后靠 import * 保住，ruff 容易误删）
+python - <<'PY'
+import re, curveview as cv
+src = open("selftest_curveview.py", encoding="utf-8").read()
+used = sorted(set(re.findall(r"\bcv\.([A-Za-z_]\w*)", src)))
+missing = [n for n in used if not hasattr(cv, n)]
+print(f"{len(used)} 个符号，缺 {len(missing)}：{missing[:10]}")
+PY
+
+# ② 词表健康度：双语齐全、占位符一致
+python -c "import cvstrings; print(len(cvstrings.TEXT), 'keys;', cvstrings.problems() or 'ok')"
+```
+
+② 的 `problems()` 同时报三类：缺 zh、缺 en、以及 `{占位符}` 两边不一致
+（后者最容易在改文案时漏，英文少一个 `{n}` 就是运行期 `KeyError`）。
+
+---
+
 ## 9. 已知限制 / 可继续做的方向
 
 - **无 OpenGL**：3D 是纯 Qt 正交投影，无光照/深度遮挡；不要 import pyqtgraph.opengl。
@@ -1322,13 +1644,27 @@ python shot_v36.py
 - **撤销**：快照式，覆盖可见性/布局/筛选/样式/标注/AB/文件增删/派生/处理/绘图区增删；
   曲线数据本身（大数组）不做深拷贝，不要在撤销栈里放会修改原数组的操作。
 - **两文件对比**：尚未实现（用户之前明确说暂不需要）。
-- **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip（`PingPlot_portable_v1.0.0.zip`）+
-  Inno Setup 安装包（`dist_installer/PingPlot_setup_1.0.0.exe`），均已含 PingPlot 1.0.0。
-  发版流程：`build_exe.bat` → `build_installer.bat`；版本号改 `installer/pingplot.iss`
-  顶部的 `#define`。产物都不入 git。
-- **UI 核心拆分**：`PlotCanvas/PlotArea/SubPlot` 仍耦合，非必要别大拆；
-  下一步如要拆，优先 `cvfmt.py`，不要先动绘图核心。
-- **测试**：`selftest_curveview.py` 是 64 节 / 802 条，offscreen；Windows 退出阶段偶发
+- **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip + Inno Setup 安装包，
+  **产物仍是 1.2.14**（源码 1.2.16）。发版流程：`build_exe.bat` → `build_installer.bat`；
+  版本号只改 `cvapp.py` 的 `APP_VERSION`，三个产物自动跟随。产物都不入 git。
+- **UI 核心拆分**：已拆到「一个类一个模块」（`cvcanvas` / `cvplot`），不再按 mixin 细拆
+  `PlotArea`/`SubPlot`——收益低、回归风险高（#16 已放弃）。
+- **国际化未完成**：已迁 **431 条** key，**剩 257 条**；旧 `t()` 与子串替换仍在兜底。
+  所以**界面行为与迁移前完全一致**，P4 之前看不出任何差别。不要在没读完 §0.2 的情况下
+  改整段文案——很可能改的是旧机制的键，改了没人用。
+- **测试**：`selftest_curveview.py` 是 86 节 / 1197 条，offscreen；Windows 退出阶段偶发
+  `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
+
+### 9.1 交接时的两个未决问题
+
+1. **i18n 是继续做到 P4，还是停在 P3-2？**
+   用户已明确「目标按国际化发布看待」，所以答案是**继续**。但如果目标变了，
+   停在这里的代价是「两套机制长期并存」——比全做完更糟（谁也说不清某条文本走哪条路）。
+2. **何时合并到 `main`、何时打包？**
+   当前 `refactor/optimize` 领先 `main` 32 个提交。建议：P4 完成后一次性验收合并，
+   再统一改版本号打包（1.2.17 或 2.0.0 由用户定）。**不要在 P4 之前打包**，
+   否则用户看到的仍是旧行为，会以为改了个寂寞。
+
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ---
@@ -1336,20 +1672,28 @@ python shot_v36.py
 ## 10. 接手后的第一件事（建议流程）
 
 ```bash
-cd C:\Users\zhouping\WorkBuddy\2026-11-15-10-37-18
+cd C:/Users/zhouping/WorkBuddy/2026-11-15-10-37-18
 
-# 0) 确认当前基线：v84 = 4feecd8，其上有 v85 极值标签/随缩放重标/默认 Y 页修订
-git status --short
-git log --oneline -3
+# 0) 确认基线：应在 refactor/optimize 分支（不是 main）
+git status --short          # 必须是干净工作区
+git branch --show-current   # refactor/optimize
+git log --oneline -3        # tip 是 d9ed411 之后的提交
 
-# 1) 基线：编译、lint、自测
+# 1) 编译 + lint（23 个生产模块，与 CI 一致）
 python -m py_compile curveview.py selftest_curveview.py
-python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py
-python selftest_curveview.py        # 期望 802 条 PASS，最后一行“全部通过”
+python -m ruff check cvapp.py cvtheme.py cvconfig.py cvmodel.py cvformat.py cvdata.py \
+    cvexpr.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py cvui.py \
+    cvdialogs.py cvcanvas.py cvplot.py cv3dmath.py cvexport.py cvtree.py cvproject.py \
+    cvi18n.py cvstrings.py curveview.py
+python selftest_curveview.py    # 期望 1197 条 PASS，最后一行「全部通过」
 
-# 2) 跑一个截图脚本看 UI（不要覆盖旧 shot 脚本）
-python shot_v36.py
+# 2) 看 UI（新建脚本，不要覆盖旧 shot 脚本）
+python shot_v89.py
 ```
+
+**先搞清楚自己在哪条线上**：功能（v78~v1.2.16，已交付）、架构拆分（已完成）、
+i18n 迁移（做到 P3-2，剩 257 条 + P4）。三者叠在同一分支，`git log` 看不出边界，
+按 §0.1 / §0.2 的提交区间认。
 
 改动时请遵守：
 
@@ -1505,3 +1849,46 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 **工程项**：CI lint 从 6 文件扩到全部 9 个生产模块（含此前漏的 cvi18n/cvprocess/cvxlsx；selftest 有历史 lint 债务暂不纳入，否则 CI 变红）；pyproject.toml 版本 0.73.0→1.2.16（保留 BOM+CRLF）；删 `_group_state` 重复定义（后者覆盖前者的死代码）。
 
 **验证/状态**：selftest 1002→**1015**（第69段+5 条 M1 往返；第72段+8 条 M4/M5），全过；9 个生产模块 ruff 全绿；版本 1.2.15→1.2.16（APP_VERSION/version_info/pyproject/README/HANDOVER 同步）。第71段把工作目录切到临时目录，避免项目根目录中文名报告文件干扰"界面无中文残留"判断（测试隔离，非功能改动）。**按用户一贯要求本次不打包**，产物仍是 v1.2.14。
+
+---
+
+### v1.2.17-dev：架构重构 + i18n 稳定 key（2026-11-19，分支 `refactor/optimize`，未合并、未打包）
+
+这两轮都不改用户可见行为，**版本号也没动**（仍是 1.2.16），只在分支上累积：
+**32 个提交、`curveview.py` 13739 → 2315 行、词表 431 条、自测 1015 → 1197**。
+详细拆解见 §0.1（架构）与 §0.2（i18n），这里只记「为什么」与「还剩什么」。
+
+**架构（阶段 A–D）**
+
+起因是 `优化排查报告_20261119.md` 的 B 部分。真正驱动拆分的是一个很具体的问题：
+`curveview.py` 13739 行、`MainWindow` 一个类 3078 行 133 个方法，改导出要在万行文件里
+定位，而且任何一处改动的回归范围都无法界定。拆完的收益**不是性能**（启动时间没变），
+而是——改导出只碰 `cvexport.py` 的 697 行；`cv3dmath` 的 8 个纯函数能脱离 GUI 断言；
+依赖方向变显式；打包 `hiddenimports` 与 lint 列表逐模块列明，漏了立刻报错。
+
+三个 mixin（`ExportMixin`/`TreeControllerMixin`/`ProjectStoreMixin`）保住了
+「`self.xxx` 调用点零改动」；`curveview.py` 顶部 `from cvxxx import *` 保住了
+`cv.X` 命名空间，1060+ 条老断言一条没改。
+
+**i18n（P0–P3-2）**
+
+起因是 1.2.13 那版 i18n 的结构性缺陷：中文原文当键、show 时扫全树、子串替换兜底。
+代价一直在付——1.2.14/15/16 三个版本、5 个补丁提交、2533 行，全是给这套机制打补丁，
+而且 M1（往返错乱）/M3（数据名被误翻）这类问题**不可能靠打补丁根治**。
+改稳定 key 之后，key 存在控件自身、按 key 重渲染，M1 在结构上不再可能发生。
+
+**这一轮真正值钱的不是「翻完了」，是三条副产品**：
+
+1. 词表成了界面文案的**唯一来源**。以前文案散在 1062 处字符串里，改一句话要 grep 全库。
+2. 「界面文本」与「数据文本」的边界被显式化了。不再需要 `_PROTECTED` 黑名单去猜
+   「这个词是列名还是按钮」。
+3. 迁移过程逼出 8 个真实缺陷（`t()` 的 KeyError、`_KEYS` 缓存不失效、三处 docstring
+   错位、两个对话框的提示从未显示过……），这些在旧机制下永远不会有人发现。
+
+**目前的位置**：已迁 431 条 key，剩 257 条（`curveview.py` 126 / `cvexport.py` 46 /
+`cvtree.py` 27 / `cvproject.py` 13 / 其余 45）。**P4 未动**——旧 `t()` 与子串替换还在，
+所以界面表现和迁移前完全一样，肉眼看不出任何差别。这是判断「这活值不值」时最容易
+误判的地方：买的是结构，不是效果。
+
+**下一步**：P3-3（curveview 126 条）→ 剩余 → P4（净删约 700 行旧机制）→ 全量回归 →
+验收合并 → 打 1.2.17（或 2.0.0，由用户定）。**每一步都保持「不打包」直到 P4 收口。**
