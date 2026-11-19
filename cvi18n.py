@@ -663,6 +663,22 @@ def text_of(obj: Any, slot: str = "text") -> str:
     return item[0] if item else ""
 
 
+def unbind(obj: Any, slot: str = "") -> None:
+    """清掉控件上的 key 绑定（内容要重建前调用）。slot 留空则全清。
+
+    为什么需要它：``item:<i>`` 这类按序号绑定的槽，在 combo 重新填内容后
+    序号所指的东西已经换人了。不清掉的话，切语言时会按旧序号去渲染，
+    轻则改错项、重则 IndexError（虽然被 _render_slot 吞掉，但绑定表越来越脏）。
+    """
+    book = getattr(obj, _TR_BIND, None)
+    if not book:
+        return
+    if slot:
+        book.pop(slot, None)
+    else:
+        book.clear()
+
+
 def retranslate_keys(root: Any) -> int:
     """按 key 重渲染 root 及其后代上所有已绑定的文本槽，返回刷新条数。
 

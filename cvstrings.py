@@ -99,9 +99,55 @@ _RAW: dict[str, tuple[str, str]] = {
     "dlg.axis.window": ("选择横轴变量", "Select X-axis variable"),
     "dlg.axis.filter_ph": ("输入关键字筛选…（回车选第一条）",
                           "Type keywords to filter… (Enter to select first)"),
-    # 旧英文靠 "共 " + " 条候选" 两个片段拼出 "Total N candidates"，语序其实是蒙对的；
-    # 改占位符后语义明确，也顺手把中文换成更自然的说法。
-    "dlg.axis.count": ("共 {n} 条候选", "Total {n} candidates"),
+
+    # ---- P2 通用短语：同一句话出现在多个窗里就共用一个 key，别各写一份译文——
+    #      三份译文迟早会漂移成三种说法。
+    #      旧英文靠 "共 " + " 条候选" 两个片段拼出 "Total N candidates"，语序是蒙对的；
+    #      改占位符后语义明确，将来要换说法也只改这一处。
+    "hint.candidates": ("共 {n} 条候选", "Total {n} candidates"),
+
+    # ---- P2 AddCurveDialog
+    "dlg.addcurve.window": ("添加曲线", "Add curve"),
+    "tip.addcurve.group": ("曲线取自哪个数据文件（数据组）",
+                           "Which data file (group) this curve comes from"),
+    "tip.addcurve.name": ("该数据组里的哪一列", "Which column in this group"),
+    "lbl.addcurve.group": ("数据组", "Data group"),
+    "lbl.addcurve.name": ("列名", "Column name"),
+    "btn.add": ("添加", "Add"),
+    # 组名是数据（文件名），只翻括号里的列数，所以做成占位符而不是拼接。
+    "dlg.addcurve.group_item": ("{tag}（{n} 列）", "{tag} ({n} cols)"),
+    "dlg.addcurve.count_group": ("这一组 {n} 列 · 工作区共 {all} 条候选",
+                                 "{n} columns in this group · "
+                                 "{all} candidates total"),
+    "tip.addcurve.group_dyn": ("{tag}\n曲线取自这个数据文件",
+                               "{tag}\nThis data file provides the curve"),
+
+    # ---- P2 ColumnSelectDialog
+    "dlg.cols.window": ("选择要载入的列", "Select columns to load"),
+    "dlg.cols.tip": (
+        "{name} 共 {n} 列（超过 {thr} 列）。\n"
+        "左栏可 Shift/Ctrl 多选，或按住左键拖过一段；双击/箭头加入右栏。"
+        "未选列不解析、不占内存。",
+        "{name} has {n} columns (over {thr}).\n"
+        "Left list: Shift/Ctrl multi-select or drag across a range; "
+        "double-click or the arrows move to the right. "
+        "Unselected columns are neither parsed nor kept in memory."),
+    "dlg.cols.filter_ph": ("在左栏筛选列…", "Filter columns on the left…"),
+    "dlg.cols.available": ("可选列", "Available"),
+    "dlg.cols.selected": ("已选列", "Selected"),
+    "btn.cols.add": ("加入 →", "Add →"),
+    "btn.cols.remove": ("← 移回", "← Remove"),
+    "btn.cols.add_all": ("全部加入 ⇉", "Add all ⇉"),
+    "btn.cols.remove_all": ("全部移回 ⇇", "Remove all ⇇"),
+    "dlg.cols.count": ("已选 {n} / {all} 列", "Selected {n} / {all} columns"),
+
+    # ---- P2 ColumnPickerButton（表格里那个"点开选列"的小按钮）
+    "dlg.cols.pick_title": ("选择列", "Select columns"),
+    "dlg.cols.pick_filter": ("选择筛选变量", "Select filter variable"),
+    "lbl.cols.pick_empty": ("（选择列…）", "(Select columns…)"),
+    "tip.cols.pick": ("点击选择列（可输入关键字筛选）：{val}",
+                      "Click to select a column (type to filter): {val}"),
+    "lbl.cols.pick_none": ("未选", "Unselected"),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}

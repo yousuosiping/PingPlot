@@ -6863,7 +6863,7 @@ try:
     _dlg76b.edit.setText("列")
     check("横轴窗：筛选后计数跟着变，且绑定里的 n 同步更新",
           _dlg76b.count_label.text() == "共 3 条候选"
-          and i18n.text_of(_dlg76b.count_label) == "dlg.axis.count", "")
+          and i18n.text_of(_dlg76b.count_label) == "hint.candidates", "")
     _dlg76b.edit.setText("甲")
     i18n.LANG = "en"
     i18n.retranslate_keys(_dlg76b)
@@ -6911,7 +6911,88 @@ finally:
     i18n._KEYS = _keys76
     i18n.LANG = _orig_lang76
 
-# ---------------------------------------------------------------- 收尾for p in (NUM, BIG, GBK, DATE, DUP):
+print("\n=== 77. i18n P2：列选择三件（添加曲线 / 选列窗 / 表内选列按钮） ===")
+_orig_lang77 = i18n.LANG
+i18n.LANG = "zh"
+_rows77 = [("甲.csv", "温度", "k1"), ("甲.csv", "压力", "k2"), ("乙.csv", "转速", "k3")]
+_dlg77 = cv.AddCurveDialog(_rows77, None)
+try:
+    check("添加曲线窗：标题/标签/工具提示/按钮都由 key 渲染",
+          _dlg77.windowTitle() == "添加曲线"
+          and _dlg77.findChildren(_QL76)[0].text() == "数据组"
+          and _dlg77.gcombo.toolTip() == "甲.csv\n曲线取自这个数据文件"
+          and _dlg77.findChild(_QDBB76).button(_QDBB76.Ok).text() == "添加", "")
+    check("添加曲线窗：组项里的列数是占位符渲染的（组名本身不翻）",
+          [_dlg77.gcombo.itemText(i) for i in range(_dlg77.gcombo.count())]
+          == ["甲.csv（2 列）", "乙.csv（1 列）"],
+          str([_dlg77.gcombo.itemText(i) for i in range(_dlg77.gcombo.count())]))
+    check("添加曲线窗：计数用『这一组 N 列 · 工作区共 M 条候选』",
+          _dlg77.count_label.text() == "这一组 2 列 · 工作区共 3 条候选",
+          _dlg77.count_label.text())
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_dlg77)
+    check("添加曲线窗切英文：窗口/按钮/计数/组项全部跟着变",
+          _dlg77.windowTitle() == "Add curve"
+          and _dlg77.findChild(_QDBB76).button(_QDBB76.Ok).text() == "Add"
+          and _dlg77.count_label.text() == "2 columns in this group · 3 candidates total"
+          and _dlg77.gcombo.itemText(0) == "甲.csv (2 cols)",
+          _dlg77.gcombo.itemText(0) + " | " + _dlg77.count_label.text())
+finally:
+    i18n.LANG = "zh"
+    _dlg77.deleteLater()
+
+# 无数据组时走另一条分支：计数退回通用短语
+_dlg77b = cv.AddCurveDialog([], None)
+try:
+    check("添加曲线窗无候选时退回通用计数短语",
+          _dlg77b.count_label.text() == "共 0 条候选"
+          and i18n.text_of(_dlg77b.count_label) == "hint.candidates",
+          _dlg77b.count_label.text())
+finally:
+    _dlg77b.deleteLater()
+
+_dlg77c = cv.ColumnSelectDialog(["a", "b", "c"], "C:/tmp/样本.csv", None)
+try:
+    check("选列窗：标题/左右标题/四个箭头按钮/计数都由 key 渲染",
+          _dlg77c.windowTitle() == "选择要载入的列"
+          and [b.text() for b in (_dlg77c.btn_add, _dlg77c.btn_remove,
+                                  _dlg77c.btn_all, _dlg77c.btn_none)]
+          == ["加入 →", "← 移回", "全部加入 ⇉", "全部移回 ⇇"]
+          and _dlg77c.count_label.text() == "已选 0 / 3 列",
+          _dlg77c.count_label.text())
+    check("选列窗：提示里的文件名/列数/阈值是参数，骨架才是译文",
+          "样本.csv 共 3 列（超过 200 列）" in _dlg77c.findChildren(_QL76)[0].text(),
+          _dlg77c.findChildren(_QL76)[0].text()[:40])
+    _dlg77c.btn_all.click()
+    check("选列窗：点『全部加入』后计数按占位符重算",
+          _dlg77c.count_label.text() == "已选 3 / 3 列", _dlg77c.count_label.text())
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_dlg77c)
+    check("选列窗切英文：按钮与计数同时变，且 n 是当前值",
+          _dlg77c.btn_add.text() == "Add →"
+          and _dlg77c.count_label.text() == "Selected 3 / 3 columns",
+          _dlg77c.count_label.text())
+finally:
+    i18n.LANG = "zh"
+    _dlg77c.deleteLater()
+
+_pick77 = cv.ColumnPickerButton(["x", "y"], "", None)
+try:
+    check("表内选列按钮：空值显示占位提示，工具提示带『未选』",
+          _pick77.text() == "（选择列…）"
+          and _pick77.toolTip() == "点击选择列（可输入关键字筛选）：未选",
+          _pick77.toolTip())
+    _pick77.value = "y"
+    _pick77._sync_text()
+    check("表内选列按钮：有值时显示值本身（不绑 key，免得把选择覆盖掉）",
+          _pick77.text() == "y"
+          and _pick77.toolTip() == "点击选择列（可输入关键字筛选）：y", "")
+finally:
+    _pick77.deleteLater()
+i18n.LANG = _orig_lang77
+
+# ---------------------------------------------------------------- 收尾
+for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
         os.remove(p)
 

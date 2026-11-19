@@ -130,7 +130,7 @@ class AxisDialog(QDialog):
                 self.listw.setCurrentItem(item)
 
         # 每次筛选都重绑一遍：kw 里的 n 跟着更新，切语言时才不会拿旧计数渲染。
-        i18n.set_text(self.count_label, "dlg.axis.count", n=shown)
+        i18n.set_text(self.count_label, "hint.candidates", n=shown)
         if self.listw.currentRow() < 0 and self.listw.count():
             self.listw.setCurrentRow(0)
 
@@ -159,7 +159,7 @@ class AddCurveDialog(QDialog):
     def __init__(self, rows: list[tuple[str, str, str]],
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("添加曲线")
+        i18n.set_text(self, "dlg.addcurve.window", slot="window_title")
         self.selected = ""
         self._rows = list(rows)          # (数据组, 列名, key)
         self._tag = ""
@@ -174,16 +174,18 @@ class AddCurveDialog(QDialog):
         form.setColumnStretch(1, 1)
 
         self.gcombo = QComboBox(self)
-        self.gcombo.setToolTip("曲线取自哪个数据文件（数据组）")
+        self.gcombo.setToolTip(i18n.tr("tip.addcurve.group"))
         self.gcombo.currentIndexChanged.connect(self._on_group)
         self.ncombo = QComboBox(self)
-        self.ncombo.setToolTip("该数据组里的哪一列")
+        self.ncombo.setToolTip(i18n.tr("tip.addcurve.name"))
         # 长文件名不该把窗口撑到半屏：按"最短内容长度"定宽，长名字靠 tooltip
         for _c in (self.gcombo, self.ncombo):
             _c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             _c.setMinimumContentsLength(20)
-        for r, (cap, w) in enumerate((("数据组", self.gcombo), ("列名", self.ncombo))):
-            lab = QLabel(cap, self)
+        for r, (cap, w) in enumerate((("lbl.addcurve.group", self.gcombo),
+                                      ("lbl.addcurve.name", self.ncombo))):
+            lab = QLabel(self)
+            i18n.set_text(lab, cap)
             lab.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
             form.addWidget(lab, r, 0)
             form.addWidget(w, r, 1)
@@ -196,7 +198,7 @@ class AddCurveDialog(QDialog):
         lay.addStretch(1)
 
         box = _ok_cancel(self)
-        box.button(QDialogButtonBox.Ok).setText("添加")
+        i18n.set_text(box.button(QDialogButtonBox.Ok), "btn.add")
         box.accepted.connect(self._accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
@@ -210,9 +212,14 @@ class AddCurveDialog(QDialog):
         for tag, _name, _key in self._rows:
             seen[tag] = seen.get(tag, 0) + 1
         self.gcombo.blockSignals(True)
+        # 组项是按序号绑 key 的，重填前先清绑定：否则旧序号会指到别人身上
+        i18n.unbind(self.gcombo)
         self.gcombo.clear()
-        for tag, n in seen.items():
-            self.gcombo.addItem(i18n.t(f"{tag}（{n} 列）"), tag)
+        for i, (tag, n) in enumerate(seen.items()):
+            # tag 是数据组名（文件名），只有括号里的列数跟着语言变
+            self.gcombo.addItem("", tag)
+            i18n.set_text(self.gcombo, "dlg.addcurve.group_item",
+                          slot=f"item:{i}", tag=tag, n=n)
         self.gcombo.blockSignals(False)
         if seen:
             self.gcombo.setCurrentIndex(0)
@@ -230,10 +237,17 @@ class AddCurveDialog(QDialog):
         if self.ncombo.count():
             self.ncombo.setCurrentIndex(0)
         total = sum(1 for t, _n, _k in self._rows if t == self._tag)
-        self.count_label.setText(
-            f"这一组 {total} 列 · 工作区共 {len(self._rows)} 条候选"
-            if self._tag else f"共 {len(self._rows)} 条候选")
-        self.gcombo.setToolTip(f"{self._tag}\n曲线取自这个数据文件" if self._tag else "")
+        # 两个分支押在同一个控件槽上：谁最后说话谁作数，切语言时按新 key 重渲染
+        if self._tag:
+            i18n.set_text(self.count_label, "dlg.addcurve.count_group",
+                          n=total, all=len(self._rows))
+        else:
+            i18n.set_text(self.count_label, "hint.candidates", n=len(self._rows))
+        if self._tag:
+            i18n.set_text(self.gcombo, "tip.addcurve.group_dyn",
+                          slot="tooltip", tag=self._tag)
+        else:
+            i18n.set_text(self.gcombo, "tip.addcurve.group", slot="tooltip")
 
     def _on_group(self, _idx: int) -> None:
         self._fill_names(self.gcombo.currentData() or "")
@@ -540,26 +554,28 @@ class ColumnSelectDialog(QDialog):
 
     def __init__(self, header: list[str], path: str, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("选择要载入的列")
+        i18n.set_text(self, "dlg.cols.window", slot="window_title")
         self.resize(720, 580)
         self._all = list(header)
         lay = QVBoxLayout(self)
-        tip = QLabel(f"{os.path.basename(path)} 共 {len(header)} 列（超过 "
-                     f"{COLUMN_PICK_THRESHOLD} 列）。\n"
-                     "左栏可 Shift/Ctrl 多选，或按住左键拖过一段；双击/箭头加入右栏。"
-                     "未选列不解析、不占内存。")
+        # 文件名和列数是数据，只有整句骨架会跟着语言变，所以做成占位符
+        tip = QLabel()
+        i18n.set_text(tip, "dlg.cols.tip", name=os.path.basename(path),
+                      n=len(header), thr=COLUMN_PICK_THRESHOLD)
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(tip)
         self.edit = QLineEdit()
-        self.edit.setPlaceholderText("在左栏筛选列…")
+        i18n.set_text(self.edit, "dlg.cols.filter_ph", slot="placeholder")
         self.edit.setClearButtonEnabled(True)
         self.edit.textChanged.connect(self._refilter)
         lay.addWidget(self.edit)
 
         body = QHBoxLayout()
         left_box = QVBoxLayout()
-        left_box.addWidget(QLabel("可选列"))
+        _lbl_avail = QLabel()
+        i18n.set_text(_lbl_avail, "dlg.cols.available")
+        left_box.addWidget(_lbl_avail)
         self.available = _ColumnList()
         for name in self._all:
             it = QListWidgetItem(name)
@@ -570,10 +586,15 @@ class ColumnSelectDialog(QDialog):
 
         mid = QVBoxLayout()
         mid.addStretch(1)
-        self.btn_add = QPushButton("加入 →")
-        self.btn_remove = QPushButton("← 移回")
-        self.btn_all = QPushButton("全部加入 ⇉")
-        self.btn_none = QPushButton("全部移回 ⇇")
+        self.btn_add = QPushButton()
+        self.btn_remove = QPushButton()
+        self.btn_all = QPushButton()
+        self.btn_none = QPushButton()
+        for btn, key in ((self.btn_add, "btn.cols.add"),
+                         (self.btn_remove, "btn.cols.remove"),
+                         (self.btn_all, "btn.cols.add_all"),
+                         (self.btn_none, "btn.cols.remove_all")):
+            i18n.set_text(btn, key)
         self.btn_add.clicked.connect(self._move_right)
         self.btn_remove.clicked.connect(self._move_left)
         self.btn_all.clicked.connect(self._move_all)
@@ -584,7 +605,9 @@ class ColumnSelectDialog(QDialog):
         body.addLayout(mid)
 
         right_box = QVBoxLayout()
-        right_box.addWidget(QLabel("已选列"))
+        _lbl_sel = QLabel()
+        i18n.set_text(_lbl_sel, "dlg.cols.selected")
+        right_box.addWidget(_lbl_sel)
         self.selected = _ColumnList()
         right_box.addWidget(self.selected, 1)
         body.addLayout(right_box, 1)
@@ -623,7 +646,8 @@ class ColumnSelectDialog(QDialog):
         self._update_count()
 
     def _update_count(self) -> None:
-        self.count_label.setText(f"已选 {self.selected.count()} / {len(self._all)} 列")
+        i18n.set_text(self.count_label, "dlg.cols.count",
+                      n=self.selected.count(), all=len(self._all))
 
     def _refilter(self, text: str) -> None:
         key = text.strip().lower()
@@ -1070,7 +1094,7 @@ class FilterRuleDialog(QDialog):
             self.listw.addItem(item)
             shown += 1
         # 每次筛选都重绑一遍：kw 里的 n 跟着更新，切语言时才不会拿旧计数渲染。
-        i18n.set_text(self.count_label, "dlg.axis.count", n=shown)
+        i18n.set_text(self.count_label, "hint.candidates", n=shown)
         if self.listw.currentRow() < 0 and self.listw.count():
             self.listw.setCurrentRow(0)
 
@@ -1093,11 +1117,13 @@ class ColumnPickerButton(QPushButton):
     """一个按钮，点开就是"关键字过滤 + 滚动列表"的选列对话框。"""
 
     def __init__(self, columns: list[str], current: str = "", parent=None,
-                 title: str = "选择列") -> None:
+                 title: str = "") -> None:
         super().__init__(parent)
         self._columns = list(columns)
         self.value = current
-        self._title = title
+        # title 是"已渲染好的标题"：留空用通用 key，调用方要带语境就自己 tr() 后传进来。
+        # 标题只在点开时用在子对话框上，短命模态窗不承担"开着窗切语言"的责任。
+        self._title = title or i18n.tr("dlg.cols.pick_title")
         self.setCursor(Qt.PointingHandCursor)
         # 描边 + 末尾小三角：平铺样式的按钮放在表格里会像一段文字，看不出能点
         self.setStyleSheet(
@@ -1111,8 +1137,11 @@ class ColumnPickerButton(QPushButton):
         self._sync_text()
 
     def _sync_text(self) -> None:
-        self.setText(self.value or "（选择列…）")
-        self.setToolTip("点击选择列（可输入关键字筛选）：" + (self.value or "未选"))
+        # 这里不 set_text 绑 key：文本是"用户选的列名 or 占位提示"，绑了 key 就会把
+        # 用户的选择覆盖掉。占位分支每次重建时按当前语言取，够用。
+        self.setText(self.value or i18n.tr("lbl.cols.pick_empty"))
+        self.setToolTip(i18n.tr("tip.cols.pick",
+                                val=self.value or i18n.tr("lbl.cols.pick_none")))
 
     def _open(self) -> None:
         dlg = FilterRuleDialog(self._columns, self.value, self, )
@@ -1227,7 +1256,7 @@ class FilterDialog(QDialog):
         self.table.setItem(r, 0, pick)
 
         col_combo = ColumnPickerButton(self._columns, rule.col, self,
-                                       "选择筛选变量")
+                                       i18n.tr("dlg.cols.pick_filter"))
         self.table.setCellWidget(r, 1, col_combo)
 
         op_combo = QComboBox()
