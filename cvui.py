@@ -87,16 +87,17 @@ def _preset_colors() -> tuple[str, ...]:
     """预设色板：当前主题的调色板 + 前景/灰阶/底色（切主题后跟着变）。"""
     return tuple(PALETTE) + (PLOT_FG, FG_MUTED, FG_FAINT, PLOT_BG)
 
+# (词表 key, 内部值)：显示名由 key 决定，内部值写进工程文件、永不翻译。
 GRID_CHOICES = (
-    ("不显示", "none"),
-    ("显示主网格线", "major"),
-    ("显示主次网格线", "both"),
+    ("choice.none", "none"),
+    ("grid.major", "major"),
+    ("grid.both", "both"),
 )
 
 TICK_CHOICES = (
-    ("不显示", "none"),
-    ("显示主刻度线", "major"),
-    ("显示主次刻度线", "both"),
+    ("choice.none", "none"),
+    ("tick.major", "major"),
+    ("tick.both", "both"),
 )
 
 

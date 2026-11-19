@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 
 import cvi18n as i18n
 import cvtheme
+import cvstrings
 from cvexpr import _eval_derived
 from cvdata import COLUMN_PICK_THRESHOLD
 from cvformat import _fmt_value
@@ -2489,12 +2490,20 @@ class StyleDialog(QDialog):
                  scopes: tuple[str, ...] = ("sub", "area", "all"),
                  points: int = 0, scope_points: dict[str, int] | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("绘图样式")
+        i18n.set_text(self, "dlg.style.window", slot="window_title")
         self.setMinimumWidth(360)
 
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         form.setSpacing(8)
+
+        def _row(key: str, w: QWidget) -> None:
+            """表单一行：标签自己建（addRow 传字符串只会生成匿名 QLabel，
+            拿不到引用也就绑不了 key）。"""
+            lab = QLabel()
+            i18n.set_text(lab, key)
+            form.addRow(lab, w)
+
 
         # 名字别用 font/size/width：QWidget 自带同名方法，被实例属性遮住后
         # Qt 内部或调试代码里一调 self.width() 就会 TypeError。
@@ -2502,7 +2511,8 @@ class StyleDialog(QDialog):
         # 这类）——字形交给下面的粗体/斜体开关；变体挤在列表里只会把主字体
         # 淹没。支持中文的字体排在前面（中文界面里最常选），其余跟在后面。
         self.font_combo = QComboBox()
-        self.font_combo.addItem("（跟随应用默认）", "")
+        self.font_combo.addItem("", "")
+        i18n.set_text(self.font_combo, "dlg.style.font_default", slot="item:0")
         for fam in _font_families_for_dialog():
             self.font_combo.addItem(fam, fam)
         if style.font_family:
@@ -2513,72 +2523,75 @@ class StyleDialog(QDialog):
                 self.font_combo.insertItem(1, style.font_family, style.font_family)
                 self.font_combo.setCurrentIndex(1)
         self.font_combo.setMaximumWidth(220)
-        form.addRow("字体", self.font_combo)
+        _row("lbl.style.font", self.font_combo)
 
         # 字形独立于字体家族：变体家族不进上面的列表，粗斜体在这里勾
         shape = QWidget()
         sl = QHBoxLayout(shape)
         sl.setContentsMargins(0, 0, 0, 0)
         sl.setSpacing(12)
-        self.bold_chk = QCheckBox("粗体")
+        self.bold_chk = QCheckBox()
+        i18n.set_text(self.bold_chk, "chk.style.bold")
         self.bold_chk.setChecked(style.font_bold)
-        self.italic_chk = QCheckBox("斜体")
+        self.italic_chk = QCheckBox()
+        i18n.set_text(self.italic_chk, "chk.style.italic")
         self.italic_chk.setChecked(style.font_italic)
         sl.addWidget(self.bold_chk)
         sl.addWidget(self.italic_chk)
         sl.addStretch(1)
-        form.addRow("字形", shape)
+        _row("lbl.style.shape", shape)
 
         self.size_spin = QSpinBox()
         self.size_spin.setRange(50, 300)
         self.size_spin.setValue(style.font_size)
         self.size_spin.setSuffix(" %")
-        self.size_spin.setToolTip(
-            "相对字号：100 = 按子图大小自动\n"
-            "单格时自动偏大、多格时自动偏小，保持各布局下观感一致"
-        )
+        i18n.set_text(self.size_spin, "tip.style.size", slot="tooltip")
         self.size_spin.setMaximumWidth(110)
-        form.addRow("字号", self.size_spin)
+        _row("lbl.style.size", self.size_spin)
 
         self.grid = QComboBox()
-        for text, key in GRID_CHOICES:
-            self.grid.addItem(text, key)
+        for _i, (_k, _v) in enumerate(GRID_CHOICES):
+            self.grid.addItem("", _v)
+            i18n.set_text(self.grid, _k, slot=f"item:{_i}")
         gi = self.grid.findData(style.grid)
         self.grid.setCurrentIndex(gi if gi >= 0 else 1)
         self.grid.setMaximumWidth(180)
-        form.addRow("网格线", self.grid)
+        _row("lbl.style.grid", self.grid)
 
         self.ticks = QComboBox()
-        for text, key in TICK_CHOICES:
-            self.ticks.addItem(text, key)
+        for _i, (_k, _v) in enumerate(TICK_CHOICES):
+            self.ticks.addItem("", _v)
+            i18n.set_text(self.ticks, _k, slot=f"item:{_i}")
         ti = self.ticks.findData(style.ticks)
         self.ticks.setCurrentIndex(ti if ti >= 0 else 1)
         self.ticks.setMaximumWidth(180)
-        form.addRow("刻度线", self.ticks)
+        _row("lbl.style.ticks", self.ticks)
 
         self.alpha = QSpinBox()
         self.alpha.setRange(5, 100)
         self.alpha.setValue(int(round(style.grid_alpha * 100)))
         self.alpha.setSuffix(" %")
         self.alpha.setMaximumWidth(110)
-        form.addRow("网格浓度", self.alpha)
+        _row("lbl.style.alpha", self.alpha)
 
-        def chk(text: str, on: bool, tip: str = "") -> QCheckBox:
-            c = QCheckBox(text)
+        def chk(label_key: str, on: bool, tip_key: str = "") -> QCheckBox:
+            c = QCheckBox()
+            i18n.set_text(c, label_key)
             c.setChecked(on)
-            c.setToolTip(tip)
+            if tip_key:
+                i18n.set_text(c, tip_key, slot="tooltip")
             return c
 
-        self.box = chk("显示绘图边框", style.box)
-        self.axis_labels = chk("显示轴标题", style.axis_labels)
-        self.log_y = chk("对数 Y 轴", style.log_y)
-        self.legend_tag = chk(
-            "图例前带数据名", style.legend_tag,
-            "多组数据画在同一格时，图例显示为「文件名/列名」，免得同名曲线分不清\n"
-            "关掉就只写列名（名字太长时可关）")
-        for label, w in (("边框", self.box), ("轴标题", self.axis_labels),
-                         ("坐标轴", self.log_y), ("图例", self.legend_tag)):
-            form.addRow(label, w)
+        self.box = chk("chk.style.box", style.box)
+        self.axis_labels = chk("chk.style.axis", style.axis_labels)
+        self.log_y = chk("chk.style.logy", style.log_y)
+        self.legend_tag = chk("chk.style.legend", style.legend_tag,
+                              "tip.style.legend")
+        for label_key, w in (("lbl.style.row_box", self.box),
+                             ("lbl.style.row_axis", self.axis_labels),
+                             ("lbl.style.row_axes", self.log_y),
+                             ("lbl.style.row_legend", self.legend_tag)):
+            _row(label_key, w)
 
         self.lw_spin = QDoubleSpinBox()
         self.lw_spin.setRange(20, 300)
@@ -2586,27 +2599,27 @@ class StyleDialog(QDialog):
         self.lw_spin.setDecimals(0)
         self.lw_spin.setValue(style.line_width)
         self.lw_spin.setSuffix(" %")
-        self.lw_spin.setToolTip("相对线宽：100 = 按子图大小自动")
+        i18n.set_text(self.lw_spin, "tip.style.linewidth", slot="tooltip")
         self.lw_spin.setMaximumWidth(110)
-        form.addRow("曲线线宽", self.lw_spin)
+        _row("lbl.style.linewidth", self.lw_spin)
 
         # 数据点标记：这里只有"画不画 / 多大"，形状逐条在
         # 「更改曲线 → Y 轴」里定——和颜色一样，形状是曲线自己的身份。
-        self.marks_chk = chk(
-            "显示数据点标记", style.marks,
-            "在每条曲线的采样点上打标记。\n"
-            "形状逐条不同，在「更改曲线」的「标记」列里改。\n"
-            f"当前视野超过 {MARK_POINT_MAX:,} 个点时先不画，放大后自动恢复。")
-        form.addRow("数据点", self.marks_chk)
+        self.marks_chk = QCheckBox()
+        i18n.set_text(self.marks_chk, "chk.style.marks")
+        self.marks_chk.setChecked(style.marks)
+        i18n.set_text(self.marks_chk, "tip.style.marks", slot="tooltip",
+                      n=f"{MARK_POINT_MAX:,}")
+        _row("lbl.style.row_marks", self.marks_chk)
 
         self.mark_size_spin = QSpinBox()
         self.mark_size_spin.setRange(30, 300)
         self.mark_size_spin.setSingleStep(10)
         self.mark_size_spin.setValue(int(round(style.mark_size)))
         self.mark_size_spin.setSuffix(" %")
-        self.mark_size_spin.setToolTip("相对大小：100 = 随子图大小自动，和线宽同一口径")
+        i18n.set_text(self.mark_size_spin, "tip.style.marksize", slot="tooltip")
         self.mark_size_spin.setMaximumWidth(110)
-        form.addRow("标记大小", self.mark_size_spin)
+        _row("lbl.style.marksize", self.mark_size_spin)
 
         # 点数提醒：报的是**当前可视范围**的点数，不是全部数据。超上限时
         # 不再"建议"，而是明说确定后会取消显示——别让人以为开了却看不到点。
@@ -2620,16 +2633,18 @@ class StyleDialog(QDialog):
         self._sync_mark_hint()
 
         self.scope = QComboBox()
-        names = {"sub": "当前子图", "area": "整个绘图区", "all": "所有绘图区"}
-        for s in scopes:
-            self.scope.addItem(names.get(s, s), s)
+        # 顺序就是 scopes 的顺序，绑定按下标；未登记的范围值原样显示（数据）
+        for i, s in enumerate(scopes):
+            self.scope.addItem("", s)
+            if f"scope.{s}" in cvstrings.TEXT:
+                i18n.set_text(self.scope, f"scope.{s}", slot=f"item:{i}")
         # 默认所有绘图区：调样式多半是想全局统一，逐区调是少数场景
         di = self.scope.findData("all")
         if di >= 0:
             self.scope.setCurrentIndex(di)
         self.scope.setMaximumWidth(180)
         self.scope.currentIndexChanged.connect(self._sync_mark_hint)
-        form.addRow("应用范围", self.scope)
+        _row("lbl.style.scope", self.scope)
         self._sync_mark_hint()       # 范围定了才知道该报哪一档的点数
 
         box = _ok_cancel(self)
@@ -2652,12 +2667,11 @@ class StyleDialog(QDialog):
         pts = self._cur_points()
         over = pts > MARK_POINT_MAX
         if over:
-            self.mark_hint.setText(
-                f"当前视野约 {pts:,} 个点，超过上限 {MARK_POINT_MAX:,}："
-                f"这一屏不画标记，缩放到点数少于该值时自动恢复")
+            i18n.set_text(self.mark_hint, "hint.style.mark_over",
+                          n=f"{pts:,}", max=f"{MARK_POINT_MAX:,}")
             self.mark_hint.setStyleSheet("color:#d9822b; font-size:11px;")
         else:
-            self.mark_hint.setText("形状逐条在「更改曲线」的「标记」列里改")
+            i18n.set_text(self.mark_hint, "hint.style.mark_shape")
             self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
 
     def result_style(self) -> PlotStyle:

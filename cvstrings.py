@@ -429,6 +429,73 @@ _RAW: dict[str, tuple[str, str]] = {
     "ok.derived.proc": ("✓ 处理 {name}（{method}）", "✓ Processing {name} ({method})"),
     "ok.derived.expr": ("✓ {n} 点，范围 {lo} ~ {hi}", "✓ {n} points, range {lo} ~ {hi}"),
     "lbl.derived.curve": ("曲线", "Curve"),
+
+    # ---- P2-8 StyleDialog（绘图样式）
+    "dlg.style.window": ("绘图样式", "Plot style"),
+    "lbl.style.font": ("字体", "Font"),
+    "dlg.style.font_default": ("（跟随应用默认）", "(follow app default)"),
+    "lbl.style.shape": ("字形", "Font style"),
+    "chk.style.bold": ("粗体", "Bold"),
+    "chk.style.italic": ("斜体", "Italic"),
+    "lbl.style.size": ("字号", "Font size"),
+    "tip.style.size": (
+        "相对字号：100 = 按子图大小自动\n"
+        "单格时自动偏大、多格时自动偏小，保持各布局下观感一致",
+        "Relative size: 100 = auto by subplot size\n"
+        "larger for single-cell, smaller for multi-cell layouts"),
+    "lbl.style.grid": ("网格线", "Grid lines"),
+    "lbl.style.ticks": ("刻度线", "Tick marks"),
+    "lbl.style.alpha": ("网格浓度", "Grid density"),
+    # 网格与刻度的"不显示"是同一句话，共用一条：改文案时不必改两处
+    "choice.none": ("不显示", "Hide"),
+    "grid.major": ("显示主网格线", "Show major grid"),
+    "grid.both": ("显示主次网格线", "Show major & minor grid"),
+    "tick.major": ("显示主刻度线", "Show major ticks"),
+    "tick.both": ("显示主次刻度线", "Show major & minor ticks"),
+    "chk.style.box": ("显示绘图边框", "Show plot border"),
+    "chk.style.axis": ("显示轴标题", "Show axis titles"),
+    "chk.style.logy": ("对数 Y 轴", "Log Y axis"),
+    "chk.style.legend": ("图例前带数据名", "Prefix legend with data name"),
+    "tip.style.legend": (
+        "多组数据画在同一格时，图例显示为「文件名/列名」，免得同名曲线分不清\n"
+        "关掉就只写列名（名字太长时可关）",
+        "With several groups in one cell the legend shows 'file/column' so "
+        "same-named curves stay distinguishable\n"
+        "Turn it off to show column names only (useful when names are long)"),
+    "lbl.style.row_box": ("边框", "Border"),
+    "lbl.style.row_axis": ("轴标题", "Axis titles"),
+    "lbl.style.row_axes": ("坐标轴", "Axes"),
+    "lbl.style.row_legend": ("图例", "Legend"),
+    "lbl.style.linewidth": ("曲线线宽", "Curve line width"),
+    "tip.style.linewidth": ("相对线宽：100 = 按子图大小自动",
+                            "Relative width: 100 = auto by subplot size"),
+    "lbl.style.row_marks": ("数据点", "Data points"),
+    "chk.style.marks": ("显示数据点标记", "Show data-point markers"),
+    "tip.style.marks": (
+        "在每条曲线的采样点上打标记。\n"
+        "形状逐条不同，在「更改曲线」的「标记」列里改。\n"
+        "当前视野超过 {n} 个点时先不画，放大后自动恢复。",
+        "Draws markers on each curve's samples.\n"
+        "Shapes are per-curve; change them in the 'Marker' column of "
+        "'Change curves'.\n"
+        "Skipped when the current view exceeds {n} points; "
+        "zoom in and they come back."),
+    "lbl.style.marksize": ("标记大小", "Marker size"),
+    "tip.style.marksize": (
+        "相对大小：100 = 随子图大小自动，和线宽同一口径",
+        "Relative size: 100 = auto by subplot size, same scale as line width"),
+    "lbl.style.scope": ("应用范围", "Apply to"),
+    "scope.sub": ("当前子图", "Current subplot"),
+    "scope.area": ("整个绘图区", "Entire plot area"),
+    "scope.all": ("所有绘图区", "All plot areas"),
+    "hint.style.mark_shape": ("形状逐条在「更改曲线」的「标记」列里改",
+                              "Set each shape in the 'Marker' column of "
+                              "'Change curves'"),
+    "hint.style.mark_over": (
+        "当前视野约 {n} 个点，超过上限 {max}："
+        "这一屏不画标记，缩放到点数少于该值时自动恢复",
+        "About {n} points in view, over the {max} limit: markers are hidden "
+        "on this screen and return once you zoom below that count"),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}

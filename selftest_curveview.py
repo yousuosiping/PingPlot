@@ -7497,6 +7497,96 @@ finally:
     i18n.LANG = _orig_lang82
     shutil.rmtree(_root82, ignore_errors=True)
 
+print("\n=== 83. i18n P2：绘图样式（StyleDialog）===")
+_orig_lang83 = i18n.LANG
+_orig_max83 = cvd.MARK_POINT_MAX
+try:
+    i18n.LANG = "zh"
+    # 两张选项表的第一列已改成词表 key：本身不该再含中文，否则英文态下拉漏
+    check("网格/刻度选项表本身无中文残留",
+          not any(any("\u4e00" <= c <= "\u9fff" for c in k)
+                  for t in (cv.GRID_CHOICES, cv.TICK_CHOICES) for k, _v in t), "")
+
+    _d83 = cv.StyleDialog(cv.PlotStyle(), None, points=500)
+    try:
+        _labels83 = [w.text() for w in _d83.findChildren(_QL76)]
+        check("绘图样式：标题/表单标签/勾选框由 key 渲染",
+              _d83.windowTitle() == "绘图样式"
+              and "字体" in _labels83 and "网格浓度" in _labels83
+              and "曲线线宽" in _labels83 and "应用范围" in _labels83
+              and _d83.box.text() == "显示绘图边框"
+              and _d83.log_y.text() == "对数 Y 轴",
+              str(_labels83[:5]))
+        check("绘图样式：网格/刻度下拉的文本与值分开",
+              [_d83.grid.itemText(i) for i in range(3)]
+              == ["不显示", "显示主网格线", "显示主次网格线"]
+              and _d83.grid.itemData(1) == "major"
+              and _d83.ticks.itemText(2) == "显示主次刻度线"
+              and _d83.ticks.itemData(2) == "both", "")
+        check("绘图样式：应用范围三项由 key 渲染、值是内部值",
+              [_d83.scope.itemText(i) for i in range(3)]
+              == ["当前子图", "整个绘图区", "所有绘图区"]
+              and [_d83.scope.itemData(i) for i in range(3)]
+              == ["sub", "area", "all"], "")
+        # 点数未超限：提示是"形状在哪改"
+        check("绘图样式：未超限时提示指向『更改曲线』",
+              _d83.mark_hint.text() == "形状逐条在「更改曲线」的「标记」列里改"
+              and i18n.text_of(_d83.mark_hint) == "hint.style.mark_shape",
+              _d83.mark_hint.text())
+
+        # 切语言前先记下读值，切完对比——比"断言等于某个字面值"更能说明问题：
+        # 万一默认值将来变了，这条仍然成立
+        _before83 = (_d83.result_style().grid, _d83.result_style().ticks,
+                     _d83.scope_value())
+        i18n.retranslate_keys(_d83)
+        i18n.LANG = "en"
+        i18n.retranslate_keys(_d83)
+        _labels83e = [w.text() for w in _d83.findChildren(_QL76)]
+        check("绘图样式切英文：标题/标签/勾选框/下拉/范围都变",
+              _d83.windowTitle() == "Plot style"
+              and "Font" in _labels83e and "Grid density" in _labels83e
+              and _d83.box.text() == "Show plot border"
+              and _d83.grid.itemText(1) == "Show major grid"
+              and _d83.ticks.itemText(0) == "Hide"
+              and _d83.scope.itemText(2) == "All plot areas"
+              and _d83.mark_hint.text().startswith("Set each shape"),
+              f"{_labels83e[:3]} / {_d83.grid.itemText(1)}")
+        # 带格式化数字的 tooltip 在切语言后必须保住 {n}，且不出现裸花括号
+        check("绘图样式切英文：标记 tooltip 保参数、无裸花括号",
+              "points" in _d83.marks_chk.toolTip()
+              and "{" not in _d83.marks_chk.toolTip(),
+              _d83.marks_chk.toolTip().splitlines()[-1])
+        # 读值：样式与范围都只认内部值，语言无关
+        _st83 = _d83.result_style()
+        check("绘图样式切英文后读值不变（网格/刻度/范围）",
+              (_st83.grid, _st83.ticks, _d83.scope_value()) == _before83,
+              f"{_before83} vs {(_st83.grid, _st83.ticks, _d83.scope_value())}")
+    finally:
+        _d83.deleteLater()
+
+    # 超限态：把上限压到 0，提示必须带上"多少点"和"上限"两个参数
+    cvd.MARK_POINT_MAX = 0
+    _d83b = cv.StyleDialog(cv.PlotStyle(), None, points=12345)
+    try:
+        check("绘图样式：超限提示带点数与上限两个占位符",
+              "12,345" in _d83b.mark_hint.text()
+              and "0" in _d83b.mark_hint.text()
+              and i18n.text_of(_d83b.mark_hint) == "hint.style.mark_over",
+              _d83b.mark_hint.text())
+        i18n.LANG = "zh"
+        i18n.retranslate_keys(_d83b)
+        i18n.LANG = "en"
+        i18n.retranslate_keys(_d83b)
+        check("绘图样式切英文：超限提示变英文且数字不丢",
+              "12,345" in _d83b.mark_hint.text()
+              and "points in view" in _d83b.mark_hint.text()
+              and "{" not in _d83b.mark_hint.text(), _d83b.mark_hint.text())
+    finally:
+        _d83b.deleteLater()
+finally:
+    i18n.LANG = _orig_lang83
+    cvd.MARK_POINT_MAX = _orig_max83
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
