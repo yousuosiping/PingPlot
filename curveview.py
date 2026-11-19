@@ -1193,44 +1193,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             act.setChecked(True)
         self._hint.setText(i18n.tr("hint.theme", name=cvtheme.theme_label(key)))
 
-    def _protect_data_texts(self) -> None:
-        """把当前所有数据列名/组名/图例名登记为"永不翻译"。
-
-        这些是用户数据，不是界面文案；即便恰好与词典 key 同名（如列名"日期"、
-        "范围"），也必须在切换语言时保持原样，否则筛选/选轴会按翻后的名字找列。
-        """
-        texts: list[str] = []
-        for g in self._groups:
-            texts.extend(g.header)
-            texts.append(g.tag)
-            texts.append(g.short)
-            texts.extend(s.name for s in g.series)
-            texts.extend(s.legend for s in g.series if s.legend)
-        for a in self.areas():
-            for sp in a.subplots:
-                if sp.title_text:
-                    texts.append(sp.title_text)
-                if sp.x_title:
-                    texts.append(sp.x_title)
-                if sp.y_title:
-                    texts.append(sp.y_title)
-        # 先清空再重建：移除文件/改列名后，旧列名不能继续被永久豁免翻译，
-        # 否则集合只增不减（M4），且恰好与新界面文案同名的旧列名会漏翻。
-        i18n.clear_protected()
-        i18n.protect(texts)
-
     def set_language(self, lang: str) -> None:
         """切换界面语言：即时生效（重译当前窗口），写进偏好下次沿用。
 
-        只动经过 i18n 的文本——数据列名、文件名、图例、自定义标题不受影响。
-        对话框与右键菜单由全局 Show 过滤器在弹出时各自重译。
+        只按控件自己记的 key 重渲染；数据文本从不进 tr，天然不会被翻。
+        对话框/菜单是每次弹出重建的，创建时已按当前语言 tr。
         """
         i18n.set_lang(lang)
-        self._protect_data_texts()      # 数据列名即便与词典 key 相同也不翻
-        # 重译主窗口整棵控件树（菜单、按钮、标签、表头、combo、tooltip…）
-        i18n.retranslate_tree(self)
-        # 旧机制按"文本内容"猜着翻；key 绑定的控件再按自己记着的 key 精确重渲染。
-        # 顺序不能反：新机制后跑，绑定的控件才不会被旧机制二次改写。
         i18n.retranslate_keys(self)
         # 第三类：内容随状态拼出来的提示（筛选条件列表、坐标轴标题…），
         # 既没有固定 key 也不在控件属性里，只能按当前语言重算一遍。
@@ -1243,7 +1212,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 act.setText(i18n.tr(label_key))
                 act.setChecked(key == i18n.LANG)
         # 标题栏与状态栏提示
-        self.setWindowTitle(i18n.t(APP_TITLE))
+        self.setWindowTitle(APP_TITLE)
         self._hint.setText(i18n.tr("status.lang.zh" if i18n.LANG == "zh"
                                    else "status.lang.en"))
 
@@ -1862,7 +1831,6 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     sp.hidden_keys &= {s.key for g in self._groups for s in g.series}
             self._rebuild_tree()
             self._refresh_files()
-            self._protect_data_texts()               # 列名/组名登记为"永不翻译"
             self._sync_truth_ui(self.area())         # 新列可以当选真值
             QTimer.singleShot(0, self._autoscale_active)
             n = sum(len(s) for g in self._groups for s in g.series)
@@ -2117,7 +2085,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     # -- 状态栏 --------------------------------------------------------
     def _flash(self, text: str, ms: int = 6000) -> None:
         """状态栏右侧临时提示。不能用 showMessage——那会盖掉左侧读数。"""
-        self._hint.setText(i18n.t(text))
+        self._hint.setText(text)
         def _clear_hint():
             # 窗口可能已经销毁（自测/关窗后定时器才到点），别让回调炸掉
             try:
@@ -2217,9 +2185,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setWindowIcon(_app_icon())
 
     win = MainWindow()
-    i18n.install_show_filter(app)   # 对话框/菜单弹出时自动翻译
-    if i18n.LANG != "zh":           # 英文偏好：主窗口骨架也即时翻一遍
-        i18n.retranslate_tree(win)
+    if i18n.LANG != "zh":           # 英文偏好：主窗口骨架也即时重渲染
+        i18n.retranslate_keys(win)
     if args.workdir:
         win.set_workdir(args.workdir)
 
@@ -2288,12 +2255,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(i18n.tr("cli.warn_select_none",
                               names=", ".join(sorted(names))), file=sys.stderr)
 
-    # 数据载入会重建文件树/底栏表/工具条等控件；这些新建文本必须在载入之后再
-    # 重译一遍，否则英文偏好下截图里会残留中文表头/按钮。源码关键处已用 t()，
-    # 这里兜底覆盖动态拼接的遗留文本。
+    # 数据载入会重建文件树/底栏表/工具条等控件；这些控件创建时已按当前语言
+    # tr，稳妥起见再按 key 重渲染一次（有界、幂等）。
     if i18n.LANG != "zh":
-        win._protect_data_texts()
-        i18n.retranslate_tree(win)
+        i18n.retranslate_keys(win)
     win.show()
     return app.exec()
 

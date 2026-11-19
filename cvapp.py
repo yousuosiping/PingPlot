@@ -14,8 +14,8 @@ curveview.py 的老位置。发版只改这里的 APP_VERSION 一处。
 from __future__ import annotations
 
 APP_NAME = "PingPlot"
-# 1.2.17：i18n P3-3/P3-4 收口（20 个 UI 模块裸中文清零，词表 626 条）；
-# 架构阶段 A-D 已完成；P4 旧机制拆除仍待办。
-APP_VERSION = "1.2.17"
+# 1.2.18：i18n P4 完成——删除旧 ZH2EN/_SRC/子串替换/show 扫树，稳定 key 成为唯一通道；
+# 20 个 UI 模块裸中文清零；架构阶段 A-D 完成。
+APP_VERSION = "1.2.18"
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
