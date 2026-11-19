@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import time
 import itertools
 import cvstats
@@ -22,10 +21,13 @@ import cvxlsx
 import cvprocess
 import cvconfig
 import cvi18n as i18n
+# cvexpr：自定义表达式求值（阶段 D 拆分第三刀）。
+from cvexpr import _EXPR_NODES, _eval_derived  # noqa: F401
 # cvdata：数据解析底层（阶段 D 拆分第二刀）。原名 import 回本模块，
 # 使 cv._parse_time / cv.peek_columns / cv.DATE_FORMATS 等引用保持有效。
 from cvdata import (  # noqa: F401
-    DATE_FORMATS, _NULL_TOKENS, _DATE_FMT_IDS, _parse_time, _clean_cell,
+    DATE_FORMATS, STREAM_MIN_BYTES, COLUMN_PICK_THRESHOLD,
+    _NULL_TOKENS, _DATE_FMT_IDS, _parse_time, _clean_cell,
     _as_float, _numeric_column, _row_is_data, _unique_header, _finalize_table,
     _excel_date_text, _is_date_code, _col_index, _xlsx_row_cells, _xlsx_meta,
     _iter_xlsx_rows, _xlsx_peek_header, _time_column, _looks_monotonic,
@@ -45,7 +47,6 @@ from cvstream import (split_line as _split_line,
 import csv as csvmod
 import json
 import difflib
-import keyword
 import math
 import os
 import re
@@ -1164,107 +1165,6 @@ def build_series(g: Group) -> None:
                 lo=float(vals.min()), hi=float(vals.max()),
             )
         )
-
-
-_EXPR_NODES = (
-    ast.Expression, ast.BinOp, ast.UnaryOp, ast.Call, ast.Name, ast.Constant,
-    ast.Compare, ast.BoolOp, ast.IfExp, ast.Load,
-    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod,
-    ast.USub, ast.UAdd, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
-    ast.And, ast.Or, ast.Not,
-)
-
-
-def _eval_derived(g: Group, expr: str) -> np.ndarray:
-    """把用户表达式算成与 g.rows 等长的数组（受限 AST，不执行任意代码）。"""
-    expr = (expr or "").strip()
-    if not expr:
-        raise ValueError("表达式为空")
-    ns: dict[str, object] = {}
-    for i, name in enumerate(g.header):
-        arr = g.num[i] if i < len(g.num) else None
-        if arr is not None and name.isidentifier() and not keyword.iskeyword(name):
-            ns[name] = arr
-
-    def col(name: str):
-        i = next((i for i, h in enumerate(g.header) if h == name), None)
-        if i is None or g.num[i] is None:
-            raise ValueError(f"没有数值列：{name}")
-        return g.num[i]
-
-    def xbase() -> np.ndarray:
-        try:
-            arr = np.asarray(g.x_arr(g.x_idx)[0], dtype=float)
-            if arr.size == g.rows:
-                return arr
-        except Exception:
-            pass
-        return np.arange(g.rows, dtype=float)
-
-    def deriv(v, x=None):
-        y = np.asarray(v, dtype=float)
-        xx = np.asarray(x if x is not None else xbase(), dtype=float)
-        if y.size < 2 or xx.size != y.size:
-            return np.full(g.rows, np.nan)
-        try:
-            return np.gradient(y, xx, edge_order=1)
-        except (TypeError, ValueError):
-            return np.full(g.rows, np.nan)
-
-    def integ(v, x=None):
-        y = np.asarray(v, dtype=float)
-        xx = np.asarray(x if x is not None else xbase(), dtype=float)
-        if y.size < 2 or xx.size != y.size:
-            return np.full(g.rows, np.nan)
-        dx = np.diff(xx)
-        return np.concatenate(([0.0], np.cumsum(dx * (y[1:] + y[:-1]) / 2.0)))
-
-    def smooth(v, n=5):
-        y = np.asarray(v, dtype=float)
-        k = int(n)
-        if k < 3:
-            return y.copy()
-        k = min(k, 101)
-        k += 1 if k % 2 == 0 else 0
-        pad = k // 2
-        if y.size < 2:
-            return y.copy()
-        padded = np.pad(y, pad, mode="edge")
-        return np.convolve(padded, np.ones(k) / k, mode="valid")
-
-    funcs = {
-        "col": col, "deriv": deriv, "integ": integ, "smooth": smooth,
-        "sin": np.sin, "cos": np.cos, "tan": np.tan,
-        "asin": np.arcsin, "acos": np.arccos, "atan": np.arctan,
-        "sqrt": np.sqrt, "abs": np.abs, "exp": np.exp,
-        "log": np.log, "log10": np.log10, "where": np.where,
-        "clip": np.clip, "minimum": np.minimum, "maximum": np.maximum,
-        "pi": np.pi, "e": np.e,
-    }
-    tree = ast.parse(expr, mode="eval")
-    for node in ast.walk(tree):
-        if not isinstance(node, _EXPR_NODES):
-            raise ValueError(f"表达式里不允许：{type(node).__name__}")
-        if isinstance(node, ast.Call):
-            if not isinstance(node.func, ast.Name) or node.func.id not in funcs:
-                raise ValueError("只能调用 sin/cos/col/deriv/smooth 等内置函数")
-    try:
-        val = eval(compile(tree, "<表达式>", "eval"),
-                   {"__builtins__": {}}, {**ns, **funcs})
-    except ValueError:
-        raise
-    except Exception as exc:            # noqa: BLE001
-        raise ValueError(f"表达式算不了：{exc}") from exc
-    arr = np.asarray(val, dtype=float)
-    if arr.ndim == 0:
-        arr = np.full(g.rows, float(arr))
-    if arr.shape != (g.rows,):
-        raise ValueError(f"结果长度 {arr.shape} 与数据行数 {g.rows} 不一致")
-    return arr
-
-
-STREAM_MIN_BYTES = 1_500_000
-COLUMN_PICK_THRESHOLD = 200
 
 
 def _assemble_group(uid: str, path: str, short: str, header: list[str],

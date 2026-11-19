@@ -49,7 +49,8 @@ with open(_version_file, "w", encoding="utf-8") as _f:
 # 只收实际用到的本地模块；QtSvg 为可选矢量导出，交给 hook 自动处理。
 hiddenimports = []
 for _m in ("cvtheme", "cvmodel", "cvstats", "cvstream", "cvlog",
-           "cvprocess", "cvxlsx", "cvi18n", "cvconfig", "cvformat", "cvdata"):
+           "cvprocess", "cvxlsx", "cvi18n", "cvconfig", "cvformat", "cvdata",
+           "cvexpr"):
     hiddenimports += collect_submodules(_m)
 
 block_cipher = None

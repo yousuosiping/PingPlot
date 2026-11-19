@@ -438,3 +438,7 @@ def peek_columns(path: str) -> list[str]:
         pass
     return available_columns(path)
 
+
+# 大文件流式读取阈值 / 宽表列选择阈值（原在 curveview 表达式簇之后）
+STREAM_MIN_BYTES = 1_500_000
+COLUMN_PICK_THRESHOLD = 200
