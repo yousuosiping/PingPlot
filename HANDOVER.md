@@ -2,7 +2,7 @@
 
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.2.18**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
-> 分支：**`refactor/optimize`**（P4 + 1.2.18 提交见 git log），**未合并到 `main`**（main 停在 `582457c` = 1.2.16 修 bug 那次）
+> 分支：**`main`**（已合并 `refactor/optimize`，当前 `64493ae`）；发布 tag：`v1.2.18`
 > 自测：**999 条 PASS / 71 节**（`QT_QPA_PLATFORM=offscreen`；旧 i18n 专题测试随旧机制删除）
 > 模块：`curveview.py` 2267 行 + 22 个 `cv*.py` 模块（合计 23105 行，含自测 6257）
 > 最后更新：**2026-11-19**
@@ -15,7 +15,7 @@
 
 ### 当前状态
 
-- 工作树在 **`refactor/optimize`**，比 `main` 多 **35 个提交**：阶段 A–D 架构重构（`b80a9f4`…`bd8f7b9`）+ i18n 稳定 key 迁移 P0–P4（`73abae1`…P4 提交）。**`main` 未合并**，只差验收合并。
+- 工作树在 **`main`**，已快进合并 `refactor/optimize`（阶段 A–D 架构重构 + i18n P0–P4，最终 `64493ae`）；main 与分支同源，已打 `v1.2.18` tag。
 - 自测基线：**999 PASS / 71 节 / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`，约 40 秒）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在；CI lint 已覆盖**全部 23 个生产模块**。
@@ -1086,7 +1086,7 @@ StyleDialog/3D 的选列按钮中文残留；`f"共 N 条候选"` 语序拼接�
 
 **在办的事（先问用户，别自作主张）**
 
-1. **验收合并 `main`**：P4 已完成，分支可进入验收。
+1. **验收合并已完成**：main = `64493ae`；下一步只需按需发布/打 tag。
    做完才第一次能用肉眼看出区别（英文语序、无漏译）。
 2. **P4 之后一次性验收合并到 `main`**：分支上功能一直能跑（旧机制兜底），但不能算可交付。
    合并前要跑全量自测 + 中英各截一轮图。
@@ -1654,8 +1654,8 @@ python -c "import cvstrings; print(len(cvstrings.TEXT), 'keys;', cvstrings.probl
 1. **i18n P4 是否现在做？**
    P4 已完成（21 个 UI 模块 0 条裸中文，旧机制已删）；现在是验收合并 `main` 与最终打包。
    停在这里的代价是「两套机制长期并存」——比全做完更糟（谁也说不清某条文本走哪条路）。
-2. **何时合并到 `main`？**
-   P4 已完成并已出 1.2.18 包；下一步验收合并 `main` 即可。合并后建议再打一次与 main 同源的包。
+2. **合并状态**
+   `refactor/optimize` 已快进合并到 `main`（`64493ae`），验收测试 999 全通过；1.2.18 包与 main 同源。
 
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
@@ -1684,7 +1684,7 @@ python shot_v89.py
 ```
 
 **先搞清楚自己在哪条线上**：功能（v78~v1.2.16，已交付）、架构拆分（已完成）、
-i18n 迁移（P0–P4 全部完成）。三者叠在同一分支，`git log` 看不出边界，
+i18n 迁移（P0–P4 全部完成）。三者已合并到 main，`git log` 看不出边界，
 按 §0.1 / §0.2 的提交区间认。
 
 改动时请遵守：
@@ -1910,3 +1910,11 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
   - `PingPlot_portable_v1.2.18.zip`；
   - `dist_installer/PingPlot_setup_1.2.18.exe`。
 - 仍未合并 `main`；下一步验收合并。
+
+
+### 验收合并（2026-11-19）
+
+- `refactor/optimize` 已 **fast-forward 合并到 `main`**（`582457c` → `64493ae`）。
+- 验收：23 模块 ruff 全绿；selftest **999 PASS / 0 FAIL**。
+- 1.2.18 包与 main 同源（绿色版 / portable zip / installer）。
+- tag：`v1.2.18`。
