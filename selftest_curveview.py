@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QP
 import curveview as cv
 import cvi18n as i18n
 import cvdialogs as cvd
+import cvcanvas as cvc
 
 # 自测里不要弹“保存/恢复”框，也不写 recovery 文件
 cv.ASK_BEFORE_CLOSE = False
@@ -5439,7 +5440,9 @@ try:
 
     _RealMax = cv.MARK_POINT_MAX
     cv.StyleDialog = _AutoStyle
+    # 画布已搬到 cvcanvas，它读自己模块的名字；两边一起改才真的"超限"
     cv.MARK_POINT_MAX = 0
+    cvc.MARK_POINT_MAX = 0
     w65.open_style_dialog(w65.area().active)
     app.processEvents()
     _sp65s = w65.area().active
@@ -5457,6 +5460,7 @@ try:
           all(getattr(it, "_legend_mark", None)
               for it in _sp65s.canvas._curves.values()), "")
     cv.MARK_POINT_MAX = _RealMax
+    cvc.MARK_POINT_MAX = _RealMax
     _sp65s.canvas._sync_mark_budget()
     _sym_back = [it.opts.get("symbol")
                  for it in _sp65s.canvas._curves.values()]
@@ -6587,6 +6591,15 @@ try:
     _pal_now = cvtheme.current_palette()
     _c73 = cv._color_for("Alt")
     check("_color_for 取自当前主题调色板", _c73 in _pal_now, _c73)
+
+    # ④ 绘图层下沉后：画布类来自 cvcanvas，且它的主题色也跟着切
+    check("PlotCanvas 来自 cvcanvas（同一对象）",
+          cv.PlotCanvas is cvc.PlotCanvas, "")
+    cvtheme.set_current("dark")
+    _cv_dark = cvc.PLOT_BG
+    cvtheme.set_current("light")
+    check("cvcanvas 的主题色随切换刷新", _cv_dark != cvc.PLOT_BG,
+          f"{_cv_dark} -> {cvc.PLOT_BG}")
 except Exception as exc:      # pragma: no cover - 出问题要看得到
     check("模块分层检查未抛异常", False, repr(exc))
 

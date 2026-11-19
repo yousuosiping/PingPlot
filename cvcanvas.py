@@ -1,0 +1,2752 @@
+"""PingPlot 的绘图层：单条曲线的画布（PlotCanvas）及其坐标轴/视图框小件。
+
+阶段 D 拆分第六刀：PlotCanvas 是最大的单个类（2500 行），但它只依赖
+"数据 + 样式 + 主题色"，不依赖主窗口，所以可以整块搬出来。卫星类
+（FrameItem/RubberViewBox/各 AxisItem/图例样例）一并搬走。
+
+主题色在本模块留一份全局名，切主题时由 cvtheme 的刷新回调同步——
+这样内部几十处 PLOT_BG / MARKER_OUTLINE 之类的引用一行都不用改。
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+from datetime import datetime, timezone
+import time
+
+import numpy as np
+import pyqtgraph as pg
+from pyqtgraph.graphicsItems.LegendItem import ItemSample as _LegendSample
+from pyqtgraph.graphicsItems.ScatterPlotItem import drawSymbol as _draw_symbol
+from pyqtgraph.icons import invisibleEye as _invisible_eye
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsItem,
+                               QGraphicsView, QInputDialog, QSpinBox, QWidget)
+
+import cvtheme
+from cvformat import (_fmt_label, _fmt_value, _html_escape, _nearest_index,
+                      _timeish)
+from cvmodel import (Annotation, MARK_POINT_MAX, PlotStyle, _MARK_CYCLE,
+                     _fmt_ab_span, _fmt_ab_x, _fmt_axis_time, _fmt_clock,
+                     _is_bj_time_col, _mark_parts)
+from cvui import (BOX_OUT, INDEP_INSET, _LS2QT, _alpha_brush, _label_brush,
+                  _readable_ink, _sel_brush)
+
+# ---------------------------------------------------------------- 主题色（会刷新）
+_TOK = cvtheme.current_tokens()
+AB_A = _TOK["AB_A"]
+AB_B = _TOK["AB_B"]
+ACCENT = _TOK["ACCENT"]
+ANN_BORDER = _TOK["ANN_BORDER"]
+AXIS_CHIP_BG = _TOK["AXIS_CHIP_BG"]
+AXIS_CHIP_FG = _TOK["AXIS_CHIP_FG"]
+BORDER = _TOK["BORDER"]
+CURSOR = _TOK["CURSOR"]
+DIM_LINE = _TOK["DIM_LINE"]
+EVENT_COLOR = _TOK["EVENT_COLOR"]
+GRID = _TOK["GRID"]
+LEGEND_ALPHA = _TOK["LEGEND_ALPHA"]
+LEGEND_BG = _TOK["LEGEND_BG"]
+MARKER_OUTLINE = _TOK["MARKER_OUTLINE"]
+PLOT_BG = _TOK["PLOT_BG"]
+PLOT_FG = _TOK["PLOT_FG"]
+PALETTE: list[str] = _TOK["PALETTE"]
+_TOKEN_KEYS = ("AB_A", "AB_B", "ACCENT", "ANN_BORDER", "AXIS_CHIP_BG",
+               "AXIS_CHIP_FG", "BORDER", "CURSOR", "DIM_LINE", "EVENT_COLOR",
+               "GRID", "LEGEND_ALPHA", "LEGEND_BG", "MARKER_OUTLINE", "PLOT_BG",
+               "PLOT_FG")
+
+
+def refresh_tokens() -> None:
+    """切主题时由 cvtheme 回调：把本模块的 token 全局名换成新主题的。"""
+    global PALETTE
+    t = cvtheme.current_tokens()
+    g = globals()
+    for k in _TOKEN_KEYS:
+        g[k] = t[k]
+    PALETTE = t["PALETTE"]
+
+
+refresh_tokens()
+cvtheme.add_refresher(refresh_tokens)
+
+
+class _MarkLegendSample(_LegendSample):
+    """图例样例：一小段线 + 这条曲线的标记形状。
+
+    pyqtgraph 自带的 ItemSample 只在曲线**当前真的带 symbol** 时才画点，
+    于是关掉标记、或点数超限被临时隐藏时，图例就只剩一根线——看图例根本
+    分不出谁是谁。形状是曲线的身份，所以图例里始终按 `_legend_mark` 画出来，
+    和"曲线上画不画点"解耦。
+    """
+
+    def paint(self, p, *args) -> None:               # noqa: N802 (Qt 命名)
+        item = self.item
+        if not item.isVisible():
+            p.drawPixmap(QPoint(1, 1), _invisible_eye.qicon.pixmap(18, 18))
+            return
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(pg.mkPen(item.opts.get("pen")))
+        p.drawLine(0, 11, 20, 11)
+        info = getattr(item, "_legend_mark", None)
+        if info:
+            symbol, size, pen, brush = info
+            p.save()
+            try:
+                p.translate(10, 11)
+                _draw_symbol(p, symbol, size, pen, brush)
+            finally:
+                p.restore()
+
+
+class FrameItem(QGraphicsItem):
+    """子图的方框：始终压在坐标轴线上，和它是一条线。"""
+
+    def __init__(self, vb: pg.ViewBox, pen: QPen) -> None:
+        super().__init__()
+        self._vb = vb
+        self._pen = pen
+        self.setZValue(5)          # 压在坐标轴（z=0）上面
+
+    def frame_rect(self) -> QRectF:
+        return self._vb.geometry().adjusted(-BOX_OUT, -BOX_OUT, BOX_OUT, BOX_OUT)
+
+    def boundingRect(self) -> QRectF:      # noqa: N802 (Qt 接口)
+        # 四周留余量：几何微调时 Qt 不至于漏刷新
+        return self.frame_rect().adjusted(-4, -4, 4, 4)
+
+    def invalidate_geometry(self) -> None:
+        """ViewBox 改了大小之后必须走一遍。"""
+        self.prepareGeometryChange()
+        self.update()
+
+    def paint(self, p: QPainter, *args) -> None:
+        p.setPen(self._pen)
+        p.setRenderHint(QPainter.Antialiasing, False)
+        p.drawRect(self.frame_rect())
+
+    def set_frame_pen(self, pen: QPen) -> None:
+        self._pen = pen
+        self.update()
+
+
+class _OneStepSpinBox(QSpinBox):
+    """按一次箭头只走一格：长按/布局卡顿时不让自动重复多跳。"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._mouse_down = False
+        self._stepped = False
+
+    def mousePressEvent(self, ev) -> None:      # noqa: N802
+        if ev.button() == Qt.LeftButton:
+            self._mouse_down = True
+            self._stepped = False
+        super().mousePressEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:    # noqa: N802
+        super().mouseReleaseEvent(ev)
+        self._mouse_down = False
+
+    def stepBy(self, steps: int) -> None:
+        if self._mouse_down and self._stepped:
+            return
+        super().stepBy(steps)
+        if self._mouse_down:
+            self._stepped = True
+
+
+class _NoZeroTicksMixin:
+    """tickLength=0 时 pyqtgraph 仍会 drawLine 一组零长度线段。"""
+
+    def drawPicture(self, p, axisSpec, tickSpecs, textSpecs):      # noqa: N802
+        ticks = [t for t in tickSpecs if t[1] != t[2]]
+        super().drawPicture(p, axisSpec, ticks, textSpecs)
+
+
+class _ValueAxisItem(_NoZeroTicksMixin, pg.AxisItem):
+    """普通数值轴：同样跳过零长度刻度线。"""
+
+
+class _ClockAxisItem(_NoZeroTicksMixin, pg.AxisItem):
+    """北京时间的横轴：刻度画成 hh:mm:ss（数值是 epoch 秒，由 _bj_time_array 换好）。"""
+
+    def tickStrings(self, values, scale, spacing):      # noqa: N802 (pyqtgraph 接口)
+        # 刻度间距 ≥ 1 秒时不写毫秒：整排 ".050" 只是噪音
+        return [_fmt_clock(v, with_ms=(spacing < 1.0)) if np.isfinite(v) else ""
+                for v in values]
+
+
+class _DateAxisItem(_NoZeroTicksMixin, pg.DateAxisItem):
+    """日期轴：只多一件事——关掉刻度线时不要留零长度的小方块。"""
+
+
+class RubberViewBox(pg.ViewBox):
+    """左键框选缩放，右键拖动平移。"""
+
+    zoom_done = Signal()        # 框选松手：范围已定，可以按新窗口重算 Y
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.panned = False     # 右键这次是否真的拖动过（用来压掉松手后的菜单）
+        # 框选时那块"橡皮筋"默认是亮黄色实心，白底上很刺眼；换成强调色的
+        # 虚框 + 极淡填充。pen/brush 只在创建时设一次，拖动时 pyqtgraph 只改几何。
+        fill = QColor(ACCENT)
+        fill.setAlpha(28)
+        self.rbScaleBox.setPen(pg.mkPen(ACCENT, width=1, style=Qt.DashLine))
+        self.rbScaleBox.setBrush(pg.mkBrush(fill))
+
+    def mouseDragEvent(self, ev, axis=None) -> None:      # noqa: N802
+        if ev.button() & Qt.RightButton:
+            ev.accept()
+            if ev.isStart():
+                self.panned = False
+            if (ev.pos() - ev.buttonDownPos(Qt.RightButton)).manhattanLength() > 2:
+                self.panned = True
+            self._pan_by(ev, axis)
+            return
+        # RectMode 下左键/中键是框选；松手那一刻才真正改范围
+        rubber = self.state["mouseMode"] == self.RectMode and axis is None
+        super().mouseDragEvent(ev, axis)
+        if rubber and ev.isFinish():
+            self.zoom_done.emit()
+
+    def _pan_by(self, ev, axis) -> None:
+        """按鼠标位移平移视图。"""
+        dif = (ev.pos() - ev.lastPos()) * -1
+        mask = np.array(self.state["mouseEnabled"], dtype=np.float64)
+        if axis is not None:
+            mask[1 - axis] = 0.0
+        inv, ok = self.childGroup.transform().inverted()
+        if not ok:
+            return
+        d = inv.map(QPointF(dif.x() * mask[0], dif.y() * mask[1])) - inv.map(QPointF(0.0, 0.0))
+        self._resetTarget()
+        self.translateBy(x=d.x() if mask[0] else None,
+                         y=d.y() if mask[1] else None)
+        self.sigRangeChangedManually.emit(self.state["mouseEnabled"])
+
+
+class PlotCanvas(pg.PlotWidget):
+    """一个子图的画布：只负责画、缩放、十字光标，数据由 SubPlot 驱动。"""
+
+    hovered = Signal(object, float, dict)   # 本画布, x, {显示名: 原始 y}
+    activated = Signal(object)              # 本画布被点击（用于切换活动子图）
+    range_changed = Signal(object, str, float, float)   # 本画布, "x"/"y", lo, hi
+    ab_dragged = Signal(object, str, float)             # 本画布, "a"/"b", 新 x
+    event_dragged = Signal(object, int, float)          # 本画布, 时间点索引, 新 x
+    event_selected = Signal(object, int)                # 本画布, 时间点索引（方向键微调用）
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        # 用自定义 ViewBox：左键框选缩放、右键拖动平移（见 RubberViewBox）
+        super().__init__(parent=parent, viewBox=RubberViewBox())
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setBackground(PLOT_BG)
+        self._plot = self.getPlotItem()
+        self._plot.setMenuEnabled(False)
+        self._plot.vb.setZValue(10)
+        self._plot.vb.setMouseEnabled(x=True, y=True)
+        self._plot.vb.setMouseMode(pg.ViewBox.RectMode)
+        # 贴着格子边画：默认 (1,1,1,1) 的内边距会让坐标轴上留下一条 1px 缝，
+        # 看起来跟格子边界"没对齐"。上/右留 2px 是给外移的框线腾地方：
+        # 只留 1px 时框线的上边正好压在控件第 0 行，半个像素落在视口外，
+        # 高 DPI 屏上就"看不见上边线"；留 2px 后它落在第 1 行，完整可见，
+        # 而轴线也随之落到第 1 行，两者依旧严丝合缝。
+        self._plot.layout.setContentsMargins(0, int(BOX_OUT) * 2, int(BOX_OUT) * 2, 0)
+
+        # 重绘策略：只刷真正变了的区域（MinimalViewportUpdate 也是 Qt 默认）。
+        # 不要开 DontSavePainterState —— 那会让 pyqtgraph 的 item 之间串掉
+        # painter 状态，自绘的坐标方框直接画不出来（试过，整条上边线消失）。
+        self.setViewportUpdateMode(QGraphicsView.MinimalViewportUpdate)
+        self.setFrameShape(QFrame.NoFrame)
+        # 不给画布挂 tooltip（"左键框选缩放 · 右键拖动平移…"）：悬停弹出来的
+        # 那条黑底气泡总在图上飘，挡刻度也挡曲线，交互习惯一两次就记住了。
+
+        self._style = PlotStyle()
+        self._curves: dict[str, pg.PlotDataItem] = {}
+        self._data: dict[str, tuple[np.ndarray, np.ndarray]] = {}   # 原始数组（裁剪前）
+        self._disp: dict[str, np.ndarray] = {}   # 显示用 y（归一化/堆叠后）
+        self._base_disp: dict[str, np.ndarray] = {}  # 映射右轴前的显示 y
+        self._breaks: dict[str, np.ndarray | None] = {}
+        # 独立 Y 轴：每条曲线在左侧单独一条彩色轴
+        self._indep_keys: set[str] = set()
+        self._indep_raw: dict[str, tuple[float, float]] = {}
+        self._indep_maps: dict[str, tuple[float, float, float, float]] = {}
+        self._applying_indep = False
+        self._meta: dict[str, tuple[str, str]] = {}     # key -> (列名, 组显示名)
+        self._color: dict[str, str] = {}
+        self._lstyle: dict[str, str] = {}               # key -> 线型
+        self._mark: dict[str, str] = {}                 # key -> 标记形状
+        self._yrange: dict[str, tuple[float, float]] = {}
+        self._xrange: dict[str, tuple[float, float]] = {}
+        self._drawn: dict[str, tuple] = {}   # key -> 上次喂进来的 (横轴, 颜色, 名, 组名)
+        self._xsorted: dict[str, bool] = {}  # x 是否单调递增（决定能否用 searchsorted）
+        self._legend_sig: tuple = ()
+        self._highlight: str | None = None
+        self._log_on = False
+        self._stacked = False
+        self._title = ""
+        self._xkind, self._xlabel = None, ""
+        # 人工指定的轴标题（"更改标题"里填的）。空串 = 用自动那个
+        # （横轴是所选的列名，纵轴按样式/堆叠状态）。
+        self._xtitle, self._ytitle = "", ""
+        # A/B 区间分析的标记（懒建：不开分析就不占内存/不出现在图里）
+        self._ab_a: pg.InfiniteLine | None = None
+        self._ab_b: pg.InfiniteLine | None = None
+        self._ab_marks = None       # 非时间轴上的对应数据点
+        self._ab_points: list[tuple[float, float, str]] = []
+        self._ab_mode = "two"       # 画布侧只认 A-B（单线 A 已取消）
+        self._hover_labels: dict[str, pg.TextItem] = {}   # 悬停读数（按曲线复用）
+        self._ann_items: list[dict] = []
+        self._selected_ann: dict | None = None
+        self._event_items: list[dict] = []   # 时间点竖线（全区共享，各格各画一条）
+        self._selected_event: int | None = None   # 当前选中时间点（方向键微调对象）
+        # 鼠标悬停在某条竖线上时，方向键就递给那条线（悬停优先于"上次拖过"）；
+        # _last_touch 记录最后一次交互对象，离开竖线后方向键仍按它走。
+        self._hover_ab: str | None = None
+        self._hover_event: int | None = None
+        self._last_touch = "ab"
+        self._event_dragging = False         # 拖时间点竖线期间：藏掉悬停十字线
+        self._event_drag_timer = QTimer(self)
+        self._event_drag_timer.setSingleShot(True)
+        self._event_drag_timer.setInterval(250)
+        self._event_drag_timer.timeout.connect(
+            lambda: setattr(self, "_event_dragging", False))
+        self._event_sync = False             # 广播同步时屏蔽 sigPositionChanged
+        self._ann_drag: dict | None = None
+        self._ann_drag_off = None
+        self._measure_items: list[object] = []
+        self._extreme_items: list[object] = []
+        self._extremes_on = False   # 峰谷值开关：开着时随缩放自动重标
+        self._hover_last = 0.0
+        self._ab_texts: list = []       # 图内的读数方框
+        self._ab_axis_texts: list = []  # 轴刻度行的时间/间隔块（场景项）
+        self._ab_axis_pos: list = []    # [(textitem, 数据 x)]
+        self._ab_on = False
+        self._ab_sync = False       # 程序性 setPos 期间屏蔽拖动回调
+        self._ab_last = "a"         # 键盘微调默认 A；拖过哪条就记住哪条
+        self._ab_snap_key = None
+        self._ab_snap_xs: np.ndarray | None = None
+        # 纵轴范围一变，贴在轴线上的时间标签就得跟着挪；拖动时每帧都重建太费
+        self._ab_view_timer = QTimer(self)
+        self._ab_view_timer.setSingleShot(True)
+        self._ab_view_timer.setInterval(120)
+        self._ab_view_timer.timeout.connect(self._refresh_ab_marks)
+
+        # 左轴也要用我们自己的 AxisItem：PlotWidget 默认那条在 tickLength=0 时
+        # 仍会画出零长度刻度（渲染成贴着轴的小方块），而且线宽改不了
+        axis_l = _ValueAxisItem("left")
+        axis_l.setPen(pg.mkPen(GRID, width=1))
+        axis_l.setTextPen(pg.mkPen(PLOT_FG))
+        axis_l.enableAutoSIPrefix(False)
+        self._plot.setAxisItems({"left": axis_l})
+
+        self._plot.vb.sigYRangeChanged.connect(self._sync_indeps_to_view)
+        self._plot.showAxis("right", False)
+
+        axis = self._new_axis("bottom", "index")
+        self._plot.setAxisItems({"bottom": axis})
+        self._xkind = "index"
+        self._x_date_only = False
+
+        # 「A」是 pyqtgraph 的自动缩放小按钮：鼠标一进子图，它就浮在左下角。
+        # 这里缩放全靠框选/滚轮/工具条，那个按钮只会挡住曲线和刻度。
+        self._plot.hideButtons()
+
+        self._vline = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen(CURSOR, width=1))
+        self._dots = pg.ScatterPlotItem(size=9, pen=pg.mkPen(PLOT_BG, width=1.5))
+        # 兄弟子图的"移动点"（自定义横轴 / 3D 之外的同区子图）：按时间行打点
+        self._markdot = pg.ScatterPlotItem(size=9, symbol="o")
+        self._markdot.setZValue(21)
+        self._markdot.setVisible(False)
+        self.addItem(self._markdot, ignoreBounds=True)
+        self._tseries: dict[str, np.ndarray] = {}   # key -> 与 _data 逐行对齐的时间列
+        # 兄弟子图的竖向参考线：光标联动用，自身的光标走 _vline
+        self._guide = pg.InfiniteLine(
+            angle=90, movable=False, pen=pg.mkPen(DIM_LINE, width=1, style=Qt.DashLine)
+        )
+        for item in (self._vline, self._dots, self._guide):
+            item.setZValue(20)
+            item.setVisible(False)
+            self.addItem(item, ignoreBounds=True)
+
+        # 图例（画在图内，不进 UI 控件）。一条也显示——名字统一放这里，
+        # 纵轴标题就不再随变量名长短变宽（那会让并排的子图宽度参差不齐）。
+        # 半透明白底 + 可拖动：图例挡曲线时直接拖走，比去改布局快。
+        self._legend = self._plot.addLegend(
+            offset=(10, 6), labelTextColor=QColor(PLOT_FG), labelTextSize="9pt",
+            brush=_alpha_brush(LEGEND_BG, LEGEND_ALPHA),
+            pen=pg.mkPen(BORDER, width=1),
+            sampleType=_MarkLegendSample,
+        )
+        self._legend.setZValue(18)
+        self._legend.setFlag(QGraphicsItem.ItemIsMovable, True)
+        self._legend.setFlag(QGraphicsItem.ItemSendsGeometryChanges, True)
+        self._legend.setVisible(False)
+
+        # 主/次网格都自己铺（NaN 断开的折线，跟着视野重算）。
+        # 不用 AxisItem.setGrid：它会把刻度线延长成网格，刻度线被换成网格
+        # 那种淡色，于是"一开网格刻度线就看不见了"；而且线宽无法随子图缩放。
+        self._grid_item = pg.PlotDataItem(pen=pg.mkPen(None), connect="finite")
+        self._grid_item.setZValue(-6)
+        self._grid_item.setVisible(False)
+        self.addItem(self._grid_item, ignoreBounds=True)
+        self._minor_grid_item = pg.PlotDataItem(pen=pg.mkPen(None), connect="finite")
+        self._minor_grid_item.setZValue(-5)
+        self._minor_grid_item.setVisible(False)
+        self.addItem(self._minor_grid_item, ignoreBounds=True)
+        self._tick_sig: dict[str, tuple] = {}
+        self._legend_dragging = False
+        self._legend_last = None
+
+        self.scene().sigMouseMoved.connect(self._on_mouse_moved)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._box = FrameItem(self._plot.vb, pg.mkPen(None))
+        self._box.setParentItem(self._plot)
+
+        # 方框几何跟着 ViewBox 走。这两个信号少了任何一个，加曲线（左轴变宽、
+        # 底轴变高 → ViewBox 重排）之后框线就会停在旧位置不刷新。
+        self._plot.vb.sigResized.connect(self._box.invalidate_geometry)
+        self._plot.geometryChanged.connect(lambda *_a: self._box.invalidate_geometry())
+
+        # 缩放/拖动期间：暂关抗锯齿、别广播参考线。见 _mark_busy()。
+        self._busy = False
+        self._grid_dirty = False
+        self._busy_timer = QTimer(self)
+        self._busy_timer.setSingleShot(True)
+        self._busy_timer.setInterval(220)
+        self._busy_timer.timeout.connect(self._end_busy)
+        # 缩放（滚轮/框选）之后按新窗口重算 Y：手一停就对齐一次，
+        # 拖动过程中不跟着算，免得每一帧都多一趟全量扫描。
+        self._yfit_timer = QTimer(self)
+        self._yfit_timer.setSingleShot(True)
+        self._yfit_timer.setInterval(60)
+        self._yfit_timer.timeout.connect(self.fit_y_to_view)
+        self._plot.vb.zoom_done.connect(self._arm_yfit)
+        # 峰谷值开着时随视野重标：拖动中先攒着，手停再算一趟（和 yfit 同节奏）
+        self._extreme_timer = QTimer(self)
+        self._extreme_timer.setSingleShot(True)
+        self._extreme_timer.setInterval(80)
+        self._extreme_timer.timeout.connect(self._re_mark_extremes)
+        # 标记点数预算：视野一变就排队数点，手停再算一趟（同 yfit 节奏）
+        self._mark_budget_ok = True
+        self._mark_timer = QTimer(self)
+        self._mark_timer.setSingleShot(True)
+        self._mark_timer.setInterval(140)
+        self._mark_timer.timeout.connect(self._sync_mark_budget)
+        self._plot.vb.sigXRangeChanged.connect(self._on_x_range)
+        self._plot.vb.sigYRangeChanged.connect(self._on_y_range)
+        # 视窗变了（平移/缩放/改尺寸）→ 轴刻度行上的时间块要重新贴位。
+        # 轴下的小块是场景项（不是 ViewBox 子项），不会跟着自动走。
+        self._plot.vb.sigYRangeChanged.connect(self._on_ab_view_change)
+        self._plot.vb.sigXRangeChanged.connect(self._on_ab_view_change)
+        self._plot.vb.sigResized.connect(self._on_ab_view_change)
+        self.viewport().installEventFilter(self)
+
+        self.apply_style(self._style)
+
+    # -- 交互态（缩放/拖动） -------------------------------------------
+    def _on_x_range(self, _vb, rng) -> None:
+        self.range_changed.emit(self, "x", float(rng[0]), float(rng[1]))
+        self._sync_ticks("x")
+        self._refresh_grids()
+        self._arm_extreme_remark()
+        self._arm_mark_budget()      # 视野里点数变了，标记该不该画要重新判断
+        # 时间点那一列（名字/读数/时刻块）跟着竖线的像素位置走，X 缩放后重排
+        self._refresh_event_label_y()
+
+    def _on_y_range(self, _vb, rng) -> None:
+        self.range_changed.emit(self, "y", float(rng[0]), float(rng[1]))
+        self._sync_ticks("y")
+        self._refresh_grids()
+        self._arm_extreme_remark()
+        self._refresh_event_label_y()
+
+    def _arm_extreme_remark(self) -> None:
+        """峰谷值开着 → 视野变了就排队重标；关着就不折腾。"""
+        if self._extremes_on:
+            self._extreme_timer.start()
+
+    def _re_mark_extremes(self) -> None:
+        """防抖到期：只重标、不切开关。"""
+        if self._extremes_on:
+            self.mark_extremes()
+
+    def _mark_busy(self) -> None:
+        """进入"正在缩放"状态：关抗锯齿（渲染快 3~4 倍），停掉参考线广播。"""
+        self._busy_timer.start()
+        if self._busy:
+            return
+        self._busy = True
+        self._set_curves_antialias(False)
+
+    def wheelEvent(self, ev) -> None:          # noqa: N802 (Qt 命名)
+        self._mark_busy()
+        super().wheelEvent(ev)
+        self._busy_timer.start()
+        self._arm_yfit()
+
+    def eventFilter(self, obj, ev) -> bool:    # noqa: N802
+        """缩放/拖动的起止与"点一下切活动子图"都从 viewport 上抓。"""
+        if obj is self.viewport():
+            t = ev.type()
+            if t == QEvent.MouseButtonPress:
+                if ev.button() == Qt.LeftButton:
+                    # 图例可拖动：按在图上时自己接管，别让 ViewBox 开始框选
+                    if self._legend.isVisible() and \
+                            self._legend.sceneBoundingRect().contains(
+                                self.mapToScene(ev.position().toPoint())):
+                        self._legend_dragging = True
+                        self._legend_last = self.mapToScene(ev.position().toPoint())
+                        return True
+                    self.activated.emit(self)
+                else:
+                    # 新的右键动作：先当"没拖过"，否则上一次平移会把
+                    # 这一次的右键菜单吃掉
+                    self._plot.vb.panned = False
+                self._mark_busy()
+                self._busy_timer.start()
+            elif t in (QEvent.MouseButtonDblClick, QEvent.Wheel):
+                self._mark_busy()
+                self._busy_timer.start()
+            elif t == QEvent.MouseMove:
+                if self._legend_dragging and (ev.buttons() & Qt.LeftButton):
+                    now = self.mapToScene(ev.position().toPoint())
+                    parent = self._legend.parentItem()
+                    if parent is not None and self._legend_last is not None:
+                        d = parent.mapFromScene(now) - parent.mapFromScene(self._legend_last)
+                        # 不能直接 setPos：图例挂在 GraphicsWidgetAnchor 上，
+                        # 每次几何变化都会按锚点重置位置（setPos 当场就被盖掉）。
+                        # 走 autoAnchor：它会把"最近的角"重新锚到新位置。
+                        self._legend.autoAnchor(self._legend.pos() + d)
+                    self._legend_last = now
+                    return True
+                if ev.buttons() & (Qt.LeftButton | Qt.RightButton):
+                    self._busy_timer.start()
+                    # 拖动中不刷视图：帧率掉一半，像素细节反而看不清
+                    self._hide_cursor()
+                    self.hovered.emit(self, float("nan"), {})
+                else:
+                    self._update_ab_cursor(ev.position())
+                    # 悬停读数与十字光标：鼠标一动就更新（原来只在 viewport 里
+                    # 单独处理按下/松开，移动根本没进来）
+                    self._on_mouse_moved(ev.position())
+            elif t == QEvent.MouseButtonRelease:
+                if self._legend_dragging:
+                    self._legend_dragging = False
+                    self._legend_last = None
+                    return True
+                self._busy_timer.start()
+            elif t == QEvent.Leave:
+                self.unsetCursor()
+                self._hide_cursor()
+                self.hovered.emit(self, float("nan"), {})
+        return super().eventFilter(obj, ev)
+
+    def take_panned(self) -> bool:
+        """右键拖动过就返回 True（并清掉标记）：这一下不该弹菜单。"""
+        vb = self._plot.vb
+        moved = bool(getattr(vb, "panned", False))
+        vb.panned = False
+        return moved
+
+    def _refresh_grids(self) -> None:
+        """拖动/缩放中先不重铺网格：手一停（_end_busy）再补一次。
+
+        网格只是背景，挪动时晚 200ms 对齐没人看得出来；但每帧重算刻度值
+        再 setData 一遍，几十条线也够占一帧的几毫秒。
+        """
+        if self._busy:
+            self._grid_dirty = True
+        else:
+            self._update_grids()
+
+    def _end_busy(self) -> None:
+        if not self._busy:
+            return
+        self._busy = False
+        self._set_curves_antialias(True)
+        if getattr(self, "_grid_dirty", False):
+            self._grid_dirty = False
+            self._update_grids()
+
+    def is_busy(self) -> bool:
+        return self._busy
+
+    def _set_curves_antialias(self, on: bool) -> None:
+        """on=True 恢复成全局默认（通常开着），False 走快速路径。"""
+        want = bool(pg.getConfigOption("antialias")) if on else False
+        for item in self._curves.values():
+            item.opts["antialias"] = want
+            curve = getattr(item, "curve", None)
+            if curve is not None:
+                curve.opts["antialias"] = want
+                curve.update()
+            sc = getattr(item, "scatter", None)
+            if sc is not None:
+                sc.opts["antialias"] = want
+                sc.update()
+
+    # -- 样式 ----------------------------------------------------------
+    def _new_axis(self, side: str, kind: str) -> pg.AxisItem:
+        # 北京时间的列（BJTimeInt）在数值上是一个巨大的时间戳，要按 hh:mm:ss 读
+        if kind == "time" and _is_bj_time_col(getattr(self, "_xlabel", "")):
+            axis = _ClockAxisItem(side)
+        elif kind == "time":
+            axis = _DateAxisItem(orientation=side)
+        else:
+            axis = _ValueAxisItem(side)
+        axis.setPen(pg.mkPen(GRID, width=1))
+        axis.setTextPen(pg.mkPen(PLOT_FG))
+        # 关掉 SI 前缀：轴标题里没有单位，光一个 (×0.001) 只会让人看不懂；
+        # 更要紧的是底部读数始终是原始值，轴上一缩就对不上了。
+        axis.enableAutoSIPrefix(False)
+        return axis
+
+    def left_axis(self) -> pg.AxisItem:
+        return self._plot.getAxis("left")
+
+    def _base_left_need(self) -> int:
+        """主左轴本身需要多宽（不含独立轴）。"""
+        ax = self.left_axis()
+        if not ax.isVisible():
+            return 0
+        style = ax.style
+        fm = QFontMetrics(style["tickFont"])
+        h = max(40.0, float(ax.geometry().height()))
+        y0, y1 = self._plot.vb.viewRange()[1]
+        widest = 0
+        try:
+            # 对数轴的刻度是 10 的幂，tickValues/tickStrings 内部会自己换算
+            for spacing, vals in ax.tickValues(y0, y1, h):
+                for text in ax.tickStrings(vals, ax.autoSIPrefixScale * ax.scale, spacing):
+                    if text:
+                        widest = max(widest, fm.horizontalAdvance(text))
+        except (ValueError, TypeError, IndexError):
+            widest = 0
+        if widest <= 0:
+            widest = int(ax.textWidth)
+        # 显示中的纵轴标题：自定义标题在 _ytitle（右击"更改标题"填的），
+        # 样式里的默认标题在 _style.y_label。任一非空都要给它留宽度，
+        # 否则固定轴宽时 pyqtgraph 不占位，标题就压在刻度数字上。
+        title_on = self._ytitle or (self._style.y_label if self._style.axis_labels else "")
+        if title_on and getattr(ax, "label", None) is not None:
+            try:
+                widest += int(ax.label.boundingRect().height() * 0.8)
+            except RuntimeError:
+                pass
+        return int(widest + max(0, int(style["tickLength"]))
+                   + int(style["tickTextOffset"][0]) + 4)
+
+    def left_axis_need(self) -> int:
+        """主左轴 + 每条独立轴占一条竖带。"""
+        n = len(self._visible_indep_keys()) if hasattr(self, "_curves") else 0
+        return self._base_left_need() + (56 * n + 6 if n else 0)
+
+    def paintEvent(self, ev) -> None:        # noqa: N802
+        super().paintEvent(ev)
+        self._paint_indep_strips()
+
+    def _indep_ticks(self, rlo: float, rhi: float) -> tuple[np.ndarray, str]:
+        """1/2/5×10^k 的规整刻度（和原纵轴同一套审美），整数优先。"""
+        span = float(rhi) - float(rlo)
+        if not np.isfinite(span) or span <= 0:
+            return np.array([]), "{:.0f}"
+        raw = span / 5.0
+        mag = 10.0 ** np.floor(np.log10(raw))
+        norm = raw / mag
+        nice = 1.0 if norm <= 1.0 else (2.0 if norm <= 2.0 else
+                                        (5.0 if norm <= 5.0 else 10.0))
+        step = nice * mag
+        start_v = np.ceil(rlo / step) * step
+        ticks = np.arange(start_v, rhi + step * 0.5, step)
+        ticks = ticks[(ticks >= rlo - 1e-9) & (ticks <= rhi + 1e-9)]
+        if step >= 1.0:
+            fmt = "{:.0f}"
+        else:
+            dec = max(1, int(np.ceil(-np.log10(step))))
+            fmt = "{:." + str(min(4, dec)) + "f}"
+        return ticks, fmt
+
+    def _indep_label(self, key: str) -> str:
+        """独立轴名称：和图例完全同一套前缀规则。"""
+        name, tag = self._meta.get(key, (key, ""))
+        return f"{tag}/{name}" if (self._style.legend_tag and tag) else name
+
+    def _paint_indep_strips(self) -> None:
+        """在主左轴左侧画多条独立 Y 轴：曲线颜色 + 曲线名。"""
+        if not hasattr(self, "_plot") or not hasattr(self, "_curves"):
+            return
+        keys = self._visible_indep_keys()
+        if not keys:
+            return
+        r = self._plot.vb.sceneBoundingRect()
+        tl = self.mapFromScene(r.topLeft())
+        br = self.mapFromScene(r.bottomRight())
+        left, top, bottom = tl.x(), tl.y(), br.y()
+        if bottom <= top:
+            return
+        base = max(24, self._base_left_need())
+        strip = 56
+        fam = self._style.font_family or QApplication.font().family()
+        tick_font = QFont(fam)
+        tick_font.setPointSize(self.eff_font_pt())
+        tick_font.setBold(self._style.font_bold)
+        tick_font.setItalic(self._style.font_italic)
+        name_font = QFont(tick_font)
+        fm = QFontMetrics(tick_font)
+        nfm = QFontMetrics(name_font)
+        (lo, hi) = self._plot.vb.viewRange()[1]
+        if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
+            return
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.Antialiasing, True)
+        try:
+            for i, key in enumerate(keys):
+                color = QColor(self._color.get(key, PLOT_FG))
+                x = left - base - i * strip - 8
+                p.setPen(QPen(color, 1.2))
+                p.drawLine(int(x), int(top), int(x), int(bottom))
+                rng = self._indep_raw.get(key)
+                if rng is None:
+                    continue
+                rlo, rhi = rng
+                if abs(rhi - rlo) < 1e-12:
+                    continue
+                p.setFont(tick_font)
+                p.setPen(QPen(color, 1))
+                ticks, fmt = self._indep_ticks(rlo, rhi)
+                tick_w = 0
+                texts: list[tuple[float, str]] = []
+                for v in ticks:
+                    vv = 0.0 if abs(float(v)) < 1e-6 else float(v)
+                    text = fmt.format(vv)
+                    texts.append((float(v), text))
+                    tick_w = max(tick_w, fm.horizontalAdvance(text))
+                for v, text in texts:
+                    disp = lo + (v - rlo) * (hi - lo) / (rhi - rlo)
+                    yy = top + (hi - disp) / (hi - lo) * (bottom - top)
+                    if yy < top + 1 or yy > bottom - 1:
+                        continue
+                    p.drawLine(int(x) - 3, int(yy), int(x), int(yy))
+                    p.drawText(int(x) - 6 - fm.horizontalAdvance(text),
+                               int(yy + fm.ascent() * 0.35), text)
+                # 曲线名竖排在轴带左侧中央：名字再长也不会横向越界
+                avail = max(20, int(bottom - top - 16))
+                label = nfm.elidedText(self._indep_label(key), Qt.ElideRight, avail)
+                # 名称贴紧刻度左缘，而不是固定在轴带最左端
+                cx = max(8.0 + nfm.height() / 2.0,
+                         x - 8 - tick_w - 7)
+                p.save()
+                p.translate(cx, (top + bottom) / 2.0)
+                p.rotate(-90)
+                p.setFont(name_font)
+                p.setPen(QPen(color, 1))
+                p.drawText(int(-nfm.horizontalAdvance(label) / 2.0),
+                           int(nfm.ascent() * 0.35), label)
+                p.restore()
+        finally:
+            p.end()
+
+    def _base_font_pt(self) -> float:
+        """相对字号的基准（pt）：随子图尺寸走。"""
+        d = max(120, min(self.width(), self.height()))
+        return max(7.0, min(15.0, 1.15 * d ** 0.34))
+
+    def _base_lw(self) -> float:
+        """相对线宽的基准（px）：随子图尺寸走，粗细观感一致。"""
+        d = max(120, min(self.width(), self.height()))
+        return max(2.4, min(7.8, 3.6 * (d / 500.0) ** 0.34))
+
+    def eff_font_pt(self) -> int:
+        return max(6, round(self._base_font_pt() * self._style.font_size / 100.0))
+
+    def eff_line_width(self) -> float:
+        return max(0.3, round(self._base_lw() * self._style.line_width / 100.0, 2))
+
+    def apply_style(self, style: PlotStyle) -> None:
+        """字体、网格、边框、轴标签、对数、线宽，一次全套。"""
+        self._style = replace(style)
+        fam = style.font_family or QApplication.font().family()
+        tick_font = QFont(fam)
+        tick_font.setPointSize(self.eff_font_pt())
+        tick_font.setBold(style.font_bold)
+        tick_font.setItalic(style.font_italic)
+
+        axis_lw = max(1.0, self._rel_lw())
+        for side in ("left", "bottom"):
+            ax = self._plot.getAxis(side)
+            # 日期轴的月/日/时是多级文字（maxTextLevel 掐成 0 会一个都不显示）；
+            # 数值轴和北京时间轴只有一级，保持 0 免得次刻度也标数字。
+            date_axis = (isinstance(ax, pg.DateAxisItem)
+                         and not isinstance(ax, _ClockAxisItem))
+            ax.setStyle(tickFont=tick_font, tickTextOffset=3,
+                        maxTextLevel=2 if date_axis else 0)
+            ax.setPen(pg.mkPen(GRID, width=axis_lw))
+            ax.setTextPen(pg.mkPen(PLOT_FG))
+            ax.enableAutoSIPrefix(False)
+
+        gx, gy = style.with_grid_lines()
+        self._apply_grid(gx, gy, style.grid_alpha)
+        self._sync_ticks()
+        self._update_grids()
+        self._apply_box_pen()
+
+        # 轴标题的字号/字形跟随样式；不显示时传空串。
+        # 注意：轴标题和图例走两条渲染路径——AxisItem.labelString() 把这里的
+        # 键值对直接拼成 <span style='k: v'>，必须是 CSS 键名（font-size 等）；
+        # 而 LegendItem 的 LabelItem.setText 只认 family/size/bold/italic。
+        # 拿错了键名 Qt 富文本不认，会退回默认的大号衬线体。
+        # 字体名里常有空格，CSS 里要引起来；外层属性用的是单引号，
+        # 内层只能用双引号——单引号会把 style 属性拦腰截断
+        self._label_kw = {
+            "font-family": f'"{fam}"',
+            "font-size": f"{max(7, self.eff_font_pt() + 1)}pt",
+            "color": PLOT_FG,
+            "font-weight": "bold" if style.font_bold else "normal",
+            "font-style": "italic" if style.font_italic else "normal",
+        }
+        self._legend.setLabelTextSize(f"{max(7, self.eff_font_pt())}pt")
+        # 图例显示名变了要当场重建（见 _refresh_legend 的签名：里面直接放着
+        # 最终那行字，名字一改签名一定不同，不必在这里无脑清缓存——换主题、
+        # 调字号都会走到这里，无条件重建会让每次换主题多花好几百毫秒）。
+        self._refresh_labels()
+        self.set_title(self._title)     # 标题字号跟着样式走
+
+        log_now = bool(style.log_y)
+        if log_now != self._log_on:
+            self._log_on = log_now
+            self._plot.setLogMode(x=False, y=log_now)
+        if log_now:
+            self._plot.enableAutoRange(axis="y")
+        self._apply_pens()
+        self._apply_symbols()        # 数据点标记：开关/形状/大小都跟着样式重设
+        # 刚打开标记时立刻按当前视野判一次点数（别让密集标记先闪一帧）
+        self._sync_mark_budget()
+        self._refresh_vline_pens()   # 标记竖线宽随子图尺寸/样式更新
+
+    def refresh_theme(self) -> None:
+        """切主题后就地重刷：底色、坐标轴、图例、标记、标注与读数框。
+
+        曲线颜色刻意不动——那是数据的身份，不属于界面主题；只有底色、文字、
+        辅助线与方框跟着换。否则每换一次主题，用户认曲线的颜色就全乱了。
+        """
+        self.setBackground(PLOT_BG)
+        self.apply_style(self._style)        # 轴笔/字色、网格、框线、标题、曲线笔
+        self._legend.setLabelTextColor(QColor(PLOT_FG))
+        self._legend.setBrush(_alpha_brush(LEGEND_BG, LEGEND_ALPHA))
+        self._legend.setPen(pg.mkPen(BORDER, width=1))
+        self._dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.5))
+        self._refresh_vline_pens()
+        # 时间点竖线的名字框、读数框与时刻块
+        size = max(7, self.eff_font_pt() - 1)
+        for entry in self._event_items:
+            lab = entry.get("label")
+            if lab is not None:
+                lab.fill = _label_brush(235)
+                lab.update()
+            for item in entry.get("readings") or []:
+                item.fill = _label_brush(235)
+                item.update()
+            dots = entry.get("dots")
+            if dots is not None:
+                dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.2))
+            ax = entry.get("axis")
+            if ax is not None:
+                ax.fill = _alpha_brush(AXIS_CHIP_BG, 245)
+                ax.setHtml(f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>"
+                           f"{self._ab_fmt_x(entry['x'])}</span>")
+                ax.fill = _alpha_brush(AXIS_CHIP_BG, 245)
+                ax.update()
+        # 文字标注：选中态保留强调色边框
+        for entry in self._ann_items:
+            sel = entry is self._selected_ann
+            lab = entry["label"]
+            lab.border = pg.mkPen(ACCENT if sel else ANN_BORDER,
+                                  width=2.0 if sel else 1.0)
+            lab.fill = _sel_brush(245) if sel else _label_brush(245)
+            lab.setHtml(self._ann_html(entry["ann"]))
+            lab.update()
+        for lab in self._hover_labels.values():
+            lab.fill = _label_brush(235)
+            lab.update()
+        if self._extremes_on:
+            self.mark_extremes()             # 峰谷值文字块按新底色重建
+        self._refresh_ab_marks()             # A/B 读数框、轴下时间块
+        self.update()
+
+    def _size_key(self) -> tuple[int, int]:
+        return (self.width(), self.height())
+
+    def _rel_lw(self) -> float:
+        """线宽基准（px）：随子图尺寸走，和字号用同一个指数。"""
+        key = self._size_key()
+        if getattr(self, "_lw_key", None) != key:
+            d = max(120.0, float(min(key)))
+            self._lw_key = key
+            self._lw_val = max(1.0, min(2.6, 1.5 * (d / 500.0) ** 0.34))
+        return self._lw_val
+
+    def _vline_lw(self) -> float:
+        """标记竖线统一线宽（px）：随子图大小相对调整，至少 1.2 保证可见。"""
+        return max(1.2, self._rel_lw())
+
+    def _refresh_vline_pens(self) -> None:
+        """子图尺寸/样式变化后，重设所有标记竖线的 pen（颜色不变，只调宽）。"""
+        lw = self._vline_lw()
+        # 十字光标（实时辅助线）与兄弟图参考线
+        for attr in ("_vline", "_guide"):
+            item = getattr(self, attr, None)
+            if item is not None:
+                col = CURSOR if attr == "_vline" else DIM_LINE
+                item.setPen(pg.mkPen(col, width=lw))
+        # A/B 游标记线：实线，hover 加粗
+        for attr, col in (("_ab_a", AB_A), ("_ab_b", AB_B)):
+            line = getattr(self, attr, None)
+            if line is not None:
+                line.setPen(pg.mkPen(col, width=lw, style=Qt.SolidLine))
+                line.setHoverPen(pg.mkPen(col, width=lw * 2.0))
+        # 时间点竖线：间隔较大的虚线；简化模式保持透明（只留交点圆点与读数框）
+        for entry in self._event_items:
+            col = QColor(entry.get("color", EVENT_COLOR))
+            if entry.get("simple"):
+                col.setAlpha(0)
+            entry["line"].setPen(pg.mkPen(col, width=lw, dash=[9, 6]))
+            dots = entry.get("dots")
+            if dots is not None:
+                dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.2))
+
+    def _tick_len_px(self) -> int:
+        """刻度线长度（px）：小格子短一点，单格长一点。"""
+        key = self._size_key()
+        if getattr(self, "_tk_key", None) != key:
+            d = max(120.0, float(min(key)))
+            self._tk_key = key
+            self._tk_val = int(round(max(4.0, min(9.0, 7.0 * (d / 500.0) ** 0.34))))
+        return self._tk_val
+
+    def _apply_grid(self, gx: bool, gy: bool, alpha: float) -> None:
+        """网格自己画（见 _update_grids）；这里只关掉 AxisItem 自带的网格。"""
+        for side in ("bottom", "left"):
+            self._plot.getAxis(side).setGrid(False)
+        self._update_grids()
+
+    def _axis_span(self, side: str):
+        """该轴当前的 (lo, hi, 像素长度)：算刻度密度用。"""
+        lo, hi = self._plot.vb.viewRange()[0 if side == "bottom" else 1]
+        ax = self._plot.getAxis(side)
+        geo = ax.geometry()
+        length = geo.width() if side == "bottom" else geo.height()
+        return float(lo), float(hi), max(40.0, float(length))
+
+    @staticmethod
+    def _nice_major(span: float, length_px: float) -> float:
+        """按视野跨度与像素长度挑一个"好看"的主刻度间距（1/2/2.5/5 ×10^k）。"""
+        if not np.isfinite(span) or span <= 0 or length_px <= 0:
+            return 0.0
+        target = max(2.0, length_px / 80.0)      # 大约每 80px 一个主刻度
+        raw = span / target
+        mag = 10.0 ** math.floor(math.log10(raw))
+        step = mag
+        for m in (1.0, 2.0, 2.5, 5.0, 10.0):
+            step = m * mag
+            if span / step <= target:
+                break
+        return step
+
+    def _sync_ticks(self, axis: str | None = None) -> None:
+        """按样式设置刻度线级别：无 / 主 / 主+次。"""
+        mode = getattr(self._style, "ticks", "major")
+        tick_len = self._tick_len_px()
+        sides = ("bottom",) if axis == "x" else ("left",) if axis == "y" else ("bottom", "left")
+        for side in sides:
+            ax = self._plot.getAxis(side)
+            lo, hi, length = self._axis_span(side)
+            if isinstance(ax, pg.DateAxisItem) and not isinstance(ax, _ClockAxisItem):
+                # 日期轴自己算刻度（且首帧前没有 fontMetrics），只控制长度
+                sig = (mode, "date", tick_len)
+                if self._tick_sig.get(side) == sig:
+                    continue
+                self._tick_sig[side] = sig
+                ax.setStyle(tickLength=0 if mode == "none" else tick_len)
+                continue
+            major = self._nice_major(abs(float(hi) - float(lo)), length)
+            sig = (mode, round(major, 9), int(length // 8), tick_len)
+            if self._tick_sig.get(side) == sig:
+                continue
+            self._tick_sig[side] = sig
+            if mode == "none":
+                ax.setStyle(tickLength=0)
+                ax.setTickSpacing()
+                continue
+            ax.setStyle(tickLength=tick_len)
+            if major <= 0 or not np.isfinite(major):
+                ax.setTickSpacing()
+            elif mode == "both":
+                ax.setTickSpacing(levels=[(major, 0.0), (major / 5.0, 0.0)])
+            else:
+                ax.setTickSpacing(levels=[(major, 0.0)])
+
+    def _tick_levels(self, side: str):
+        """该轴当前的 (主刻度值表, 次刻度值表)；取不到就给空表。"""
+        ax = self._plot.getAxis(side)
+        lo, hi, length = self._axis_span(side)
+        try:
+            levels = ax.tickValues(lo, hi, length)
+        except (ValueError, TypeError, AttributeError):
+            levels = []
+        major = [float(v) for v in levels[0][1]] if levels else []
+        if len(levels) >= 2:
+            minor = [float(v) for v in levels[1][1]]
+        elif levels:
+            step = float(levels[0][0]) / 5.0
+            first = np.ceil(lo / step) * step
+            minor = [float(v) for v in np.arange(first, hi + step * 0.5, step)]
+        else:
+            minor = []
+        return major, minor
+
+    def _update_grids(self) -> None:
+        """自己铺主/次网格线。"""
+        if not hasattr(self, "_grid_item"):
+            return
+        mode = getattr(self._style, "grid", "major")
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        if mode == "none":
+            for it in (self._grid_item, self._minor_grid_item):
+                it.setVisible(False)
+            return
+
+        bx, mx = self._tick_levels("bottom")
+        by, my = self._tick_levels("left")
+        lw = self._rel_lw()
+        alpha = float(getattr(self._style, "grid_alpha", 0.25))
+
+        def segments(xs, ys):
+            px: list[float] = []
+            py: list[float] = []
+            for x in xs:
+                if x0 <= x <= x1:
+                    px += [x, x, np.nan]
+                    py += [y0, y1, np.nan]
+            for y in ys:
+                if y0 <= y <= y1:
+                    px += [x0, x1, np.nan]
+                    py += [y, y, np.nan]
+            return px, py
+
+        def paint(item, xs, ys, a, width):
+            px, py = segments(xs, ys)
+            col = QColor(GRID)
+            col.setAlphaF(max(0.04, min(0.9, a)))
+            item.setPen(pg.mkPen(col, width=max(0.6, width)))
+            if px:
+                item.setData(px, py)
+            item.setVisible(bool(px))
+
+        paint(self._grid_item, bx, by, alpha, lw * 0.9)
+        if mode == "both":
+            paint(self._minor_grid_item, mx, my, alpha * 0.55, lw * 0.6)
+        else:
+            self._minor_grid_item.setVisible(False)
+
+    def _apply_box_pen(self) -> None:
+        """坐标框线：这条线就是子图的边界，灰色即可。"""
+        # ViewBox 自带的 border 以边界为中线，贴不准轴线，关掉
+        self._plot.vb.border = None
+        self._plot.vb.borderRect.setPen(pg.mkPen(None))
+        pen = pg.mkPen(GRID, width=1)
+        self._box.set_frame_pen(pen if self._style.box else pg.mkPen(None))
+
+    def _visible_items(self) -> list[tuple[str, pg.PlotDataItem]]:
+        return [(k, it) for k, it in self._curves.items() if it.isVisible()]
+
+    def _refresh_labels(self) -> None:
+        """轴标题：纵轴默认留空，横轴用所选的列名；人工填过的优先。"""
+        kw = getattr(self, "_label_kw", {})
+        show = self._style.axis_labels
+        if self._stacked:
+            left = "归一化（堆叠）" if show else ""
+        else:
+            left = self._style.y_label if show else ""
+        if self._ytitle:
+            # 人工写的标题就是用户明确要显示的东西，不受"轴标题"开关牵制
+            left = self._ytitle
+        bottom = self._xtitle or (self._xlabel if show else "")
+        self._plot.setLabel("left", left, **kw)
+        self._plot.setLabel("bottom", bottom, **kw)
+        axis = self._plot.getAxis("left")
+        if axis is not None:
+            axis.setStyle(showValues=not self._stacked)
+        self._refresh_legend()
+
+    def set_axis_titles(self, x_title: str = "", y_title: str = "") -> None:
+        """人工指定的横/纵轴标题；空串表示回到自动那个。"""
+        self._xtitle = (x_title or "").strip()
+        self._ytitle = (y_title or "").strip()
+        self._refresh_labels()
+
+    def auto_axis_titles(self) -> tuple[str, str]:
+        """当前自动算出来的 (横轴标题, 纵轴标题)：对话框里做占位提示用。"""
+        if self._stacked:
+            left = "归一化（堆叠）"
+        else:
+            left = self._style.y_label or ""
+        return self._xlabel or "", left
+
+    def _refresh_legend(self) -> None:
+        """图例跟着可见集合走，一条也显示；集合没变就不动它。"""
+        items = self._visible_items()
+        tag_on = bool(self._style.legend_tag)
+        st = self._style
+        # 签名里放**有效字号**而不是百分比：布局变了有效 pt 跟着变，
+        # 百分比不变——签名若用百分比，图例会在早退分支里保留旧字号，
+        # 先后两次重建的条目就会一大小小
+        style_sig = (st.font_family, round(self.eff_font_pt(), 1),
+                     st.font_bold, st.font_italic)
+        # 签名里直接放"要显示的那行字"，而不是只放 tag_on 开关：显示名的
+        # 来源有两处（开关、以及数据名本身什么时候才拿得到），只比开关时
+        # 一旦这两处不同步就会漏重建——图例看着不动，非要等下一次缩放
+        # 触发的 refresh 才刷新。
+        pairs: list[tuple[str, pg.PlotDataItem, str]] = []
+        for k, item in items:
+            name, tag = self._meta.get(k, (k, ""))
+            pairs.append((k, item, f"{tag}/{name}" if (tag_on and tag) else name))
+        sig = (style_sig, tuple((k, text) for k, _it, text in pairs))
+        if sig == self._legend_sig and self._legend.isVisible() == bool(items):
+            return
+        self._legend_sig = sig
+        self._legend.clear()
+        if not items:
+            self._legend.setVisible(False)
+            return
+        for _k, item, text in pairs:
+            self._legend.addItem(item, text)
+        # 图例文字的字体/字形/字号。注意 LabelItem.setText 只认
+        # family / size / bold / italic 这四个键（"font-family" 那种
+        # CSS 键名放进去永远不渲染）；且 opts 改完必须重新 setText
+        # 才会重建 HTML——只 setAttr 不 setText 是改不动显示的。
+        fam = st.font_family or QApplication.font().family()
+        size_css = f"{max(7, self.eff_font_pt())}pt"
+        for _sample, label in self._legend.items:
+            label.setAttr("family", fam)
+            label.setAttr("size", size_css)
+            label.setAttr("bold", bool(st.font_bold))
+            label.setAttr("italic", bool(st.font_italic))
+            label.setText(label.text)
+        self._legend.setVisible(True)
+        # 文字变长变短都要立刻重排：只靠 update() 时，图例盒子的尺寸有时
+        # 要等下一次视野变化才跟着改，看着就像"设置没生效"。
+        layout = getattr(self._legend, "layout", None)
+        if layout is not None:
+            layout.activate()
+        self._legend.update()
+
+    def set_title(self, text: str) -> None:
+        """子图标题。默认空——不显示"子图 3"这种占位字样，只在人工命名后出现。"""
+        self._title = (text or "").strip()
+        if not self._title:
+            # 必须用 setTitle(None)：传空串时 pyqtgraph 仍把标题行定死成 30px，
+            # 图上就空出一条白带，坐标框上边也就碰不到格子边了。
+            # （setTitle(None) 才会把 row0 固定高度和 LabelItem 上限一起清 0。）
+            self._plot.setTitle(None)
+            return
+        size = max(8, self.eff_font_pt() + 3)
+        self._plot.setTitle(self._title, color=PLOT_FG, size=f"{size}pt",
+                            bold=self._style.font_bold,
+                            italic=self._style.font_italic)
+
+    def set_x_axis(self, kind: str, label: str,
+                    date_only: bool = False) -> None:
+        """切换横轴类型（序号/数值/日期）。类型不变时只更新标签。"""
+        self._xlabel = label
+        self._x_date_only = bool(date_only) and kind == "time"
+        if kind != self._xkind:
+            axis = self._new_axis("bottom", kind)
+            self._plot.setAxisItems({"bottom": axis})
+            self._xkind = kind
+            self.apply_style(self._style)     # 新轴要重新上样式
+        else:
+            self._refresh_labels()
+
+    # -- 曲线 ----------------------------------------------------------
+    def _pen(self, key: str):
+        w = self.eff_line_width()
+        color = QColor(self._color.get(key, PALETTE[0]))
+        ls = _LS2QT.get(self._lstyle.get(key, "solid"), Qt.SolidLine)
+        if self._highlight is None:
+            return pg.mkPen(color, width=w, style=ls)
+        if key == self._highlight:
+            return pg.mkPen(color, width=w * 2.0, style=ls)
+        color.setAlphaF(0.14)
+        return pg.mkPen(color, width=max(0.6, w * 0.7), style=ls)
+
+    def _apply_pens(self) -> None:
+        for k, item in self._curves.items():
+            item.setPen(self._pen(k))
+
+    # -- 数据点标记 ----------------------------------------------------
+    # 直接用 PlotDataItem 自带的 symbol：一个 item 一条曲线，开关/形状/大小
+    # 都随 setData 一起走，不用另铺散点层，也不必维护"图层跟显隐"。
+    def eff_mark_size(self) -> float:
+        """标记直径（px）：跟线宽用同一条缩放曲线，多格布局下大小才协调。"""
+        # 2.7 倍线宽：100% 时约 9~10px。自带 symbol 是逐点画的，太小就只剩
+        # "线上的毛刺"，形状白搭；这个口径一眼能分出方/圆/三角/菱形。
+        return max(3.0, round(self._base_lw() * 2.7
+                              * self._style.mark_size / 100.0, 2))
+
+    def _mark_of(self, key: str) -> str:
+        """这条曲线该画什么形状：显式设过就用，没设过在本格里轮换。
+
+        轮换只在"没被显式占用的形状"里转，所以后加进来的曲线（更改曲线里
+        添加、派生、频谱……来不及走 _assign_colors）也不会全挤在同一个
+        空心圆上。排在前面的自动曲线先挑，去掉一条不会让后面的全体跳档。
+        """
+        m = self._mark.get(key)
+        if m:
+            return m
+        keys = list(self._curves)
+        pos = keys.index(key) if key in keys else 0
+        taken = {self._mark.get(k) for k in keys if self._mark.get(k)}
+        free = [s for s in _MARK_CYCLE if s not in taken] or list(_MARK_CYCLE)
+        i = sum(1 for k in keys[:pos] if not self._mark.get(k))
+        return free[i % len(free)]
+
+    def _apply_symbol(self, key: str) -> None:
+        """把当前标记样式落到一条曲线上；总开关关掉就是清空 symbol。
+
+        "画不画点"分两层：`_style.marks` 是用户的开关，`_mark_budget_ok` 是
+        当前视野的点数是否还在上限内（缩放时实时更新）。图例里的形状不看
+        第二层——无论点有没有被临时藏起来，图例都按形状画。
+        """
+        item = self._curves.get(key)
+        if item is None:
+            return
+        if not self._style.marks:
+            item._legend_mark = None
+            if item.opts.get("symbol") is not None:
+                item.setSymbol(None)
+            return
+        symbol, filled = _mark_parts(self._mark_of(key))
+        color = QColor(self._color.get(key, PALETTE[0]))
+        pen = pg.mkPen(MARKER_OUTLINE if filled else color,
+                       width=max(1.0, self._rel_lw() * 0.8))
+        brush = pg.mkBrush(color if filled else None)
+        # 图例样例只有 20px 高，按曲线上那套直径会顶出框；压到 7~12px
+        item._legend_mark = (symbol,
+                             min(12.0, max(7.0, self.eff_mark_size() * 0.9)),
+                             pen, brush)
+        if not self._mark_budget_ok:
+            if item.opts.get("symbol") is not None:
+                item.setSymbol(None)
+            return
+        item.setSymbol(symbol)
+        item.setSymbolSize(self.eff_mark_size())
+        item.setSymbolBrush(brush)
+        item.setSymbolPen(pen)
+
+    def _apply_symbols(self) -> None:
+        for key in list(self._curves):
+            self._apply_symbol(key)
+        legend = getattr(self, "_legend", None)
+        if legend is not None:
+            legend.update()          # 样例的线/形状是 paint 时现读的，催一次重绘
+
+    # -- 标记点数预算（随视野实时判断） --------------------------------
+    def _arm_mark_budget(self) -> None:
+        """视野/数据变了：排队数一次点，超上限就把点藏起来，缩回去再放出来。"""
+        if self._style.marks and hasattr(self, "_mark_timer"):
+            self._mark_timer.start()
+
+    def _sync_mark_budget(self) -> None:
+        """按**当前可视范围**的点数决定这一屏画不画标记。"""
+        if not self._style.marks:
+            self._mark_budget_ok = True
+            return
+        n = self.visible_point_count()
+        ok = n <= MARK_POINT_MAX
+        if ok == self._mark_budget_ok:
+            return
+        self._mark_budget_ok = ok
+        self._apply_symbols()
+        if not ok:
+            win = self.window()
+            if hasattr(win, "_flash"):
+                win._flash(
+                    f"当前视野约 {n:,} 个点，超过标记上限 "
+                    f"{MARK_POINT_MAX:,}，已暂时隐藏数据点标记（放大后自动恢复）",
+                    6000,
+                )
+
+    def y_view(self) -> tuple[float, float]:
+        """当前纵轴显示范围：改样式前存一下，改完原样还回去。"""
+        _x, (lo, hi) = self._plot.vb.viewRange()
+        return float(lo), float(hi)
+
+    def restore_y_view(self, span: tuple[float, float]) -> None:
+        """把纵轴放回改样式之前的范围（横轴不动，也不重算量程）。"""
+        lo, hi = span
+        if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
+            return
+        cur = self.y_view()
+        if abs(cur[0] - lo) < 1e-12 and abs(cur[1] - hi) < 1e-12:
+            return
+        self._plot.setYRange(lo, hi, padding=0)
+
+    def visible_point_count(self) -> int:
+        """**当前横轴窗口里**、可见曲线上的采样点数。
+
+        数据点标记是逐点画的，要不要开只看"眼下这一屏有多少个点"——
+        全部数据的点数没有意义：十万行的数据缩到一段里，照样只有几百个点。
+        """
+        (x0, x1) = self._plot.vb.viewRange()[0]
+        if not (np.isfinite(x0) and np.isfinite(x1)):
+            return 0
+        if x1 < x0:
+            x0, x1 = x1, x0
+        total = 0
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None:
+                continue
+            xs = np.asarray(pair[0], dtype=float)
+            ys = np.asarray(self._disp.get(key, pair[1]), dtype=float)
+            n = min(xs.size, ys.size)
+            if n == 0:
+                continue
+            xs, ys = xs[:n], ys[:n]
+            if self._xsorted.get(key, False):
+                # 绝大多数数据是按时间递增的，二分比全量比较快得多
+                i0 = int(np.searchsorted(xs, x0, side="left"))
+                i1 = int(np.searchsorted(xs, x1, side="right"))
+                total += int(np.count_nonzero(np.isfinite(ys[i0:i1])))
+            else:
+                win = (xs >= x0) & (xs <= x1)
+                total += int(np.count_nonzero(win & np.isfinite(ys)))
+        return total
+
+    def set_curve(
+        self, key: str, x: np.ndarray, y: np.ndarray, color: str,
+        name: str, tag: str = "", sig: tuple | None = None,
+        lstyle: str = "solid", breaks: np.ndarray | None = None,
+        disp: np.ndarray | None = None, mark: str = "",
+    ) -> None:
+        """喂一条曲线（有就更新、没有就新建）。"""
+        if y.size == 0:
+            self.hide_curve(key)
+            return
+        self._color[key] = color
+        self._lstyle[key] = lstyle
+        self._mark[key] = mark
+        if self._meta.get(key) != (name, tag):
+            # 显示名（列名 / 数据组名）变了：把图例签名作废，下一次刷新一定重建。
+            # 只在这一处作废，是因为换主题、改字号都会经过 apply_style，那里
+            # 无脑清签名会让每次换主题白白重建一遍图例。
+            self._legend_sig = ()
+        self._meta[key] = (name, tag)
+        item = self._curves.get(key)
+        if item is None:
+            # 顺序要紧：先建空 item 入图，再 setData。
+            # 带着数据 addItem 时，itemChange 会在父链连到 ViewBox 之前就触发
+            # viewRangeChanged → _getDisplayDataset，此时 getViewBox() 退化成
+            # 返回 PlotWidget，而它没有 autoRangeEnabled，直接 AttributeError。
+            item = pg.PlotDataItem()
+            self.addItem(item)
+            item.setDownsampling(auto=True, method="peak")
+            item.setClipToView(True)
+            self._curves[key] = item
+            if self._busy:
+                # 正在缩放时新建的曲线也要走快速路径，否则一帧就回到 200ms
+                self._set_curves_antialias(False)
+        yd_src = np.asarray(y if disp is None else disp, dtype=float)
+        self._base_disp[key] = yd_src
+        self._breaks[key] = breaks
+        if breaks is not None and len(breaks) and x.size:
+            # 断点处插 NaN：pyqtgraph 在非有限点上断开折线，不会把被筛掉的
+            # 那段连成一条假直线。插入的是副本，_data 仍存紧凑数组。
+            xd = np.insert(np.asarray(x, dtype=float), breaks, np.nan)
+            yd = np.insert(yd_src, breaks, np.nan)
+        else:
+            xd, yd = x, yd_src
+        item.setData(xd, yd, pen=self._pen(key))
+        item.setVisible(True)
+        if self._busy:
+            # setData 会拿 PlotDataItem 自己的 opts 覆盖 curve.opts，
+            # 缩放中刷新曲线就得补一刀，否则抗锯齿又开回来了。
+            item.opts["antialias"] = False
+            curve = getattr(item, "curve", None)
+            if curve is not None:
+                curve.opts["antialias"] = False
+        # 记原始数组：clipToView 打开时 item.getData() 只给可视窗口内的片段，
+        # 拿它算读数会在窗口边缘取错点。
+        self._data[key] = (x, y)
+        self._disp[key] = yd_src
+        # setData 之后补一刀 symbol：新 item 还没设过，旧 item 也可能因为
+        # 形状/大小/开关变了要与时俱进。
+        self._apply_symbol(key)
+        self._arm_mark_budget()
+        finite = yd_src[np.isfinite(yd_src)]
+        if finite.size:
+            self._yrange[key] = (float(finite.min()), float(finite.max()))
+        else:
+            self._yrange[key] = (0.0, 1.0)
+        self._xrange[key] = (float(np.min(x)), float(np.max(x)))
+        self._xsorted[key] = bool(x.size < 3 or np.all(np.diff(x) >= 0))
+        self._drawn[key] = sig
+
+    def disp_y(self, key: str, x: float, raw: float) -> float:
+        """取某条曲线在 x 附近的显示 y（归一化/堆叠后）；查不到就回原始值。"""
+        pair = self._data.get(key)
+        arr = self._disp.get(key)
+        if pair is None or arr is None or pair[0].size == 0 or arr.size != pair[0].size:
+            return raw
+        xs = pair[0]
+        i = _nearest_index(xs, x, sorted_ok=self._xsorted.get(key))
+        v = float(arr[i])
+        return v if np.isfinite(v) else raw
+
+    def _visible_indep_keys(self) -> list[str]:
+        return [k for k, it in self._curves.items()
+                if k in self._indep_keys and it.isVisible()]
+
+    def set_indep_keys(self, keys) -> None:
+        """指定哪些曲线各用一条左侧独立 Y 轴；空集合就没有独立轴。"""
+        keys = set(keys or ())
+        if keys == self._indep_keys:
+            return
+        self._indep_keys = keys
+        # 不再独立的曲线恢复原始/归一化显示，否则会停在旧映射上
+        for k, base in list(self._base_disp.items()):
+            if k not in keys:
+                self._set_display(k, base)
+        self._indep_raw.clear()
+        self._indep_maps.clear()
+        self.left_axis().setWidth(self.left_axis_need())
+        self.viewport().update()
+        self._refresh_labels()
+
+    # 兼容旧调用（v46 的右轴 API）
+    def _indep_span(self, key: str, fit: bool) -> tuple[float, float] | None:
+        arr = self._base_disp.get(key)
+        pair = self._data.get(key)
+        if arr is None or pair is None:
+            return None
+        if fit:
+            (x0, x1), _ = self._plot.vb.viewRange()
+            i0, i1 = self._span_in(key, pair[0], x0, x1)
+            if i1 <= i0:
+                return None
+            seg = arr[i0:i1]
+        else:
+            seg = arr
+        seg = seg[np.isfinite(seg)]
+        if not seg.size:
+            return None
+        return float(seg.min()), float(seg.max())
+
+    def _set_display(self, key: str, disp: np.ndarray) -> None:
+        item = self._curves.get(key)
+        pair = self._data.get(key)
+        if item is None or pair is None:
+            return
+        x, _raw = pair
+        breaks = self._breaks.get(key)
+        if breaks is not None and len(breaks) and x.size:
+            xd = np.insert(np.asarray(x, dtype=float), breaks, np.nan)
+            yd = np.insert(np.asarray(disp, dtype=float), breaks, np.nan)
+        else:
+            xd, yd = x, disp
+        item.setData(xd, yd, pen=self._pen(key))
+        self._disp[key] = np.asarray(disp, dtype=float)
+        self._apply_symbol(key)
+        finite = disp[np.isfinite(disp)]
+        if finite.size:
+            self._yrange[key] = (float(finite.min()), float(finite.max()))
+
+    def _paint_indeps(self, target: tuple[float, float]) -> None:
+        """把每条独立轴曲线映射进当前左轴显示范围（两头各让开一点）。"""
+        if not self._indep_keys:
+            return
+        lo, hi = target
+        # 独立轴的曲线是"映射进别人定好的范围"的：直接贴到 lo/hi 上，峰谷就
+        # 顶在绘图区上下边界上，看着像被切了一半。留 4% 的余量（和普通曲线
+        # 自动量程的留边一致），对齐之后每条曲线的上下都有一点呼吸。
+        gap = (hi - lo) * INDEP_INSET
+        if (hi - lo) > 3 * gap:
+            lo, hi = lo + gap, hi - gap
+        span = hi - lo
+        for key in self._visible_indep_keys():
+            rng = self._indep_raw.get(key)
+            base = self._base_disp.get(key)
+            if rng is None or base is None:
+                continue
+            rlo, rhi = rng
+            rspan = rhi - rlo
+            self._indep_maps[key] = (rlo, rhi, lo, hi)
+            if abs(rspan) < 1e-12:
+                self._set_display(key, np.full_like(base, (lo + hi) / 2.0))
+            else:
+                self._set_display(key, lo + (base - rlo) * (span / rspan))
+        self.viewport().update()
+
+    def apply_indep_axes(self, fit_window: bool = False) -> bool:
+        """左轴按普通曲线定量程；每条独立轴曲线各自映射进左轴坐标。"""
+        visible = [k for k, it in self._curves.items() if it.isVisible()]
+        indeps = [k for k in visible if k in self._indep_keys]
+        if not indeps:
+            self._indep_maps.clear()
+            self.viewport().update()
+            return False
+        lefts = [k for k in visible if k not in self._indep_keys]
+        lspans = [(k, self._indep_span(k, fit_window)) for k in lefts]
+        lspans = [(k, r) for k, r in lspans if r is not None]
+        ispans = [(k, self._indep_span(k, fit_window)) for k in indeps]
+        ispans = [(k, r) for k, r in ispans if r is not None]
+        if not ispans:
+            return False
+        self._indep_raw = {k: r for k, r in ispans}
+        if lspans:
+            lo = min(r[0] for _k, r in lspans)
+            hi = max(r[1] for _k, r in lspans)
+        else:
+            lo = min(r[0] for _k, r in ispans)
+            hi = max(r[1] for _k, r in ispans)
+        if hi - lo < 1e-12:
+            lo, hi = lo - 1.0, hi + 1.0
+        if lspans:
+            # 有普通曲线时，量程由它们定（上下各留 4%，和 _auto_y 一致）；
+            # 独立轴的曲线靠 _paint_indeps 里的 INSET 自己让开，不再额外加垫。
+            pad = (hi - lo) * 0.04
+            lo, hi = lo - pad, hi + pad
+        self._applying_indep = True
+        try:
+            self._plot.setYRange(lo, hi, padding=0)
+            self._paint_indeps((lo, hi))
+        finally:
+            self._applying_indep = False
+        self._refresh_labels()
+        return True
+
+    # 兼容旧调用（v46 的右轴 API）
+    def _sync_indeps_to_view(self, *_args) -> None:
+        """用户缩放/平移纵轴后，独立轴曲线跟着填满当前显示范围。"""
+        if self._applying_indep or not self._indep_keys:
+            return
+        (lo, hi) = self._plot.vb.viewRange()[1]
+        if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
+            return
+        self._applying_indep = True
+        try:
+            self._paint_indeps((float(lo), float(hi)))
+        finally:
+            self._applying_indep = False
+
+    # 兼容旧调用（v46 的右轴 API）
+    def has_curve(self, key: str, sig: tuple) -> bool:
+        """这条曲线是否已经按同一份数据喂过了。"""
+        return self._drawn.get(key) == sig and key in self._curves
+
+    def show_curve(self, key: str) -> None:
+        """把已有的曲线重新亮出来（数据没变，不必重喂）。"""
+        item = self._curves.get(key)
+        if item is not None and not item.isVisible():
+            item.setVisible(True)
+            self._apply_symbol(key)      # 形状可能在这期间被改过
+
+    def hide_curve(self, key: str) -> None:
+        """只切可见性，量程缓存留着——再勾回来时不必重新切片。"""
+        item = self._curves.get(key)
+        if item is not None:
+            item.setVisible(False)
+
+    def drop_curves(self, keys: set[str] | None = None) -> None:
+        """删掉曲线（会话结束/组被移除时）。keys 为 None 表示全删。"""
+        targets = list(self._curves) if keys is None else [k for k in keys if k in self._curves]
+        for k in targets:
+            item = self._curves.pop(k, None)
+            if item is not None:
+                self.removeItem(item)
+            self._meta.pop(k, None)
+            self._color.pop(k, None)
+            self._lstyle.pop(k, None)
+            self._mark.pop(k, None)
+            self._data.pop(k, None)
+            self._disp.pop(k, None)
+            self._base_disp.pop(k, None)
+            self._breaks.pop(k, None)
+            self._yrange.pop(k, None)
+            self._xrange.pop(k, None)
+            self._drawn.pop(k, None)
+            self._xsorted.pop(k, None)
+        self._highlight = None if self._highlight in targets else self._highlight
+        self._hide_cursor()
+
+    def clear_data(self) -> None:
+        """清掉所有曲线。"""
+        self.drop_curves(None)
+
+    def visible_keys(self) -> list[str]:
+        return [k for k, it in self._curves.items() if it.isVisible()]
+
+    # -- 量程 ----------------------------------------------------------
+    def _auto_x(self) -> None:
+        """显式设定 X 范围。"""
+        rs = [r for k, r in self._xrange.items()
+              if (it := self._curves.get(k)) is not None and it.isVisible()]
+        if not rs:
+            return
+        lo = min(r[0] for r in rs)
+        hi = max(r[1] for r in rs)
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            return
+        if hi <= lo:
+            hi = lo + 1.0
+        pad = (hi - lo) * 0.01
+        self._plot.setXRange(lo - pad, hi + pad, padding=0)
+
+    def _set_y_span(self, lo: float, hi: float, pad: float) -> None:
+        """把纵轴定到 [lo, hi]（再按比例留边）。对数轴自己换算成 log10。"""
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            return
+        if self._style.log_y:
+            if hi <= 0:
+                return
+            self._plot.setYRange(float(np.log10(max(lo, hi * 1e-9))),
+                                 float(np.log10(hi)), padding=0)
+            return
+        if hi - lo < 1e-12:
+            lo, hi = lo - 1.0, hi + 1.0
+        d = (hi - lo) * pad
+        self._plot.setYRange(lo - d, hi + d, padding=0)
+
+    def set_empty_y(self) -> None:
+        """空白画布的默认纵轴：上下各留 3%。
+
+        刻度文字是垂直居中画在刻度值上的，范围正好 0..1 时最上（最下）那个
+        数字有一半越过绘图区边缘、被裁掉半截——空白子图看起来像"1 跑出去了"。
+        """
+        self._plot.setYRange(-0.03, 1.03, padding=0)
+
+    def _auto_y(self) -> None:
+        self._refresh_labels()      # 图例跟着可见集合走
+        if not self._curves:
+            self.set_empty_y()
+            return
+        if self._indep_keys and self.apply_indep_axes():
+            return
+        if self._style.log_y:
+            self._plot.enableAutoRange(axis="y")
+            return
+        rs = [r for k, r in self._yrange.items()
+              if (it := self._curves.get(k)) is not None and it.isVisible()]
+        if not rs:
+            # 没有可见曲线（默认全不选就是这种状态）。这里也要显式设范围，
+            # 否则 ViewBox 的 autoRange 还开着，会按隐藏 item 算出 6e+07 那种
+            # 毫无意义的纵轴刻度。
+            self.set_empty_y()
+            return
+        self._set_y_span(min(r[0] for r in rs), max(r[1] for r in rs), 0.04)
+
+    def _arm_yfit(self) -> None:
+        """缩放手一停，按新窗口重算纵轴。"""
+        if self._visible_items():
+            self._yfit_timer.start()
+
+    def fit_y_to_view(self) -> None:
+        """把纵轴对到"当前横轴窗口里真的有数据"的那一段。"""
+        if not self._visible_items():
+            return
+        if self._indep_keys and self.apply_indep_axes(fit_window=True):
+            return
+        (x0, x1), _ = self._plot.vb.viewRange()
+        if not (np.isfinite(x0) and np.isfinite(x1)) or x1 <= x0:
+            return
+        log = bool(self._style.log_y)
+        lo, hi = np.inf, -np.inf
+        for key, _item in self._visible_items():
+            pair = self._data.get(key)
+            if pair is None:
+                continue
+            xs, _raw_y = pair
+            ys = self._disp.get(key, _raw_y)
+            i0, i1 = self._span_in(key, xs, x0, x1)
+            if i1 <= i0:
+                continue
+            seg = ys[i0:i1]
+            if log:
+                seg = seg[seg > 0]
+                if not seg.size:
+                    continue
+            lo = min(lo, float(seg.min()))
+            hi = max(hi, float(seg.max()))
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            return
+        self._set_y_span(lo, hi, 0.06)
+
+    def _span_in(self, key: str, xs: np.ndarray, lo: float, hi: float) -> tuple[int, int]:
+        """[lo, hi] 落在数组里的下标区间（左闭右开）。"""
+        if self._xsorted.get(key):
+            return int(np.searchsorted(xs, lo, "left")), int(np.searchsorted(xs, hi, "right"))
+        idx = np.flatnonzero((xs >= lo) & (xs <= hi))
+        return (int(idx[0]), int(idx[-1]) + 1) if idx.size else (0, 0)
+
+    def auto_range(self) -> None:
+        self._auto_x()
+        self._auto_y()
+
+    # -- 高亮 ----------------------------------------------------------
+    def set_stacked(self, on: bool) -> None:
+        """堆叠时纵轴刻度数字会变成叠加坐标，没有意义：藏掉并改写轴名。"""
+        on = bool(on)
+        if on == self._stacked:
+            return
+        self._stacked = on
+        self._refresh_labels()
+
+    def _ann_at(self, pos):
+        """视口坐标命中的标注（按显示顺序倒序，后加的更靠前）。"""
+        p = self.mapToScene(pos)
+        for entry in reversed(self._ann_items):
+            if entry["group"].sceneBoundingRect().contains(p):
+                return entry
+        return None
+
+    def _select_annotation(self, entry) -> None:
+        if self._selected_ann is entry:
+            return
+        if self._selected_ann is not None:
+            old = self._selected_ann
+            old["label"].border = pg.mkPen(ANN_BORDER, width=1.0)
+            old["label"].fill = _label_brush(245)
+            old["label"].update()
+        self._selected_ann = entry
+        if entry is not None:
+            entry["label"].border = pg.mkPen(ACCENT, width=2.0)
+            entry["label"].fill = _sel_brush(245)
+            entry["label"].update()
+
+    def set_annotation_text(self, entry, text: str) -> None:
+        """改标注文字（双击编辑走这里，测试也可直接调用）。"""
+        text = (text or "").strip()
+        if not text:
+            return
+        entry["ann"].text = text
+        entry["label"].setHtml(self._ann_html(entry["ann"]))
+        owner = getattr(self, "owner_sub", None)
+        if owner is not None:
+            owner.changed.emit()
+
+    def _edit_annotation(self, entry) -> None:
+        w = self.window()
+        if hasattr(w, "_record_undo"):
+            w._record_undo()
+        text, ok = QInputDialog.getText(
+            w, "编辑文字标注", "文字：", text=entry["ann"].text)
+        if ok and text.strip():
+            self.set_annotation_text(entry, text)
+
+    def clear_measure(self) -> None:
+        """清掉测量/峰谷值留下的图元。峰谷值开关复用本方法收尾。"""
+        self._extremes_on = False
+        self._extreme_timer.stop()
+        for item in self._measure_items:
+            try:
+                self._plot.vb.removeItem(item)
+            except RuntimeError:
+                pass
+        self._measure_items = []
+        self._extreme_items = []
+
+    def _visible_range(self) -> tuple[float, float]:
+        (x0, x1), _ = self._plot.vb.viewRange()
+        return float(x0), float(x1)
+
+    def _fmt_x_value(self, v: float) -> str:
+        return _fmt_ab_x(float(v), self._xkind,
+                         _is_bj_time_col(self._xlabel),
+                         bool(getattr(self, "_x_date_only", False)))
+
+    def mark_extremes(self) -> None:
+        """在当前可视 X 范围内标出每条可见曲线的最大/最小值及坐标。"""
+        # 重标先彻底清旧项：既要从画布移除，也要从 _measure_items 摘掉，
+        # 否则缩放式重复标记会让 _measure_items 越攒越多（内存泄漏）。
+        for item in self._extreme_items:
+            try:
+                self._plot.vb.removeItem(item)
+            except RuntimeError:
+                pass
+            if item in self._measure_items:
+                self._measure_items.remove(item)
+        self._extreme_items = []
+        x0, x1 = self._visible_range()
+        lo, hi = (x0, x1) if x0 <= x1 else (x1, x0)
+        xs, ys, brushes = [], [], []
+        labels = []
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            x, y = pair
+            m = (x >= lo) & (x <= hi) & np.isfinite(y)
+            if not m.any():
+                continue
+            for idx, col, tag in ((int(np.nanargmax(np.where(m, y, np.nan))), AB_A, "max"),
+                                  (int(np.nanargmin(np.where(m, y, np.nan))), AB_B, "min")):
+                xv, yv = float(x[idx]), float(y[idx])
+                xs.append(xv)
+                ys.append(yv)
+                brushes.append(pg.mkBrush(col))
+                labels.append((xv, yv, col, tag))
+        if not xs:
+            return
+        dot = pg.ScatterPlotItem(x=xs, y=ys, size=10, symbol="t",
+                                 brush=brushes, pen=pg.mkPen(MARKER_OUTLINE, width=1.0))
+        self._plot.vb.addItem(dot, ignoreBounds=True)
+        self._measure_items.append(dot)
+        self._extreme_items.append(dot)
+        (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
+        xw, yh = max(1e-12, vx1 - vx0), max(1e-12, vy1 - vy0)
+        # 文本与三角标记之间留一点空隙，别让文本框压住箭头。
+        # 方向朝视野内侧（靠近右缘放左边、靠近左边放右边；y 同理）。
+        pad_x, pad_y = xw * 0.015, yh * 0.025
+        for xv, yv, col, tag in labels:
+            left = xv > vx0 + xw * 0.82
+            low = yv > vy0 + yh * 0.82
+            ax, ay = (1 if left else 0), (0 if low else 1)
+            tx = xv - pad_x if left else xv + pad_x
+            ty = yv - pad_y if low else yv + pad_y
+            text = f"{tag} ({self._fmt_x_value(xv)}, {_fmt_value(yv, 2)})"
+            size = max(7, int(round(self.eff_font_pt() - 2)))
+            t = pg.TextItem(
+                html=f"<span style='font-size:{size}pt'>{text}</span>",
+                color=PLOT_FG,
+                anchor=(ax, ay),
+                fill=_label_brush(240),
+                border=pg.mkPen(col, width=1.0))
+            t.setZValue(1000)
+            t.setPos(tx, ty)
+            self._plot.vb.addItem(t, ignoreBounds=True)
+            self._measure_items.append(t)
+            self._extreme_items.append(t)
+
+    def toggle_extremes(self) -> None:
+        """峰谷值开关：已开则清除，否则标出可视范围峰谷并随缩放自动重标。
+
+        右键主菜单「峰谷值」只暴露这一个开关；点一次出标记、再点一次收起。
+        """
+        if self._extremes_on:
+            self.clear_measure()
+        else:
+            self._extremes_on = True
+            self.mark_extremes()
+
+    def _ann_html(self, ann: Annotation) -> str:
+        label = (ann.text or "标注").replace("\n", "<br>")
+        size = max(8, int(round(self.eff_font_pt() - 1)))
+        # 文字色若在当前画布底上读不清（暗色主题里的近黑标注），自动换成前景色
+        return (f"<span style='color:{_readable_ink(ann.color)}; "
+                f"font-size:{size}pt'>{label}</span>")
+
+    def _make_ann_group(self, ann: Annotation):
+        """纯文字标注：画布底色 + 细边框，可拖动。"""
+        text = pg.TextItem("", color=_readable_ink(ann.color), anchor=(0, 0.5),
+                           fill=_label_brush(245),
+                           border=pg.mkPen(ANN_BORDER, width=1.0))
+        text.setHtml(self._ann_html(ann))
+        text.setPos(ann.x, ann.y)
+        text.setZValue(1000)
+        text.setFlag(QGraphicsItem.ItemIsMovable, True)
+        text.setFlag(QGraphicsItem.ItemIsSelectable, True)
+        self._plot.vb.addItem(text, ignoreBounds=True)
+        return text, text
+
+    def add_annotation(self, kind: str = "text", text: str = "",
+                       x: float | None = None, y: float | None = None,
+                       color: str | None = None, angle: float = -45.0,
+                       dx: float | None = None, dy: float | None = None) -> None:
+        """加文字标注；kind 只为兼容旧调用，非 text 一律忽略。"""
+        if kind != "text":
+            return
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        if x is None:
+            x = (x0 + x1) / 2.0
+        if y is None:
+            y = (y0 + y1) / 2.0
+        ann = Annotation("text", text, float(x), float(y),
+                         color or PLOT_FG, float(angle), 0.0, 0.0)
+        group, label = self._make_ann_group(ann)
+        entry = {"ann": ann, "group": group, "label": label}
+        self._ann_items.append(entry)
+        self._select_annotation(entry)
+        self.setFocus()
+
+    def clear_annotations(self) -> None:
+        for entry in self._ann_items:
+            try:
+                self._plot.vb.removeItem(entry["group"])
+            except RuntimeError:
+                pass
+        self._ann_items = []
+        self._selected_ann = None
+
+    def set_annotations(self, states: list[dict] | None) -> None:
+        self.clear_annotations()
+        for d in states or []:
+            if str(d.get("kind", "text")) != "text":
+                continue
+            self.add_annotation("text", str(d.get("text", "")),
+                                float(d.get("x", 0.0)), float(d.get("y", 0.0)),
+                                str(d.get("color", PLOT_FG)))
+
+    def annotation_state(self) -> list[dict]:
+        out: list[dict] = []
+        for entry in self._ann_items:
+            ann, group = entry["ann"], entry["group"]
+            try:
+                pt = self._plot.vb.mapSceneToView(group.scenePos())
+                x, y = float(pt.x()), float(pt.y())
+            except RuntimeError:
+                x, y = ann.x, ann.y
+            out.append({"kind": "text", "text": ann.text,
+                        "x": x, "y": y, "color": ann.color})
+        return out
+
+    # -- 时间点标记（全区共享的时刻竖线）---------------------------------
+    # 时间点竖线颜色来自主题（模块级 EVENT_COLOR），切主题时随全局名更新
+
+    def clear_events(self) -> None:
+        for entry in self._event_items:
+            # 线/交点圆点在 PlotItem 里（数据坐标）；名字块、时刻块挂在 scene 上
+            # （贴像素位置）；读数框在 ViewBox 里（贴曲线交点，与 A-B 的 A 一致）。
+            for item in (entry.get("line"), entry.get("dots")):
+                if item is None:
+                    continue
+                try:
+                    self.removeItem(item)
+                except RuntimeError:
+                    pass
+            for item in (entry.get("label"), entry.get("axis")):
+                if item is None:
+                    continue
+                try:
+                    self.scene().removeItem(item)
+                except RuntimeError:
+                    pass
+            for item in entry.get("readings") or []:
+                try:
+                    self.removeItem(item)
+                except RuntimeError:
+                    pass
+        self._event_items = []
+
+    def set_events(self, states: list[dict] | None) -> None:
+        """按状态重建时间点标记。
+
+        两种形态，读数与时刻的样式都照着 A-B 游标的 A 来：
+        - 常规（默认）：虚线 + 曲线交点圆点 + 贴点读数框 + 轴刻度行时刻块 +
+          顶部名字块；读数关掉时只留线、圆点与时刻块。
+        - `simple=True`（简化）：不画整条线、不画轴下时刻块与顶部名字块，只在
+          曲线交点留圆点，读数框换成三行——名称 / X: … / Y: …。简化形态也能
+          关读数，关掉后就只剩交点圆点。
+
+        每条时间点的开关缺省都按"显示"处理，旧工程不需要迁移；`name` 为空时不
+        写名字（简化形态里退成曲线名，免得第一行空着）。
+
+        拖动走 sigPositionChanged → event_dragged 广播到全区；_event_sync
+        防止广播回来时再次触发（与 A/B 竖线同一套路）。
+        """
+        self.clear_events()
+        for idx, d in enumerate(states or []):
+            try:
+                x = float(d.get("x"))
+            except (TypeError, ValueError):
+                continue
+            if not np.isfinite(x):
+                continue
+            name = str(d.get("name", ""))
+            color = str(d.get("color") or EVENT_COLOR)
+            simple = bool(d.get("simple", False))
+            # 读数开关独立生效：简化形态也能关（关掉后只剩交点圆点）
+            show_readings = bool(d.get("readings", True))
+            lw = self._vline_lw()
+            line = pg.InfiniteLine(
+                pos=x, angle=90, movable=True,
+                pen=pg.mkPen(color, width=lw, dash=[9, 6]),
+                hoverPen=pg.mkPen(color, width=lw * 1.8, dash=[9, 6]))
+            line.setZValue(24)
+            if simple:
+                # 平时完全透明、悬停才浮出虚线：画面干净，但命中区域仍在线上
+                pen_c = QColor(color)
+                pen_c.setAlpha(0)
+                line.setPen(pg.mkPen(pen_c, width=lw, dash=[9, 6]))
+                hover_c = QColor(color)
+                hover_c.setAlpha(150)
+                line.setHoverPen(pg.mkPen(hover_c, width=lw, dash=[9, 6]))
+            self.addItem(line, ignoreBounds=True)
+            line.sigPositionChanged.connect(
+                lambda _ln, k=idx: self._on_event_line_moved(k))
+            line.sigClicked.connect(
+                lambda _ln, _ev, k=idx: self._on_event_line_clicked(k))
+
+            # 曲线交点圆点：和 A-B 的 A 一样，在时间点处每条曲线上打一个实心点
+            dots = pg.ScatterPlotItem(size=7, symbol="o")
+            dots.setZValue(26)
+            self.addItem(dots, ignoreBounds=True)
+
+            size = max(8, self.eff_font_pt() - 1)
+            txt = pg.TextItem(
+                "", anchor=(0, 0), fill=_label_brush(235),
+                border=pg.mkPen(color, width=1.0))
+            txt.setHtml(
+                f"<span style='color:{color};font-size:{size}pt'>"
+                f"{_html_escape(name)}</span>")
+            txt.setZValue(1001)
+            txt.setVisible(bool(name) and not simple)
+            self.scene().addItem(txt)
+
+            # 曲线读数：与 A-B 的 A 同一套取点逻辑，每条可见曲线一个小方框
+            readings: list[pg.TextItem] = []
+            if show_readings:
+                readings = [self._event_reading_item(key, simple)
+                            for key, _px, _py in self.ab_points_at(x)]
+            # 时刻块只挂在轴刻度行；简化形态的时刻写在读数框里
+            ax = None if simple else self._event_axis_text(self._ab_fmt_x(x))
+            entry = {"line": line, "dots": dots, "label": txt, "axis": ax,
+                     "readings": readings, "name": name, "x": x, "color": color,
+                     "simple": simple, "show_readings": show_readings}
+            self._event_items.append(entry)
+            self._refresh_event_readings(entry)
+            self._place_event_column(entry)
+            self._place_event_axis(entry)
+        self._place_event_columns()
+
+    def _event_reading_item(self, key: str, simple: bool = False) -> pg.TextItem:
+        """时间点处的读数小框（底色/边框与 A-B 的 A 读数框一样，字用曲线自己的颜色）。"""
+        color = self._color.get(key, PALETTE[0])
+        size = max(7, self.eff_font_pt() - 1)
+        t = pg.TextItem(
+            html=f"<span style='font-size:{size}pt; color:{color}'></span>",
+            anchor=(0, 0.5) if simple else (1, 0.5),
+            fill=_label_brush(235),
+            border=pg.mkPen(color, width=1.0))
+        t.setZValue(27)
+        self.addItem(t, ignoreBounds=True)
+        return t
+
+    def _refresh_event_readings(self, entry: dict) -> None:
+        """重算时间点处的交点圆点与读数框（文本与位置都随视野/数据走）。
+
+        常规形态照抄 A-B 的 A：读数框贴在曲线交点旁，靠边时自动翻到另一侧；
+        简化形态换成三行——名称 / X: … / Y: …，框里自带时刻，所以不再
+        单独画轴下的时刻块。
+        """
+        x = float(entry.get("x", 0.0))
+        pairs = self.ab_points_at(x)
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        span = max(1e-12, x1 - x0)
+        vspan = max(1e-12, y1 - y0)
+        simple = bool(entry.get("simple", False))
+        dots = entry.get("dots")
+        if dots is not None:
+            xs, ys, brushes = [], [], []
+            for key, px, py in pairs:
+                xs.append(px)
+                ys.append(self.disp_y(key, px, py))
+                brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+            dots.setData(x=xs, y=ys, brush=brushes,
+                         pen=pg.mkPen(MARKER_OUTLINE, width=1.2))
+            dots.setVisible(bool(xs))
+        items = entry.get("readings") or []
+        if not entry.get("show_readings") or len(items) != len(pairs):
+            # 曲线集合刚变过（增删/显隐），等 _sync_events_here 重建，别硬配
+            return
+        size = max(7, self.eff_font_pt() - 1)
+        name = str(entry.get("name", ""))
+        x_txt = self._ab_fmt_x(x)
+        for item, (key, px, py) in zip(items, pairs):
+            color = self._color.get(key, PALETTE[0])
+            dy = self.disp_y(key, px, py)
+            fy = (dy - y0) / vspan
+            fx = (px - x0) / span
+            if simple:
+                head = name or self._meta.get(key, (key, ""))[0]
+                lines = [head, f"X: {x_txt}", f"Y: {_fmt_label(py)}"]
+            else:
+                lines = [_fmt_label(py)]
+            # 文本没变就不重设 HTML：平移/缩放时每帧重建 QTextDocument 太费
+            if item.toPlainText() != "\n".join(lines):
+                item.setHtml("<br>".join(
+                    f"<span style='font-size:{size}pt; color:{color}'>"
+                    f"{_html_escape(t)}</span>" for t in lines))
+            if simple:
+                # 贴点右侧；靠右边缘翻到左边，靠上下边缘时让框挂在点另一侧
+                side = 1.0 if fx > 0.9 else 0.0
+                ay = 0.0 if fy > 0.88 else (1.0 if fy < 0.12 else 0.5)
+                item.setAnchor((side, ay))
+                item.setPos(px + (-span * 0.008 if side else span * 0.008),
+                            dy + (-vspan * 0.02 if fy > 0.88 else 0.0))
+            else:
+                ay = 0.0 if fy > 0.9 else (1.0 if fy < 0.16 else 0.5)
+                item.setAnchor((1.0, ay))
+                item.setPos(px - span * 0.006,
+                            dy + (vspan * 0.05 if fy < 0.16 else 0.0))
+            item.setVisible(True)
+
+    def _event_axis_text(self, text: str) -> pg.TextItem:
+        """贴横轴刻度行的时刻块（与 A-B 的 A 时刻块同一位置、同一样式）。"""
+        size = max(7, self.eff_font_pt() - 1)
+        t = pg.TextItem(
+            html=f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>{text}</span>",
+            anchor=(0.5, 0.0), fill=_alpha_brush(AXIS_CHIP_BG, 245))
+        t.setZValue(60)
+        self.scene().addItem(t)
+        return t
+
+    def _place_event_column(self, entry: dict) -> None:
+        """顶部名字块贴绘图区左上角，跟着竖线的像素位置走。
+
+        用 scene 坐标而不是数据坐标：文字高度是像素，缩放时不会跟着拉长。
+        简化形态不画名字块——名字并进了读数框第一行。
+        """
+        label = entry.get("label")
+        if label is None:
+            return
+        show = bool(entry.get("name")) and not entry.get("simple")
+        label.setVisible(show)
+        if not show:
+            return
+        rect = self._plot.vb.sceneBoundingRect()
+        p = self._plot.vb.mapViewToScene(QPointF(float(entry.get("x", 0.0)), 0.0))
+        label.setPos(p.x() + 9, rect.top() + 3)
+
+    def _place_event_axis(self, entry: dict) -> None:
+        """时刻块贴横轴刻度行（与 A-B 的 A 时刻块同一位置）。"""
+        ax = entry.get("axis")
+        if ax is None:
+            return
+        (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
+        p = self._plot.vb.mapViewToScene(
+            QPointF(float(entry.get("x", 0.0)), float(y0)))
+        ax.setPos(p.x(), p.y() + 2)
+
+    def _place_event_columns(self) -> None:
+        for entry in self._event_items:
+            self._place_event_column(entry)
+            self._place_event_axis(entry)
+
+    def _move_event_line(self, index: int, x: float) -> None:
+        """就地移动某条时间点竖线（不重建 item）。
+
+        拖动时必须走这里：若重建竖线，正在被鼠标 grab 的那条会被
+        removeItem，grab 立刻断掉，后续 mouseMove 全部落空——表现为
+        "拖一下就卡住"。A/B 竖线也是这个套路（只 setPos，不重建）。
+        """
+        if not (0 <= index < len(self._event_items)) or not np.isfinite(x):
+            return
+        entry = self._event_items[index]
+        self._event_sync = True
+        try:
+            entry["line"].setPos(float(x))
+            entry["x"] = float(x)
+        finally:
+            self._event_sync = False
+        # 时刻块文本随位置变（只有真的变了才重排，省得拖动时每帧闪）
+        ax = entry.get("axis")
+        if ax is not None:
+            new_text = self._ab_fmt_x(float(x))
+            if ax.toPlainText() != new_text:
+                self._event_axis_set_text(ax, new_text)
+        self._refresh_event_readings(entry)
+        self._place_event_column(entry)
+        self._place_event_axis(entry)
+
+    def _event_axis_set_text(self, item: pg.TextItem, text: str) -> None:
+        size = max(7, self.eff_font_pt() - 1)
+        item.setHtml(
+            f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>{text}</span>")
+
+    def _on_event_line_moved(self, index: int) -> None:
+        if getattr(self, "_event_sync", False):
+            return
+        if not (0 <= index < len(self._event_items)):
+            return
+        entry = self._event_items[index]
+        x = float(entry["line"].value())
+        if not np.isfinite(x):
+            return
+        # 拖动期间收掉悬停十字线与读数：不然两套竖线/读数叠在一起
+        self._event_dragging = True
+        self._event_drag_timer.start()
+        self._hide_cursor()
+        self._selected_event = index
+        self._last_touch = "event"
+        entry["x"] = x
+        ax = entry.get("axis")
+        if ax is not None:
+            new_text = self._ab_fmt_x(x)
+            if ax.toPlainText() != new_text:
+                self._event_axis_set_text(ax, new_text)
+        self._refresh_event_readings(entry)
+        self._place_event_column(entry)
+        self._place_event_axis(entry)
+        self._selected_event = index
+        self.event_dragged.emit(self, index, x)
+
+    def _on_event_line_clicked(self, index: int) -> None:
+        """点中时间点竖线 → 记为当前时间点，左右方向键即可微调。"""
+        self._selected_event = index
+        self._last_touch = "event"
+        if 0 <= index < len(self._event_items):
+            self.event_selected.emit(self, index)
+
+    def _refresh_event_label_y(self) -> None:
+        """缩放/平移后重排：名字块、轴下时刻块、交点圆点与读数框。"""
+        if not self._event_items:
+            return
+        for entry in self._event_items:
+            self._place_event_column(entry)
+            self._place_event_axis(entry)
+            self._refresh_event_readings(entry)
+
+    def delete_selected_annotation(self) -> None:
+        entry = getattr(self, "_selected_ann", None)
+        if entry is None:
+            return
+        win = self.window()
+        if hasattr(win, "_record_undo"):
+            win._record_undo()
+        try:
+            self._plot.vb.removeItem(entry["group"])
+        except RuntimeError:
+            pass
+        if entry in self._ann_items:
+            self._ann_items.remove(entry)
+        self._selected_ann = None
+        owner = getattr(self, "owner_sub", None)
+        if owner is not None:
+            owner.changed.emit()
+
+    def keyPressEvent(self, ev) -> None:      # noqa: N802
+        if ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self._selected_ann is not None:
+            self.delete_selected_annotation()
+            ev.accept()
+            return
+        if ev.key() in (Qt.Key_Left, Qt.Key_Right):
+            direction = -1 if ev.key() == Qt.Key_Left else 1
+            area = getattr(getattr(self, "owner_sub", None), "owner_area", None)
+            target = self._arrow_target()
+            if area is not None and target is not None:
+                kind, which = target
+                if kind == "event":
+                    if area.move_event_key(direction, int(which)):
+                        ev.accept()
+                        return
+                elif area.ab_on:
+                    # Shift 仍按老习惯改成微调 B
+                    which = "b" if ev.modifiers() & Qt.ShiftModifier else str(which)
+                    area.move_ab_key(direction, which)
+                    ev.accept()
+                    return
+        super().keyPressEvent(ev)
+
+    def mousePressEvent(self, ev) -> None:    # noqa: N802
+        self.setFocus()
+        pos = ev.position().toPoint()
+        entry = self._ann_at(pos)
+        if entry is not None and ev.button() == Qt.LeftButton:
+            self._select_annotation(entry)
+            p = self.mapToScene(pos)
+            self._ann_drag = entry
+            self._ann_drag_off = p - entry["group"].scenePos()
+            ev.accept()
+            return
+        self._select_annotation(None)
+        super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev) -> None:     # noqa: N802
+        if self._ann_drag is not None and self._ann_drag_off is not None:
+            group = self._ann_drag["group"]
+            target = self.mapToScene(ev.position().toPoint()) - self._ann_drag_off
+            # setPos 用的是父坐标；ViewBox 的 childGroup 不是场景坐标，
+            # 直接塞场景坐标会让 y 方向翻转/贴底。
+            parent = group.parentItem()
+            group.setPos(parent.mapFromScene(target) if parent is not None else target)
+            ev.accept()
+            return
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        if self._ann_drag is not None:
+            entry = self._ann_drag
+            pt = self._plot.vb.mapSceneToView(entry["group"].scenePos())
+            entry["ann"].x, entry["ann"].y = float(pt.x()), float(pt.y())
+            self._ann_drag = None
+            self._ann_drag_off = None
+            owner = getattr(self, "owner_sub", None)
+            if owner is not None:
+                owner.changed.emit()
+            ev.accept()
+            return
+        super().mouseReleaseEvent(ev)
+
+    def mouseDoubleClickEvent(self, ev) -> None:      # noqa: N802
+        entry = self._ann_at(ev.position().toPoint())
+        if entry is not None:
+            self._ann_drag = None
+            self._select_annotation(entry)
+            self._edit_annotation(entry)
+            ev.accept()
+            return
+        super().mouseDoubleClickEvent(ev)
+
+    def set_highlight(self, key: str | None) -> None:
+        """提亮一条、压暗其余。几十条曲线同图时靠这个看清单条。"""
+        self._highlight = key
+        self._apply_pens()
+
+    def mark_at_time(self, tval: float) -> None:
+        """在"时间 tval"对应的一行上打点（自定义横轴 / 兄弟子图的移动点）。"""
+        xs, ys, brushes = [], [], []
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            tarr = self._tseries.get(key)
+            if tarr is None or tarr.size != pair[0].size:
+                continue
+            m = np.isfinite(tarr)
+            if not m.any():
+                continue
+            idx = np.flatnonzero(m)
+            tv = tarr[idx]
+            j = int(np.searchsorted(tv, tval))
+            j = min(max(j, 0), tv.size - 1)
+            if j > 0 and abs(tv[j - 1] - tval) < abs(tv[j] - tval):
+                j -= 1
+            row = int(idx[j])
+            xs.append(float(pair[0][row]))
+            ys.append(self.disp_y(key, pair[0][row], float(pair[1][row])))
+            brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+        self._markdot.setData(x=xs, y=ys, brush=brushes,
+                              pen=pg.mkPen(PLOT_BG, width=1.2))
+        self._markdot.setVisible(bool(xs))
+
+    def clear_mark(self) -> None:
+        if getattr(self, "_markdot", None) is not None:
+            self._markdot.setVisible(False)
+
+    def mark_time_series(self, ts: dict[str, np.ndarray]) -> None:
+        """每条曲线对应的"时间列"数组（和 _data 里的行一一对应），打点用。"""
+        self._tseries = dict(ts)
+
+    # -- 光标 ----------------------------------------------------------
+    def _hide_cursor(self) -> None:
+        for item in (self._vline, self._dots):
+            item.setVisible(False)
+        self.clear_mark()
+        for lab in getattr(self, "_hover_labels", {}).values():
+            lab.setVisible(False)
+
+    def show_guide(self, x: float | None) -> None:
+        """兄弟子图的参考线；None 表示隐藏。"""
+        if x is None or not np.isfinite(x):
+            self._guide.setVisible(False)
+            return
+        self._guide.setPos(float(x))
+        self._guide.setVisible(True)
+
+    # -- A/B 区间标记 ---------------------------------------------------
+    # A/B 的颜色来自主题（模块级 AB_A / AB_B），切主题时随全局名一起更新
+
+    def _ensure_ab(self) -> None:
+        """懒建 A/B 标记：时间轴上是两条可拖动竖线，其它轴上换成两个点。"""
+        if self._ab_a is not None:
+            return
+        for which, color in (("a", AB_A), ("b", AB_B)):
+            # 实线：MATLAB 的区间标尺就是实线，虚线在密集振荡的数据上会被
+            # 看成"数据本身的走势"
+            line = pg.InfiniteLine(
+                angle=90, movable=True,
+                pen=pg.mkPen(color, width=1.2, style=Qt.SolidLine),
+                hoverPen=pg.mkPen(color, width=2.4),
+            )
+            line.setZValue(25)
+            line.setVisible(False)
+            self.addItem(line, ignoreBounds=True)
+            line.sigPositionChanged.connect(lambda _ln, w=which: self._on_ab_move(w))
+            setattr(self, f"_ab_{which}", line)
+        # 非时间轴上的"对应数据点"（圆点，颜色随曲线）
+        self._ab_marks = pg.ScatterPlotItem(size=9, symbol="o")
+        self._ab_marks.setZValue(26)
+        self._ab_marks.setVisible(False)
+        self.addItem(self._ab_marks, ignoreBounds=True)
+        # 竖线与曲线的交点圆点（MATLAB 那样：点上打一个标记）
+        # 拖竖线期间要屏蔽"鼠标悬停读数"，否则两套竖线/读数糊在一起
+        self._ab_dragging = False
+        self._ab_drag_timer = QTimer(self)
+        self._ab_drag_timer.setSingleShot(True)
+        self._ab_drag_timer.setInterval(250)
+        self._ab_drag_timer.timeout.connect(lambda: setattr(self, "_ab_dragging", False))
+        self._ab_dots = pg.ScatterPlotItem(size=7, symbol="o")
+        self._ab_dots.setZValue(26)
+        self._ab_dots.setVisible(False)
+        self.addItem(self._ab_dots, ignoreBounds=True)
+        self._ab_texts: list[pg.TextItem] = []
+
+    def _update_ab_cursor(self, pos) -> None:
+        """鼠标靠近 A/B 或时间点竖线时换成左右双箭头：提示"这里可以拖"。
+
+        同时记下悬停的是哪条线——方向键优先递给它，这样不用先拖一下才能微调。
+        """
+        scene_pos = self.mapToScene(pos.toPoint())
+        (x0, x1), (y0, _y1) = self._plot.vb.viewRange()
+        if x1 <= x0:
+            self._hover_ab = None
+            self._hover_event = None
+            self.unsetCursor()
+            return
+        near_ab: str | None = None
+        near_ev: int | None = None
+        # A/B 游标线（开启且可见才算）
+        if self._ab_on and self._ab_a is not None and self._ab_a.isVisible():
+            for which, line in (("a", self._ab_a), ("b", self._ab_b)):
+                if line is None or not line.isVisible():
+                    continue
+                p = self._plot.vb.mapViewToScene(QPointF(float(line.value()), y0))
+                if abs(p.x() - scene_pos.x()) <= 6:
+                    near_ab = which
+                    break
+        # 时间点竖线（全区共享，各格都画）
+        if near_ab is None:
+            for i, entry in enumerate(self._event_items):
+                line = entry.get("line")
+                if line is None or not line.isVisible():
+                    continue
+                p = self._plot.vb.mapViewToScene(
+                    QPointF(float(line.value()), y0))
+                if abs(p.x() - scene_pos.x()) <= 6:
+                    near_ev = i
+                    break
+        self._hover_ab = near_ab
+        self._hover_event = near_ev
+        if near_ab is not None:
+            self._ab_last = near_ab
+            self._last_touch = "ab"
+        elif near_ev is not None:
+            self._selected_event = near_ev
+            self._last_touch = "event"
+        if near_ab is not None or near_ev is not None:
+            self.setCursor(Qt.SplitHCursor)
+            # 只有拖过竖线画布才有焦点，悬停后按方向键才"能生效"；
+            # 悬停到竖线上就顺手把焦点收过来，免得按了没反应。
+            if not self.hasFocus():
+                self.setFocus(Qt.MouseFocusReason)
+        else:
+            self.unsetCursor()
+
+    def _arrow_target(self) -> tuple[str, str | int] | None:
+        """左右方向键该递给谁：悬停的线 → 最后动过的那一类 → A/B。"""
+        if self._hover_event is not None:
+            return ("event", self._hover_event)
+        if self._hover_ab is not None:
+            return ("ab", self._hover_ab)
+        if self._last_touch == "event" and self._selected_event is not None:
+            return ("event", self._selected_event)
+        return ("ab", getattr(self, "_ab_last", "a"))
+
+    def _on_ab_move(self, which: str) -> None:
+        if self._ab_sync:
+            return
+        line = self._ab_a if which == "a" else self._ab_b
+        if line is None or not line.isVisible():
+            return
+        self._ab_last = which
+        self._last_touch = "ab"
+        # 拖动期间把悬停竖线/读数收掉（它们会跟游标线抢画面）
+        self._ab_dragging = True
+        self._ab_drag_timer.start()
+        self._hide_cursor()
+        self.ab_dragged.emit(self, which, float(line.value()))
+
+    def set_ab_pos(self, a: float, b: float) -> None:
+        """程序性定位（含开启时自动定位、拖动后同步到兄弟子图）。"""
+        self._ensure_ab()
+        self._ab_mode = "two"
+        self._ab_sync = True
+        try:
+            self._ab_a.setPos(float(a))
+            self._ab_b.setPos(float(b))
+        finally:
+            self._ab_sync = False
+        self._ab_on = True
+        self._refresh_ab_marks()
+
+    def hide_ab(self) -> None:
+        self._ab_on = False
+        for line in (self._ab_a, self._ab_b):
+            if line is not None:
+                line.setVisible(False)
+        if self._ab_marks is not None:
+            self._ab_marks.setVisible(False)
+        if getattr(self, "_ab_dots", None) is not None:
+            self._ab_dots.setVisible(False)
+        self._clear_ab_texts()
+
+    def ab_values(self) -> tuple[float, float] | None:
+        if self._ab_a is None or not self._ab_on:
+            return None
+        return float(self._ab_a.value()), float(self._ab_b.value())
+
+    def _ab_fmt_x(self, x: float) -> str:
+        """横轴刻度式的时间/数值文本（贴在轴下方，和刻度数字同一观感）。"""
+        if self._xkind == "time":
+            if _is_bj_time_col(self._xlabel):
+                return _fmt_clock(x)
+            if self._x_date_only:
+                return datetime.fromtimestamp(float(x), tz=timezone.utc).strftime("%Y-%m-%d")
+            return _fmt_axis_time(x)
+        if self._xkind == "value":
+            return _fmt_value(x, 2)
+        return f"#{int(round(x))}"
+
+    def ab_readings_at(self, x: float) -> list[tuple[str, float]]:
+        """竖线处的各曲线读数（取最近点，与十字光标同一套逻辑）。"""
+        out: list[tuple[str, float]] = []
+        for key, _px, py in self.ab_points_at(x):
+            name, tag = self._meta.get(key, (key, ""))
+            out.append((f"{tag}/{name}" if tag else name, py))
+        return out
+
+    def ab_points_at(self, x: float) -> list[tuple[str, float, float]]:
+        """竖线附近每条曲线的最近点：(key, 该点的 x, 该点的 y)。"""
+        out: list[tuple[str, float, float]] = []
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            xs, ys = pair
+            i = _nearest_index(xs, x, sorted_ok=self._xsorted.get(key))
+            out.append((key, float(xs[i]), float(ys[i])))
+        return out
+
+    def _ab_text_item(self, text: str, color: str, anchor=(0, 0.5),
+                      fill=None, border=None, z: float = 27) -> pg.TextItem:
+        """图画区里的 AB 小字（读数方框）。"""
+        size = max(7, self.eff_font_pt() - 1)
+        t = pg.TextItem(
+            html=f"<span style='font-size:{size}pt; color:{color}'>{text}</span>",
+            anchor=anchor, fill=fill, border=border)
+        t.setZValue(z)
+        self.addItem(t, ignoreBounds=True)
+        self._ab_texts.append(t)
+        return t
+
+    def _ab_axis_text(self, text: str, fill, color: str | None = None) -> pg.TextItem:
+        """贴在横轴刻度行的小方块（时间/间隔）。"""
+        size = max(7, self.eff_font_pt() - 1)
+        ink = color or AXIS_CHIP_FG
+        t = pg.TextItem(
+            html=f"<span style='font-size:{size}pt; color:{ink}'>{text}</span>",
+            anchor=(0.5, 0.0), fill=fill)
+        t.setZValue(60)
+        self.scene().addItem(t)
+        self._ab_axis_texts.append(t)
+        return t
+
+    def _place_ab_axis_texts(self) -> None:
+        """把轴下小方块对齐到刻度行（数据 x → 场景 x，轴线上方几像素）。"""
+        if not getattr(self, "_ab_axis_pos", None):
+            return
+        (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
+        for t, xv in self._ab_axis_pos:
+            p = self._plot.vb.mapViewToScene(QPointF(float(xv), float(y0)))
+            t.setPos(p.x(), p.y() + 2)
+
+    def _clear_ab_texts(self) -> None:
+        for t in getattr(self, "_ab_texts", []):
+            self.removeItem(t)
+        self._ab_texts = []
+        for t in getattr(self, "_ab_axis_texts", []):
+            try:
+                self.scene().removeItem(t)
+            except RuntimeError:
+                pass
+        self._ab_axis_texts = []
+        self._ab_axis_pos = []
+
+    def set_ab_points(self, points: list[tuple[float, float, str]]) -> None:
+        """非时间横轴用的"对应数据点"：(x, y, 颜色)。"""
+        self._ab_points = list(points or [])
+        if self._ab_on:
+            self._refresh_ab_marks()
+
+    def _ab_is_time_axis(self) -> bool:
+        """横轴是不是"时间"：日期列算，SysTime/时间 这类秒数数值列也算。"""
+        return self._xkind == "time" or (self._xkind == "value"
+                                         and _timeish(self._xlabel))
+
+    def _refresh_ab_marks(self) -> None:
+        """按横轴类型重建 A/B 标记。"""
+        if not self._ab_on or self._ab_a is None:
+            return
+        self._clear_ab_texts()
+        a = float(self._ab_a.value())
+        b = float(self._ab_b.value())
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        span = max(1e-12, x1 - x0)
+        vspan = max(1e-12, y1 - y0)
+        time_axis = self._ab_is_time_axis()
+        self._ab_a.setVisible(time_axis)
+        self._ab_b.setVisible(time_axis)
+        self._ab_dots.setVisible(False)
+
+        if time_axis:
+            self._ab_marks.setVisible(False)
+            dots: list[tuple[float, float, str]] = []
+            # A 的读数在线左侧、B 的在线右侧（按用户要求固定，不再自动翻边）
+            for x, side in ((a, 1.0), (b, 0.0)):
+                for key, px, py in self.ab_points_at(x):
+                    color = self._color.get(key, PALETTE[0])
+                    dy = self.disp_y(key, px, py)
+                    dots.append((px, dy, color))
+                    fy = (dy - y0) / vspan
+                    ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.16 else 0.5)
+                    r = self._ab_text_item(
+                        _fmt_label(py), color, anchor=(side, ax_y),
+                        fill=_label_brush(235),
+                        border=pg.mkPen(color, width=1.0), z=27)
+                    off = -span * 0.006 if side else span * 0.006
+                    r.setPos(px + off, dy + (vspan * 0.05 if fy < 0.16 else 0.0))
+            if dots:
+                self._ab_dots.setData(
+                    x=[d[0] for d in dots], y=[d[1] for d in dots],
+                    brush=[pg.mkBrush(d[2]) for d in dots],
+                    pen=pg.mkPen(MARKER_OUTLINE, width=1.2),
+                )
+            self._ab_dots.setVisible(bool(dots))
+            # 轴刻度行：A、B 的时间块，中间夹一个"间隔"块
+            style = _alpha_brush(AXIS_CHIP_BG, 245)
+            for x in (a, b):
+                self._ab_axis_pos.append((self._ab_axis_text(self._ab_fmt_x(x), style), x))
+            # 中间写区间长度：只要数字（"间隔"两字省掉），三块允许叠在一起
+            mid = (a + b) / 2.0
+            span_txt = (_fmt_ab_span(b - a, self._xkind) if self._xkind == "time"
+                        else _fmt_value(b - a, 2))
+            self._ab_axis_pos.append((self._ab_axis_text(span_txt, style), mid))
+            self._place_ab_axis_texts()
+        else:
+            # 非时间横轴：不画竖线，只把 A/B 对应的数据点标出来
+            self._ab_marks.setVisible(True)
+            pts = list(self._ab_points)
+            if pts:
+                self._ab_marks.setData(
+                    x=[p[0] for p in pts],
+                    y=[p[1] for p in pts],
+                    brush=[pg.mkBrush(p[2]) for p in pts],
+                    pen=pg.mkPen(MARKER_OUTLINE, width=1.2),
+                )
+            else:
+                self._ab_marks.setData(x=[], y=[])
+
+    def _on_ab_view_change(self, *_a) -> None:
+        """纵轴范围变了：轴下的时间标签要跟着贴到新的轴线上。"""
+        if self._event_items:
+            self._refresh_event_label_y()
+        if not getattr(self, "_ab_on", False):
+            return
+        self._ab_view_timer.start()
+
+    def _on_mouse_moved(self, pos) -> None:
+        """十字光标与读数。鼠标事件本身走 viewport 的事件过滤器。"""
+        now = time.monotonic()
+        if len(self._curves) > 30 and now - self._hover_last < 0.012:
+            return
+        self._hover_last = now
+        if getattr(self, "_ab_dragging", False) or getattr(
+                self, "_event_dragging", False):
+            self._hide_cursor()
+            return
+        if not self._curves or not self._plot.sceneBoundingRect().contains(pos):
+            self._hide_cursor()
+            self.hovered.emit(self, float("nan"), {})
+            return
+
+        pt = self._plot.vb.mapSceneToView(pos)
+        xd = float(pt.x())
+
+        values: dict[str, float] = {}
+        xs, ys, brushes = [], [], []
+        # #9：一次鼠标移动里每条曲线的最近点/显示 y 只算一次。原先这里和
+        # _sync_hover_labels 各查一遍最近点、disp_y 内部还查一遍（共三遍），
+        # 曲线多时是热路径。near 把结果带给标签同步，消除重复查找。
+        near: dict[str, tuple[float, float, float]] = {}   # key -> (px, raw_py, py)
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None:
+                continue
+            xd_arr, yd_arr = pair
+            if xd_arr.size == 0:
+                continue
+            i = _nearest_index(xd_arr, xd, sorted_ok=self._xsorted.get(key))
+            px, yd = float(xd_arr[i]), float(yd_arr[i])   # yd 是原始工程值
+            py = self.disp_y(key, px, yd)
+            near[key] = (px, yd, py)
+            name, tag = self._meta.get(key, (key, ""))
+            values[f"{tag}/{name}" if tag else name] = yd
+            xs.append(px)
+            ys.append(py)
+            brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+
+        self._vline.setPos(xd)
+        self._vline.setVisible(True)
+        self._dots.setData(x=xs, y=ys, brush=brushes)
+        self._dots.setVisible(bool(xs))
+        self._sync_hover_labels(xd, near)
+        self.hovered.emit(self, xd, values)
+
+    def _sync_hover_labels(self, xd: float,
+                           near: dict[str, tuple[float, float, float]]) -> None:
+        """鼠标处的读数：和 A 游标同样的白底彩框，跟着曲线走、移开就隐藏。
+
+        near 由 _on_mouse_moved 传入（key -> px, raw_py, py），避免重复求最近点。
+        """
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        span = max(1e-12, x1 - x0)
+        vspan = max(1e-12, y1 - y0)
+        seen: set[str] = set()
+        for key, (px, raw_py, py) in near.items():
+            color = self._color.get(key, PALETTE[0])
+            lab = self._hover_labels.get(key)
+            if lab is None:
+                lab = pg.TextItem("", anchor=(0, 0.5),
+                                  fill=_label_brush(235),
+                                  border=pg.mkPen(color, width=1.0))
+                lab.setZValue(29)
+                self.addItem(lab, ignoreBounds=True)
+                self._hover_labels[key] = lab
+            size = max(7, self.eff_font_pt() - 1)
+            lab.setHtml(f"<span style='font-size:{size}pt; color:{color}'>"
+                        f"{_fmt_label(raw_py)}</span>")
+            fy = (py - y0) / vspan
+            fx = (px - x0) / span
+            ax_x = 1.0 if fx > 0.9 else 0.0
+            ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.1 else 0.5)
+            lab.setAnchor((ax_x, ax_y))
+            lab.setPos(px + (-span * 0.006 if ax_x else span * 0.006),
+                       py + (vspan * 0.045 if fy < 0.1 else 0.0))
+            lab.setVisible(True)
+            seen.add(key)
+        for key, lab in self._hover_labels.items():
+            if key not in seen:
+                lab.setVisible(False)
