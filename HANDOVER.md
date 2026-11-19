@@ -1480,4 +1480,4 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 
 **验证/状态**：selftest 995 → 999（第 71 段 4 条：对话框零残留/表头英文化/列名不误翻/侧栏可拖动），全过；源码 ruff 全绿；版本 1.2.14 → 1.2.15（APP_VERSION + version_info.txt + README/HANDOVER 同步）。**按用户要求本次暂不打包**，产物仍是 v1.2.14。
 
-**v1.2.15 补充（同版本，工作区树提示）**：用户再反馈工作区树 tooltip 与"列数统计"（点数范围）英文态仍是中文。根因：`QTreeWidgetItem`/`QTableWidgetItem` **不是 QObject**，不在 `findChildren` 树里，其 text/tooltip 是载入数据后动态设的，retranslate_tree 覆盖不到。修复：`retranslate_tree` 对 `QTreeWidget`/`QTableWidget` 显式递归其 item，text 用 exact_only（数据列名已被 `_PROTECTED` 保护不误翻）、tooltip 用子串翻译。文件树所有 file/dir 的"双击进入/修改时间"提示、工作区组的"X 轴/右键可改"、曲线的"N 点，范围"均英文化；数据列名（日期/高度/温度）保持原样。selftest 999→1001（第71段加 2 条 item tooltip 断言）。仍未打包。
+**v1.2.15 补充（同版本，工作区树提示）**：用户再反馈工作区树 tooltip 与"列数统计"（点数范围）英文态仍是中文。根因：`QTreeWidgetItem`/`QTableWidgetItem` **不是 QObject**，不在 `findChildren` 树里，其 text/tooltip 是载入数据后动态设的，retranslate_tree 覆盖不到。修复：`retranslate_tree` 对 `QTreeWidget`/`QTableWidget` 显式递归其 item，text 用 exact_only（数据列名已被 `_PROTECTED` 保护不误翻）、tooltip 用子串翻译。文件树所有 file/dir 的"双击进入/修改时间"提示、工作区组的"X 轴/右键可改"、曲线的"N 点，范围"均英文化；数据列名（日期/高度/温度）保持原样。selftest 999→1002（第71段加 2 条 item tooltip 断言 + 折叠按钮动态文本；_toggle_fold_all 的 setText 也补 i18n.t）。仍未打包。

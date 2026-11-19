@@ -12256,7 +12256,9 @@ class MainWindow(QMainWindow):
     def _toggle_fold_all(self) -> None:
         """一键折叠 / 展开工作区里所有文件分组。"""
         self._ws_folded = not self._ws_folded
-        self.btn_fold.setText("全部展开" if self._ws_folded else "全部折叠")
+        # 动态设的文本要过 i18n.t()：否则 Show 过滤器之后才触发的折叠切换
+        # 会把按钮文字写回中文，英文态残留（同树 item tooltip 的成因）。
+        self.btn_fold.setText(i18n.t("全部展开" if self._ws_folded else "全部折叠"))
         for i in range(self.tree.topLevelItemCount()):
             self.tree.topLevelItem(i).setExpanded(not self._ws_folded)
 

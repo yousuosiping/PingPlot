@@ -6318,6 +6318,12 @@ try:
               _w71.tree.topLevelItem(0).child(0).text(0) == "SysTime"
               or _w71.tree.topLevelItem(0).child(0).text(0) in _data_texts71,
               _w71.tree.topLevelItem(0).child(0).text(0))
+        # 折叠按钮是载入后动态设文本：切英文再点折叠不能写回中文
+        _w71._toggle_fold_all()
+        app.processEvents()
+        check("工作区折叠按钮动态文本随语言（Expand all）",
+              not _han71.search(_w71.btn_fold.text()),
+              _w71.btn_fold.text())
 
         _cfg71.close()
         _w71.close()
