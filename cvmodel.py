@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
+import cvi18n as i18n
 import cvtheme
 from cvdata import (STREAM_MIN_BYTES, _as_float, _finalize_table,
                     _looks_monotonic, _numeric_column, _parse_time,
@@ -88,16 +89,18 @@ class PlotStyle:
 
 
 # ---------------------------------------------------------------- 标记与列定义
+# (词表 key, 内部值)：内部值是 pyqtgraph symbol，存进工程文件、永不翻译。
+# key 逐个显式写而不是拼 "mk."+内部值——"+" 这类符号拼不进合法的词表键名。
 MARKER_STYLES = (
-    ("空心圆", "o_open"),
-    ("实心圆", "o"),
-    ("方块", "s"),
-    ("三角", "t"),
-    ("菱形", "d"),
-    ("叉", "x"),
-    ("十字", "+"),
+    ("mk.o_open", "o_open"),
+    ("mk.o", "o"),
+    ("mk.s", "s"),
+    ("mk.t", "t"),
+    ("mk.d", "d"),
+    ("mk.x", "x"),
+    ("mk.plus", "+"),
 )
-MARK_UNSET = "（自动）"          # 下拉里"交给自动分配"那一项
+MARK_UNSET = "mk.auto"          # 下拉里"交给自动分配"那一项的 key
 # 当前可视范围里超过这么多采样点，标记就画不成"点"、只会连成一条粗带，
 # 索性直接不显示（见 open_style_dialog）。只数**当前横轴窗口里**的点，
 # 不数全量数据——十万行的曲线缩到一小段，照样只有几百个点。
@@ -129,17 +132,19 @@ def _next_free_mark(used) -> str:
     return _MARK_CYCLE[len(used) % len(_MARK_CYCLE)]
 
 # ---------------------------------------------------------------- A/B 统计列
+# (词表 key, 内部值)。第一项是界面表头的 key；导出 CSV/Excel 时用
+# cvstrings.zh(key) 取固定中文——导出的是数据产物，不随界面语言变。
 AB_COLUMNS = (
-    ("子图", "sub"), ("曲线", "name"),
-    ("起点", "t0"), ("终点", "t1"), ("间隔", "span"),
-    ("数据量", "n"), ("初值", "y0"), ("终值", "y1"),
-    ("增量", "delta"),
-    ("峰值", "vmax"), ("谷值", "vmin"),
-    ("峰值点", "vmax_x"), ("谷值点", "vmin_x"),
-    ("均值", "mean"), ("中位数", "median"), ("标准差", "std"),
-    ("峰峰值", "p2p"), ("斜率", "slope"),
-    ("RMSE", "rmse"),
-    ("主频", "fdom"), ("积分", "integ"),
+    ("ab.sub", "sub"), ("ab.name", "name"),
+    ("ab.t0", "t0"), ("ab.t1", "t1"), ("ab.span", "span"),
+    ("ab.n", "n"), ("ab.y0", "y0"), ("ab.y1", "y1"),
+    ("ab.delta", "delta"),
+    ("ab.vmax", "vmax"), ("ab.vmin", "vmin"),
+    ("ab.vmax_x", "vmax_x"), ("ab.vmin_x", "vmin_x"),
+    ("ab.mean", "mean"), ("ab.median", "median"), ("ab.std", "std"),
+    ("ab.p2p", "p2p"), ("ab.slope", "slope"),
+    ("ab.rmse", "rmse"),
+    ("ab.fdom", "fdom"), ("ab.integ", "integ"),
 )
 
 
@@ -517,12 +522,14 @@ def x_date_only(g: Group, idx: int | None) -> bool:
 def x_values(g: Group, idx: int | None) -> tuple[np.ndarray, str, str]:
     """取某一列的 X 值，返回 (数组, kind, 轴标签)。"""
     if idx is None:
-        return np.arange(g.rows, dtype=np.float64), "index", "序号"
+        return (np.arange(g.rows, dtype=np.float64), "index",
+                i18n.tr("x.index_label"))
     if idx in g.times:
         return g.times[idx], "time", g.header[idx]
     a = g.num[idx]
     if a is None:
-        return np.arange(g.rows, dtype=np.float64), "index", "序号"
+        return (np.arange(g.rows, dtype=np.float64), "index",
+                i18n.tr("x.index_label"))
     name = g.header[idx] if idx < len(g.header) else ""
     if _is_bj_time_col(name):
         # 北京时间列不要求单调：打包时刻跨零点会从 235959 跳回 000001，
@@ -562,8 +569,10 @@ def group_x_choices(g: Group) -> list[tuple[str, str]]:
     """工作区里"统一横轴"可选的值：(显示名, 选择值)。"""
     # 叫"该文件默认横轴"而不是"时间列"：文件若指定过统一横轴，"" 解析出来
     # 就是那一列，不一定是时间列。
-    out: list[tuple[str, str]] = [("自动（该文件默认横轴）", X_AUTO),
-                                  ("序号（行号）", X_INDEX)]
+    # 这个函数产出的是"给人看的选项"，所以这里直接把 key 翻成文本；
+    # 需要随语言实时刷新的调用方（更改曲线窗的横轴下拉）另行按 key 绑定。
+    out: list[tuple[str, str]] = [(i18n.tr("x.auto"), X_AUTO),
+                                  (i18n.tr("x.index"), X_INDEX)]
     out.extend((n, n) for _i, n in g.x_any)
     return out
 
@@ -573,9 +582,12 @@ def group_x_label(g: Group) -> str:
     sel = getattr(g, "x_col", X_AUTO)
     if not sel:
         _, kind, label = x_values(g, g.x_idx)
-        return f"自动：{label}" + ("（北京时间）" if kind == "time" and _is_bj_time_col(label) else "")
+        text = i18n.tr("x.auto_prefix", label=label)
+        if kind == "time" and _is_bj_time_col(label):
+            text += i18n.tr("x.bj_suffix")
+        return text
     if sel == X_INDEX:
-        return "序号"
+        return i18n.tr("x.index_label")
     return sel
 
 

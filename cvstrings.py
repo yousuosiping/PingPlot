@@ -496,12 +496,69 @@ _RAW: dict[str, tuple[str, str]] = {
         "这一屏不画标记，缩放到点数少于该值时自动恢复",
         "About {n} points in view, over the {max} limit: markers are hidden "
         "on this screen and return once you zoom below that count"),
+
+    # ---- P3-1 基础词表：线型 / 标记形状 / A-B 列 / 横轴
+    # 这几张表（LINE_STYLES、MARKER_STYLES、AB_COLUMNS）第二列都是内部值，
+    # 写进工程文件与导出、参与逻辑判断；第一列从此只是词表 key。
+    "ls.solid": ("实线", "Solid"),
+    "ls.dash": ("虚线", "Dashed"),
+    "ls.dot": ("点线", "Dotted"),
+    "ls.dashdot": ("点划线", "Dash-dot"),
+    "ls.dashdotdot": ("双点划线", "Dash-dot-dot"),
+    "mk.o_open": ("空心圆", "Open circle"),
+    "mk.o": ("实心圆", "Filled circle"),
+    "mk.s": ("方块", "Square"),
+    "mk.t": ("三角", "Triangle"),
+    "mk.d": ("菱形", "Diamond"),
+    "mk.x": ("叉", "Cross"),
+    "mk.plus": ("十字", "Plus"),
+    "mk.auto": ("（自动）", "(Auto)"),
+    "ab.sub": ("子图", "Subplot"),
+    "ab.name": ("曲线", "Curve"),
+    "ab.t0": ("起点", "From"),
+    "ab.t1": ("终点", "To"),
+    "ab.span": ("间隔", "Interval"),
+    "ab.n": ("数据量", "Count"),
+    "ab.y0": ("初值", "Initial"),
+    "ab.y1": ("终值", "Final"),
+    "ab.delta": ("增量", "Delta"),
+    "ab.vmax": ("峰值", "Peak"),
+    "ab.vmin": ("谷值", "Valley"),
+    "ab.vmax_x": ("峰值点", "Peak point"),
+    "ab.vmin_x": ("谷值点", "Valley point"),
+    "ab.mean": ("均值", "Mean"),
+    "ab.median": ("中位数", "Median"),
+    "ab.std": ("标准差", "Std dev"),
+    "ab.p2p": ("峰峰值", "Peak-to-peak"),
+    "ab.slope": ("斜率", "Slope"),
+    "ab.rmse": ("RMSE", "RMSE"),        # 缩写两边一致，但留在表里便于统一替换口径
+    "ab.fdom": ("主频", "Dominant freq"),
+    "ab.integ": ("积分", "Integral"),
+    "x.auto": ("自动（该文件默认横轴）", "Auto (file default X)"),
+    "x.index": ("序号（行号）", "Index (row no.)"),
+    "x.index_label": ("序号", "No."),
+    "x.auto_prefix": ("自动：{label}", "Auto: {label}"),
+    "x.bj_suffix": ("（北京时间）", "(Beijing time)"),
+    # 导出表里那一列的前缀，导出恒用中文（见 zh()）
+    "exp.bookmark": ("书签", "Bookmark"),
+    "x.time": ("时间", "Time"),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}
 
 LANGS = ("zh", "en")
 DEFAULT_LANG = "zh"
+
+
+def zh(key: str, **kw: object) -> str:
+    """取固定中文，不看当前语言。
+
+    导出用：导出的 CSV/Excel 是拿去和别人对齐的**数据产物**，不该因为界面
+    语言变了就换一套表头——和"列名不随语言变"是同一个道理。界面文本仍走
+    cvi18n.tr()，两者互不影响。
+    """
+    ent = TEXT.get(key)
+    return (ent.zh if ent else key).format(**kw)
 
 
 def keys() -> list[str]:

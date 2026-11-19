@@ -32,9 +32,9 @@ import cvstrings
 from cvexpr import _eval_derived
 from cvdata import COLUMN_PICK_THRESHOLD
 from cvformat import _fmt_value
-from cvmodel import (MARK_POINT_MAX, MARK_UNSET, MARKER_STYLES, Group,
-                     PlotStyle, Series, _MARK_CYCLE, _mark_parts,
-                     _next_free_mark, group_x_choices)
+from cvmodel import (MARK_POINT_MAX, MARK_UNSET, MARKER_STYLES, X_AUTO,
+                     X_INDEX, Group, PlotStyle, Series, _MARK_CYCLE,
+                     _mark_parts, _next_free_mark, group_x_choices)
 from cvui import (GRID_CHOICES, LINE_STYLES, TICK_CHOICES, _LS2QT,
                   _ok_cancel, _preset_colors)
 
@@ -373,11 +373,11 @@ class CurveStyleDialog(QDialog):
 
         row = QHBoxLayout()
         row.setSpacing(6)
-        for text, key in LINE_STYLES:
+        for s_key, key in LINE_STYLES:
             b = QPushButton()
             b.setFixedSize(54, 28)
             b.setCursor(Qt.PointingHandCursor)
-            b.setToolTip(text)
+            i18n.set_text(b, s_key, slot="tooltip")
             b.setIcon(_line_icon(key))
             b.setIconSize(QSize(44, 14))
             b.clicked.connect(lambda _c=False, k=key: self._set_lstyle(k))
@@ -393,11 +393,11 @@ class CurveStyleDialog(QDialog):
 
         mrow = QHBoxLayout()
         mrow.setSpacing(6)
-        for text, key in MARKER_STYLES:
+        for s_key, key in MARKER_STYLES:
             b = QPushButton()
             b.setFixedSize(40, 28)
             b.setCursor(Qt.PointingHandCursor)
-            b.setToolTip(text)
+            i18n.set_text(b, s_key, slot="tooltip")
             b.setIcon(_mark_icon(key))
             b.setIconSize(QSize(28, 16))
             b.clicked.connect(lambda _c=False, k=key: self._set_mark(k))
@@ -1865,8 +1865,9 @@ class CurveConfigDialog(QDialog):
         entry["btn"] = btn
 
         lcombo = QComboBox()
-        for text, val in LINE_STYLES:
-            lcombo.addItem(text, val)
+        for _i, (_k, val) in enumerate(LINE_STYLES):
+            lcombo.addItem("", val)
+            i18n.set_text(lcombo, _k, slot=f"item:{_i}")
         lcombo.setCurrentIndex(max(0, lcombo.findData(s.lstyle)))
         lcombo.currentIndexChanged.connect(
             lambda _i, e=entry, c=lcombo: e.update(lstyle=c.currentData()))
@@ -1875,9 +1876,11 @@ class CurveConfigDialog(QDialog):
         entry["lcombo"] = lcombo
 
         mcombo = QComboBox()
-        mcombo.addItem(MARK_UNSET, "")
-        for text, mkey in MARKER_STYLES:
-            mcombo.addItem(_mark_icon(mkey), text, mkey)
+        mcombo.addItem("", "")
+        i18n.set_text(mcombo, MARK_UNSET, slot="item:0")
+        for _i, (_k, mkey) in enumerate(MARKER_STYLES, start=1):
+            mcombo.addItem(_mark_icon(mkey), "", mkey)
+            i18n.set_text(mcombo, _k, slot=f"item:{_i}")
         mcombo.setCurrentIndex(max(0, mcombo.findData(s.mark or "")))
         i18n.set_text(mcombo, "tip.cc.row_mark", slot="tooltip")
         mcombo.currentIndexChanged.connect(
@@ -1944,6 +1947,12 @@ class CurveConfigDialog(QDialog):
         i18n.set_text(xcombo, "cc.follow", slot="item:0")
         for text, val in group_x_choices(g):
             xcombo.addItem(text, val)
+            # 前两项是固定选项（自动 / 序号），补绑 key 才能在切语言时刷新；
+            # 其余项是列名（数据），永远不翻
+            if val == X_AUTO:
+                i18n.set_text(xcombo, "x.auto", slot=f"item:{xcombo.count() - 1}")
+            elif val == X_INDEX:
+                i18n.set_text(xcombo, "x.index", slot=f"item:{xcombo.count() - 1}")
         xi = 0 if s.xsel is None else xcombo.findData(s.xsel)
         xcombo.setCurrentIndex(xi if xi >= 0 else 0)
         xcombo.blockSignals(False)

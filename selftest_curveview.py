@@ -31,6 +31,7 @@ import cvplot as cvp
 import cvtree as cvt
 import cvexport as cve
 import cvproject as cvj
+import cvstrings
 
 # 自测里不要弹“保存/恢复”框，也不写 recovery 文件
 cv.ASK_BEFORE_CLOSE = False
@@ -2126,7 +2127,7 @@ try:
     check("主频数值正确（≈0.159 Hz）",
           r_roll_f is not None and abs(r_roll_f["fdom"] - 0.159) < 0.03,
           str(r_roll_f["fdom"]) if r_roll_f else "")
-    heads18 = [c for c, _ in cv.AB_COLUMNS]
+    heads18 = [i18n.tr(c) for c, _ in cv.AB_COLUMNS]
     check("表头含主频、无平均间隔", "主频" in heads18 and "平均间隔" not in heads18,
           str(heads18))
     a18._emit_ab_stats()
@@ -2339,7 +2340,8 @@ try:
     with open(csv22, encoding="utf-8-sig") as f:
         lines22 = f.read().strip().splitlines()
     check("CSV 表头与表格列一致",
-          lines22[0].split(",") == [c for c, _ in cv.AB_COLUMNS], lines22[0][:60])
+          lines22[0].split(",") == [cvstrings.zh(c) for c, _ in cv.AB_COLUMNS],
+          lines22[0][:60])
     check("CSV 行数 = 统计行数 + 表头",
           len(lines22) == w23.ab_table.rowCount() + 1,
           f"{len(lines22)} vs {w23.ab_table.rowCount() + 1}")
@@ -7586,6 +7588,72 @@ try:
 finally:
     i18n.LANG = _orig_lang83
     cvd.MARK_POINT_MAX = _orig_max83
+
+print("\n=== 84. i18n P3：基础词表（线型/标记/A-B 列/横轴）===")
+_orig_lang84 = i18n.LANG
+try:
+    import inspect
+    i18n.LANG = "zh"
+    # 三张表的第一列从此只是词表 key：表里不该再有中文，否则英文态漏翻
+    check("线型/标记/A-B 列三张表本身无中文残留",
+          not any(any("\u4e00" <= c <= "\u9fff" for c in k)
+                  for t in (cv.LINE_STYLES, cv.MARKER_STYLES, cv.AB_COLUMNS)
+                  for k, _v in t)
+          and all(k in cvstrings.TEXT
+                  for t in (cv.LINE_STYLES, cv.MARKER_STYLES, cv.AB_COLUMNS)
+                  for k, _v in t), "")
+    check("A-B 表头按 key 渲染成中文（21 列）",
+          [i18n.tr(k) for k, _ in cv.AB_COLUMNS][:5]
+          == ["子图", "曲线", "起点", "终点", "间隔"]
+          and len(cv.AB_COLUMNS) == 21, str([i18n.tr(k) for k, _ in cv.AB_COLUMNS][:5]))
+
+    # 导出的表格是拿去和别人对齐的数据产物，表头必须与界面语言解耦。
+    # 这条是结构断言：导出路径里出现 i18n.tr 就说明有人把界面文案接进来了。
+    for _fn84 in ("export_ab_stats", "export_report", "write_data_csv"):
+        _src84 = inspect.getsource(getattr(cve.ExportMixin, _fn84))
+        check(f"导出 {_fn84} 的表头用固定中文、不跟界面语言",
+              "cvstrings.zh(" in _src84 and "i18n.tr(" not in _src84, "")
+
+    # 下拉：文本来自词表，值仍是内部值
+    _csd84 = cv.CurveStyleDialog("Alt", "#123456", "dash")
+    try:
+        _tips84 = [b.toolTip() for b in _csd84.findChildren(_QPB79)]
+        check("曲线样式窗：线型按钮 tooltip 由 key 渲染",
+              "实线" in _tips84 and "虚线" in _tips84, str(_tips84[:3]))
+        i18n.retranslate_keys(_csd84)
+        i18n.LANG = "en"
+        i18n.retranslate_keys(_csd84)
+        _tips84e = [b.toolTip() for b in _csd84.findChildren(_QPB79)]
+        check("曲线样式窗切英文：线型/标记按钮 tooltip 都变",
+              "Solid" in _tips84e and "Dashed" in _tips84e
+              and "Open circle" in _tips84e, str(_tips84e[:3]))
+    finally:
+        _csd84.deleteLater()
+    i18n.LANG = "zh"        # 上面切过英文，横轴选项要按中文断言
+
+    # 横轴选择：前两项跟着语言变，列名项（数据）不动
+    _g84 = cv.Group(uid="g84", path="/tmp/a84.csv", short="a84",
+                    header=["T", "Alt"], num=[np.arange(3.0), np.arange(3.0)],
+                    rows=3, x_any=[(0, "T"), (1, "Alt")], x_idx=0,
+                    x_kind="value", x_label="T")
+    check("统一横轴选项：前两项按 key 翻译，列名项原样",
+          [t for t, _v in cv.group_x_choices(_g84)]
+          == ["自动（该文件默认横轴）", "序号（行号）", "T", "Alt"], "")
+    check("统一横轴标签：自动时带列名、序号时按 key",
+          cv.group_x_label(_g84) == "自动：T", cv.group_x_label(_g84))
+    _g84.x_col = cv.X_INDEX
+    i18n.LANG = "zh"
+    _lbl84zh = cv.group_x_label(_g84)
+    i18n.LANG = "en"
+    _lbl84en = cv.group_x_label(_g84)
+    check("统一横轴标签随语言切换（序号 / No.）",
+          _lbl84zh == "序号" and _lbl84en == "No.", f"{_lbl84zh} / {_lbl84en}")
+    # 序号轴标签同时是图上轴标题；不许有裸 "序号" 绕开词表
+    check("序号轴的轴标签走词表",
+          cv.x_values(_g84, None)[2] == i18n.tr("x.index_label"),
+          cv.x_values(_g84, None)[2])
+finally:
+    i18n.LANG = _orig_lang84
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

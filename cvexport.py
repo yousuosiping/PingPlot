@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
 
 import csv as csvmod
 
+import cvstrings
 import cvtheme
 import cvxlsx
 from cvdialogs import ExportDataDialog
@@ -130,12 +131,13 @@ class ExportMixin:
             old = (a.ab_on, a.ab_mode, a.ab_a, a.ab_b)
             rows: list[list] = []
             if a.ab_on and a.ab_mode == "two":
-                rows = [[c for c, _ in AB_COLUMNS]] + [
+                rows = [[cvstrings.zh(c) for c, _ in AB_COLUMNS]] + [
                     self._ab_row_values(d) for d in a._ab_rows()]
             if rows:
                 name = f"AB_{ai}_{a.area_name}"[:31]
                 sheets.append((name, rows))
-            bm_rows = [["书签", *[c for c, _ in AB_COLUMNS]]]
+            bm_rows = [[cvstrings.zh("exp.bookmark"),
+                        *[cvstrings.zh(c) for c, _ in AB_COLUMNS]]]
             for bm in a.ab_bookmarks:
                 try:
                     a.ab_a, a.ab_b = float(bm["a"]), float(bm["b"])
@@ -177,7 +179,7 @@ class ExportMixin:
         try:
             with open(path, "w", encoding="utf-8-sig", newline="") as f:
                 w = csvmod.writer(f)
-                w.writerow([c for c, _ in AB_COLUMNS])
+                w.writerow([cvstrings.zh(c) for c, _ in AB_COLUMNS])
                 for d in rows:
                     bj = bool(d.get("bj"))
                     donly = bool(d.get("date_only"))
@@ -316,7 +318,8 @@ class ExportMixin:
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             w = csvmod.writer(f)
             base_s, base_x, _base_y = data[0]
-            w.writerow([base_s["xlabel"] or "时间"]
+            # 没设轴标题时兜底"时间"：导出文件的表头恒中文，不跟界面语言
+            w.writerow([base_s["xlabel"] or cvstrings.zh("x.time")]
                        + [s["label"] for s, _x, _y in data])
             interp: list[np.ndarray] = []
             for s, x, y in data:

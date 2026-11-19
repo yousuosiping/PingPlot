@@ -1313,7 +1313,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         lay.addLayout(head)
 
         self.ab_table = QTableWidget(0, len(AB_COLUMNS))
-        self.ab_table.setHorizontalHeaderLabels([i18n.t(c) for c, _ in AB_COLUMNS])
+        self.ab_table.setHorizontalHeaderLabels([i18n.tr(c) for c, _ in AB_COLUMNS])
         self.ab_table.verticalHeader().setVisible(False)
         self.ab_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.ab_table.setAlternatingRowColors(True)

@@ -58,12 +58,13 @@ refresh_tokens()
 cvtheme.add_refresher(refresh_tokens)
 
 # 曲线线型（显示名, 内部名）与 Qt 画笔的映射
+# (词表 key, 内部值)：内部值是 Qt 线型的分派键，写进工程文件、永不翻译。
 LINE_STYLES = (
-    ("实线", "solid"),
-    ("虚线", "dash"),
-    ("点线", "dot"),
-    ("点划线", "dashdot"),
-    ("双点划线", "dashdotdot"),
+    ("ls.solid", "solid"),
+    ("ls.dash", "dash"),
+    ("ls.dot", "dot"),
+    ("ls.dashdot", "dashdot"),
+    ("ls.dashdotdot", "dashdotdot"),
 )
 _LS2QT = {
     "solid": Qt.SolidLine, "dash": Qt.DashLine, "dot": Qt.DotLine,
