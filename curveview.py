@@ -20,6 +20,7 @@ import itertools
 import cvstats
 import cvxlsx
 import cvprocess
+import cvconfig
 import cvi18n as i18n
 from cvstream import (decode_bytes as _decode_bytes,
                       split_line as _split_line,
@@ -34,7 +35,6 @@ import math
 import os
 import re
 import sys
-import tempfile
 import unicodedata
 import zlib
 from dataclasses import asdict, dataclass, field, fields, replace
@@ -233,15 +233,13 @@ def _remove_recovery() -> None:
 
 
 def _recovery_path() -> str:
-    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
-    return os.path.join(base, "curveview", "recovery.json")
+    return cvconfig.recovery_path()
 
 
 # ---------------------------------------------------------------- 界面偏好
 def _settings_path() -> str:
     """界面偏好（主题等）存放位置：和崩溃恢复文件同一个目录，不进注册表。"""
-    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
-    return os.path.join(base, "curveview", "settings.json")
+    return cvconfig.settings_path()
 
 
 def load_settings() -> dict:
@@ -499,6 +497,40 @@ def _fmt_ab_x(v: float, kind: str, bj: bool = False,
     if kind == "value":
         return _fmt_value(v, 2)
     return f"#{int(round(v))}"
+
+
+def _ab_field(d: dict, key: str, *, for_excel: bool,
+              kind: str, bj: bool, donly: bool):
+    """按 AB_COLUMNS 的单个 key 从统计字典取一个字段。
+
+    两处调用（Excel 导出 / 表格填充）原先各手写 21 字段，字段顺序与格式化
+    容易漂移（优化项 #7）。这里统一字段取值规则，同时保留两条路径既有的
+    None 语义差异：Excel 路径数值列保留原值/None，表格路径 None 显示 "—"、
+    数值列格式化为字符串。时间列两条路径都走同一格式化器。
+    """
+    v = d.get(key)
+    # 时间与间隔列：两条路径都格式化为字符串；None 时 Excel 给 None、表格给 "—"
+    if key == "t0":
+        return _fmt_ab_x(d["t0"], kind, bj, donly)
+    if key in ("t1", "vmax_x", "vmin_x"):
+        if for_excel:
+            return (_fmt_ab_x(v, kind, bj, donly)
+                    if v is not None else None)
+        return "—" if v is None else _fmt_ab_x(v, kind, bj, donly)
+    if key == "span":
+        return (_fmt_ab_span(d["span"], kind) if d.get("span") is not None
+                else (None if for_excel else "—"))
+    # sub/name：文本原样
+    if key in ("sub", "name"):
+        return v
+    # 数值列
+    if v is None:
+        return None if for_excel else "—"
+    if key == "n":
+        return v if for_excel else _fmt_count(v)
+    if key == "fdom":
+        return v if for_excel else _fmt_stat(v) + " Hz"
+    return v if for_excel else _fmt_stat(v)
 
 
 # 北京时间（UTC+8，无夏令时）。只用于"北京时间列当横轴"这一种情况。
@@ -11386,21 +11418,9 @@ class MainWindow(QMainWindow):
         """AB 统计字典 → Excel 行（时间列保持可读字符串，数值列保留数字）。"""
         bj = bool(d.get("bj"))
         donly = bool(d.get("date_only"))
-        return [
-            d.get("sub"), d.get("name"),
-            _fmt_ab_x(d["t0"], d["xkind"], bj, donly),
-            _fmt_ab_x(d["t1"], d["xkind"], bj, donly),
-            _fmt_ab_span(d["span"], d["xkind"]),
-            d.get("n"), d.get("y0"), d.get("y1"), d.get("delta"),
-            d.get("vmax"), d.get("vmin"),
-            (_fmt_ab_x(d["vmax_x"], d["xkind"], bj, donly)
-             if d.get("vmax_x") is not None else None),
-            (_fmt_ab_x(d["vmin_x"], d["xkind"], bj, donly)
-             if d.get("vmin_x") is not None else None),
-            d.get("mean"), d.get("median"),
-            d.get("std"), d.get("p2p"), d.get("slope"), d.get("rmse"),
-            d.get("fdom"), d.get("integ"),
-        ]
+        kind = d["xkind"]
+        return [_ab_field(d, key, for_excel=True, kind=kind, bj=bj, donly=donly)
+                for _title, key in AB_COLUMNS]
 
     def export_report(self, path: str | None = None) -> str | None:
         """一键统计报告：汇总 + 每区 AB 统计 + 区间书签，写入 .xlsx。"""
@@ -11508,35 +11528,14 @@ class MainWindow(QMainWindow):
         self._ab_rows_cache = list(rows)
         t = self.ab_table
         t.setRowCount(len(rows))
-        def cell(v, fmt):
-            return "—" if v is None else fmt(v)
         for r, d in enumerate(rows):
             kind = d["xkind"]
             bj = bool(d.get("bj"))
             donly = bool(d.get("date_only"))
             texts = {
-                "sub": str(d["sub"]), "name": str(d["name"]),
-                "t0": _fmt_ab_x(d["t0"], kind, bj, donly),
-                "t1": cell(d["t1"], lambda v: _fmt_ab_x(v, kind, bj, donly)),
-                "span": cell(d["span"], lambda v: _fmt_ab_span(v, kind)),
-                "n": cell(d["n"], _fmt_count),
-                "y0": cell(d["y0"], _fmt_stat),
-                "y1": cell(d["y1"], _fmt_stat),
-                "delta": cell(d.get("delta"), _fmt_stat),
-                "vmax": cell(d["vmax"], _fmt_stat),
-                "vmin": cell(d["vmin"], _fmt_stat),
-                "vmax_x": cell(d.get("vmax_x"),
-                               lambda v: _fmt_ab_x(v, kind, bj, donly)),
-                "vmin_x": cell(d.get("vmin_x"),
-                               lambda v: _fmt_ab_x(v, kind, bj, donly)),
-                "mean": cell(d["mean"], _fmt_stat),
-                "median": cell(d.get("median"), _fmt_stat),
-                "std": cell(d["std"], _fmt_stat),
-                "p2p": cell(d.get("p2p"), _fmt_stat),
-                "slope": cell(d.get("slope"), _fmt_stat),
-                "rmse": cell(d.get("rmse"), _fmt_stat),
-                "fdom": cell(d.get("fdom"), lambda v: _fmt_stat(v) + " Hz"),
-                "integ": cell(d["integ"], _fmt_stat),
+                key: str(_ab_field(d, key, for_excel=False,
+                                   kind=kind, bj=bj, donly=donly))
+                for _title, key in AB_COLUMNS
             }
             for c, (_title, key) in enumerate(AB_COLUMNS):
                 item = QTableWidgetItem(texts[key])

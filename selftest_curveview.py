@@ -6026,6 +6026,44 @@ try:
 finally:
     shutil.rmtree(_root68, ignore_errors=True)
 
+# ---------------------------------------------------------------- 68a. v1.2.17：配置路径下沉 + A/B 字段抽取
+print("\n=== 68a. 配置路径单一来源 + A/B 统计行字段抽取（#6/#7） ===")
+try:
+    import cvconfig as _cfgmod
+    check("#6 三处 settings_path 同源",
+          cv._settings_path() == _cfgmod.settings_path() == i18n._settings_path(),
+          "")
+    check("#6 recovery_path 同源",
+          cv._recovery_path() == _cfgmod.recovery_path(), "")
+    _ab_d = {
+        "sub": "区1", "name": "Alt", "xkind": "time", "bj": False,
+        "date_only": False, "t0": 1754400000.0, "t1": 1754400060.5,
+        "span": 60.5, "n": 120, "y0": 1400.1, "y1": 1450.9,
+        "delta": 50.8, "vmax": 1460.0, "vmin": 1390.0,
+        "vmax_x": 1754400030.0, "vmin_x": 1754400010.0,
+        "mean": 1425.5, "median": 1426.0, "std": 18.3, "p2p": 70.0,
+        "slope": 0.84, "rmse": 12.1, "fdom": 2.5, "integ": 85000.0,
+    }
+    _ab_excel = cv.MainWindow._ab_row_values(_ab_d)
+    check("#7 A/B 行字段数=AB_COLUMNS", len(_ab_excel) == len(cv.AB_COLUMNS), "")
+    check("#7 时间列格式化一致", _ab_excel[2] == "13:20:00.00"
+          and _ab_excel[11] == "13:20:30.00", str(_ab_excel[2]))
+    check("#7 Excel 数值列保留原值", _ab_excel[5] == 120 and _ab_excel[19] == 2.5,
+          str(_ab_excel[5]))
+    _ab_text = {k: str(cv._ab_field(_ab_d, k, for_excel=False, kind="time",
+                                    bj=False, donly=False))
+                for _t, k in cv.AB_COLUMNS}
+    check("#7 表格列全为字符串", all(isinstance(v, str) for v in _ab_text.values()), "")
+    check("#7 fdom 带 Hz 后缀", _ab_text["fdom"] == "2.5 Hz", _ab_text["fdom"])
+    _ab_d2 = dict(_ab_d); _ab_d2.update(vmax_x=None, delta=None)
+    check("#7 Excel None 保持 None", cv.MainWindow._ab_row_values(_ab_d2)[11] is None
+          and cv.MainWindow._ab_row_values(_ab_d2)[8] is None, "")
+    check("#7 表格 None 显示破折号",
+          str(cv._ab_field(_ab_d2, "delta", for_excel=False, kind="time",
+                           bj=False, donly=False)) == "—", "")
+except Exception as _e68a:
+    check("68a 段无异常", False, repr(_e68a))
+
 # ---------------------------------------------------------------- 69. v106：中英文切换
 print("\n=== 69. v106：中英文切换（集中词典 / 即时生效 / 数据不误翻） ===")
 _i18n_root69 = tempfile.mkdtemp(prefix="i18n69_")

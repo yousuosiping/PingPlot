@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
+import cvconfig
 from typing import Any
 
 # ---------------------------------------------------------------- 语言状态
@@ -456,8 +456,7 @@ def _ensure_keys() -> list[str]:
 
 
 def _settings_path() -> str:
-    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
-    return os.path.join(base, "curveview", "settings.json")
+    return cvconfig.settings_path()
 
 
 def init_from_settings() -> str:
