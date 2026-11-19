@@ -2,9 +2,9 @@
 
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.2.16**（源码版本；**尚未打包**，已发布产物仍是 1.2.14）
-> 分支：**`refactor/optimize`**（`f757be4`），**未合并到 `main`**（main 停在 `582457c` = 1.2.16 修 bug 那次）
-> 自测：**1199 条 PASS / 87 节**（`QT_QPA_PLATFORM=offscreen`）
-> 模块：`curveview.py` 2302 行 + 22 个 `cv*.py` 模块（合计 25368 行，含自测 7889）
+> 分支：**`refactor/optimize`**（`83667fc`），**未合并到 `main`**（main 停在 `582457c` = 1.2.16 修 bug 那次）
+> 自测：**1201 条 PASS / 87 节**（`QT_QPA_PLATFORM=offscreen`）
+> 模块：`curveview.py` 2302 行 + 22 个 `cv*.py` 模块（合计 25531 行，含自测 7930）
 > 最后更新：**2026-11-19**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
@@ -15,8 +15,8 @@
 
 ### 当前状态
 
-- 工作树在 **`refactor/optimize`**，比 `main` 多 **33 个提交**：阶段 A–D 架构重构（`b80a9f4`…`bd8f7b9`）+ i18n 稳定 key 迁移 P0–P3-3（`73abae1`…`cd4fe7b`）。**`main` 未合并**，因为它还没验收过。
-- 自测基线：**1199 PASS / 87 节 / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`，约 40 秒）。
+- 工作树在 **`refactor/optimize`**，比 `main` 多 **34 个提交**：阶段 A–D 架构重构（`b80a9f4`…`bd8f7b9`）+ i18n 稳定 key 迁移 P0–P3-4（`73abae1`…`83667fc`）。**`main` 未合并**，因为它还没验收过。
+- 自测基线：**1201 PASS / 87 节 / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`，约 40 秒）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在；CI lint 已覆盖**全部 23 个生产模块**。
 - **未打包**：`APP_VERSION` 已是 1.2.16，但 `dist/`、`dist_installer/` 仍是 1.2.14。按用户要求，重构与 i18n 全部收口后才打包。
@@ -28,7 +28,7 @@
 |---|---|---|
 | **功能**（v78→v1.2.16 的用户可见改动） | 稳定，已交付到 1.2.14 | 本文档 v78～v1.2.16 各节 |
 | **架构**（阶段 A–D 拆分，`#14/#15/#19/#17` 等） | **完成** | §0.1、`优化排查报告_20261119.md` |
-| **国际化**（`#8/#18` 稳定 key） | **已迁 535 条；curveview 清零；剩 131 条，P4 未动** | §0.2、`设计_i18n稳定key迁移_20261119.md` |
+| **国际化**（`#8/#18` 稳定 key） | **已迁 626 条；20 个 UI 模块裸中文清零；P4 未动** | §0.2、`设计_i18n稳定key迁移_20261119.md` |
 
 ### v78 → v85：更改曲线（两段式 X / Y）+ 书签 + 测量
 
@@ -1016,7 +1016,7 @@ commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容�
 
 ---
 
-## 0.2 国际化：稳定 key 迁移（P0–P3-3，2026-11-19）
+## 0.2 国际化：稳定 key 迁移（P0–P3-4，2026-11-19）
 
 > 完整方案见 `设计_i18n稳定key迁移_20261119.md`（现状实测、四条硬规则、P0–P4 分期、风险回退）。
 > 这里只写接手要用的部分。
@@ -1056,21 +1056,14 @@ commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容�
 | P3-2a | `e82120c` | 绘图区表头 32 条 + 子图右键菜单 20 条 | 1175→1186 |
 | P3-2b | `c83d58e` | 频谱/筛选/时间点/书签提示，**cvplot 裸中文 134→0** | 1186→1197 |
 | P3-3 | `cd4fe7b` | **curveview 126→0**（主窗口/文件树/底栏/载入/派生/CLI） | 1199 |
+| P3-4 | `83667fc` | **其余 9 个 UI 模块 131→0**（导出/树/工程/对话框/表达式/画布/数据/模型/格式） | 1201 |
 
-**当前进度**：词表 **535 条**（zh/en 双语齐全，`problems()` 为空），自测 **1199**。
-**剩余 131 条**（不含 docstring）：
+**当前进度**：词表 **626 条**（zh/en 双语齐全，`problems()` 为空），自测 **1201**。
+**剩余 0 条 UI 文案**（不含 docstring）；`cvi18n` 旧词典、`cvstrings` 词表、`cvtheme` 主题显示名是数据源/词典，按设计豁免静态扫描。
 
-| 模块 | 条数 | 主要是什么 |
-|---|---|---|
-| `cvexport.py` | 46 | 导出对话框选项、失败提示 |
-| `cvtree.py` | 27 | 右键菜单、组/列提示 |
-| `cvproject.py` | 13 | 载入/保存工程的报错与询问 |
-| `cvdialogs.py` | 10 | P2 漏网的零星 |
-| `cvexpr.py` | 9 | 表达式求值报错（会显示给用户） |
-| `cvcanvas.py` / `cvdata.py` / `cvmodel.py` | 8 / 8 / 8 | 画布提示、导入容错提示、轴标签 |
-| `cvformat.py` | 2 | 时间/计数格式 |
+（无；20 个 UI 模块均已在 P3-3/P3-4 清零。）
 
-**P4 未动**：P3-3 后 curveview 已清零；P4 删 `ZH2EN`(653)/`_substring_safe`/`_SRC`/`_PROTECTED`/show 扫树，
+**P4 未动**：P3-4 后 20 个 UI 模块已清零；P4 删 `ZH2EN`(653)/`_substring_safe`/`_SRC`/`_PROTECTED`/show 扫树，
 `retranslate_tree` 只认 key，预计净删约 700 行。**P4 之前界面表现和迁移前完全一样**
 （旧 `t()` 还在兜底），所以至今没有可见变化——这是判断"这活值不值"时最容易误判的地方。
 
@@ -1092,11 +1085,11 @@ StyleDialog/3D 的选列按钮中文残留；`f"共 N 条候选"` 语序拼接�
 
 **在办的事（先问用户，别自作主张）**
 
-1. **i18n P4 拆旧机制**（P3-3 已完成，curveview 126→0；剩 131 条分布在导出/树/工程/对话框等）——见 §0.2。
+1. **i18n P4 拆旧机制**（P3-4 已完成，UI 模块裸中文清零）——见 §0.2。
    做完才第一次能用肉眼看出区别（英文语序、无漏译）。
 2. **P4 之后一次性验收合并到 `main`**：分支上功能一直能跑（旧机制兜底），但不能算可交付。
    合并前要跑全量自测 + 中英各截一轮图。
-3. **英文文案质量**：`python tools/export_strings.py` 能导出 535 条中英对照 CSV，
+3. **英文文案质量**：`python tools/export_strings.py` 能导出 626 条中英对照 CSV，
    值得抽几十条给母语者过一遍——现有英文是自撰，难免中式表达。
 4. **README 英文版**：目前纯中文，是外国用户看到的第一屏，与「国际通用」的目标不符。
 5. **打包**：`APP_VERSION` 已 1.2.16，产物仍是 1.2.14。按用户要求等重构 + i18n
@@ -1222,16 +1215,16 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 文件 | 行 | 作用 |
 |---|---|---|
-| `cvstrings.py` | 929 | **词表**：535 条 key × (zh, en)，`problems()` 自检、`keys()`、`zh()` |
+| `cvstrings.py` | 1055 | **词表**：626 条 key × (zh, en)，`problems()` 自检、`keys()`、`zh()` |
 | `cvi18n.py` | 936 | 旧机制（`t()` / `ZH2EN` 653 条 / show 扫树 / `_PROTECTED`）+ **新通道**（`tr` / `set_text` / `retranslate_keys` / `unbind`）。P4 时只删前者 |
 
 **自测与工具**
 
 | 文件 | 作用 |
 |---|---|
-| `selftest_curveview.py` | **自测**，87 节 / **1199 条断言**，offscreen 跑（7889 行） |
+| `selftest_curveview.py` | **自测**，87 节 / **1201 条断言**，offscreen 跑（7930 行） |
 | `tools/read_version.py` / `tools/make_zip.py` | 发版辅助：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
-| `tools/export_strings.py` | 把 535 条词表导出成中英对照 CSV，供校对/翻译 |
+| `tools/export_strings.py` | 把 626 条词表导出成中英对照 CSV，供校对/翻译 |
 | `pyproject.toml` / `requirements.txt` / `requirements-dev.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测（CI lint 覆盖全部 23 个生产模块） |
 | `shot_v10.py` … `shot_v89.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84`～`shot_v89` 分别出右键菜单/峰谷开关、极值标签、自定义数据双页、改名页签、事件竖线、疏虚线 |
 | `curveview.spec` / `build_exe.bat` | **打包（绿色版）**：PyInstaller 配置（onedir，应用名/版本/图标从源码与 `assets/` 读）+ 一键脚本 |
@@ -1392,7 +1385,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | | 旧（待 P4 删除） | 新（目标机制） |
 |---|---|---|
 | 入口 | `i18n.t("中文原文")` | `i18n.tr("语义.key", **kw)` |
-| 数据 | `cvi18n.ZH2EN` 653 条 + 355 片段键 | `cvstrings.TEXT` 535 条 (zh, en) |
+| 数据 | `cvi18n.ZH2EN` 653 条 + 355 片段键 | `cvstrings.TEXT` 626 条 (zh, en) |
 | 生效 | show 时扫全树 + 子串替换 + `_substring_safe` 启发式 | 控件 `_tr_bind` 存 key，`retranslate_keys(root)` 按 key 重渲染 |
 | 数据文本 | `_PROTECTED` 黑名单 + 仅整串匹配 | **根本不进 `tr()`**，无需判断 |
 | 查不到时 | 原样返回中文 | 返回 key 本身 + 记 `MISSING` |
@@ -1537,7 +1530,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 ```bash
 # 自测（offscreen，约 20~40 秒）
-python selftest_curveview.py      # 期望最后一行「全部通过」；正常 1199 条 PASS / 87 节
+python selftest_curveview.py      # 期望最后一行「全部通过」；正常 1201 条 PASS / 87 节
 # 结束码用 TerminateProcess 给（不跑 DLL detach），避免 Qt 析构偶发 0xC0000005
 
 # 单版本截图（每个脚本自带 demo 数据、临时目录，跑完出 png）
@@ -1548,7 +1541,7 @@ python shot_v36.py
 - 覆盖范围：解析/编码/布局/联动/样式/导出/筛选/AB/频谱/3D/工程/树交互/剪贴板…
 - **已知 flaky**（去抖相关，偶发 1 条失败）：`连点期间不重建`、`双击非数据文件给出提示`。
   单独重跑一次即可确认；不要为它改产品逻辑。
-- 跑完请核对 PASS 条数（当前 **1199**）与「全部通过」，**且退出码为 0**。
+- 跑完请核对 PASS 条数（当前 **1201**）与「全部通过」，**且退出码为 0**。
 - 末行用 `os._exit()` 收尾是有意的：几十个窗口在解释器 finalize 时析构顺序不定，
   PySide 会偶发 0xC0000005，把全绿算成失败。**别改回 `sys.exit()`**。
 - **分节顺序即历史**：1~72 是功能（v10~v1.2.16），73 是模块分层不变量，74~79 是阶段 A–D 拆分，
@@ -1649,19 +1642,19 @@ python -c "import cvstrings; print(len(cvstrings.TEXT), 'keys;', cvstrings.probl
   版本号只改 `cvapp.py` 的 `APP_VERSION`，三个产物自动跟随。产物都不入 git。
 - **UI 核心拆分**：已拆到「一个类一个模块」（`cvcanvas` / `cvplot`），不再按 mixin 细拆
   `PlotArea`/`SubPlot`——收益低、回归风险高（#16 已放弃）。
-- **国际化未完成**：已迁 **535 条** key，**剩 131 条**；curveview 已清零，旧 `t()` 与子串替换仍在兜底。
+- **国际化未完成**：已迁 **626 条** key；20 个 UI 模块裸中文清零；旧 `t()` 与子串替换仍在兜底。
   所以**界面行为与迁移前完全一致**，P4 之前看不出任何差别。不要在没读完 §0.2 的情况下
   改整段文案——很可能改的是旧机制的键，改了没人用。
-- **测试**：`selftest_curveview.py` 是 87 节 / 1199 条，offscreen；Windows 退出阶段偶发
+- **测试**：`selftest_curveview.py` 是 87 节 / 1201 条，offscreen；Windows 退出阶段偶发
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ### 9.1 交接时的两个未决问题
 
 1. **i18n P4 是否现在做？**
-   P3-3 已完成（curveview 0 条裸中文）；用户已明确「目标按国际化发布看待」，所以答案是**继续做 P4**。但如果目标变了，
+   P3-4 已完成（20 个 UI 模块 0 条裸中文）；用户已明确「目标按国际化发布看待」，所以答案是**继续做 P4**。但如果目标变了，
    停在这里的代价是「两套机制长期并存」——比全做完更糟（谁也说不清某条文本走哪条路）。
 2. **何时合并到 `main`、何时打包？**
-   当前 `refactor/optimize` 领先 `main` 33 个提交。建议：P4 完成后一次性验收合并，
+   当前 `refactor/optimize` 领先 `main` 34 个提交。建议：P4 完成后一次性验收合并，
    再统一改版本号打包（1.2.17 或 2.0.0 由用户定）。**不要在 P4 之前打包**，
    否则用户看到的仍是旧行为，会以为改了个寂寞。
 
@@ -1685,14 +1678,14 @@ python -m ruff check cvapp.py cvtheme.py cvconfig.py cvmodel.py cvformat.py cvda
     cvexpr.py cvstats.py cvstream.py cvlog.py cvxlsx.py cvprocess.py cvui.py \
     cvdialogs.py cvcanvas.py cvplot.py cv3dmath.py cvexport.py cvtree.py cvproject.py \
     cvi18n.py cvstrings.py curveview.py
-python selftest_curveview.py    # 期望 1199 条 PASS，最后一行「全部通过」
+python selftest_curveview.py    # 期望 1201 条 PASS，最后一行「全部通过」
 
 # 2) 看 UI（新建脚本，不要覆盖旧 shot 脚本）
 python shot_v89.py
 ```
 
 **先搞清楚自己在哪条线上**：功能（v78~v1.2.16，已交付）、架构拆分（已完成）、
-i18n 迁移（做到 P3-3，剩 131 条 + P4）。三者叠在同一分支，`git log` 看不出边界，
+i18n 迁移（做到 P3-4，UI 模块清零 + P4）。三者叠在同一分支，`git log` 看不出边界，
 按 §0.1 / §0.2 的提交区间认。
 
 改动时请遵守：
@@ -1855,7 +1848,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 ### v1.2.17-dev：架构重构 + i18n 稳定 key（2026-11-19，分支 `refactor/optimize`，未合并、未打包）
 
 这两轮都不改用户可见行为，**版本号也没动**（仍是 1.2.16），只在分支上累积：
-**33 个提交、`curveview.py` 13739 → 2302 行、词表 535 条、自测 1015 → 1199**。
+**34 个提交、`curveview.py` 13739 → 2302 行、词表 626 条、自测 1015 → 1201**。
 详细拆解见 §0.1（架构）与 §0.2（i18n），这里只记「为什么」与「还剩什么」。
 
 **架构（阶段 A–D）**
@@ -1870,7 +1863,7 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 「`self.xxx` 调用点零改动」；`curveview.py` 顶部 `from cvxxx import *` 保住了
 `cv.X` 命名空间，1060+ 条老断言一条没改。
 
-**i18n（P0–P3-3）**
+**i18n（P0–P3-4）**
 
 起因是 1.2.13 那版 i18n 的结构性缺陷：中文原文当键、show 时扫全树、子串替换兜底。
 代价一直在付——1.2.14/15/16 三个版本、5 个补丁提交、2533 行，全是给这套机制打补丁，
@@ -1885,10 +1878,10 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 3. 迁移过程逼出 8 个真实缺陷（`t()` 的 KeyError、`_KEYS` 缓存不失效、三处 docstring
    错位、两个对话框的提示从未显示过……），这些在旧机制下永远不会有人发现。
 
-**目前的位置**：已迁 535 条 key，剩 131 条（`cvexport.py` 46 /
+**目前的位置**：已迁 626 条 key，UI 模块已清零；旧词典/词表/主题名是数据源，不计入待译。
 `cvtree.py` 27 / `cvproject.py` 13 / 其余 45）。**P4 未动**——旧 `t()` 与子串替换还在，
 所以界面表现和迁移前完全一样，肉眼看不出任何差别。这是判断「这活值不值」时最容易
 误判的地方：买的是结构，不是效果。
 
-**下一步**：P4（拆旧 `ZH2EN`/子串替换/扫树，净删约 700 行）→ 剩余 131 条→ 全量回归 →
+**下一步**：P4（拆旧 `ZH2EN`/子串替换/扫树，净删约 700 行）→ 全量回归 →
 验收合并 → 打 1.2.17（或 2.0.0，由用户定）。**每一步都保持「不打包」直到 P4 收口。**
