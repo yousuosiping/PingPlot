@@ -71,6 +71,37 @@ _RAW: dict[str, tuple[str, str]] = {
     "menu.view.lang": ("语言", "Language"),
     "menu.help": ("帮助", "Help"),
     "menu.help.about": ("关于 {name}", "About {name}"),
+
+    # ---- P2 公共按钮：_ok_cancel 一套覆盖全部对话框，改这里就等于改 17 处。
+    "btn.ok": ("确定", "OK"),
+    "btn.cancel": ("取消", "Cancel"),
+    "btn.apply": ("应用", "Apply"),
+    "btn.load": ("载入", "Load"),
+    "btn.analyze": ("分析", "Analyze"),
+
+    # ---- P2 TitleDialog
+    "dlg.title.window": ("更改标题", "Change titles"),
+    "dlg.title.sub": ("子图标题", "Subplot title"),
+    "dlg.title.x": ("横轴标题", "X-axis title"),
+    "dlg.title.y": ("纵轴标题", "Y-axis title"),
+    "dlg.title.ph_none": ("（不显示标题）", "(no title)"),
+    # 占位文字带自动值：旧实现是 f"自动：{v or '（空）'}"，靠 "自动：" 片段翻，
+    # 现在改成整句 key + 具名占位符，空值单独一条 key（见 dlg.title.empty）。
+    "dlg.title.ph_auto": ("自动：{val}", "Auto: {val}"),
+    "dlg.title.empty": ("（空）", "(empty)"),
+    "dlg.title.tip": (
+        "留空即用括号里的自动标题（横轴是所选列名，纵轴按样式）。"
+        "填了以填的为准，导出图片时一起带上。",
+        "Leave blank to use the automatic title in brackets; otherwise your "
+        "text wins and is included in exported images."),
+
+    # ---- P2 AxisDialog
+    "dlg.axis.window": ("选择横轴变量", "Select X-axis variable"),
+    "dlg.axis.filter_ph": ("输入关键字筛选…（回车选第一条）",
+                          "Type keywords to filter… (Enter to select first)"),
+    # 旧英文靠 "共 " + " 条候选" 两个片段拼出 "Total N candidates"，语序其实是蒙对的；
+    # 改占位符后语义明确，也顺手把中文换成更自然的说法。
+    "dlg.axis.count": ("共 {n} 条候选", "Total {n} candidates"),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}

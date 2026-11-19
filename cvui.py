@@ -13,6 +13,7 @@ import math
 
 import pyqtgraph as pg
 import cvtheme
+import cvi18n as i18n
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QIcon, QImage, QPainter, QPen,
                            QPixmap)
@@ -70,11 +71,16 @@ _LS2QT = {
 }
 
 
-def _ok_cancel(parent, ok_text: str = "确定") -> QDialogButtonBox:
-    """统一的"确定/取消"按钮盒（六七个对话框共用一套文案）。"""
+def _ok_cancel(parent, ok_key: str = "btn.ok") -> QDialogButtonBox:
+    """统一的"确定/取消"按钮盒（17 处对话框共用一套文案）。
+
+    参数是稳定 key 而不是字面文案：文本绑在按钮自己身上，切语言时跟着变。
+    要换"确定"字样的调用点传 ``"btn.apply"`` / ``"btn.load"`` 之类，
+    不再往这里塞中文字符串——塞了就等于绕开新机制、回到按内容匹配的老路。
+    """
     box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent)
-    box.button(QDialogButtonBox.Ok).setText(ok_text)
-    box.button(QDialogButtonBox.Cancel).setText("取消")
+    i18n.set_text(box.button(QDialogButtonBox.Ok), ok_key)
+    i18n.set_text(box.button(QDialogButtonBox.Cancel), "btn.cancel")
     return box
 
 def _preset_colors() -> tuple[str, ...]:

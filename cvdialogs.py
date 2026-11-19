@@ -72,7 +72,7 @@ class AxisDialog(QDialog):
     def __init__(self, items: list[tuple[str, str]], current: str,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("选择横轴变量")
+        i18n.set_text(self, "dlg.axis.window", slot="window_title")
         self.resize(330, 430)
         self.setMinimumSize(280, 300)
 
@@ -84,7 +84,7 @@ class AxisDialog(QDialog):
         lay.setSpacing(6)
 
         self.edit = QLineEdit(self)
-        self.edit.setPlaceholderText("输入关键字筛选…（回车选第一条）")
+        i18n.set_text(self.edit, "dlg.axis.filter_ph", slot="placeholder")
         self.edit.setClearButtonEnabled(True)
         self.edit.textChanged.connect(self._refilter)
         self.edit.returnPressed.connect(self._accept_first)
@@ -129,7 +129,8 @@ class AxisDialog(QDialog):
             if val == keep_val:
                 self.listw.setCurrentItem(item)
 
-        self.count_label.setText(f"共 {shown} 条候选")
+        # 每次筛选都重绑一遍：kw 里的 n 跟着更新，切语言时才不会拿旧计数渲染。
+        i18n.set_text(self.count_label, "dlg.axis.count", n=shown)
         if self.listw.currentRow() < 0 and self.listw.count():
             self.listw.setCurrentRow(0)
 
@@ -594,7 +595,7 @@ class ColumnSelectDialog(QDialog):
         self.available.itemDoubleClicked.connect(lambda _it: self._move_right())
         self.selected.itemDoubleClicked.connect(lambda _it: self._move_left())
         self._update_count()
-        box = _ok_cancel(self, "载入")
+        box = _ok_cancel(self, "btn.load")
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
@@ -1068,7 +1069,8 @@ class FilterRuleDialog(QDialog):
                 item.setFont(font)
             self.listw.addItem(item)
             shown += 1
-        self.count_label.setText(f"共 {shown} 条候选")
+        # 每次筛选都重绑一遍：kw 里的 n 跟着更新，切语言时才不会拿旧计数渲染。
+        i18n.set_text(self.count_label, "dlg.axis.count", n=shown)
         if self.listw.currentRow() < 0 and self.listw.count():
             self.listw.setCurrentRow(0)
 
@@ -1184,7 +1186,7 @@ class FilterDialog(QDialog):
         row.addStretch(1)
         lay.addLayout(row)
 
-        box = _ok_cancel(self, "应用")
+        box = _ok_cancel(self, "btn.apply")
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
@@ -1499,7 +1501,7 @@ class SpectrumDialog(QDialog):
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         form.addRow("", tip)
-        box = _ok_cancel(self, "分析")
+        box = _ok_cancel(self, "btn.analyze")
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         form.addRow(box)
@@ -1527,7 +1529,7 @@ class TitleDialog(QDialog):
                  auto_x: str, auto_y: str,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("更改标题")
+        i18n.set_text(self, "dlg.title.window", slot="window_title")
         self.setMinimumWidth(430)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 12)
@@ -1536,29 +1538,41 @@ class TitleDialog(QDialog):
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         form.setSpacing(8)
-        self.title_edit = QLineEdit(title or "", self)
-        self.title_edit.setPlaceholderText("（不显示标题）")
-        self.title_edit.setClearButtonEnabled(True)
-        form.addRow("子图标题", self.title_edit)
 
+        def _row(key: str, widget: QWidget) -> None:
+            """表单行：标签自建才能绑 key（addRow 传字符串只会建个匿名 QLabel）。"""
+            lbl = QLabel(self)
+            i18n.set_text(lbl, key)
+            form.addRow(lbl, widget)
+
+        self.title_edit = QLineEdit(title or "", self)
+        i18n.set_text(self.title_edit, "dlg.title.ph_none", slot="placeholder")
+        self.title_edit.setClearButtonEnabled(True)
+        _row("dlg.title.sub", self.title_edit)
+
+        # 占位文字里的自动值随数据变：把"（空）"单独做成一条 key，只把结果当参数传，
+        # 否则空值那半句会硬编码在 f-string 里、切语言时漏掉。
+        empty = i18n.tr("dlg.title.empty")
         self.x_edit = QLineEdit(x_title or "", self)
-        self.x_edit.setPlaceholderText(f"自动：{auto_x or '（空）'}")
+        i18n.set_text(self.x_edit, "dlg.title.ph_auto", slot="placeholder",
+                      val=auto_x or empty)
         self.x_edit.setClearButtonEnabled(True)
-        form.addRow("横轴标题", self.x_edit)
+        _row("dlg.title.x", self.x_edit)
 
         self.y_edit = QLineEdit(y_title or "", self)
-        self.y_edit.setPlaceholderText(f"自动：{auto_y or '（空）'}")
+        i18n.set_text(self.y_edit, "dlg.title.ph_auto", slot="placeholder",
+                      val=auto_y or empty)
         self.y_edit.setClearButtonEnabled(True)
-        form.addRow("纵轴标题", self.y_edit)
+        _row("dlg.title.y", self.y_edit)
         lay.addLayout(form)
 
-        tip = QLabel("留空即用括号里的自动标题（横轴是所选列名，纵轴按样式）。"
-                     "填了以填的为准，导出图片时一起带上。", self)
+        tip = QLabel(self)
         tip.setWordWrap(True)
+        i18n.set_text(tip, "dlg.title.tip")
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         lay.addWidget(tip)
 
-        box = _ok_cancel(self, "确定")
+        box = _ok_cancel(self, "btn.ok")
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
@@ -1654,7 +1668,7 @@ class CurveConfigDialog(QDialog):
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         root.addWidget(tip)
 
-        box = _ok_cancel(self, "应用")
+        box = _ok_cancel(self, "btn.apply")
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         root.addWidget(box)

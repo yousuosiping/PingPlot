@@ -6812,6 +6812,105 @@ finally:
         app.processEvents()
     shutil.rmtree(os.path.dirname(_tmp75), ignore_errors=True)
 
+print("\n=== 76. i18n P2：对话框文本绑 key（公共按钮 + 标题窗 + 横轴选择窗） ===")
+from PySide6.QtWidgets import QDialogButtonBox as _QDBB76, QLabel as _QL76
+
+_orig_lang76 = i18n.LANG
+i18n.LANG = "zh"
+_dlg76 = cv.TitleDialog("", "", "", "时间", "高度", None)
+try:
+    _lbls76 = [x.text() for x in _dlg76.findChildren(_QL76)][:3]
+    check("标题窗：窗口标题/三个表单标签/占位符都由 key 渲染",
+          _dlg76.windowTitle() == "更改标题"
+          and _lbls76 == ["子图标题", "横轴标题", "纵轴标题"]
+          and _dlg76.title_edit.placeholderText() == "（不显示标题）"
+          and _dlg76.x_edit.placeholderText() == "自动：时间", str(_lbls76))
+    # 临时对象必须留引用：不存变量的话对话框会被 GC，子控件跟着删、读占位符就炸。
+    _dlg76e = cv.TitleDialog("", "", "", "", "", None)
+    try:
+        check("标题窗：自动值为空时占位符用独立的『（空）』key",
+              _dlg76e.x_edit.placeholderText() == "自动：（空）", "")
+    finally:
+        _dlg76e.deleteLater()
+
+    # 换语言后精确重渲染：这不是"再扫一遍文本猜着翻"，是按控件自己记的 key 重算。
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_dlg76)
+    _lbls76en = [x.text() for x in _dlg76.findChildren(_QL76)][:3]
+    check("标题窗切英文：标题/标签/占位符全部跟着变",
+          _dlg76.windowTitle() == "Change titles"
+          and _lbls76en == ["Subplot title", "X-axis title", "Y-axis title"]
+          and _dlg76.title_edit.placeholderText() == "(no title)"
+          and _dlg76.x_edit.placeholderText() == "Auto: 时间", str(_lbls76en))
+    check("标题窗英文态下『确定/取消』也来自 key",
+          [_dlg76.findChild(_QDBB76).button(b).text() for b in
+           (_QDBB76.Ok, _QDBB76.Cancel)] == ["OK", "Cancel"], "")
+
+    i18n.LANG = "zh"
+    i18n.retranslate_keys(_dlg76)
+    check("切回中文逐字还原（重渲染幂等，不会中英混排）",
+          _dlg76.windowTitle() == "更改标题"
+          and [x.text() for x in _dlg76.findChildren(_QL76)][:3]
+          == ["子图标题", "横轴标题", "纵轴标题"], "")
+finally:
+    _dlg76.deleteLater()
+
+# 横轴选择窗：计数标签是动态文本，n 要跟着筛选结果走，切语言才不拿旧计数渲染。
+_dlg76b = cv.AxisDialog([("甲列", "a"), ("乙列", "b"), ("丙列", "c")], "a", None)
+try:
+    check("横轴窗：初始计数由占位符渲染",
+          _dlg76b.count_label.text() == "共 3 条候选", _dlg76b.count_label.text())
+    _dlg76b.edit.setText("列")
+    check("横轴窗：筛选后计数跟着变，且绑定里的 n 同步更新",
+          _dlg76b.count_label.text() == "共 3 条候选"
+          and i18n.text_of(_dlg76b.count_label) == "dlg.axis.count", "")
+    _dlg76b.edit.setText("甲")
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_dlg76b)
+    check("横轴窗切英文：计数用新的 n 渲染（不是切语言前的旧值）",
+          _dlg76b.count_label.text() == "Total 1 candidates"
+          and _dlg76b.edit.placeholderText()
+          == "Type keywords to filter… (Enter to select first)",
+          _dlg76b.count_label.text())
+finally:
+    i18n.LANG = "zh"
+    _dlg76b.deleteLater()
+
+# 公共按钮：一处改动 = 17 个对话框同时跟上，所以单独验一遍自定义文案那几种。
+_box76 = cv._ok_cancel(None, "btn.apply")
+try:
+    check("_ok_cancel 的自定义文案也走 key（应用/取消）",
+          [_box76.button(b).text() for b in (_QDBB76.Ok, _QDBB76.Cancel)]
+          == ["应用", "取消"], "")
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_box76)
+    check("_ok_cancel 切英文后按钮文本跟着变",
+          [_box76.button(b).text() for b in (_QDBB76.Ok, _QDBB76.Cancel)]
+          == ["Apply", "Cancel"], "")
+finally:
+    i18n.LANG = "zh"
+
+# 独立性：旧词典整空时对话框仍能切英文——和 P1 的菜单一样，能证伪"其实没迁干净"。
+_dict76 = dict(i18n.ZH2EN)
+_keys76 = i18n._KEYS
+try:
+    i18n.ZH2EN.clear()
+    i18n._KEYS = None
+    _dlg76c = cv.TitleDialog("", "", "", "t", "", None)
+    try:
+        i18n.LANG = "en"
+        i18n.retranslate_keys(_dlg76c)
+        check("旧词典清空后标题窗仍切英文（已脱离中文原文匹配）",
+              _dlg76c.windowTitle() == "Change titles"
+              and [x.text() for x in _dlg76c.findChildren(_QL76)][0]
+              == "Subplot title", _dlg76c.windowTitle())
+    finally:
+        _dlg76c.deleteLater()
+finally:
+    i18n.ZH2EN.update(_dict76)
+    i18n._KEYS = _keys76
+    i18n.LANG = _orig_lang76
+
 # ---------------------------------------------------------------- 收尾for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
         os.remove(p)
