@@ -148,6 +148,46 @@ _RAW: dict[str, tuple[str, str]] = {
     "tip.cols.pick": ("点击选择列（可输入关键字筛选）：{val}",
                       "Click to select a column (type to filter): {val}"),
     "lbl.cols.pick_none": ("未选", "Unselected"),
+
+    # ---- P2 CurveStyleDialog
+    "dlg.cstyle.window": ("曲线样式 — {name}", "Curve style — {name}"),
+    "lbl.cstyle.color": ("颜色", "Color"),
+    "lbl.cstyle.line": ("线型", "Line style"),
+    "lbl.cstyle.mark": ("数据点形状", "Marker shape"),
+
+    # ---- P2 Plot3DDialog
+    "dlg.plot3d.window": ("3D 曲线（指定 X / Y / Z 列）",
+                          "3D curve (specify X / Y / Z columns)"),
+    "lbl.plot3d.x": ("X 轴列", "X column"),
+    "lbl.plot3d.y": ("Y 轴列", "Y column"),
+    "lbl.plot3d.z": ("Z 轴列", "Z column"),
+    "dlg.plot3d.tip": (
+        "一条三维折线：X/Y/Z 各取一列，按当前筛选后的行画。"
+        "左键拖动旋转、滚轮缩放，右键可切回 2D。",
+        "A 3D line: pick X/Y/Z columns, drawn from filtered rows. "
+        "Drag to rotate, wheel to zoom, right-click to switch back to 2D."),
+    # 旧写法是 f"选择{title}"，整串查不到译文——英文态下这个按钮标题其实是中文残留。
+    # 拆成骨架 + 占位符后两头都能翻。
+    "dlg.cols.pick_axis": ("选择{what}", "Select {what}"),
+
+    # ---- P2 IndepAxisDialog
+    "dlg.indep.window": ("独立 Y 轴曲线", "Independent Y-axis curves"),
+    "dlg.indep.tip": ("勾选的曲线各用一条左侧独立轴，其余用主左轴；\n"
+                      "读数仍显示原始值。",
+                      "Checked curves use their own left axis; others use the "
+                      "main axis.\nReadouts show raw values."),
+
+    # ---- P2 ExportDataDialog
+    "dlg.export.window": ("导出数据", "Export data"),
+    "lbl.export.scope": ("范围", "Range"),
+    "lbl.export.range": ("区间", "Span"),
+    "dlg.export.scope_sub": ("当前子图", "Current subplot"),
+    "dlg.export.scope_area": ("当前绘图区", "Current plot area"),
+    "dlg.export.scope_all": ("全部绘图区", "All plot areas"),
+    "dlg.export.all": ("全部数据", "All data"),
+    "dlg.export.ab_only": ("只导 A-B 区间", "Export A-B range only"),
+    "tip.export.no_ab": ("当前绘图区没有开启 A-B 区间",
+                         "A-B interval is not enabled in the current plot area"),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}

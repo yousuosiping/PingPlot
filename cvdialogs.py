@@ -328,7 +328,7 @@ class CurveStyleDialog(QDialog):
     def __init__(self, name: str, color: str, lstyle: str, parent=None,
                  mark: str = "") -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"曲线样式 — {name}")
+        i18n.set_text(self, "dlg.cstyle.window", slot="window_title", name=name)
         self.setMinimumWidth(360)
         self._color = color
         self._lstyle = lstyle if lstyle in _LS2QT else "solid"
@@ -341,7 +341,8 @@ class CurveStyleDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
 
-        cap1 = QLabel("颜色")
+        cap1 = QLabel()
+        i18n.set_text(cap1, "lbl.cstyle.color")
         cap1.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(cap1)
 
@@ -360,7 +361,8 @@ class CurveStyleDialog(QDialog):
             self._color_btns[hex_color] = b
         lay.addLayout(grid)
 
-        cap2 = QLabel("线型")
+        cap2 = QLabel()
+        i18n.set_text(cap2, "lbl.cstyle.line")
         cap2.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(cap2)
 
@@ -379,7 +381,8 @@ class CurveStyleDialog(QDialog):
         row.addStretch(1)
         lay.addLayout(row)
 
-        cap3 = QLabel("数据点形状")
+        cap3 = QLabel()
+        i18n.set_text(cap3, "lbl.cstyle.mark")
         cap3.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(cap3)
 
@@ -1042,7 +1045,7 @@ class FilterRuleDialog(QDialog):
     def __init__(self, columns: list[str], current: str = "",
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("选择筛选变量")
+        i18n.set_text(self, "dlg.cols.pick_filter", slot="window_title")
         self.resize(330, 430)
         self.setMinimumSize(280, 300)
         self.selected = current
@@ -1053,7 +1056,7 @@ class FilterRuleDialog(QDialog):
         lay.setSpacing(6)
 
         self.edit = QLineEdit(self)
-        self.edit.setPlaceholderText("输入关键字筛选…（回车选第一条）")
+        i18n.set_text(self.edit, "dlg.axis.filter_ph", slot="placeholder")
         self.edit.setClearButtonEnabled(True)
         self.edit.textChanged.connect(self._refilter)
         self.edit.returnPressed.connect(self._accept_first)
@@ -1117,13 +1120,13 @@ class ColumnPickerButton(QPushButton):
     """一个按钮，点开就是"关键字过滤 + 滚动列表"的选列对话框。"""
 
     def __init__(self, columns: list[str], current: str = "", parent=None,
-                 title: str = "") -> None:
+                 title_key: str = "dlg.cols.pick_title", **title_kw) -> None:
         super().__init__(parent)
         self._columns = list(columns)
         self.value = current
-        # title 是"已渲染好的标题"：留空用通用 key，调用方要带语境就自己 tr() 后传进来。
-        # 标题只在点开时用在子对话框上，短命模态窗不承担"开着窗切语言"的责任。
-        self._title = title or i18n.tr("dlg.cols.pick_title")
+        # 标题存 key 而不是渲染好的字符串：子对话框点开时才渲染，永远是当前语言。
+        self._title_key = title_key
+        self._title_kw = dict(title_kw)
         self.setCursor(Qt.PointingHandCursor)
         # 描边 + 末尾小三角：平铺样式的按钮放在表格里会像一段文字，看不出能点
         self.setStyleSheet(
@@ -1145,7 +1148,9 @@ class ColumnPickerButton(QPushButton):
 
     def _open(self) -> None:
         dlg = FilterRuleDialog(self._columns, self.value, self, )
-        dlg.setWindowTitle(self._title)
+        # 子窗内的标题按 key 绑：FilterRuleDialog 自己也绑了一次通用标题，
+        # 这里覆盖成带语境的（"选择筛选变量" / "选择 X 轴列"）。
+        i18n.set_text(dlg, self._title_key, slot="window_title", **self._title_kw)
         if dlg.exec() == QDialog.Accepted and dlg.selected:
             self.value = dlg.selected
             self._sync_text()
@@ -1256,7 +1261,7 @@ class FilterDialog(QDialog):
         self.table.setItem(r, 0, pick)
 
         col_combo = ColumnPickerButton(self._columns, rule.col, self,
-                                       i18n.tr("dlg.cols.pick_filter"))
+                                       "dlg.cols.pick_filter")
         self.table.setCellWidget(r, 1, col_combo)
 
         op_combo = QComboBox()
@@ -2019,7 +2024,7 @@ class Plot3DDialog(QDialog):
 
     def __init__(self, columns: list[str], cur: tuple[str, str, str], parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("3D 曲线（指定 X / Y / Z 列）")
+        i18n.set_text(self, "dlg.plot3d.window", slot="window_title")
         self.setMinimumWidth(380)
         lay = QVBoxLayout(self)
         form = QFormLayout()
@@ -2029,16 +2034,22 @@ class Plot3DDialog(QDialog):
         # 三个轴都走"按钮 + 可搜索滚动列表"（和筛选/真值选列同一个窗口），
         # 列多的时候不用在长下拉里翻
         self.pickers: list[ColumnPickerButton] = []
-        for i, title in enumerate(("X 轴列", "Y 轴列", "Z 轴列")):
+        for i, (label_key, cap) in enumerate((("lbl.plot3d.x", "X 轴列"),
+                                              ("lbl.plot3d.y", "Y 轴列"),
+                                              ("lbl.plot3d.z", "Z 轴列"))):
             cur_col = cur[i] if cur[i] in columns else (
                 columns[min(i, len(columns) - 1)] if columns else "")
-            btn = ColumnPickerButton(columns, cur_col, self, f"选择{title}")
-            form.addRow(title, btn)
+            btn = ColumnPickerButton(columns, cur_col, self, "dlg.cols.pick_axis",
+                                     what=i18n.tr(label_key))
+            # 表单标签自建才能绑 key；顺便让按钮的"选择 X 轴列"复用同一份译名
+            lbl = QLabel()
+            i18n.set_text(lbl, label_key)
+            form.addRow(lbl, btn)
             self.pickers.append(btn)
         lay.addLayout(form)
 
-        tip = QLabel("一条三维折线：X/Y/Z 各取一列，按当前筛选后的行画。"
-                     "左键拖动旋转、滚轮缩放，右键可切回 2D。")
+        tip = QLabel()
+        i18n.set_text(tip, "dlg.plot3d.tip")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(tip)
@@ -2088,24 +2099,33 @@ class ExportDataDialog(QDialog):
 
     def __init__(self, has_ab: bool, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("导出数据")
+        i18n.set_text(self, "dlg.export.window", slot="window_title")
         self.setMinimumWidth(320)
         form = QFormLayout(self)
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         form.setSpacing(8)
         self.scope = QComboBox()
-        for text, key in (("当前子图", "sub"), ("当前绘图区", "area"),
-                          ("全部绘图区", "all")):
-            self.scope.addItem(text, key)
+        for i, (key, val) in enumerate((("dlg.export.scope_sub", "sub"),
+                                        ("dlg.export.scope_area", "area"),
+                                        ("dlg.export.scope_all", "all"))):
+            self.scope.addItem("", val)
+            i18n.set_text(self.scope, key, slot=f"item:{i}")
         self.scope.setCurrentIndex(1)
-        form.addRow("范围", self.scope)
+        _lbl_scope = QLabel()
+        i18n.set_text(_lbl_scope, "lbl.export.scope")
+        form.addRow(_lbl_scope, self.scope)
         self.range = QComboBox()
-        self.range.addItem("全部数据", False)
-        self.range.addItem("只导 A-B 区间", True)
+        # 两项都绑 key：读回一律走 currentData，文本翻不翻都不影响逻辑
+        self.range.addItem("", False)
+        i18n.set_text(self.range, "dlg.export.all", slot="item:0")
+        self.range.addItem("", True)
+        i18n.set_text(self.range, "dlg.export.ab_only", slot="item:1")
         self.range.setEnabled(has_ab)
         if not has_ab:
-            self.range.setToolTip("当前绘图区没有开启 A-B 区间")
-        form.addRow("区间", self.range)
+            i18n.set_text(self.range, "tip.export.no_ab", slot="tooltip")
+        _lbl_range = QLabel()
+        i18n.set_text(_lbl_range, "lbl.export.range")
+        form.addRow(_lbl_range, self.range)
         box = _ok_cancel(self)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
@@ -2121,12 +2141,12 @@ class IndepAxisDialog(QDialog):
     def __init__(self, entries: list[tuple[str, str]], checked,
                  parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("独立 Y 轴曲线")
+        i18n.set_text(self, "dlg.indep.window", slot="window_title")
         self.setMinimumWidth(300)
         self._entries = list(entries)
         lay = QVBoxLayout(self)
-        tip = QLabel("勾选的曲线各用一条左侧独立轴，其余用主左轴；\n"
-                     "读数仍显示原始值。")
+        tip = QLabel()
+        i18n.set_text(tip, "dlg.indep.tip")
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         tip.setWordWrap(True)
         lay.addWidget(tip)

@@ -6991,6 +6991,87 @@ finally:
     _pick77.deleteLater()
 i18n.LANG = _orig_lang77
 
+print("\n=== 78. i18n P2：样式/3D/独立轴/导出数据/筛选变量五个小窗 ===")
+_orig_lang78 = i18n.LANG
+i18n.LANG = "zh"
+_dlg78 = cv.CurveStyleDialog("温度", "#c0392b", "solid", None, "")
+try:
+    check("曲线样式窗：标题带曲线名（占位符），三个分类标签都在",
+          _dlg78.windowTitle() == "曲线样式 — 温度"
+          and [x.text() for x in _dlg78.findChildren(_QL76)]
+          == ["颜色", "线型", "数据点形状"],
+          str([x.text() for x in _dlg78.findChildren(_QL76)]))
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_dlg78)
+    check("曲线样式窗切英文：标题保留曲线名，标签跟着变",
+          _dlg78.windowTitle() == "Curve style — 温度"
+          and [x.text() for x in _dlg78.findChildren(_QL76)][0] == "Color", "")
+finally:
+    i18n.LANG = "zh"
+    _dlg78.deleteLater()
+
+_dlg78b = cv.Plot3DDialog(["a", "b", "c"], ("a", "b", "c"), None)
+try:
+    check("3D 窗：标题/三个轴标签/tip 由 key 渲染",
+          _dlg78b.windowTitle() == "3D 曲线（指定 X / Y / Z 列）"
+          and [x.text() for x in _dlg78b.findChildren(_QL76)][:3]
+          == ["X 轴列", "Y 轴列", "Z 轴列"],
+          str([x.text() for x in _dlg78b.findChildren(_QL76)]))
+    check("3D 窗：三个选列按钮记的是 key + 轴名参数（点开才渲染）",
+          all(p._title_key == "dlg.cols.pick_axis" for p in _dlg78b.pickers)
+          and [p._title_kw["what"] for p in _dlg78b.pickers]
+          == ["X 轴列", "Y 轴列", "Z 轴列"], "")
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_dlg78b)
+    check("3D 窗切英文：轴标签变、按钮标题参数同步变",
+          [x.text() for x in _dlg78b.findChildren(_QL76)][:3]
+          == ["X column", "Y column", "Z column"], "")
+finally:
+    i18n.LANG = "zh"
+    _dlg78b.deleteLater()
+
+_dlg78c = cv.IndepAxisDialog([("k1", "温度")], [], None)
+try:
+    check("独立轴窗：标题与说明都绑 key",
+          _dlg78c.windowTitle() == "独立 Y 轴曲线"
+          and "勾选的曲线各用一条左侧独立轴" in _dlg78c.findChildren(_QL76)[0].text(), "")
+finally:
+    _dlg78c.deleteLater()
+
+_dlg78d = cv.ExportDataDialog(False, None)
+try:
+    check("导出数据窗：标题/两个标签/五个下拉项全部由 key 渲染",
+          _dlg78d.windowTitle() == "导出数据"
+          and [x.text() for x in _dlg78d.findChildren(_QL76)] == ["范围", "区间"]
+          and [_dlg78d.scope.itemText(i) for i in range(3)]
+          == ["当前子图", "当前绘图区", "全部绘图区"]
+          and [_dlg78d.range.itemText(i) for i in range(2)]
+          == ["全部数据", "只导 A-B 区间"],
+          str([_dlg78d.scope.itemText(i) for i in range(3)]))
+    check("导出数据窗：无 A-B 时的提示也是 key",
+          _dlg78d.range.toolTip() == "当前绘图区没有开启 A-B 区间", "")
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_dlg78d)
+    check("导出数据窗切英文：下拉项与提示都跟着变（读值仍走 currentData）",
+          [_dlg78d.scope.itemText(i) for i in range(3)]
+          == ["Current subplot", "Current plot area", "All plot areas"]
+          and _dlg78d.range.toolTip()
+          == "A-B interval is not enabled in the current plot area"
+          and _dlg78d.options() == ("area", False),
+          str(_dlg78d.options()))
+finally:
+    i18n.LANG = "zh"
+    _dlg78d.deleteLater()
+
+_dlg78e = cv.FilterRuleDialog(["甲", "乙"], "甲", None)
+try:
+    check("筛选变量窗：标题与筛选占位符绑 key（与横轴窗共用同一条占位）",
+          _dlg78e.windowTitle() == "选择筛选变量"
+          and _dlg78e.edit.placeholderText() == "输入关键字筛选…（回车选第一条）", "")
+finally:
+    _dlg78e.deleteLater()
+i18n.LANG = _orig_lang78
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
