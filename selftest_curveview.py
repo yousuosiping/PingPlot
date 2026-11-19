@@ -6064,6 +6064,23 @@ try:
 except Exception as _e68a:
     check("68a 段无异常", False, repr(_e68a))
 
+# ---------------------------------------------------------------- 68b. #10：统一最近点索引
+print("\n=== 68b. 最近点索引统一（单调快路径 / 非单调正确） ===")
+try:
+    _ni_mono = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
+    check("#10 单调最近点-左侧", cv._nearest_index(_ni_mono, 0.4, sorted_ok=True) == 0, "")
+    check("#10 单调最近点-右侧", cv._nearest_index(_ni_mono, 3.7, sorted_ok=True) == 4, "")
+    check("#10 单调越界夹取", cv._nearest_index(_ni_mono, 99.0, sorted_ok=True) == 4, "")
+    _ni_non = np.array([0.0, 5.0, 1.0, 9.0, 3.0])
+    _ni_got = cv._nearest_index(_ni_non, 3.1, sorted_ok=False)
+    check("#10 非单调取真正最近(不是searchsorted错行)",
+          _ni_non[_ni_got] == 3.0, str(_ni_non[_ni_got]))
+    check("#10 空数组不崩", cv._nearest_index(np.array([]), 1.0, sorted_ok=True) == 0, "")
+    check("#10 自动检测非单调",
+          _ni_non[cv._nearest_index(_ni_non, 3.1, sorted_ok=None)] == 3.0, "")
+except Exception as _e68b:
+    check("68b 段无异常", False, repr(_e68b))
+
 # ---------------------------------------------------------------- 69. v106：中英文切换
 print("\n=== 69. v106：中英文切换（集中词典 / 即时生效 / 数据不误翻） ===")
 _i18n_root69 = tempfile.mkdtemp(prefix="i18n69_")

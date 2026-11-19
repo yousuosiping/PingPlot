@@ -997,6 +997,17 @@ class Group:
     kept_columns: list[str] | None = None
     _xcache: dict = field(default_factory=dict, repr=False)
 
+    def _valid_mask(self, col: int, x: np.ndarray, kind: str,
+                    mask: np.ndarray | None) -> np.ndarray:
+        """xy()/gap_positions() 共用的有效行掩码（优化项 #20）。"""
+        a = self.num[col]
+        m = np.isfinite(a)
+        if kind != "index":
+            m &= np.isfinite(x)
+        if mask is not None and mask.size == a.size:
+            m &= mask
+        return m
+
     # -- 横轴 ----------------------------------------------------------
     def x_arr(self, x_idx: int | None) -> tuple[np.ndarray, str, str]:
         """取横轴数组，按列缓存（换轴频繁，避免每次重新解析日期列）。"""
@@ -1013,11 +1024,7 @@ class Group:
         a = self.num[col]
         if a is None:
             return np.empty(0), np.empty(0)
-        m = np.isfinite(a)
-        if kind != "index":
-            m &= np.isfinite(x)
-        if mask is not None and mask.size == a.size:
-            m &= mask
+        m = self._valid_mask(col, x, kind, mask)
         return x[m], a[m]
 
     def gap_positions(self, col: int, x_idx: int | None,
@@ -1029,11 +1036,7 @@ class Group:
         a = self.num[col]
         if a is None:
             return None
-        m = np.isfinite(a)
-        if kind != "index":
-            m &= np.isfinite(x)
-        if mask.size == a.size:
-            m &= mask
+        m = self._valid_mask(col, x, kind, mask)
         idx = np.flatnonzero(m)
         if idx.size < 2:
             return None
@@ -1975,6 +1978,26 @@ def _fmt_stat(v) -> str:
         return f"{v:.2e}"
     text = f"{v:.2f}".rstrip("0").rstrip(".")
     return _group4(text if text else "0")
+
+
+def _nearest_index(xs: np.ndarray, x: float, *, sorted_ok: bool | None) -> int:
+    """找 xs 里离 x 最近的下标（优化项 #10：统一 8 处重复 + 修非单调 X 取错行）。
+
+    sorted_ok=True：xs 已确认单调递增，走 O(log n) 的 searchsorted（快路径）。
+    sorted_ok=False：明确非单调，走 O(n) 线性扫描（正确）。
+    sorted_ok=None：自动检测单调性后择路（用于无法预知排序的调用点）。
+    """
+    if xs.size == 0:
+        return 0
+    if sorted_ok is None:
+        sorted_ok = xs.size < 3 or bool(np.all(np.diff(xs) >= 0))
+    if not sorted_ok:
+        return int(np.argmin(np.abs(xs - x)))
+    i = int(np.searchsorted(xs, x))
+    i = min(max(i, 0), xs.size - 1)
+    if i > 0 and abs(xs[i - 1] - x) < abs(xs[i] - x):
+        i -= 1
+    return i
 
 
 def _fmt_small_at_least(v: float, digits: int = 2) -> str:
@@ -3337,10 +3360,7 @@ class PlotCanvas(pg.PlotWidget):
         if pair is None or arr is None or pair[0].size == 0 or arr.size != pair[0].size:
             return raw
         xs = pair[0]
-        i = int(np.searchsorted(xs, x))
-        i = min(max(i, 0), xs.size - 1)
-        if i > 0 and abs(xs[i - 1] - x) < abs(xs[i] - x):
-            i -= 1
+        i = _nearest_index(xs, x, sorted_ok=self._xsorted.get(key))
         v = float(arr[i])
         return v if np.isfinite(v) else raw
 
@@ -4470,10 +4490,7 @@ class PlotCanvas(pg.PlotWidget):
             if pair is None or pair[0].size == 0:
                 continue
             xs, ys = pair
-            i = int(np.searchsorted(xs, x))
-            i = min(max(i, 0), xs.size - 1)
-            if i > 0 and abs(xs[i - 1] - x) < abs(xs[i] - x):
-                i -= 1
+            i = _nearest_index(xs, x, sorted_ok=self._xsorted.get(key))
             out.append((key, float(xs[i]), float(ys[i])))
         return out
 
@@ -4624,6 +4641,10 @@ class PlotCanvas(pg.PlotWidget):
 
         values: dict[str, float] = {}
         xs, ys, brushes = [], [], []
+        # #9：一次鼠标移动里每条曲线的最近点/显示 y 只算一次。原先这里和
+        # _sync_hover_labels 各查一遍最近点、disp_y 内部还查一遍（共三遍），
+        # 曲线多时是热路径。near 把结果带给标签同步，消除重复查找。
+        near: dict[str, tuple[float, float, float]] = {}   # key -> (px, raw_py, py)
         for key, item in self._curves.items():
             if not item.isVisible():
                 continue
@@ -4633,43 +4654,34 @@ class PlotCanvas(pg.PlotWidget):
             xd_arr, yd_arr = pair
             if xd_arr.size == 0:
                 continue
-            i = int(np.searchsorted(xd_arr, xd))
-            i = min(max(i, 0), xd_arr.size - 1)
-            if i > 0 and abs(xd_arr[i - 1] - xd) < abs(xd_arr[i] - xd):
-                i -= 1
-            yd = float(yd_arr[i])           # 读数永远是原始工程值
+            i = _nearest_index(xd_arr, xd, sorted_ok=self._xsorted.get(key))
+            px, yd = float(xd_arr[i]), float(yd_arr[i])   # yd 是原始工程值
+            py = self.disp_y(key, px, yd)
+            near[key] = (px, yd, py)
             name, tag = self._meta.get(key, (key, ""))
             values[f"{tag}/{name}" if tag else name] = yd
-            xs.append(float(xd_arr[i]))
-            ys.append(self.disp_y(key, xd_arr[i], yd))
+            xs.append(px)
+            ys.append(py)
             brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
 
         self._vline.setPos(xd)
         self._vline.setVisible(True)
         self._dots.setData(x=xs, y=ys, brush=brushes)
         self._dots.setVisible(bool(xs))
-        self._sync_hover_labels(xd)
+        self._sync_hover_labels(xd, near)
         self.hovered.emit(self, xd, values)
 
-    def _sync_hover_labels(self, xd: float) -> None:
-        """鼠标处的读数：和 A 游标同样的白底彩框，跟着曲线走、移开就隐藏。"""
+    def _sync_hover_labels(self, xd: float,
+                           near: dict[str, tuple[float, float, float]]) -> None:
+        """鼠标处的读数：和 A 游标同样的白底彩框，跟着曲线走、移开就隐藏。
+
+        near 由 _on_mouse_moved 传入（key -> px, raw_py, py），避免重复求最近点。
+        """
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         span = max(1e-12, x1 - x0)
         vspan = max(1e-12, y1 - y0)
         seen: set[str] = set()
-        for key, item in self._curves.items():
-            if not item.isVisible():
-                continue
-            pair = self._data.get(key)
-            if pair is None or pair[0].size == 0:
-                continue
-            xs_arr, ys_arr = pair
-            i = int(np.searchsorted(xs_arr, xd))
-            i = min(max(i, 0), xs_arr.size - 1)
-            if i > 0 and abs(xs_arr[i - 1] - xd) < abs(xs_arr[i] - xd):
-                i -= 1
-            px, raw_py = float(xs_arr[i]), float(ys_arr[i])
-            py = self.disp_y(key, px, raw_py)
+        for key, (px, raw_py, py) in near.items():
             color = self._color.get(key, PALETTE[0])
             lab = self._hover_labels.get(key)
             if lab is None:
@@ -9142,11 +9154,7 @@ class PlotArea(QWidget):
         xs = self._ab_snap_candidates()
         if xs.size == 0:
             return float(x)
-        i = int(np.searchsorted(xs, x))
-        i = min(max(i, 0), xs.size - 1)
-        if i > 0 and abs(xs[i - 1] - x) < abs(xs[i] - x):
-            i -= 1
-        return float(xs[i])
+        return float(xs[_nearest_index(xs, x, sorted_ok=True)])
 
     def move_event_key(self, direction: int, index: int) -> bool:
         """左右方向键：把时间点移到相邻真实数据点。返回是否移动成功。"""
@@ -9156,10 +9164,7 @@ class PlotArea(QWidget):
         if xs.size == 0:
             return False
         cur = float(self.event_marks[index].get("x", 0.0))
-        i = int(np.searchsorted(xs, cur))
-        i = min(max(i, 0), xs.size - 1)
-        if i > 0 and abs(xs[i - 1] - cur) < abs(xs[i] - cur):
-            i -= 1
+        i = _nearest_index(xs, cur, sorted_ok=True)
         ni = max(0, min(xs.size - 1, i + (1 if direction > 0 else -1)))
         if ni == i:
             return False
@@ -9552,10 +9557,7 @@ class PlotArea(QWidget):
         if xs.size == 0:
             return
         cur = self.ab_a if which == "a" else self.ab_b
-        i = int(np.searchsorted(xs, cur))
-        i = min(max(i, 0), xs.size - 1)
-        if i > 0 and abs(xs[i - 1] - cur) < abs(xs[i] - cur):
-            i -= 1
+        i = _nearest_index(xs, cur, sorted_ok=True)
         i = max(0, min(xs.size - 1, i + (1 if direction > 0 else -1)))
         nv = float(xs[i])
         if which == "a":
@@ -9994,10 +9996,7 @@ class PlotArea(QWidget):
                 return None
             idx = np.flatnonzero(m)
             xs = xarr[idx]
-            j = int(np.searchsorted(xs, x))
-            j = min(max(j, 0), xs.size - 1)
-            if j > 0 and abs(xs[j - 1] - x) < abs(xs[j] - x):
-                j -= 1
+            j = _nearest_index(xs, x, sorted_ok=None)
             t = float(tarr[idx[j]])
             return t if np.isfinite(t) else None
         return None
