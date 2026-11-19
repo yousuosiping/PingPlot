@@ -1034,106 +1034,115 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
     # -- 顶部菜单栏（文件 / 绘图样式 / 导出图片 / 视图）------------------
     def _build_menubar(self) -> None:
-        """真正的菜单栏放在窗口最顶部（不再用工具栏占一行）。"""
+        """真正的菜单栏放在窗口最顶部（不再用工具栏占一行）。
+
+        文本走稳定 key（i18n.set_text）：绑定记在控件上，切语言时按 key 重渲染，
+        不再依赖旧词典的中文原文匹配。
+        """
         mb = self.menuBar()
         mb.setNativeMenuBar(False)      # 自绘，样式和各平台一致
 
-        m_file = mb.addMenu("文件")
-        act_import = QAction("导入数据…", self)
+        def _act(key: str, tip: str | None = None, **kw) -> QAction:
+            """建一个菜单动作并把文本/提示绑到 key 上（kw 供占位符使用）。"""
+            a = QAction(self)
+            i18n.set_text(a, key, **kw)
+            if tip:
+                i18n.set_text(a, tip, slot="tooltip")
+            return a
+
+        def _menu(key: str) -> QMenu:
+            m = mb.addMenu("")
+            i18n.set_text(m, key, slot="title")
+            return m
+
+        m_file = _menu("menu.file")
+        act_import = _act("menu.file.import")
         act_import.setShortcut(QKeySequence("Ctrl+O"))
         act_import.triggered.connect(self.open_csv)
         m_file.addAction(act_import)
         self.addAction(act_import)
 
-        act_psave = QAction("保存绘图设置…", self)
+        act_psave = _act("menu.file.save_proj", "tip.file.save_proj")
         act_psave.setShortcut(QKeySequence("Ctrl+Shift+S"))
-        act_psave.setToolTip("把当前的文件列表、子图布局、数据范围、AB 区间、"
-                             "颜色线型等存成一个工程文件")
         act_psave.triggered.connect(lambda: self.save_project())
         m_file.addAction(act_psave)
         self.addAction(act_psave)
 
-        act_pload = QAction("载入绘图设置…", self)
+        act_pload = _act("menu.file.load_proj", "tip.file.load_proj")
         act_pload.setShortcut(QKeySequence("Ctrl+Shift+O"))
-        act_pload.setToolTip("打开工程文件：自动载入数据并还原绘图")
         act_pload.triggered.connect(lambda: self.load_project())
         m_file.addAction(act_pload)
         self.addAction(act_pload)
 
         m_file.addSeparator()
-        act_der = QAction("自定义数据…", self)
+        act_der = _act("menu.file.derived", "tip.file.derived")
         act_der.setShortcut(QKeySequence("Ctrl+Shift+D"))
-        act_der.setToolTip("生成新数据：表达式计算，或滤波/平滑/重采样")
         act_der.triggered.connect(lambda: self.open_derived_dialog())
         m_file.addAction(act_der)
         self.addAction(act_der)
 
-        act_data = QAction("导出数据…", self)
+        act_data = _act("menu.file.export_data", "tip.file.export_data")
         act_data.setShortcut(QKeySequence("Ctrl+Shift+E"))
-        act_data.setToolTip("导出勾选的曲线数据为 CSV（可选 A-B 区间）")
         act_data.triggered.connect(lambda: self.export_data())
         m_file.addAction(act_data)
         self.addAction(act_data)
 
         m_file.addSeparator()
-        act_quit = QAction("退出", self)
+        act_quit = _act("menu.file.quit")
         act_quit.triggered.connect(self.close)
         m_file.addAction(act_quit)
         self.addAction(act_quit)
 
         # 这两项只有一件事要做：直接放在菜单栏上点一下就执行，不再套一层菜单
-        act_style = QAction("绘图样式", self)
+        act_style = _act("menu.style", "tip.style")
         act_style.setShortcut(QKeySequence("Ctrl+E"))
-        act_style.setToolTip("字体、字号、网格线、刻度线、边框、轴标题、对数 Y、线宽")
         act_style.triggered.connect(lambda: self.open_style_dialog())
         mb.addAction(act_style)
         self.addAction(act_style)
 
-        m_export = mb.addMenu("导出图片")
-        act_export = QAction("导出当前绘图区…", self)
+        m_export = _menu("menu.export_img")
+        act_export = _act("menu.export_img.current", "tip.export_img.current")
         act_export.setShortcut(QKeySequence("Ctrl+S"))
-        act_export.setToolTip("导出当前绘图区为图片")
         act_export.triggered.connect(self.export_image)
         m_export.addAction(act_export)
         self.addAction(act_export)
-        act_batch = QAction("批量导出图片…", self)
-        act_batch.setToolTip("每个绘图区的每个子图各导出一张图片")
+        act_batch = _act("menu.export_img.batch", "tip.export_img.batch")
         act_batch.triggered.connect(lambda: self.batch_export_images())
         m_export.addAction(act_batch)
         self.addAction(act_batch)
 
-        m_view = mb.addMenu("视图")
+        m_view = _menu("menu.view")
         # 撤销/重做不进菜单，只靠快捷键：QAction 仍挂在窗口上，Ctrl+Z /
         # Ctrl+Shift+Z 才能生效；菜单里不放，视图菜单就只剩两项显隐开关。
-        act_undo = QAction("撤销", self)
+        act_undo = _act("menu.view.undo")
         act_undo.setShortcut(QKeySequence("Ctrl+Z"))
         act_undo.triggered.connect(self.undo)
         self.addAction(act_undo)
-        act_redo = QAction("重做", self)
+        act_redo = _act("menu.view.redo")
         act_redo.setShortcut(QKeySequence("Ctrl+Shift+Z"))
         act_redo.triggered.connect(self.redo)
         self.addAction(act_redo)
-        self.act_side = QAction("左栏（文件 / 工作区）", self)
+        self.act_side = _act("menu.view.side", "tip.view.side")
         self.act_side.setCheckable(True)
         self.act_side.setChecked(True)
         self.act_side.setShortcut(QKeySequence("F9"))
-        self.act_side.setToolTip("显示/隐藏左侧面板，快捷键 F9")
         self.act_side.toggled.connect(self._toggle_side_panel)
         m_view.addAction(self.act_side)
         self.addAction(self.act_side)       # 让 F9 在窗口范围内生效
 
-        self.act_bottom = QAction("底栏（AB 区间统计）", self)
+        self.act_bottom = _act("menu.view.bottom", "tip.view.bottom")
         self.act_bottom.setCheckable(True)
         self.act_bottom.setChecked(False)
         self.act_bottom.setShortcut(QKeySequence("F10"))
-        self.act_bottom.setToolTip("显示/隐藏底部统计面板，快捷键 F10")
         self.act_bottom.toggled.connect(self._toggle_bottom_panel)
         m_view.addAction(self.act_bottom)
         self.addAction(self.act_bottom)
 
         # 界面主题：互斥勾选，选完立即生效并写进偏好文件（下次启动沿用）
         m_view.addSeparator()
-        m_theme = m_view.addMenu("界面主题")
+        m_theme = QMenu("", self)
+        i18n.set_text(m_theme, "menu.view.theme", slot="title")
+        m_view.addMenu(m_theme)
         self._theme_acts: dict[str, QAction] = {}
         self._theme_group = QActionGroup(self)
         self._theme_group.setExclusive(True)
@@ -1147,7 +1156,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self._theme_acts[key] = act
 
         # 语言：互斥勾选，即时生效（无需重启），写进偏好下次沿用
-        m_lang = m_view.addMenu(i18n.t("语言"))
+        m_lang = QMenu("", self)
+        i18n.set_text(m_lang, "menu.view.lang", slot="title")
+        m_view.addMenu(m_lang)
         self._lang_acts: dict[str, QAction] = {}
         self._lang_group = QActionGroup(self)
         self._lang_group.setExclusive(True)
@@ -1160,8 +1171,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             m_lang.addAction(act)
             self._lang_acts[key] = act
 
-        m_help = mb.addMenu("帮助")
-        act_about = QAction(f"关于 {APP_NAME}", self)
+        m_help = _menu("menu.help")
+        act_about = _act("menu.help.about", name=APP_NAME)
         act_about.triggered.connect(self._show_about)
         m_help.addAction(act_about)
 

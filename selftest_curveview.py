@@ -6762,6 +6762,56 @@ try:
 except Exception as exc:      # pragma: no cover
     check("i18n 稳定 key 检查未抛异常", False, repr(exc))
 
+print("\n=== 75. i18n P1：菜单栏已脱离旧词典（#8 的第一块实证） ===")
+w75 = None
+_tmp75 = os.path.join(tempfile.mkdtemp(prefix="i18n75_"), "settings.json")
+try:
+    _orig_lang75 = i18n.LANG
+    _orig_path75 = i18n._settings_path
+    i18n._settings_path = lambda: _tmp75
+    i18n.LANG = "zh"
+    w75 = cv.MainWindow()
+    w75.show()
+    app.processEvents()
+    check("菜单栏绑的是稳定 key（不是靠中文原文猜）",
+          i18n.text_of(w75.act_side) == "menu.view.side"
+          and i18n.text_of(w75.act_bottom) == "menu.view.bottom", "")
+    # 真正的独立性证明：把旧词典整个清空，菜单仍要能切英文。
+    # 旧机制若还在参与，这一步会退化成中文。
+    _dict75 = dict(i18n.ZH2EN)
+    _keys75 = i18n._KEYS
+    _src75 = dict(i18n._SRC)
+    try:
+        i18n.ZH2EN.clear()
+        i18n._KEYS = None
+        i18n._SRC.clear()
+        w75.set_language("en")
+        app.processEvents()
+        _en75 = [a.text() for a in w75.menuBar().actions()]
+        check("旧词典清空后菜单照样切英文（不依赖中文原文匹配）",
+              _en75 == ["File", "Plot style", "Export image", "View", "Help"],
+              str(_en75))
+    finally:
+        i18n.ZH2EN.update(_dict75)
+        i18n._KEYS = _keys75
+        i18n._SRC.update(_src75)
+    w75.set_language("zh")
+    app.processEvents()
+    check("切回中文菜单逐字还原",
+          [a.text() for a in w75.menuBar().actions()]
+          == ["文件", "绘图样式", "导出图片", "视图", "帮助"],
+          str([a.text() for a in w75.menuBar().actions()]))
+    check("带占位符的『关于』动作重渲染后仍带应用名",
+          i18n.tr("menu.help.about", name=cv.APP_NAME) == f"关于 {cv.APP_NAME}", "")
+    i18n.LANG = _orig_lang75
+    i18n._settings_path = _orig_path75
+finally:
+    if w75 is not None:
+        w75.close()
+        w75.deleteLater()
+        app.processEvents()
+    shutil.rmtree(os.path.dirname(_tmp75), ignore_errors=True)
+
 # ---------------------------------------------------------------- 收尾for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
         os.remove(p)

@@ -30,13 +30,50 @@ class Entry(NamedTuple):
 
 
 # 命名约定见模块文档；新增条目务必两边都写，自测会查占位符是否对齐。
-TEXT: dict[str, Entry] = {
-    # P0 只打地基，不迁移任何现有文本（这一期不改变任何显示）。
-    # P1 起按界面区域分批填入，键名形如：
-    #   "menu.file": ("文件", "File"),
-    #   "btn.add_curve": ("添加曲线…", "Add curve…"),
-    #   "hint.points": ("共 {n} 点，范围 {lo} – {hi}", "{n} points, range {lo} – {hi}"),
+# 这里写成普通元组是为了对齐好读（一行一对），下面统一转成 Entry。
+_RAW: dict[str, tuple[str, str]] = {
+    # ===== 菜单栏（P1） =====
+    "menu.file": ("文件", "File"),
+    "menu.file.import": ("导入数据…", "Import data…"),
+    "menu.file.save_proj": ("保存绘图设置…", "Save plot setup…"),
+    "tip.file.save_proj": (
+        "把当前的文件列表、子图布局、数据范围、AB 区间、颜色线型等存成一个工程文件",
+        "Save file list, layout, ranges, A-B interval, colors and line styles "
+        "to a project file"),
+    "menu.file.load_proj": ("载入绘图设置…", "Load plot setup…"),
+    "tip.file.load_proj": ("打开工程文件：自动载入数据并还原绘图",
+                           "Open a project file: auto-load data and restore the plot"),
+    "menu.file.derived": ("自定义数据…", "Custom data…"),
+    "tip.file.derived": ("生成新数据：表达式计算，或滤波/平滑/重采样",
+                         "Generate data: expressions or filtering/smoothing/resampling"),
+    "menu.file.export_data": ("导出数据…", "Export data…"),
+    "tip.file.export_data": ("导出勾选的曲线数据为 CSV（可选 A-B 区间）",
+                             "Export selected curves to CSV (optional A-B range)"),
+    "menu.file.quit": ("退出", "Exit"),
+    "menu.style": ("绘图样式", "Plot style"),
+    "tip.style": ("字体、字号、网格线、刻度线、边框、轴标题、对数 Y、线宽",
+                  "Font, size, grid, ticks, border, axis titles, log Y, line width"),
+    "menu.export_img": ("导出图片", "Export image"),
+    "menu.export_img.current": ("导出当前绘图区…", "Export current plot area…"),
+    "tip.export_img.current": ("导出当前绘图区为图片",
+                               "Export current plot area as image"),
+    "menu.export_img.batch": ("批量导出图片…", "Batch export images…"),
+    "tip.export_img.batch": ("每个绘图区的每个子图各导出一张图片",
+                             "Export one image per subplot in every plot area"),
+    "menu.view": ("视图", "View"),
+    "menu.view.undo": ("撤销", "Undo"),
+    "menu.view.redo": ("重做", "Redo"),
+    "menu.view.side": ("左栏（文件 / 工作区）", "Left panel (Files / Workspace)"),
+    "tip.view.side": ("显示/隐藏左侧面板，快捷键 F9", "Toggle left panel (F9)"),
+    "menu.view.bottom": ("底栏（AB 区间统计）", "Bottom panel (A-B statistics)"),
+    "tip.view.bottom": ("显示/隐藏底部统计面板，快捷键 F10", "Toggle bottom panel (F10)"),
+    "menu.view.theme": ("界面主题", "Theme"),
+    "menu.view.lang": ("语言", "Language"),
+    "menu.help": ("帮助", "Help"),
+    "menu.help.about": ("关于 {name}", "About {name}"),
 }
+
+TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}
 
 LANGS = ("zh", "en")
 DEFAULT_LANG = "zh"
