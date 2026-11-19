@@ -188,6 +188,64 @@ _RAW: dict[str, tuple[str, str]] = {
     "dlg.export.ab_only": ("只导 A-B 区间", "Export A-B range only"),
     "tip.export.no_ab": ("当前绘图区没有开启 A-B 区间",
                          "A-B interval is not enabled in the current plot area"),
+
+    # ---- P2 通用标签/按钮（跨窗复用：书签窗与时间点窗的表头、按钮）
+    "lbl.name": ("名称", "Name"),
+    "lbl.moment": ("时刻", "Moment"),
+    "lbl.condition": ("条件", "Condition"),
+    "lbl.show": ("显示", "Show"),
+    "btn.rename": ("重命名", "Rename"),
+    "btn.delete": ("删除", "Delete"),
+    "btn.close": ("关闭", "Close"),
+
+    # ---- P2 BookmarkDialog
+    "dlg.bm.window": ("区间书签", "Interval bookmarks"),
+    "lbl.bm.start": ("开始", "Start"),
+    "lbl.bm.end": ("结束", "End"),
+    "lbl.bm.span": ("间隔", "Interval"),
+
+    # ---- P2 EventDialog
+    "dlg.event.window": ("时间点管理", "Time points"),
+    "lbl.event.readout": ("读数", "Readout"),
+    "lbl.event.simple": ("简化", "Simple"),
+    "btn.event.add": ("添加…", "Add…"),
+    "btn.event.goto": ("定位", "Locate"),
+
+    # ---- P2 AddEventDialog
+    "dlg.addevent.window": ("添加时间点", "Add time point"),
+    "dlg.addevent.name_ph": ("可留空：竖线旁不显示名字",
+                             "May be blank: no name shown by the line"),
+    "tip.addevent.moment": ("时间点在横轴上的位置；勾选条件时以条件算出的点为准",
+                            "X position of the point; if condition is checked, "
+                            "the located point wins"),
+    "chk.addevent.by_cond": ("按条件定位：取第一个满足条件的点",
+                             "Locate by condition: use the first matching point"),
+    "btn.addevent.pick": ("选择列…", "Select columns…"),
+    "chk.addevent.readout": ("显示曲线读数", "Show curve readout"),
+    "tip.addevent.readout": (
+        "读数框贴曲线交点，时刻块贴横轴刻度行（与 A-B 的 A 一致）",
+        "Readout box at the curve crossing, time block at the X tick row "
+        "(like A-B's A)"),
+    "tip.addevent.readout_simple": (
+        "简化形态：读数框换成三行（名称 / X / Y）；关掉后只剩交点圆点",
+        "Simplified: readout becomes three lines (name / X / Y); "
+        "turning it off leaves just the crossing dot"),
+    "chk.addevent.simple": ("简化显示（不画竖线）", "Simplified (no vertical line)"),
+    "tip.addevent.simple": (
+        "不画竖线与轴下时刻块，读数框换成三行：名称 / X: … / Y: …",
+        "No vertical line or time block; the readout becomes "
+        "name / X: … / Y: …"),
+    "hint.addevent.no_cols": ("当前没有可用的数据列，只能按时刻添加。",
+                              "No usable data columns; add by time only."),
+    "err.addevent.pick": ("先选一列。", "Select a column first."),
+    # 预览与点确定两处原先是两句意思相同、措辞略异的提示，统一成一条：
+    # 同一个状态不该有两种说法。
+    "err.addevent.no_match": ("没有采样点满足该条件，请调整阈值。",
+                              "No samples satisfy the condition; adjust the threshold."),
+    "hint.addevent.first_match": ("第一个满足条件的点：{x}",
+                                  "First matching point: {x}"),
+    "err.addevent.bad_time": ("时刻需要是数字。", "Time must be a number."),
+    "err.addevent.finite": ("时刻需要是有限数值。", "Time must be a finite number."),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}

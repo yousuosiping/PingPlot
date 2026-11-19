@@ -6813,7 +6813,8 @@ finally:
     shutil.rmtree(os.path.dirname(_tmp75), ignore_errors=True)
 
 print("\n=== 76. i18n P2：对话框文本绑 key（公共按钮 + 标题窗 + 横轴选择窗） ===")
-from PySide6.QtWidgets import QDialogButtonBox as _QDBB76, QLabel as _QL76
+from PySide6.QtWidgets import (QDialogButtonBox as _QDBB76, QLabel as _QL76,
+                               QPushButton as _QPB79)
 
 _orig_lang76 = i18n.LANG
 i18n.LANG = "zh"
@@ -7071,6 +7072,118 @@ try:
 finally:
     _dlg78e.deleteLater()
 i18n.LANG = _orig_lang78
+
+print("\n=== 79. i18n P2：区间书签 / 时间点管理 / 添加时间点 ===")
+
+
+class _Area79:
+    """三个窗只要一点外壳：书签表、时间点表、条件取值。"""
+
+    def __init__(self, cols=()):
+        self.ab_bookmarks = []
+        self.event_marks = []
+        self._cols = list(cols)
+        self.changed = _Sig79()
+
+    def event_source(self):
+        return (self._cols, None)
+
+    def first_x_where(self, *_a):
+        return None
+
+    def goto_ab_bookmark(self, _i):
+        pass
+
+    def delete_ab_bookmark(self, _i):
+        pass
+
+    def rename_event(self, _i, _n):
+        pass
+
+
+class _Sig79:
+    def emit(self):
+        pass
+
+
+_orig_lang79 = i18n.LANG
+i18n.LANG = "zh"
+_dlg79 = cv.BookmarkDialog(_Area79(), None)
+try:
+    check("区间书签：标题与四列表头由 key 渲染",
+          _dlg79.windowTitle() == "区间书签"
+          and [_dlg79.table.horizontalHeaderItem(i).text() for i in range(4)]
+          == ["名称", "开始", "结束", "间隔"]
+          and i18n.text_of(_dlg79.table, "header:0") == "lbl.name", "")
+    check("区间书签：四个按钮由 key 渲染",
+          [b.text() for b in _dlg79.findChildren(_QPB79)]
+          == ["应用", "重命名", "删除", "关闭"],
+          str([b.text() for b in _dlg79.findChildren(_QPB79)]))
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_dlg79)
+    check("区间书签切英文：表头与按钮同时变",
+          [_dlg79.table.horizontalHeaderItem(i).text() for i in range(4)]
+          == ["Name", "Start", "End", "Interval"]
+          and _dlg79.findChildren(_QPB79)[0].text() == "Apply", "")
+finally:
+    i18n.LANG = "zh"
+    _dlg79.deleteLater()
+
+_dlg79b = cv.EventDialog(_Area79(), None)
+try:
+    check("时间点管理：标题/四列表头/五个按钮由 key 渲染",
+          _dlg79b.windowTitle() == "时间点管理"
+          and [_dlg79b.table.horizontalHeaderItem(i).text() for i in range(4)]
+          == ["名称", "时刻", "读数", "简化"]
+          and [b.text() for b in _dlg79b.findChildren(_QPB79)]
+          == ["添加…", "定位", "重命名", "删除", "关闭"],
+          str([b.text() for b in _dlg79b.findChildren(_QPB79)]))
+finally:
+    _dlg79b.deleteLater()
+
+# 无可用列时那条提示是常驻的——原先它设完就被 _update_preview 清空了，
+# 用户根本看不到，这次一起修掉，所以这里专门盯住它。
+_dlg79c = cv.AddEventDialog(_Area79(), 1.5, None)
+try:
+    check("添加时间点：标题/标签/占位符/三个勾选框都由 key 渲染",
+          _dlg79c.windowTitle() == "添加时间点"
+          and _dlg79c.name_edit.placeholderText() == "可留空：竖线旁不显示名字"
+          and _dlg79c.chk_cond.text() == "按条件定位：取第一个满足条件的点"
+          and _dlg79c.chk_readings.text() == "显示曲线读数"
+          and _dlg79c.chk_simple.text() == "简化显示（不画竖线）", "")
+    check("添加时间点：无可用列时提示常驻（不再被 _update_preview 清掉）",
+          _dlg79c.hint.text() == "当前没有可用的数据列，只能按时刻添加。", "")
+    _dlg79c.chk_cond.setChecked(True)
+    check("添加时间点：勾上条件定位后，无列提示还在（状态优先于勾选）",
+          _dlg79c.hint.text() == "当前没有可用的数据列，只能按时刻添加。", "")
+    i18n.LANG = "en"
+    i18n.retranslate_keys(_dlg79c)
+    check("添加时间点切英文：占位符/勾选框/提示都跟着变",
+          _dlg79c.name_edit.placeholderText()
+          == "May be blank: no name shown by the line"
+          and _dlg79c.chk_cond.text()
+          == "Locate by condition: use the first matching point"
+          and _dlg79c.hint.text() == "No usable data columns; add by time only.", "")
+finally:
+    i18n.LANG = "zh"
+    _dlg79c.deleteLater()
+
+# 有列、但条件筛不出点：走 err.addevent.no_match；两处（预览与确定）共用一条 key
+_dlg79d = cv.AddEventDialog(_Area79(["甲", "乙"]), 0.0, None)
+try:
+    _dlg79d.chk_cond.setChecked(True)
+    check("添加时间点：筛不出点时提示统一为一条『请调整阈值』",
+          _dlg79d.hint.text() == "没有采样点满足该条件，请调整阈值。"
+          and i18n.text_of(_dlg79d.hint) == "err.addevent.no_match", "")
+    _dlg79d.x_edit.setText("abc")
+    _dlg79d.chk_cond.setChecked(False)
+    _dlg79d._accept()
+    check("添加时间点：时刻非数字时提示也绑 key（不只是设一次文本）",
+          _dlg79d.hint.text() == "时刻需要是数字。"
+          and i18n.text_of(_dlg79d.hint) == "err.addevent.bad_time", "")
+finally:
+    _dlg79d.deleteLater()
+i18n.LANG = _orig_lang79
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

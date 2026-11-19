@@ -668,12 +668,15 @@ class BookmarkDialog(QDialog):
     def __init__(self, area, parent=None) -> None:
         super().__init__(parent)
         self.area = area
-        self.setWindowTitle("区间书签")
+        i18n.set_text(self, "dlg.bm.window", slot="window_title")
         self.resize(460, 300)
         self._filling = False           # 屏蔽填表时触发的 itemChanged
         lay = QVBoxLayout(self)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["名称", "开始", "结束", "间隔"])
+        self.table.setHorizontalHeaderLabels(["", "", "", ""])
+        for _i, _k in enumerate(("lbl.name", "lbl.bm.start", "lbl.bm.end",
+                                 "lbl.bm.span")):
+            i18n.set_text(self.table, _k, slot=f"header:{_i}")
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         # 只有名称列可编辑；起止/间隔是只读快照，改了没有意义
         self.table.setEditTriggers(QTableWidget.DoubleClicked
@@ -683,10 +686,13 @@ class BookmarkDialog(QDialog):
         self.table.itemChanged.connect(self._on_item_changed)
         lay.addWidget(self.table, 1)
         row = QHBoxLayout()
-        b_apply = QPushButton("应用")
-        b_rename = QPushButton("重命名")
-        b_del = QPushButton("删除")
-        b_close = QPushButton("关闭")
+        b_apply = QPushButton()
+        b_rename = QPushButton()
+        b_del = QPushButton()
+        b_close = QPushButton()
+        for _b, _k in ((b_apply, "btn.apply"), (b_rename, "btn.rename"),
+                       (b_del, "btn.delete"), (b_close, "btn.close")):
+            i18n.set_text(_b, _k)
         b_apply.clicked.connect(self._apply)
         b_rename.clicked.connect(self._rename)
         b_del.clicked.connect(self._delete)
@@ -776,7 +782,7 @@ class AddEventDialog(QDialog):
         self.area = area
         self.x_value = float(x0)
         self._col = ""
-        self.setWindowTitle("添加时间点")
+        i18n.set_text(self, "dlg.addevent.window", slot="window_title")
         self.resize(470, 260)
 
         lay = QVBoxLayout(self)
@@ -784,20 +790,27 @@ class AddEventDialog(QDialog):
         form.setSpacing(6)
 
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("可留空：竖线旁不显示名字")
-        form.addRow("名称", self.name_edit)
+        i18n.set_text(self.name_edit, "dlg.addevent.name_ph", slot="placeholder")
+        _lbl_name = QLabel()
+        i18n.set_text(_lbl_name, "lbl.name")
+        form.addRow(_lbl_name, self.name_edit)
 
         self.x_edit = QLineEdit(_fmt_value(self.x_value, 4))
-        self.x_edit.setToolTip("时间点在横轴上的位置；勾选条件时以条件算出的点为准")
-        form.addRow("时刻", self.x_edit)
+        i18n.set_text(self.x_edit, "tip.addevent.moment", slot="tooltip")
+        _lbl_moment = QLabel()
+        i18n.set_text(_lbl_moment, "lbl.moment")
+        form.addRow(_lbl_moment, self.x_edit)
 
-        self.chk_cond = QCheckBox("按条件定位：取第一个满足条件的点")
+        self.chk_cond = QCheckBox()
+        i18n.set_text(self.chk_cond, "chk.addevent.by_cond")
         self.chk_cond.toggled.connect(self._sync_cond_enabled)
         form.addRow(self.chk_cond)
 
         row = QHBoxLayout()
         row.setSpacing(6)
-        self.col_btn = QPushButton("选择列…")
+        # 有可用列时按钮文本会被替换成列名，所以这里只能按当前语言渲染、
+        # 不能绑 key——绑了切语言就会把用户选中的列名冲回"选择列…"。
+        self.col_btn = QPushButton(i18n.tr("btn.addevent.pick"))
         self.col_btn.clicked.connect(self._pick_col)
         self.op_combo = QComboBox()
         for key, label in FilterRule.OPS.items():
@@ -815,20 +828,25 @@ class AddEventDialog(QDialog):
         row.addWidget(self.op_combo)
         row.addWidget(self.v1)
         row.addWidget(self.v2)
-        form.addRow("条件", row)
+        _lbl_cond = QLabel()
+        i18n.set_text(_lbl_cond, "lbl.condition")
+        form.addRow(_lbl_cond, row)
 
-        self.chk_readings = QCheckBox("显示曲线读数")
-        self.chk_readings.setToolTip("读数框贴曲线交点，时刻块贴横轴刻度行（与 A-B 的 A 一致）")
+        self.chk_readings = QCheckBox()
+        i18n.set_text(self.chk_readings, "chk.addevent.readout")
+        i18n.set_text(self.chk_readings, "tip.addevent.readout", slot="tooltip")
         self.chk_readings.setChecked(True)
-        self.chk_simple = QCheckBox("简化显示（不画竖线）")
-        self.chk_simple.setToolTip("不画竖线与轴下时刻块，读数框换成三行："
-                                   "名称 / X: … / Y: …")
+        self.chk_simple = QCheckBox()
+        i18n.set_text(self.chk_simple, "chk.addevent.simple")
+        i18n.set_text(self.chk_simple, "tip.addevent.simple", slot="tooltip")
         self.chk_simple.toggled.connect(self._sync_simple)
         flags = QHBoxLayout()
         flags.addWidget(self.chk_readings)
         flags.addWidget(self.chk_simple)
         flags.addStretch(1)
-        form.addRow("显示", flags)
+        _lbl_show = QLabel()
+        i18n.set_text(_lbl_show, "lbl.show")
+        form.addRow(_lbl_show, flags)
         lay.addLayout(form)
 
         self.hint = QLabel("")
@@ -837,7 +855,7 @@ class AddEventDialog(QDialog):
         lay.addWidget(self.hint, 1)
 
         box = _ok_cancel(self)
-        box.button(QDialogButtonBox.Ok).setText("添加")
+        i18n.set_text(box.button(QDialogButtonBox.Ok), "btn.add")
         box.accepted.connect(self._accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
@@ -848,7 +866,6 @@ class AddEventDialog(QDialog):
             self.col_btn.setText(self._col)
         else:
             self.chk_cond.setEnabled(False)
-            self.hint.setText("当前没有可用的数据列，只能按时刻添加。")
         self._sync_cond_enabled(False)
 
     # -- 条件 ----------------------------------------------------------
@@ -859,10 +876,9 @@ class AddEventDialog(QDialog):
 
     def _sync_simple(self, on: bool) -> None:
         """简化形态只影响时刻块的画法；读数是否显示仍由读数开关自己决定。"""
-        self.chk_readings.setToolTip(
-            "简化形态：读数框换成三行（名称 / X / Y）；关掉后只剩交点圆点"
-            if on else
-            "读数框贴曲线交点，时刻块贴横轴刻度行（与 A-B 的 A 一致）")
+        i18n.set_text(self.chk_readings,
+                      "tip.addevent.readout_simple" if on else "tip.addevent.readout",
+                      slot="tooltip")
 
     def _pick_col(self) -> None:
         if not self._cols:
@@ -880,32 +896,47 @@ class AddEventDialog(QDialog):
         return self.area.first_x_where(
             self._col, op, float(self.v1.value()), float(self.v2.value()))
 
-    def _update_preview(self, *_a) -> None:
-        if not self.chk_cond.isChecked():
+    def _hint(self, key: str = "", **kw) -> None:
+        """状态行：给 key 就绑上（切语言跟着变），空则清空并解绑。"""
+        if key:
+            i18n.set_text(self.hint, key, **kw)
+        else:
+            i18n.unbind(self.hint)
             self.hint.setText("")
+
+    def _update_preview(self, *_a) -> None:
+        # 没有可用列时这条提示是常驻的：原先放在 __init__ 里设一次，紧接着
+        # _sync_cond_enabled → _update_preview 就把 hint 清空了，用户其实看不到。
+        if not self._cols:
+            self._hint("hint.addevent.no_cols")
+            return
+        if not self.chk_cond.isChecked():
+            self._hint()
             return
         if not self._col:
-            self.hint.setText("先选一列。")
+            self._hint("err.addevent.pick")
             return
         x = self._eval()
-        self.hint.setText("没有采样点满足该条件，阈值调一调再试。"
-                          if x is None else f"第一个满足条件的点：{_fmt_value(x, 4)}")
+        if x is None:
+            self._hint("err.addevent.no_match")
+        else:
+            self._hint("hint.addevent.first_match", x=_fmt_value(x, 4))
 
     def _accept(self) -> None:
         if self.chk_cond.isChecked():
             x = self._eval()
             if x is None:
-                self.hint.setText("没有采样点满足该条件，请调整阈值。")
+                self._hint("err.addevent.no_match")
                 return
             self.x_value = float(x)
         else:
             try:
                 x = float(self.x_edit.text().strip())
             except ValueError:
-                self.hint.setText("时刻需要是数字。")
+                self._hint("err.addevent.bad_time")
                 return
             if not np.isfinite(x):
-                self.hint.setText("时刻需要是有限数值。")
+                self._hint("err.addevent.finite")
                 return
             self.x_value = x
         self.accept()
@@ -926,12 +957,15 @@ class EventDialog(QDialog):
     def __init__(self, area, parent=None) -> None:
         super().__init__(parent)
         self.area = area
-        self.setWindowTitle("时间点管理")
+        i18n.set_text(self, "dlg.event.window", slot="window_title")
         self.resize(560, 320)
         self._filling = False
         lay = QVBoxLayout(self)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["名称", "时刻", "读数", "简化"])
+        self.table.setHorizontalHeaderLabels(["", "", "", ""])
+        for _i, _k in enumerate(("lbl.name", "lbl.moment",
+                                 "lbl.event.readout", "lbl.event.simple")):
+            i18n.set_text(self.table, _k, slot=f"header:{_i}")
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         # 名称那一格双击才改名；读数/简化是勾选框，不进入文字编辑
         self.table.setEditTriggers(QTableWidget.DoubleClicked
@@ -945,11 +979,15 @@ class EventDialog(QDialog):
         self.table.itemChanged.connect(self._on_item_changed)
         lay.addWidget(self.table, 1)
         row = QHBoxLayout()
-        b_add = QPushButton("添加…")
-        b_goto = QPushButton("定位")
-        b_rename = QPushButton("重命名")
-        b_del = QPushButton("删除")
-        b_close = QPushButton("关闭")
+        b_add = QPushButton()
+        b_goto = QPushButton()
+        b_rename = QPushButton()
+        b_del = QPushButton()
+        b_close = QPushButton()
+        for _b, _k in ((b_add, "btn.event.add"), (b_goto, "btn.event.goto"),
+                       (b_rename, "btn.rename"), (b_del, "btn.delete"),
+                       (b_close, "btn.close")):
+            i18n.set_text(_b, _k)
         b_add.clicked.connect(self._add)
         b_goto.clicked.connect(self._goto)
         b_rename.clicked.connect(self._rename)

@@ -631,6 +631,9 @@ def _render_slot(obj: Any, slot: str, key: str, kw: dict) -> None:
         elif slot.startswith("table_item:"):   # QTableWidgetItem: row:col
             r, c = slot[11:].split(":")
             obj.setText(int(r), int(c), text)
+        elif slot.startswith("header:"):        # QTableWidget 表头某一列
+            from PySide6.QtWidgets import QTableWidgetItem
+            obj.setHorizontalHeaderItem(int(slot[7:]), QTableWidgetItem(text))
     except (AttributeError, TypeError, IndexError, RuntimeError):
         # 控件已被销毁或槽型不匹配：文本没设上也别炸，MISSING 里已有记录
         pass
