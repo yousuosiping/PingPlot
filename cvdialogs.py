@@ -1691,7 +1691,10 @@ class TitleDialog(QDialog):
 # "更改曲线"表格的列：一个控件里把"画哪几条 + 各自对着什么画"全说清。
 # 颜色这一列用户没点名，但去掉就没地方改单条颜色了（右键那条路太深），
 # 所以留在 Y 轴与线型之间，其余顺序与需求一致。
-CC_COLUMNS = ("显示", "数据组", "X 轴", "Y 轴", "图例名", "颜色", "线型", "标记", "独立Y", "删除")
+# 表头由词表 key 决定：这张表既给表头文字，也当"一共几列"用。
+# 列索引常量跟着它走，所以顺序不能动（自测会断言表头＝按当前语言渲染的这串 key）。
+CC_COLUMNS = ("cc.show", "cc.group", "cc.x", "cc.y", "cc.legend",
+              "cc.color", "cc.line", "cc.mark", "cc.indep", "cc.del")
 (CC_SHOW, CC_GROUP, CC_X, CC_Y, CC_LEGEND, CC_COLOR, CC_LINE,
  CC_MARK, CC_INDEP, CC_DEL) = range(len(CC_COLUMNS))
 
@@ -1710,7 +1713,8 @@ class CurveConfigDialog(QDialog):
     def __init__(self, sp: "SubPlot", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.sp = sp
-        self.setWindowTitle(f"更改曲线 — {sp.display_name()}")
+        i18n.set_text(self, "dlg.cc.window", slot="window_title",
+                      name=sp.display_name())
         self.resize(1100, 560)
         self.setMinimumSize(780, 420)
 
@@ -1721,15 +1725,16 @@ class CurveConfigDialog(QDialog):
         # 本子图的基准横轴：各行的 X 选"跟随子图"时就用它
         head = QHBoxLayout()
         head.setSpacing(8)
-        lbl = QLabel("本子图横轴", self)
-        lbl.setToolTip("各行的 X 轴选「跟随子图」时用这一列")
+        lbl = QLabel(self)
+        i18n.set_text(lbl, "lbl.cc.xbase")
+        i18n.set_text(lbl, "tip.cc.xbase_lbl", slot="tooltip")
         head.addWidget(lbl)
         self.x_base = QComboBox(self)
         for text, val in sp.x_candidates():
             self.x_base.addItem(text, val)
         self.x_base.setCurrentIndex(max(0, self.x_base.findData(sp.x_sel)))
         self.x_base.setMinimumWidth(220)
-        self.x_base.setToolTip("只影响 X 轴选「跟随子图」的行；逐行选了的各行各用各的")
+        i18n.set_text(self.x_base, "tip.cc.xbase", slot="tooltip")
         head.addWidget(self.x_base)
         head.addStretch(1)
         self.count = QLabel("", self)
@@ -1738,7 +1743,9 @@ class CurveConfigDialog(QDialog):
         root.addLayout(head)
 
         self.table = QTableWidget(0, len(CC_COLUMNS), self)
-        self.table.setHorizontalHeaderLabels(list(CC_COLUMNS))
+        self.table.setHorizontalHeaderLabels([""] * len(CC_COLUMNS))
+        for _i, _k in enumerate(CC_COLUMNS):
+            i18n.set_text(self.table, _k, slot=f"header:{_i}")
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionMode(QTableWidget.NoSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -1758,18 +1765,16 @@ class CurveConfigDialog(QDialog):
         root.addWidget(self.table, 1)
 
         bar = QHBoxLayout()
-        add = QPushButton("＋ 添加曲线…", self)
-        add.setToolTip("从工作区已有数据里挑一条加到本子图")
+        add = QPushButton(self)
+        i18n.set_text(add, "btn.cc.add")
+        i18n.set_text(add, "tip.cc.add", slot="tooltip")
         add.clicked.connect(self._add_curve)
         bar.addWidget(add)
         bar.addStretch(1)
         root.addLayout(bar)
 
-        tip = QLabel("“显示”取消勾选＝隐藏（仍在表里，可随时勾回）；“删除”才真正"
-                     "从本子图移除。「数据组 / 列名 / X 轴」三列点开就能改，改完"
-                     "整行换成那条曲线；X 轴选「跟随子图」= 用上排那个基准横轴。"
-                     "颜色/线型/标记是整条曲线的属性，别处引用到同一条也会跟着变。",
-                     self)
+        tip = QLabel(self)
+        i18n.set_text(tip, "dlg.cc.tip")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         root.addWidget(tip)
@@ -1821,7 +1826,7 @@ class CurveConfigDialog(QDialog):
         gcombo = QComboBox()
         for gr in (getattr(self.sp, "_groups", []) or []):
             gcombo.addItem(gr.tag or gr.short, gr.uid)
-        gcombo.setToolTip("这条曲线来自哪个文件；换了会取该文件里的同名那一列")
+        i18n.set_text(gcombo, "tip.cc.row_group", slot="tooltip")
         gcombo.setCurrentIndex(max(0, gcombo.findData(g.uid)))
         gcombo.currentIndexChanged.connect(
             lambda _i, e=entry, c=gcombo: self._on_group_pick(e, c.currentData()))
@@ -1829,14 +1834,14 @@ class CurveConfigDialog(QDialog):
         entry["gcombo"] = gcombo
 
         ycombo = QComboBox()
-        ycombo.setToolTip("这条曲线画哪一列（纵轴数据）")
+        i18n.set_text(ycombo, "tip.cc.row_y", slot="tooltip")
         ycombo.currentIndexChanged.connect(
             lambda _i, e=entry, c=ycombo: self._on_series_pick(e, c.currentData()))
         self.table.setCellWidget(row, CC_Y, ycombo)
         entry["ycombo"] = ycombo
 
         combo = QComboBox()
-        combo.setToolTip("这条曲线的横轴列；“跟随子图”= 用上排的基准横轴")
+        i18n.set_text(combo, "tip.cc.row_x", slot="tooltip")
         self.table.setCellWidget(row, CC_X, combo)
         entry["xcombo"] = combo
         self._fill_series_combos(entry, g, s)
@@ -1844,16 +1849,14 @@ class CurveConfigDialog(QDialog):
         # 图例名：留空＝用列名；填了只改图例文字，导出仍按原列名
         nameedit = QLineEdit(s.legend or "", self.table)
         nameedit.setPlaceholderText(s.name)
-        nameedit.setToolTip(
-            "这一条在图例里显示的名字；留空＝用列名。"
-            "只改图例文字，不影响导出与数据组归属")
+        i18n.set_text(nameedit, "tip.cc.row_legend", slot="tooltip")
         self.table.setCellWidget(row, CC_LEGEND, nameedit)
         entry["nameedit"] = nameedit
 
         btn = QPushButton()
         btn.setFixedSize(26, 22)
         btn.setCursor(Qt.PointingHandCursor)
-        btn.setToolTip("改颜色")
+        i18n.set_text(btn, "tip.cc.row_color", slot="tooltip")
         self._paint_swatch(btn, s.color)
         btn.clicked.connect(lambda _c=False, e=entry: self._pick_color(e))
         self.table.setCellWidget(row, CC_COLOR, btn)
@@ -1875,7 +1878,7 @@ class CurveConfigDialog(QDialog):
         for text, mkey in MARKER_STYLES:
             mcombo.addItem(_mark_icon(mkey), text, mkey)
         mcombo.setCurrentIndex(max(0, mcombo.findData(s.mark or "")))
-        mcombo.setToolTip("数据点标记的形状（总开关在「绘图样式 → 数据点」）")
+        i18n.set_text(mcombo, "tip.cc.row_mark", slot="tooltip")
         mcombo.currentIndexChanged.connect(
             lambda _i, e=entry, c=mcombo: e.update(mark=c.currentData() or ""))
         self.table.setCellWidget(row, CC_MARK, mcombo)
@@ -1888,9 +1891,10 @@ class CurveConfigDialog(QDialog):
         self.table.setItem(row, CC_INDEP, ichk)
         entry["indep"] = ichk
 
-        dele = QPushButton("删除")
+        dele = QPushButton()
+        i18n.set_text(dele, "cc.del")
         dele.setFixedSize(58, 24)
-        dele.setToolTip("从本子图移除（工作区数据保留）")
+        i18n.set_text(dele, "tip.cc.row_del", slot="tooltip")
         dele.clicked.connect(lambda _c=False, e=entry: self._delete_row(e))
         self.table.setCellWidget(row, CC_DEL, dele)
         entry["deleted"] = False
@@ -1898,7 +1902,7 @@ class CurveConfigDialog(QDialog):
 
     def _sync_count(self) -> None:
         n = sum(1 for e in self.entries if not e["deleted"])
-        self.count.setText(f"共 {n} 条曲线")
+        i18n.set_text(self.count, "hint.cc.count", n=n)
 
     # -- 逐行换曲线（数据组 / 列名 / X 轴） ----------------------------
     def _fill_series_combos(self, entry: dict, g: Group, s: Series) -> None:
@@ -1918,7 +1922,8 @@ class CurveConfigDialog(QDialog):
             gcombo.blockSignals(True)
             gcombo.setCurrentIndex(gi)
             gcombo.blockSignals(False)
-        gcombo.setToolTip(f"{g.path}\n{len(g.series)} 列")
+        i18n.set_text(gcombo, "tip.cc.row_group_n", slot="tooltip",
+                      path=g.path, n=len(g.series))
 
         ycombo = entry["ycombo"]
         ycombo.blockSignals(True)
@@ -1928,12 +1933,14 @@ class CurveConfigDialog(QDialog):
         yi = ycombo.findData(s.key)
         ycombo.setCurrentIndex(yi if yi >= 0 else 0)
         ycombo.blockSignals(False)
-        ycombo.setToolTip(f"{s.name}：{len(s)} 点，范围 {s.lo:.6g} ~ {s.hi:.6g}")
+        i18n.set_text(ycombo, "tip.cc.row_y_span", slot="tooltip",
+                      name=s.name, n=len(s), lo=f"{s.lo:.6g}", hi=f"{s.hi:.6g}")
 
         xcombo = entry["xcombo"]
         xcombo.blockSignals(True)
         xcombo.clear()
-        xcombo.addItem("跟随子图", None)
+        xcombo.addItem("", None)
+        i18n.set_text(xcombo, "cc.follow", slot="item:0")
         for text, val in group_x_choices(g):
             xcombo.addItem(text, val)
         xi = 0 if s.xsel is None else xcombo.findData(s.xsel)

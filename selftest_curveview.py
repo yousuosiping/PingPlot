@@ -5238,7 +5238,7 @@ try:
           not hasattr(dlg65, "tabs") and dlg65.table.columnCount() == 10,
           f"{dlg65.table.columnCount()} 列")
     check("列顺序：显示/数据组/X 轴/Y 轴/图例名/颜色/线型/标记/独立Y/删除",
-          _hdr65 == list(cv.CC_COLUMNS), str(_hdr65))
+          _hdr65 == [i18n.tr(k) for k in cv.CC_COLUMNS], str(_hdr65))
     _gc65 = dlg65.table.cellWidget(0, cv.CC_GROUP)
     _yc65 = dlg65.table.cellWidget(0, cv.CC_Y)
     check("数据组与列名分成两列（不再拼成「组/列」）",
@@ -7328,6 +7328,95 @@ try:
         _dlg80c.deleteLater()
 finally:
     i18n.LANG = _orig_lang80
+
+print("\n=== 81. i18n P2：更改曲线（CurveConfigDialog）===")
+_orig_lang81 = i18n.LANG
+_root81 = tempfile.mkdtemp(prefix="cv81_")
+_src81 = os.path.join(_root81, "curves.csv")
+try:
+    with open(_src81, "w", encoding="utf-8") as _f:
+        _f.write("SysTime,Alt,Roll\n")
+        for _i in range(60):
+            _f.write(f"{_i * 0.1},{1400 + _i},{_i % 7}\n")
+    w81 = cv.MainWindow()
+    w81.load_paths([_src81])
+    app.processEvents()
+    sp81 = w81.area().active
+    _g81 = w81._groups[0]
+    _ka81 = next(s.key for s in _g81.series if s.name == "Alt")
+    _kr81 = next(s.key for s in _g81.series if s.name == "Roll")
+    sp81.visible = {_ka81, _kr81}
+    sp81.refresh()
+    app.processEvents()
+
+    i18n.LANG = "zh"
+    _d81 = cv.CurveConfigDialog(sp81, w81)
+    try:
+        # CC_COLUMNS 现在既是"表头文字来源"也是"一共几列"，改成 key 之后
+        # 这张表本身必须一个中文都不含，否则英文态表头会漏。
+        check("表头常量本身是词表 key（不含中文）",
+              all(k in cvstrings.TEXT for k in cv.CC_COLUMNS)
+              and not any(any("\u4e00" <= c <= "\u9fff" for c in k)
+                          for k in cv.CC_COLUMNS), str(cv.CC_COLUMNS))
+        _h81 = [_d81.table.horizontalHeaderItem(i).text()
+                for i in range(_d81.table.columnCount())]
+        # 按文本找按钮，不按 findChildren 的下标：表里每行还有颜色/删除两个
+        # QPushButton，谁先谁后取决于建控件的顺序，按下标取会脆
+        _btn81 = [b.text() for b in _d81.findChildren(_QPB79)]
+        check("更改曲线：表头/标题/添加按钮由 key 渲染",
+              _h81 == ["显示", "数据组", "X 轴", "Y 轴", "图例名",
+                       "颜色", "线型", "标记", "独立Y", "删除"]
+              and _d81.windowTitle() == f"更改曲线 — {sp81.display_name()}"
+              and "＋ 添加曲线…" in _btn81,
+              f"{_h81} / {_btn81[:2]}")
+        # 计数标签每次增删都重设，kw 里的 n 跟着走——否则切语言会拿旧数字渲染
+        check("更改曲线：计数标签走占位符",
+              _d81.count.text() == f"共 {len(_d81.entries)} 条曲线",
+              _d81.count.text())
+        _e81 = _d81.entries[-1]
+        _d81._delete_row(_e81)
+        _alive81 = sum(1 for e in _d81.entries if not e["deleted"])
+        check("更改曲线：删行后计数按新的 n 重渲染",
+              _d81.count.text() == f"共 {_alive81} 条曲线"
+              and i18n.text_of(_d81.count) == "hint.cc.count", _d81.count.text())
+        _y81 = _d81.table.cellWidget(0, cv.CC_Y)
+        check("更改曲线：Y 单元格 tooltip 用占位符带点数与范围",
+              "点，范围" in _y81.toolTip()
+              and i18n.text_of(_y81, "tooltip") == "tip.cc.row_y_span", _y81.toolTip())
+        _keys81 = [e["key"] for e in _d81.result_rows()]
+
+        i18n.retranslate_keys(_d81)
+        i18n.LANG = "en"
+        i18n.retranslate_keys(_d81)
+        _h81e = [_d81.table.horizontalHeaderItem(i).text()
+                 for i in range(_d81.table.columnCount())]
+        _x81 = _d81.table.cellWidget(0, cv.CC_X)
+        _btn81e = [b.text() for b in _d81.findChildren(_QPB79)]
+        check("更改曲线切英文：表头/按钮/计数/横轴首项同时变",
+              _h81e == ["Show", "Data group", "X axis", "Y axis", "Legend name",
+                        "Color", "Line style", "Marker", "Indep Y", "Delete"]
+              and "+ Add curve…" in _btn81e
+              and _d81.count.text() == f"Curve count: {_alive81}"
+              and _x81.itemText(0) == "Follow subplot"
+              and _x81.itemData(0) is None,
+              f"{_h81e} / {_d81.count.text()}")
+        # tooltip 的 kwargs（点数、范围、列名）在切语言时要一起活下来，
+        # 否则英文态会渲染成 "{name}: {n} points" 这种带花括号的原文
+        check("更改曲线切英文：行内 tooltip 变了但参数不丢",
+              "points, range" in _y81.toolTip()
+              and "{" not in _y81.toolTip(), _y81.toolTip())
+        check("更改曲线切英文后读值不变（行键与横轴意图）",
+              [e["key"] for e in _d81.result_rows()] == _keys81
+              and _d81.selected_x() == sp81.x_sel,
+              str(_keys81[:2]))
+    finally:
+        _d81.deleteLater()
+    w81.close()
+    w81.deleteLater()
+    app.processEvents()
+finally:
+    i18n.LANG = _orig_lang81
+    shutil.rmtree(_root81, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

@@ -323,6 +323,65 @@ _RAW: dict[str, tuple[str, str]] = {
     "spec.out.power": ("功率谱", "Power spectrum"),
     "spec.out.psd": ("功率谱密度 PSD", "Power spectral density (PSD)"),
     "spec.out.db": ("幅值 (dB)", "Amplitude (dB)"),
+
+    # ---- P2-6 CurveConfigDialog（更改曲线）
+    "dlg.cc.window": ("更改曲线 — {name}", "Curve settings — {name}"),
+    "cc.show": ("显示", "Show"),
+    "cc.group": ("数据组", "Data group"),
+    "cc.x": ("X 轴", "X axis"),
+    "cc.y": ("Y 轴", "Y axis"),
+    "cc.legend": ("图例名", "Legend name"),
+    "cc.color": ("颜色", "Color"),
+    "cc.line": ("线型", "Line style"),
+    "cc.mark": ("标记", "Marker"),
+    "cc.indep": ("独立Y", "Indep Y"),
+    "cc.del": ("删除", "Delete"),
+    "lbl.cc.xbase": ("本子图横轴", "This subplot's X axis"),
+    "tip.cc.xbase_lbl": ("各行的 X 轴选「跟随子图」时用这一列",
+                         "Used when a row's X axis is set to 'Follow subplot'"),
+    "tip.cc.xbase": ("只影响 X 轴选「跟随子图」的行；逐行选了的各行各用各的",
+                     "Affects only rows set to 'Follow subplot'; "
+                     "rows with an explicit X use their own"),
+    "btn.cc.add": ("＋ 添加曲线…", "+ Add curve…"),
+    "tip.cc.add": ("从工作区已有数据里挑一条加到本子图",
+                   "Pick a curve from the workspace to add to this subplot"),
+    "dlg.cc.tip": (
+        "“显示”取消勾选＝隐藏（仍在表里，可随时勾回）；“删除”才真正从本子图移除。"
+        "「数据组 / 列名 / X 轴」三列点开就能改，改完整行换成那条曲线；"
+        "X 轴选「跟随子图」= 用上排那个基准横轴。"
+        "颜色/线型/标记是整条曲线的属性，别处引用到同一条也会跟着变。",
+        "Unchecking 'Show' hides a curve but keeps the row; only 'Delete' "
+        "removes it from this subplot. The Data group / Y / X cells are "
+        "editable in place and switching them retargets the whole row; "
+        "'Follow subplot' uses the base X above. Color, line style and marker "
+        "belong to the curve itself, so other references change too."),
+    # 英文故意用"Curve count: N"而不是"N curves"：占位符替换没有复数规则，
+    # N=1 时会渲染成 "1 curves"。凡是带计数的句子都照这个办法绕开单复数。
+    "hint.cc.count": ("共 {n} 条曲线", "Curve count: {n}"),
+    "tip.cc.row_group": (
+        "这条曲线来自哪个文件；换了会取该文件里的同名那一列",
+        "Which file this curve comes from; "
+        "switching picks the same-named column"),
+    "tip.cc.row_group_n": ("{path}\n{n} 列", "{path}\n{n} columns"),
+    "tip.cc.row_y": ("这条曲线画哪一列（纵轴数据）",
+                     "Which column this curve plots (Y data)"),
+    "tip.cc.row_y_span": ("{name}：{n} 点，范围 {lo} ~ {hi}",
+                          "{name}: {n} points, range {lo} ~ {hi}"),
+    "tip.cc.row_x": ("这条曲线的横轴列；“跟随子图”= 用上排的基准横轴",
+                     "This curve's X column; "
+                     "'Follow subplot' uses the base X above"),
+    "tip.cc.row_legend": (
+        "这一条在图例里显示的名字；留空＝用列名。"
+        "只改图例文字，不影响导出与数据组归属",
+        "Legend text for this curve; blank uses the column name. "
+        "Does not affect export or group membership"),
+    "tip.cc.row_color": ("改颜色", "Change color"),
+    "tip.cc.row_mark": ("数据点标记的形状（总开关在「绘图样式 → 数据点」）",
+                        "Marker shape (master switch in "
+                        "'Plot style → Data points')"),
+    "tip.cc.row_del": ("从本子图移除（工作区数据保留）",
+                       "Remove from this subplot (workspace data kept)"),
+    "cc.follow": ("跟随子图", "Follow subplot"),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}
