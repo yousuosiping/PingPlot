@@ -6286,6 +6286,39 @@ try:
             check("英文模式侧栏可拖宽到 520",
                   abs(_hs71.sizes()[0] - 520) <= 4, str(_hs71.sizes()))
 
+        # --- 3. 树/表 item（非 QObject）的 tooltip 也随语言翻译 ---
+        # QTreeWidgetItem 不在 findChildren 里；其 tooltip 是载入后动态设的。
+        # 允许残留的中文仅限"数据文本"（列名/组名），界面字必须全翻。
+        _data_texts71 = set()
+        for _g71 in _w71._groups:
+            _data_texts71.update(_g71.header)
+            _data_texts71.add(_g71.tag)
+            _data_texts71.update(_s71.name for _s71 in _g71.series)
+        def _all_items(tw):
+            _st = [tw.topLevelItem(i) for i in range(tw.topLevelItemCount())]
+            while _st:
+                _it = _st.pop()
+                yield _it
+                _st.extend(_it.child(k) for k in range(_it.childCount()))
+        _tipres71 = []
+        for _tw71 in (_w71.tree, _w71.file_tree):
+            for _it71 in _all_items(_tw71):
+                for _c71 in range(_it71.columnCount()):
+                    _tip71 = _it71.toolTip(_c71)
+                    if isinstance(_tip71, str) and _tip71:
+                        # 去掉数据文本后再看有没有界面中文残留
+                        _left = _tip71
+                        for _d71 in _data_texts71:
+                            _left = _left.replace(_d71, "")
+                        if _han71.search(_left):
+                            _tipres71.append(_left[:60])
+        check("工作区/文件树 item tooltip 英文态无界面中文残留",
+              not _tipres71, str(_tipres71[:8]))
+        check("工作区树数据列名保持原样（不误翻）",
+              _w71.tree.topLevelItem(0).child(0).text(0) == "SysTime"
+              or _w71.tree.topLevelItem(0).child(0).text(0) in _data_texts71,
+              _w71.tree.topLevelItem(0).child(0).text(0))
+
         _cfg71.close()
         _w71.close()
         _w71.deleteLater()

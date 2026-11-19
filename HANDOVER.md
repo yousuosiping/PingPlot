@@ -1479,3 +1479,5 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 - 修复：MainWindow 的 `self.tabs` 水平 sizePolicy 设 `QSizePolicy.Ignored`（实测 Minimum/Preferred/Expanding 均无效，唯 Ignored 让 QSplitter 忽略 minimumSizeHint 下限）。配合 `setChildrenCollapsible(False)`，绘图区不会被压没。验证：中英文侧栏均初始 350、可拖到 520。
 
 **验证/状态**：selftest 995 → 999（第 71 段 4 条：对话框零残留/表头英文化/列名不误翻/侧栏可拖动），全过；源码 ruff 全绿；版本 1.2.14 → 1.2.15（APP_VERSION + version_info.txt + README/HANDOVER 同步）。**按用户要求本次暂不打包**，产物仍是 v1.2.14。
+
+**v1.2.15 补充（同版本，工作区树提示）**：用户再反馈工作区树 tooltip 与"列数统计"（点数范围）英文态仍是中文。根因：`QTreeWidgetItem`/`QTableWidgetItem` **不是 QObject**，不在 `findChildren` 树里，其 text/tooltip 是载入数据后动态设的，retranslate_tree 覆盖不到。修复：`retranslate_tree` 对 `QTreeWidget`/`QTableWidget` 显式递归其 item，text 用 exact_only（数据列名已被 `_PROTECTED` 保护不误翻）、tooltip 用子串翻译。文件树所有 file/dir 的"双击进入/修改时间"提示、工作区组的"X 轴/右键可改"、曲线的"N 点，范围"均英文化；数据列名（日期/高度/温度）保持原样。selftest 999→1001（第71段加 2 条 item tooltip 断言）。仍未打包。

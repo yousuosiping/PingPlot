@@ -184,7 +184,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.15"     # 1.2.15：修retranslate_tree表头整数orient报错+cell widget漏译(children→findChildren)；英文侧栏拖动不再被长标签卡死
+APP_VERSION = "1.2.15"     # 1.2.15：修retranslate_tree表头整数orient报错+cell widget漏译(children→findChildren)+树/表item tooltip；英文侧栏拖动不再被长标签卡死
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 

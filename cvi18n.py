@@ -589,7 +589,7 @@ def retranslate_tree(root: Any) -> None:
     from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView,
                                    QComboBox, QGroupBox, QLabel, QLineEdit,
                                    QMenu, QMenuBar, QTabWidget, QTableView,
-                                   QWidget)
+                                   QTableWidget, QTreeWidget, QWidget)
 
     def tr(attr_get, attr_set, obj, *, exact: bool = False):
         try:
@@ -665,6 +665,36 @@ def retranslate_tree(root: Any) -> None:
                                 walk(cw)
                 except Exception:
                     pass
+        # 树/表的 item 不是 QObject（不在 findChildren 里），其 text/tooltip
+        # 是载入数据后动态设置的，必须单独遍历。text 用 exact_only（数据列名
+        # 如"高度"已在 _PROTECTED 保护，不会误翻）；tooltip 用子串（含路径 +
+        # f-string 拼接的固定中文，如"双击进入该目录"" 点，范围 "）。
+        if isinstance(obj, (QTreeWidget, QTableWidget)):
+            seen_items: set[int] = set()
+
+            def walk_item(it):
+                if it is None or id(it) in seen_items:
+                    return
+                seen_items.add(id(it))
+                ncols = obj.columnCount()
+                for c in range(min(ncols, 64)):
+                    tr(lambda i=it, c=c: i.text(c),
+                       lambda v, i=it, c=c: i.setText(c, v), obj, exact=True)
+                    tr(lambda i=it, c=c: i.toolTip(c),
+                       lambda v, i=it, c=c: i.setToolTip(c, v), obj)
+                for k in range(it.childCount()):
+                    walk_item(it.child(k))
+
+            try:
+                if isinstance(obj, QTreeWidget):
+                    for i in range(obj.topLevelItemCount()):
+                        walk_item(obj.topLevelItem(i))
+                else:  # QTableWidget
+                    for r in range(min(obj.rowCount(), 200)):
+                        for c in range(min(obj.columnCount(), 64)):
+                            walk_item(obj.item(r, c))
+            except Exception:
+                pass
         # 递归子节点：必须用 findChildren（递归所有后代），不能用 children()。
         # children() 只返回直接子对象，且经 QStackedWidget/QTabWidget 等容器时
         # 有子对象在 PySide6 里根本不出现在 children() 中——工具条 flatBtn 的
