@@ -1481,3 +1481,27 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 **验证/状态**：selftest 995 → 999（第 71 段 4 条：对话框零残留/表头英文化/列名不误翻/侧栏可拖动），全过；源码 ruff 全绿；版本 1.2.14 → 1.2.15（APP_VERSION + version_info.txt + README/HANDOVER 同步）。**按用户要求本次暂不打包**，产物仍是 v1.2.14。
 
 **v1.2.15 补充（同版本，工作区树提示）**：用户再反馈工作区树 tooltip 与"列数统计"（点数范围）英文态仍是中文。根因：`QTreeWidgetItem`/`QTableWidgetItem` **不是 QObject**，不在 `findChildren` 树里，其 text/tooltip 是载入数据后动态设的，retranslate_tree 覆盖不到。修复：`retranslate_tree` 对 `QTreeWidget`/`QTableWidget` 显式递归其 item，text 用 exact_only（数据列名已被 `_PROTECTED` 保护不误翻）、tooltip 用子串翻译。文件树所有 file/dir 的"双击进入/修改时间"提示、工作区组的"X 轴/右键可改"、曲线的"N 点，范围"均英文化；数据列名（日期/高度/温度）保持原样。selftest 999→1002（第71段加 2 条 item tooltip 断言 + 折叠按钮动态文本；_toggle_fold_all 的 setText 也补 i18n.t）。仍未打包。
+
+---
+
+### v1.2.16：修排查报告里的确定性 bug + 工程项（2026-11-19，未打包）
+
+用户："统计完成后先把最重要的问题解决一下"。据 `优化排查报告_20261119.md` 把最具确定性的 3 个 bug（M1/M4/M5）+ 零风险性能项（#2/#3）+ 工程项（#1/#5/L3）一次修掉，其余中低风险/架构项（M2/M3、#8~#20）留待用户后续决定。
+
+**M1 中→英→中往返标签错乱**（✅ 脚本复现后的根治）
+- 根因：词典里多个中文原文映射到同一英文（开始/起点→Start、结束/终点→End、时间/时刻→Time、间隔/区间→Interval、衍生/派生→Derived），全局反查表 `_SRC[英文]=中文原文` 只能记住先写入者，往返后"起点"错显"开始"。
+- 修复：`cvi18n.py` 词典消歧——起点→From、终点→To、时刻→Moment、区间→Span、派生→Derivative（避开已有译文，选词符合区间语境）。保留 5 组纯同义词碰撞（全/半角括号、全部/所有绘图区、两条语义相同提示句、重定位/重新定位）——显示成哪个都无感知，改反而增风险。
+- 验证：5 组往返各自还原正确；自测加 5 条断言（第 69 段）。
+
+**M4 保护集合只增不减**（✅ 确认）
+- `_protect_data_texts()` 只调 `protect()` 从不 clear，移除文件后旧列名被永久豁免翻译，集合无限增长。修复：方法内 `protect` 前先 `i18n.clear_protected()` 再按当前数据重建。所有 `protect()` 调用都集中在此方法，清空安全。
+
+**M5 移除数据组后状态残留**（✅ 确认，有对照代码为证）
+- `remove_group`/`clear_all` 只清 `visible/hidden_keys`，未清 `truth_modes`(PlotArea) 与 `indep_keys`(SubPlot)，导致底栏"3/2 条设了真值"分子>分母。修复：`remove_group` 里 `sp.indep_keys &= alive` + 清理 area.truth_modes 中不在 alive 的 key（与 apply_curve_config:7799 对照一致）；`clear_all` 里 `truth_modes.clear()` + `sp.indep_keys.clear()`。
+
+**#2+#3 两处无用全排序**（✅ 语义等价 2000 组验证）
+- `build_series`：`np.unique(vals).size<=1`（CONST_UNIQUE_MAX=1）改 `vals.min()==vals.max()`；`_looks_monotonic`：d 全正/全负已保证严格单调无重复，末行 `np.unique(a).size>=...` 恒 True，删掉直接返回。大文件每列省一次 O(n log n)。
+
+**工程项**：CI lint 从 6 文件扩到全部 9 个生产模块（含此前漏的 cvi18n/cvprocess/cvxlsx；selftest 有历史 lint 债务暂不纳入，否则 CI 变红）；pyproject.toml 版本 0.73.0→1.2.16（保留 BOM+CRLF）；删 `_group_state` 重复定义（后者覆盖前者的死代码）。
+
+**验证/状态**：selftest 1002→**1015**（第69段+5 条 M1 往返；第72段+8 条 M4/M5），全过；9 个生产模块 ruff 全绿；版本 1.2.15→1.2.16（APP_VERSION/version_info/pyproject/README/HANDOVER 同步）。第71段把工作目录切到临时目录，避免项目根目录中文名报告文件干扰"界面无中文残留"判断（测试隔离，非功能改动）。**按用户一贯要求本次不打包**，产物仍是 v1.2.14。

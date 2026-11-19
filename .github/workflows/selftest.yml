@@ -16,7 +16,9 @@ jobs:
       - name: Install dev tools
         run: python -m pip install -r requirements-dev.txt
       - name: Lint
-        run: python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py
+        # 覆盖全部生产模块（含 cvi18n/cvprocess/cvxlsx）；selftest 有历史遗留
+        # lint 债务，暂不纳入，否则 CI 会红。
+        run: python -m ruff check curveview.py cvi18n.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvprocess.py cvxlsx.py
       - name: Run offscreen self-test
         env:
           QT_QPA_PLATFORM: offscreen

@@ -141,7 +141,14 @@ X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数�
 | 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
 | 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
 
-> 当前源代码版本是 **1.2.15**（尚未打包，产物仍是 v1.2.14）。
+> 当前源代码版本是 **1.2.16**（尚未打包，产物仍是 v1.2.14）。
+> v1.2.16 修复排查报告里最具确定性的 bug：① M1 词典译文碰撞（开始/起点同为 Start
+> 等）导致中→英→中往返后标签错显——消歧为 From/To/Moment/Span/Derivative，`_SRC`
+> 反查恢复一一对应；② M4 `_PROTECTED` 只增不减——`_protect_data_texts` 改为先清空
+> 再重建；③ M5 移除数据组后真值/独立轴状态残留导致底栏"3/2 条设了真值"——补齐
+> `truth_modes`/`indep_keys` 清理；④ 两处 `np.unique` 无用全排序改 min/max/直接返回，
+> 大文件加载提速；⑤ CI lint 覆盖全部 9 个生产模块、pyproject 版本同步、删重复定义。
+> 自测 1015 条全过、源码 ruff 全绿。
 > v1.2.15 修复两处英文态缺陷：① `retranslate_tree` 表头用整数方向参数在 PySide6
 > 抛 `TypeError` 被吞、表格表头从不翻译；`children()` 递归不到 `setCellWidget` 放进
 > 表格的控件，"更改曲线"界面的表头/tooltip/placeholder/下拉项大量残留中文——改用
@@ -151,7 +158,7 @@ X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数�
 > 拖不动——tabs 水平策略改 `Ignored` 后侧栏宽度恢复可拖动。
 > v1.2.14 及之前：中英文即时切换（视图 → 语言），即时生效、写入偏好；数据列名/
 > 文件名/图例/自定义标题不会被误翻；短词不误伤、tooltip/placeholder/主题名等整句翻译。
-> 自测 999 条全过、源码 ruff 全绿。产物仍是上一版 v1.2.14：
+> 产物仍是上一版 v1.2.14：
 > `dist/PingPlot/PingPlot.exe`、`PingPlot_portable_v1.2.14.zip`、
 > `dist_installer/PingPlot_setup_1.2.14.exe`（按用户要求本次暂不打包）。
 

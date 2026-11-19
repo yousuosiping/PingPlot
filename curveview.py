@@ -184,7 +184,7 @@ del _T
 # 全工程唯一的版本来源：exe 文件属性、安装包、窗口标题、便携包命名都从这里取。
 # 发版只改 APP_VERSION 这一处，两个打包脚本会自动读取。
 APP_NAME = "PingPlot"
-APP_VERSION = "1.2.15"     # 1.2.15：修retranslate_tree表头整数orient报错+cell widget漏译(children→findChildren)+树/表item tooltip；英文侧栏拖动不再被长标签卡死
+APP_VERSION = "1.2.16"     # 1.2.16：修排查报告确定性bug——M1译文碰撞往返错乱(词典消歧)、M4保护集合只增不减(重建)、M5移除组真值/独立轴残留(清理)；#2#3两处np.unique全排序；CI lint全模块+pyproject版本同步+去重_group_state
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
 
@@ -195,7 +195,8 @@ DATE_FORMATS = (
     "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f",
 )
 
-# 少于等于这个唯一值的列，视为常量/状态位，默认跳过
+# 少于等于这个唯一值的列，视为常量/状态位，默认跳过。
+# build_series 用 min/max 等价实现（见该处注释）；改大此值需同步改判断逻辑。
 CONST_UNIQUE_MAX = 1
 
 # 子图 X 轴选择器的两个哨兵值
@@ -1362,9 +1363,8 @@ def _looks_monotonic(a: np.ndarray | None) -> bool:
     if not np.isfinite(a).all():
         return False
     d = np.diff(a)
-    if not (np.all(d > 0) or np.all(d < 0)):
-        return False
-    return np.unique(a).size >= a.size * 0.9
+    # d 全正或全负 => 严格单调 => 不可能有重复值，无需再 np.unique 全排序验证
+    return bool(np.all(d > 0) or np.all(d < 0))
 
 
 def _read_table(path: str, keep: set[str] | None = None) -> tuple[list[str], list[list[str]], str]:
@@ -1514,8 +1514,9 @@ def build_series(g: Group) -> None:
         if not fin.any():
             continue
         vals = a[fin]
-        uniq = np.unique(vals).size
-        if uniq <= CONST_UNIQUE_MAX:
+        # 常量列判断（CONST_UNIQUE_MAX=1）：所有值相等即跳过。
+        # 用 min/max 等价替代 np.unique 的全排序，大文件每列省一次 O(n log n)。
+        if vals.min() == vals.max():
             g.skipped += 1
             continue
         g.series.append(
@@ -10619,16 +10620,6 @@ class MainWindow(QMainWindow):
                 "x_idx": g.x_idx, "x_kind": g.x_kind, "x_label": g.x_label,
                 "x_col": g.x_col}
 
-    @staticmethod
-    def _group_state(g: Group) -> dict:
-        return {"ref": g, "path": g.path, "short": g.short,
-                "header": list(g.header), "num": list(g.num),
-                "series": list(g.series), "exprs": list(g.exprs),
-                "processed": list(g.processed), "times": dict(g.times),
-                "candidates": list(g.candidates), "x_any": list(g.x_any),
-                "x_idx": g.x_idx, "x_kind": g.x_kind, "x_label": g.x_label,
-                "x_col": g.x_col}
-
     def _ui_snapshot(self) -> dict:
         """只存界面/布局/筛选等状态，不重读数据；用于撤销。"""
         series = []
@@ -11228,6 +11219,9 @@ class MainWindow(QMainWindow):
                     texts.append(sp.x_title)
                 if sp.y_title:
                     texts.append(sp.y_title)
+        # 先清空再重建：移除文件/改列名后，旧列名不能继续被永久豁免翻译，
+        # 否则集合只增不减（M4），且恰好与新界面文案同名的旧列名会漏翻。
+        i18n.clear_protected()
         i18n.protect(texts)
 
     def set_language(self, lang: str) -> None:
@@ -12109,7 +12103,12 @@ class MainWindow(QMainWindow):
             for sp in a.subplots:
                 sp.visible &= alive
                 sp.hidden_keys &= alive
+                sp.indep_keys &= alive          # 失效曲线的独立轴标记一并清掉
                 sp.refresh()
+            # 真值模式按 area 存，键是曲线 key；失效 key 不清理会让底栏
+            # 「N 条设了真值」分子 > 分母（与 apply_curve_config 的对照清理一致）
+            for key in [k for k in a.truth_modes if k not in alive]:
+                a.truth_modes.pop(key, None)
         self._rebuild_tree()
         self._refresh_files()
         if not self._groups:
@@ -12127,9 +12126,11 @@ class MainWindow(QMainWindow):
         self._hl_key = None
         for a in self.areas():
             a.set_groups([])
+            a.truth_modes.clear()               # 清空工作区时真值/独立轴状态一并归零
             for sp in a.subplots:
                 sp.visible.clear()
                 sp.hidden_keys.clear()
+                sp.indep_keys.clear()
                 sp.canvas.clear_data()
                 sp.canvas.set_x_axis("index", "序号")
         self.tree.clear()

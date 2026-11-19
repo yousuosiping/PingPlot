@@ -6058,6 +6058,22 @@ try:
           i18n.t("范围") == "范围" and i18n.t("时刻") == "时刻",
           f"{i18n.t('范围')}/{i18n.t('时刻')}")
     i18n.clear_protected()
+    # M1 回归：语义不同的中文不得共用译文（否则 _SRC 反查往返错乱）
+    _src69bak = dict(i18n._SRC)
+    for _zh_a, _zh_b in (("开始", "起点"), ("结束", "终点"),
+                         ("时间", "时刻"), ("间隔", "区间"), ("衍生", "派生")):
+        i18n.LANG = "en"
+        i18n._SRC.clear()
+        _en_a, _en_b = i18n.t(_zh_a), i18n.t(_zh_b)
+        i18n.LANG = "zh"
+        _back_a = i18n._convert(_en_a, exact_only=True)
+        _back_b = i18n._convert(_en_b, exact_only=True)
+        check(f"译文不碰撞+往返还原：{_zh_a}/{_zh_b}",
+              _en_a != _en_b and _back_a == _zh_a and _back_b == _zh_b,
+              f"{_zh_a}/{_zh_b}->{_en_a}/{_en_b}->{_back_a}/{_back_b}")
+    i18n.LANG = "en"
+    i18n._SRC.clear()
+    i18n._SRC.update(_src69bak)
 
     # --- 2. 偏好读写 ---
     i18n.set_lang("en")
@@ -6222,6 +6238,9 @@ try:
         i18n._SRC.clear()
         _w71 = cv.MainWindow()
         _w71.resize(1400, 900)
+        # 工作目录切到临时目录：避免项目根目录下的中文名文件（如报告）
+        # 出现在文件树 tooltip 里，干扰"界面无中文残留"的判断。
+        _w71.set_workdir(_root71)
         _w71.load_paths([_src71])
         app.processEvents()
         _w71._protect_data_texts()
@@ -6336,6 +6355,62 @@ finally:
     i18n.LANG = _orig_lang71
     i18n._SRC.clear()
     i18n._SRC.update(_orig_src71)
+
+# ---------------------------------------------------------------- 72. v1.2.16：M4 保护集合重建 / M5 失效状态清理
+_orig_lang72 = i18n.LANG
+_orig_src72 = dict(i18n._SRC)
+try:
+    i18n.LANG = "zh"
+    i18n._SRC.clear()
+    _w72 = cv.MainWindow()
+    _w72.load_paths([
+        os.path.join("samples", "import", "date_only.csv"),
+        os.path.join("samples", "import", "utf16_chinese.tsv"),
+    ])
+    app.processEvents()
+    check("M5 测试前置：载入两组数据", len(_w72._groups) == 2, str(len(_w72._groups)))
+
+    # --- M4：保护集合随数据变更重建，移除文件后旧列名不再被豁免 ---
+    _w72._protect_data_texts()
+    check("M4 前置：数据列名已登记保护", "高度" in i18n._PROTECTED,
+          str(sorted(i18n._PROTECTED)[:8]))
+    _uid72 = _w72._groups[0].uid
+    _w72.remove_group(_uid72)
+    app.processEvents()
+    _w72._protect_data_texts()
+    # "日期"是 date_only.csv 独有列，移除后不应再留在保护集合
+    check("M4 移除文件后旧列名不再被保护（集合重建）",
+          "日期" not in i18n._PROTECTED,
+          str(sorted(i18n._PROTECTED)[:8]))
+    check("M4 仍保护存活文件的列名", "时间" in i18n._PROTECTED,
+          str(sorted(i18n._PROTECTED)[:8]))
+
+    # --- M5：移除数据组时清理失效的 indep_keys / truth_modes ---
+    _g72 = _w72._groups[0]
+    _alive_key72 = next(s.key for s in _g72.series)
+    _dead_key72 = "STALE_KEY_NOT_ALIVE"
+    _area72 = _w72.area()
+    _sp72 = _area72.active
+    _sp72.indep_keys.add(_dead_key72)
+    _area72.truth_modes[_dead_key72] = ("min", 0.0)
+    _area72.truth_modes[_alive_key72] = ("min", 0.0)
+    check("M5 前置：失效 key 已注入",
+          _dead_key72 in _sp72.indep_keys and _dead_key72 in _area72.truth_modes, "")
+    _w72.remove_group(_g72.uid)
+    app.processEvents()
+    check("M5 移除数据组后 indep_keys 清理失效 key",
+          _dead_key72 not in _sp72.indep_keys, str(_sp72.indep_keys))
+    check("M5 移除数据组后 truth_modes 清理失效 key",
+          _dead_key72 not in _area72.truth_modes
+          and _alive_key72 not in _area72.truth_modes,
+          str(list(_area72.truth_modes)))
+    _w72.close()
+    _w72.deleteLater()
+    app.processEvents()
+finally:
+    i18n.LANG = _orig_lang72
+    i18n._SRC.clear()
+    i18n._SRC.update(_orig_src72)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
