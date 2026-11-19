@@ -94,13 +94,13 @@ def _spectrum_compute(x, y, opt: SpectrumOptions):
     m = np.isfinite(x) & np.isfinite(y)
     x, y = x[m], y[m]
     if x.size < 8:
-        return np.empty(0), np.empty(0), "幅值"
+        return np.empty(0), np.empty(0), i18n.tr("spec.yamp")
     if not bool(np.all(np.diff(x) >= 0)):
         o = np.argsort(x)
         x, y = x[o], y[o]
     dx = float(np.median(np.diff(x)))
     if not np.isfinite(dx) or dx <= 0:
-        return np.empty(0), np.empty(0), "幅值"
+        return np.empty(0), np.empty(0), i18n.tr("spec.yamp")
     fs = 1.0 / dx
     n = int(y.size)
     nseg = max(1, min(int(opt.segments), max(1, n // 32)))
@@ -113,7 +113,7 @@ def _spectrum_compute(x, y, opt: SpectrumOptions):
         seg_len = n
         step = n
     if seg_len < 8:
-        return np.empty(0), np.empty(0), "幅值"
+        return np.empty(0), np.empty(0), i18n.tr("spec.yamp")
     starts = []
     pos = 0
     while pos + seg_len <= n and len(starts) < nseg:
@@ -166,7 +166,8 @@ def _spectrum_compute(x, y, opt: SpectrumOptions):
             v = 20.0 * np.log10(np.maximum(v, floor))
         vals.append(v)
     out = np.mean(np.vstack(vals), axis=0)
-    label = {"amp": "幅值", "power": "功率", "psd": "功率谱密度", "db": "幅值 (dB)"}[opt.output]
+    label = {"amp": i18n.tr("spec.yamp"), "power": i18n.tr("spec.ypower"),
+             "psd": i18n.tr("spec.ypsd"), "db": i18n.tr("spec.ydb")}[opt.output]
     return freqs, out, label
 
 
@@ -726,7 +727,7 @@ class _DragGrip(QToolButton):
         self._press: QPoint | None = None
         self.setObjectName("dragGrip")
         self.setText("⠿")
-        self.setToolTip("按住拖到另一个子图：交换位置")
+        i18n.set_text(self, "tip.drop_swap", slot="tooltip")
         self.setCursor(Qt.OpenHandCursor)
         self.setFixedSize(20, 20)
 
@@ -779,7 +780,7 @@ class SubPlot(QFrame):
         # 人工作品的横/纵轴标题（"更改标题"里填）；空 = 用自动那个
         self.x_title = ""
         self.y_title = ""
-        self._auto_name = "子图"        # 只在状态栏/提示里用，绝不画到图上
+        self._auto_name = i18n.tr("name.subplot", n=1)   # 状态栏/提示用，不画到图上
         self._groups: list[Group] = []
         self.visible: set[str] = set()
         # 数据筛选（全区统一）：_fmask 按组 uid 存行掩码，_filter_ver 变了
@@ -910,7 +911,7 @@ class SubPlot(QFrame):
         if area is not None:
             area._notify(text)
         else:
-            QMessageBox.information(self, "独立 Y 轴", text)
+            QMessageBox.information(self, i18n.tr("hint.indep.title"), text)
 
     def refresh_later(self) -> None:
         """把刷新合并到下一轮事件循环，避免快速勾选时每一下都重绘。"""
@@ -927,7 +928,9 @@ class SubPlot(QFrame):
         _w = self.window()
         if hasattr(_w, "_record_undo"):
             _w._record_undo()
-        text, ok = QInputDialog.getText(self, "添加文字标注", "文字：")
+        text, ok = QInputDialog.getText(
+            self, i18n.tr("dlg.annotation.title"),
+            i18n.tr("dlg.annotation.prompt"))
         if ok and text.strip():
             self.canvas.add_annotation("text", text.strip())
             self.changed.emit()
@@ -1074,7 +1077,7 @@ class SubPlot(QFrame):
         if not self._show_3d(x, y, z):
             win = self.window()
             if hasattr(win, "_flash"):
-                win._flash("这三列没有可用数据，换 X/Y/Z 试试", 6000)
+                win._flash(i18n.tr("hint.pick3d.none"), 6000)
 
     def _show_3d(self, x_name: str, y_name: str, z_name: str) -> bool:
         """按 X/Y/Z 三列切到 3D 页；没有可用数据返回 False。"""
@@ -1306,7 +1309,7 @@ class SubPlot(QFrame):
         self.canvas.set_title(self.title_text)
 
     def set_auto_name(self, index: int) -> None:
-        self._auto_name = f"子图 {index}"
+        self._auto_name = i18n.tr("name.subplot", n=index)
 
     def update_groups(self, groups: list[Group]) -> None:
         self._groups = groups
@@ -1592,10 +1595,12 @@ class PlotArea(QWidget):
     changed = Signal()
     ab_stats = Signal(object)          # AB 区间统计行（列表），发给主窗口底栏
 
-    def __init__(self, name: str = "绘图区 1", rows: int = 1, cols: int = 1,
+    def __init__(self, name: str = "", rows: int = 1, cols: int = 1,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.area_name = name
+        # 默认名在这里渲染一次，之后就是数据：切语言不改已起的名字
+        # （默认参数不能写 tr()——那会在 import 时按当时的语言冻住）。
+        self.area_name = name or i18n.tr("name.area", n=1)
         self._groups: list[Group] = []
         self.subplots: list[SubPlot] = []
         self.active: SubPlot | None = None
@@ -1948,10 +1953,10 @@ class PlotArea(QWidget):
         return sp
 
     def set_layout(self, rows: int, cols: int, confirm: bool = True) -> None:
+        """等分网格。confirm 保留兼容：现在的多余子图只是收起，不删除。"""
         _w = self.window()
         if hasattr(_w, "_record_undo"):
             _w._record_undo()
-        """等分网格。confirm 保留兼容：现在的多余子图只是收起，不删除。"""
         self.row_counts = None
         self.col_counts = None
         self.rows = max(1, min(MAX_ROWS, int(rows)))
@@ -1959,10 +1964,10 @@ class PlotArea(QWidget):
         self._apply_layout()
 
     def set_row_counts(self, counts: list[int]) -> None:
+        """自定义每行的格数，如 [2, 3, 1]；行内等宽。"""
         _w = self.window()
         if hasattr(_w, "_record_undo"):
             _w._record_undo()
-        """自定义每行的格数，如 [2, 3, 1]；行内等宽。"""
         vals = [max(1, min(MAX_COLS, int(c))) for c in counts if int(c) > 0][:MAX_ROWS]
         if not vals:
             return
@@ -1972,10 +1977,10 @@ class PlotArea(QWidget):
         self._apply_layout()
 
     def set_col_counts(self, counts: list[int]) -> None:
+        """自定义每列的格数，如 [1, 2]；列内等高。"""
         _w = self.window()
         if hasattr(_w, "_record_undo"):
             _w._record_undo()
-        """自定义每列的格数，如 [1, 2]；列内等高。"""
         vals = [max(1, min(MAX_ROWS, int(c))) for c in counts if int(c) > 0][:MAX_COLS]
         if not vals:
             return
@@ -2063,10 +2068,11 @@ class PlotArea(QWidget):
             default = ",".join(str(v) for v in cur)
         else:
             default = ",".join(["1"] * (self.rows if by_row else self.cols))
-        what = "每行" if by_row else "每列"
+        what_key = ("dlg.layout.prompt_row" if by_row
+                    else "dlg.layout.prompt_col")
         text, ok = QInputDialog.getText(
-            self, "自定义布局",
-            f"{what}格数（逗号分隔，如 2,3,1）：", text=default)
+            self, i18n.tr("dlg.layout.title"),
+            i18n.tr(what_key), text=default)
         if not ok or not text.strip():
             return
         vals = [int(t) for t in re.split(r"[,，\s]+", text.strip()) if t.isdigit()]
@@ -2381,7 +2387,7 @@ class PlotArea(QWidget):
                 g = hit
         cols = [n for n in g.header if n] if g is not None else self.filter_columns()
         if not cols:
-            self._notify("还没有可筛选的数据列，先载入数据")
+            self._notify(i18n.tr("hint.filter.none"))
             return
         sources = [(gr.uid, gr.tag, [n for n in gr.header if n])
                    for gr in self._groups]
@@ -2417,11 +2423,10 @@ class PlotArea(QWidget):
         self._sync_filter_btn()
         if src is not None and rules:
             kept = int(masks.get(src.uid, np.array([], dtype=bool)).sum())
-            self._notify(f"跨数据源筛选（依据 {src.tag}）：{len(rules)} 个条件，"
-                         f"{src.tag} 命中 {kept}/{src.rows} 行；"
-                         "其他数据源按横轴区间同步裁剪")
+            self._notify(i18n.tr("hint.filter.applied", src=src.tag,
+                                 n=len(rules), kept=kept, rows=src.rows))
         elif src is not None:
-            self._notify("已清除筛选")
+            self._notify(i18n.tr("hint.filter.cleared"))
         self.changed.emit()
 
     def on_active_source_changed(self) -> None:
@@ -2433,14 +2438,25 @@ class PlotArea(QWidget):
         src = next((g for g in self._groups
                     if os.path.abspath(g.path) == self._filter_source_path), None)
         n = len(self.filter_rules)
-        tip = ("整区跨数据源筛选：规则在“筛选依据数据源”上计算，转成横轴区间后"
-               "作用于本区所有数据源；没有该横轴列的数据源跳过。")
+        tip = i18n.tr("hint.filter.tip")
         if n:
-            tip = f"已设 {n} 个筛选条件\n" + tip
-            tip += "\n依据数据源：" + (src.tag if src is not None else "—")
-            tip += f"\n横轴：{self._filter_x_sel or '自动时间列'}"
-            tip += "\n条件：\n" + "\n".join("· " + r.describe() for r in self.filter_rules)
+            tip = (i18n.tr("hint.filter.set", n=n) + "\n" + tip
+                   + "\n" + i18n.tr("hint.filter.source",
+                                    src=src.tag if src is not None else "—")
+                   + "\n" + i18n.tr("hint.filter.x",
+                                    x=self._filter_x_sel
+                                    or i18n.tr("hint.filter.auto_time"))
+                   + "\n" + i18n.tr("hint.filter.conds") + "\n"
+                   + "\n".join("· " + r.describe() for r in self.filter_rules))
         self.btn_filter.setToolTip(tip)
+
+    def retranslate_dynamic(self) -> None:
+        """重算"按当前状态拼出来"的提示文本（内容随状态变，不是固定 key）。
+
+        静态文案走 set_text 绑定；这类拼装文本由 MainWindow 在切语言时调一次，
+        否则会停留在切换前的语言（筛选条件列表是典型）。
+        """
+        self._sync_filter_btn()
 
     # -- AB 区间分析 ----------------------------------------------------
     def set_ab_mode(self, mode: str) -> None:
@@ -2469,13 +2485,13 @@ class PlotArea(QWidget):
                     self.ab_a, self.ab_b = self._default_ab()
             self._sync_ab_all()
             self._emit_ab_stats()
-            self._notify("双线 A-B：区间统计（拖动任一格的竖线，其它子图跟着走）")
+            self._notify(i18n.tr("hint.ab.on"))
         else:
             for sp in self.subplots:
                 sp.canvas.hide_ab()
                 sp.set_ab3d(None, None)
             self.ab_stats.emit(None)
-            self._notify("已关闭游标")
+            self._notify(i18n.tr("hint.ab.off"))
 
     def set_ab_enabled(self, on: bool) -> None:
         """兼容旧调用：开=双线模式，关=无游标。"""
@@ -2686,7 +2702,7 @@ class PlotArea(QWidget):
             menu.removeAction(menu.actions()[-1])
         for i, ev in enumerate(self.event_marks):
             # 空名字的时间点在下拉里用序号顶替，否则会出现一条看不见的空白项
-            label = str(ev.get("name") or "").strip() or f"时间点 {i + 1}"
+            label = str(ev.get("name") or "").strip() or i18n.tr("name.event", n=i + 1)
             menu.addAction(label,
                            lambda _=False, k=i: self.goto_event(k))
 
@@ -2694,12 +2710,12 @@ class PlotArea(QWidget):
         """清空本区所有时间点（清空前问一句；撤销栈里能回退）。"""
         n = len(self.event_marks)
         if not n:
-            self._notify("当前没有时间点")
+            self._notify(i18n.tr("hint.ev.none"))
             return
         if confirm:
             ans = QMessageBox.question(
-                self.window(), "清空时间点",
-                f"删除全部 {n} 个时间点？",
+                self.window(), i18n.tr("dlg.ev.clear_title"),
+                i18n.tr("dlg.ev.clear_msg", n=n),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if ans != QMessageBox.Yes:
                 return
@@ -2709,7 +2725,7 @@ class PlotArea(QWidget):
         self.event_marks = []
         self._sync_events_all()
         self.changed.emit()
-        self._notify(f"已清空 {n} 个时间点")
+        self._notify(i18n.tr("hint.ev.cleared", n=n))
 
     def _manage_events(self) -> None:
         dlg = EventDialog(self, self.window())
@@ -2732,7 +2748,7 @@ class PlotArea(QWidget):
         self.ab_bookmarks.append({"name": name, "a": float(min(self.ab_a, self.ab_b)),
                                   "b": float(max(self.ab_a, self.ab_b))})
         self.changed.emit()
-        self._notify(f"已保存区间书签：{name}")
+        self._notify(i18n.tr("hint.bm.saved", name=name))
 
     def apply_ab_bookmark(self, index: int) -> None:
         if not (0 <= index < len(self.ab_bookmarks)):
@@ -2740,7 +2756,7 @@ class PlotArea(QWidget):
         bm = self.ab_bookmarks[index]
         self.set_ab_mode("two")
         self.set_ab(float(bm["a"]), float(bm["b"]))
-        self._notify(f"已切换到书签：{bm['name']}")
+        self._notify(i18n.tr("hint.bm.applied", name=bm["name"]))
 
     def zoom_to_ab(self) -> None:
         """把各子图视野收到 A-B 区间；非时间横轴按对应数据点算。
@@ -2777,10 +2793,11 @@ class PlotArea(QWidget):
 
     def _save_ab_bookmark(self) -> None:
         if not self.ab_on or self.ab_mode != "two":
-            self._notify("先打开 A-B 双游标，再保存区间书签")
+            self._notify(i18n.tr("hint.bm.no_ab"))
             return
-        name, ok = QInputDialog.getText(self, "保存区间书签", "名称：",
-                                        text=f"区间 {len(self.ab_bookmarks) + 1}")
+        name, ok = QInputDialog.getText(
+            self, i18n.tr("dlg.bm.title"), i18n.tr("dlg.bm.prompt"),
+            text=i18n.tr("dlg.bm.default", n=len(self.ab_bookmarks) + 1))
         if ok:
             self.save_ab_bookmark(name)
 
@@ -3146,7 +3163,7 @@ class PlotArea(QWidget):
         sp = self.active or next(
             (s for s in self.subplots if s.canvas.visible_keys()), None)
         if sp is None or not sp.canvas.visible_keys():
-            self._notify("当前子图没有曲线，无法做频谱")
+            self._notify(i18n.tr("spec.no_curves"))
             return
         dlg = SpectrumDialog(SpectrumOptions(), self)
         if dlg.exec() == QDialog.Accepted:
@@ -3155,12 +3172,12 @@ class PlotArea(QWidget):
     def make_spectrum(self, options: SpectrumOptions | None = None) -> None:
         """对当前子图的可见曲线做频谱，另开一个「频谱」绘图区。"""
         if self.is_spectrum_area():
-            self._notify("这已经是频谱图，不能再做一次频谱分析")
+            self._notify(i18n.tr("spec.already"))
             return
         sp = self.active or next(
             (s for s in self.subplots if s.canvas.visible_keys()), None)
         if sp is None or not sp.canvas.visible_keys():
-            self._notify("当前子图没有曲线，无法做频谱")
+            self._notify(i18n.tr("spec.no_curves"))
             return
         opt = options or SpectrumOptions()
         lo = hi = None
@@ -3169,11 +3186,11 @@ class PlotArea(QWidget):
         kind, xlabel = sp.x_axis_meta()
         if kind == "time" or _timeish(xlabel):
             # SysTime/t 这类以秒为单位的数值轴，频率就是 Hz
-            freq_label = "频率 (Hz)"
+            freq_label = i18n.tr("spec.freq_hz")
         elif kind == "value" and xlabel:
-            freq_label = f"频率 (1/{xlabel})"
+            freq_label = i18n.tr("spec.freq_inv", xlabel=xlabel)
         else:
-            freq_label = "频率 (1/采样)"
+            freq_label = i18n.tr("spec.freq_sample")
         win = self.window()
         if not hasattr(win, "add_area"):
             return
@@ -3205,14 +3222,16 @@ class PlotArea(QWidget):
             curves.append((name, tag, freqs, amp,
                            sp.canvas._color.get(key, PALETTE[0])))
         if not curves:
-            self._notify("没有足够的数据点做频谱（每条至少 8 点）")
+            self._notify(i18n.tr("spec.too_few"))
             return
 
         # 图例只写列名；只有不同文件里同名时才补上文件名，谱图里没有"幅值/
         # 文件"这类前缀的分辨需求
         dup = {n for n, *_ in curves if [c[0] for c in curves].count(n) > 1}
-        y_label = {"amp": "幅值", "power": "功率",
-                   "psd": "功率谱密度", "db": "幅值 (dB)"}[opt.output]
+        y_label = {"amp": i18n.tr("spec.yamp"),
+                   "power": i18n.tr("spec.ypower"),
+                   "psd": i18n.tr("spec.ypsd"),
+                   "db": i18n.tr("spec.ydb")}[opt.output]
 
         groups: list[Group] = []
         for name, tag, freqs, amp, color in curves:
@@ -3231,7 +3250,7 @@ class PlotArea(QWidget):
             )]
             groups.append(g)
 
-        area = win.add_area(f"频谱 · {sp.display_name()}")
+        area = win.add_area(i18n.tr("spec.area_name", name=sp.display_name()))
         try:
             area.derived = {
                 "kind": "spectrum",
@@ -3252,9 +3271,12 @@ class PlotArea(QWidget):
             s2.visible = {s.key for g in groups for s in g.series}
             s2.refresh()
             s2.autoscale()
-        span_note = "（取 A-B 区间）" if lo is not None else "（取全部数据）"
-        seg_note = f"，{opt.segments} 段平均" if opt.segments > 1 else ""
-        self._notify(f"已生成 {len(groups)} 条频谱{span_note}{seg_note}，见新绘图区")
+        span_note = i18n.tr("spec.span_ab" if lo is not None
+                            else "spec.span_all")
+        seg_note = (i18n.tr("spec.seg_note", n=opt.segments)
+                    if opt.segments > 1 else "")
+        self._notify(i18n.tr("spec.done", n=len(groups),
+                             span=span_note, seg=seg_note))
 
 
     # -- 工具条动作 ----------------------------------------------------
@@ -3274,11 +3296,11 @@ class PlotArea(QWidget):
         """频谱区里「频谱」按钮置灰：谱线不能再做一次谱。"""
         spec = self.is_spectrum_area()
         self.btn_spec.setEnabled(not spec)
-        self.btn_spec.setToolTip(
-            "这已经是频谱图，不能再做频谱分析" if spec else
-            "对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区\n"
-            "AB 分析开启时只对 [A, B] 区间做谱"
-        )
+        # 用 set_text 而不是裸 setToolTip：按钮 tooltip 有两个状态，
+        # 但都要能跟着语言切换（绑定会覆盖 _build_header 里的默认 key）。
+        i18n.set_text(self.btn_spec,
+                      "spec.already_short" if spec else "area.spec_tip",
+                      slot="tooltip")
 
     def _on_sub_changed(self) -> None:
         self.changed.emit()
@@ -3288,7 +3310,7 @@ class PlotArea(QWidget):
         """一键清掉本区所有子图的曲线。"""
         hit = sum(len(sp.visible) for sp in self.subplots)
         if not hit:
-            self._notify("本绘图区没有曲线可清")
+            self._notify(i18n.tr("hint.clear.empty"))
             return
         for sp in self.subplots:
             sp.visible.clear()
@@ -3297,7 +3319,7 @@ class PlotArea(QWidget):
             if sp._in_3d:
                 sp._back_to_2d()      # 清空后不再停在空的 3D 页
         self.changed.emit()
-        self._notify(f"已清空本区 {hit} 条曲线")
+        self._notify(i18n.tr("hint.clear.done", n=hit))
 
     def _notify(self, text: str) -> None:
         """借用主窗口状态栏的临时提示（绘图区自己没有状态栏）。"""

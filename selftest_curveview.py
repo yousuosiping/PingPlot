@@ -7737,6 +7737,81 @@ finally:
     i18n.set_lang(_orig_lang85)     # 连偏好文件一起还原，别把测试语言留给用户
     _w85.deleteLater()
 
+print("\n=== 86. i18n P3-2b：频谱标签、动态提示与 cvplot 无裸中文 ===")
+_orig_lang86 = i18n.LANG
+_w86 = cv.MainWindow()
+try:
+    import ast as _ast86
+    i18n.LANG = "zh"
+
+    # 结构断言：cvplot 里除 docstring 外不该再有中文字面量。
+    # 这条是 P4「静态扫描」的提前版——它一旦为 0，说明这个模块迁干净了。
+    _f86 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cvplot.py")
+    _tree86 = _ast86.parse(open(_f86, encoding="utf-8").read())
+    _docs86 = set()
+    for _n in _ast86.walk(_tree86):
+        if isinstance(_n, (_ast86.Module, _ast86.FunctionDef,
+                           _ast86.AsyncFunctionDef, _ast86.ClassDef)) and _n.body:
+            _d = _n.body[0]
+            if (isinstance(_d, _ast86.Expr)
+                    and isinstance(_d.value, _ast86.Constant)
+                    and isinstance(_d.value.value, str)):
+                _docs86.add(id(_d.value))
+    _left86 = [_n.value[:24] for _n in _ast86.walk(_tree86)
+               if isinstance(_n, _ast86.Constant)
+               and isinstance(_n.value, str) and id(_n) not in _docs86
+               and any("\u4e00" <= c <= "\u9fff" for c in _n.value)]
+    check("cvplot 里已无裸中文字面量（docstring 除外）",
+          not _left86, str(_left86[:4]))
+
+    # 频谱：标签来自词表，且随语言变（纯函数，不用建窗口）
+    _xs86 = np.arange(64.0)
+    _ys86 = np.sin(_xs86)
+    _lab86 = cvp._spectrum_compute(_xs86, _ys86, cvd.SpectrumOptions())[2]
+    check("频谱 Y 轴标签走词表（中文）", _lab86 == "幅值", _lab86)
+    i18n.LANG = "en"
+    _lab86en = cvp._spectrum_compute(_xs86, _ys86, cvd.SpectrumOptions())[2]
+    check("频谱 Y 轴标签随语言切换", _lab86en == "Amplitude", _lab86en)
+
+    # 每种输出类型的标签都要有译文，不能只覆盖 amp
+    _outs86 = []
+    for _o in ("amp", "power", "psd", "db"):
+        _op = cvd.SpectrumOptions()
+        _op.output = _o
+        _outs86.append(cvp._spectrum_compute(_xs86, _ys86, _op)[2])
+    check("频谱四种输出的 Y 轴标签都有英文",
+          _outs86 == ["Amplitude", "Power", "Power spectral density",
+                      "Amplitude (dB)"], str(_outs86))
+
+    # 默认名在生成时渲染一次（之后算数据，不该跟着切语言变）
+    i18n.LANG = "zh"
+    _pa86 = cvp.PlotArea()
+    check("新建绘图区的默认名跟随当前语言（中文）",
+          _pa86.area_name == "绘图区 1", _pa86.area_name)
+    i18n.LANG = "en"
+    check("新建绘图区的默认名跟随当前语言（英文）",
+          cvp.PlotArea().area_name == "Plot area 1", "")
+    _sp86 = cvp.SubPlot()
+    _sp86.set_auto_name(3)
+    check("子图默认名走词表", _sp86.display_name() == "Subplot 3",
+          _sp86.display_name())
+
+    # 动态拼装的提示：切语言时要重算，不能停在上一种语言
+    _a86 = _w86.area()
+    i18n.LANG = "zh"
+    _a86._sync_filter_btn()
+    check("筛选提示：无规则时是基础说明（中文）",
+          _a86.btn_filter.toolTip().startswith("整区跨数据源筛选"),
+          _a86.btn_filter.toolTip()[:24])
+    i18n.LANG = "en"
+    _a86.retranslate_dynamic()
+    check("筛选提示切语言后重算（不是停在上一种语言）",
+          _a86.btn_filter.toolTip().startswith("Area-wide cross-source filter"),
+          _a86.btn_filter.toolTip()[:40])
+finally:
+    i18n.set_lang(_orig_lang86)
+    _w86.deleteLater()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

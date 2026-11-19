@@ -1240,6 +1240,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 旧机制按"文本内容"猜着翻；key 绑定的控件再按自己记着的 key 精确重渲染。
         # 顺序不能反：新机制后跑，绑定的控件才不会被旧机制二次改写。
         i18n.retranslate_keys(self)
+        # 第三类：内容随状态拼出来的提示（筛选条件列表、坐标轴标题…），
+        # 既没有固定 key 也不在控件属性里，只能按当前语言重算一遍。
+        for _area in self.areas():
+            _area.retranslate_dynamic()
         # 语言菜单当前语言条目文字同步（English 两种语言下都一样，中文会变）
         for key, label in (("zh", "中文"), ("en", "English")):
             act = self._lang_acts.get(key)
@@ -1395,7 +1399,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def add_area(self, name: str | None = None, rows: int = 1, cols: int = 1) -> PlotArea:
         self._record_undo()
         self._area_seq += 1
-        area = PlotArea(name or i18n.t(f"绘图区 {self._area_seq}"), rows, cols)
+        area = PlotArea(name or i18n.tr("name.area", n=self._area_seq),
+                        rows, cols)
         area.changed.connect(self._on_area_changed)
         area.ab_stats.connect(self._on_ab_stats)
         area.set_groups(self._groups)
