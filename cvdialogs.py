@@ -2262,15 +2262,21 @@ class DerivedDialog(QDialog):
     文件菜单和组右键都只留一个「自定义数据…」入口，不必记两个对话框。
     """
 
-    METHODS = (("低通滤波", "lowpass"), ("高通滤波", "highpass"),
-               ("带通滤波", "bandpass"), ("滑动平均", "smooth"),
-               ("重采样", "resample"))
+    # (词表 key, 内部值, 默认列名后缀)。
+    # 第三项是固定中文而不是界面文案：它拼出来的是"数据"（新列名），会写进
+    # 工程文件，绝不能随界面语言变——否则同一个工程在中英文下会生成两个
+    # 不同的列名，来回切语言就多出重复列。
+    METHODS = (("m.lowpass", "lowpass", "低通滤波"),
+               ("m.highpass", "highpass", "高通滤波"),
+               ("m.bandpass", "bandpass", "带通滤波"),
+               ("m.smooth", "smooth", "滑动平均"),
+               ("m.resample", "resample", "重采样"))
 
     def __init__(self, groups: list[Group], index: int = 0, parent=None,
                  tab: str = "expr") -> None:
         super().__init__(parent)
         self.groups = groups
-        self.setWindowTitle("自定义数据")
+        i18n.set_text(self, "dlg.derived.window", slot="window_title")
         self.setMinimumWidth(480)
         root = QVBoxLayout(self)
         root.setSpacing(8)
@@ -2282,7 +2288,9 @@ class DerivedDialog(QDialog):
         for g in groups:
             self.group_combo.addItem(g.tag, g.uid)
         self.group_combo.setCurrentIndex(max(0, min(index, len(groups) - 1)))
-        top.addRow("数据组", self.group_combo)
+        _lbl_g = QLabel()
+        i18n.set_text(_lbl_g, "lbl.derived.group")
+        top.addRow(_lbl_g, self.group_combo)
         root.addLayout(top)
 
         self.tabs = QTabWidget()
@@ -2294,19 +2302,23 @@ class DerivedDialog(QDialog):
         ef.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         ef.setSpacing(8)
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("新列名，如 Alt_ft")
-        ef.addRow("列名", self.name_edit)
+        i18n.set_text(self.name_edit, "ph.derived.name", slot="placeholder")
+        _lbl_n = QLabel()
+        i18n.set_text(_lbl_n, "lbl.derived.name")
+        ef.addRow(_lbl_n, self.name_edit)
         self.expr_edit = QLineEdit()
-        self.expr_edit.setPlaceholderText("如 Alt*3.28084 或 deriv(Alt)")
-        self.expr_edit.textChanged.connect(lambda _t: self.info.setText(""))
-        ef.addRow("表达式", self.expr_edit)
-        tip = QLabel("可用：列名直接写；col(\"列名\") 取带空格/中文的列；"
-                     "sin/cos/sqrt/abs/exp/log/where/clip；"
-                     "deriv(y)/integ(y)/smooth(y,n) 默认用该组横轴。")
+        i18n.set_text(self.expr_edit, "ph.derived.expr", slot="placeholder")
+        self.expr_edit.textChanged.connect(lambda _t: self._clear_info())
+        _lbl_e = QLabel()
+        i18n.set_text(_lbl_e, "lbl.derived.expr")
+        ef.addRow(_lbl_e, self.expr_edit)
+        tip = QLabel()
+        i18n.set_text(tip, "tip.derived.expr")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         ef.addRow("", tip)
-        self.tabs.addTab(expr_page, "表达式")
+        self.tabs.addTab(expr_page, "")
+        i18n.set_text(self.tabs, "tab.derived.expr", slot="tab:0")
 
         # -- 滤波与重采样页（低通/高通/带通/滑动平均/重采样）--
         proc_page = QWidget()
@@ -2314,11 +2326,16 @@ class DerivedDialog(QDialog):
         pf.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         pf.setSpacing(8)
         self.col = QComboBox()
-        pf.addRow("源曲线", self.col)
+        _lbl_src = QLabel()
+        i18n.set_text(_lbl_src, "lbl.derived.src")
+        pf.addRow(_lbl_src, self.col)
         self.method = QComboBox()
-        for name, key in self.METHODS:
-            self.method.addItem(name, key)
-        pf.addRow("处理", self.method)
+        for _i, (_k, _v, _tail) in enumerate(self.METHODS):
+            self.method.addItem("", _v)
+            i18n.set_text(self.method, _k, slot=f"item:{_i}")
+        _lbl_m = QLabel()
+        i18n.set_text(_lbl_m, "lbl.derived.method")
+        pf.addRow(_lbl_m, self.method)
         self.p1 = QDoubleSpinBox()
         self.p1.setRange(0.0, 1e9)
         self.p1.setDecimals(4)
@@ -2327,11 +2344,18 @@ class DerivedDialog(QDialog):
         self.p2.setRange(0.0, 1e9)
         self.p2.setDecimals(4)
         self.p2.setValue(20.0)
-        pf.addRow("参数 1", self.p1)
-        pf.addRow("参数 2（带通用）", self.p2)
+        _lbl_p1 = QLabel()
+        i18n.set_text(_lbl_p1, "lbl.derived.p1")
+        pf.addRow(_lbl_p1, self.p1)
+        _lbl_p2 = QLabel()
+        i18n.set_text(_lbl_p2, "lbl.derived.p2")
+        pf.addRow(_lbl_p2, self.p2)
         self.proc_name = QLineEdit()
-        pf.addRow("新列名", self.proc_name)
-        self.tabs.addTab(proc_page, "滤波与重采样")
+        _lbl_nn = QLabel()
+        i18n.set_text(_lbl_nn, "lbl.derived.new_name")
+        pf.addRow(_lbl_nn, self.proc_name)
+        self.tabs.addTab(proc_page, "")
+        i18n.set_text(self.tabs, "tab.derived.proc", slot="tab:1")
 
         # 验证/确认栏两页共用，错误信息也落在同一处
         self.info = QLabel("")
@@ -2339,7 +2363,8 @@ class DerivedDialog(QDialog):
         self.info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         root.addWidget(self.info)
         row = QHBoxLayout()
-        self.btn_test = QPushButton("验证")
+        self.btn_test = QPushButton()
+        i18n.set_text(self.btn_test, "btn.derived.test")
         self.btn_test.clicked.connect(self._validate)
         row.addWidget(self.btn_test)
         row.addStretch(1)
@@ -2363,15 +2388,24 @@ class DerivedDialog(QDialog):
         """当前页：expr=表达式，process=滤波与重采样。"""
         return "process" if self.tabs.currentIndex() == 1 else "expr"
 
+    def _clear_info(self) -> None:
+        """清空验证栏。必须同时解绑：只 setText("") 的话，切语言时
+        retranslate_keys 会把上一条提示按旧 key 又渲染回来。"""
+        i18n.unbind(self.info)
+        self.info.setText("")
+
     def _sync_columns(self) -> None:
         """切数据组：表达式提示可用列，处理页重建源曲线下拉。"""
         g = self.group()
         if g is None:
             return
         names = [h for h, a in zip(g.header, g.num) if a is not None]
-        self.info.setText("可用列：" + "、".join(names[:12])
-                          + ("…" if len(names) > 12 else ""))
-        self.info.setToolTip("、".join(names))
+        # 原来这里把"可用列：…"setText 到验证栏，但紧接着的 _sync_proc() 就把
+        # 同一个槽覆盖成"参数 1 = …"，用户从来没见过这行字。改放进 tooltip：
+        # 既不跟方法提示抢槽，hover 也照样看得到。
+        i18n.set_text(self.info, "hint.derived.cols", slot="tooltip",
+                      names="、".join(names[:12]),
+                      dots=i18n.tr("hint.derived.cols_more") if len(names) > 12 else "")
         self.col.clear()
         for i, h in enumerate(g.header):
             if g.num[i] is not None and h:
@@ -2380,22 +2414,27 @@ class DerivedDialog(QDialog):
 
     def _sync_proc(self) -> None:
         key = self.method.currentData()
+        # 四种提示押在同一个槽上，谁最后设谁作数；切语言时按当前方法重渲染
         if key in ("lowpass", "highpass"):
-            self.info.setText("参数 1 = 截止频率 Hz")
+            i18n.set_text(self.info, "hint.derived.p_cutoff")
             self.p2.setEnabled(False)
         elif key == "bandpass":
-            self.info.setText("参数 1 = 低截止 Hz，参数 2 = 高截止 Hz")
+            i18n.set_text(self.info, "hint.derived.p_band")
             self.p2.setEnabled(True)
         elif key == "smooth":
-            self.info.setText("参数 1 = 窗口点数（自动取奇数）")
+            i18n.set_text(self.info, "hint.derived.p_win")
             self.p2.setEnabled(False)
         else:
-            self.info.setText("参数 1 = 重采样步长（与横轴同单位）")
+            i18n.set_text(self.info, "hint.derived.p_step")
             self.p2.setEnabled(False)
         idx = self.col.currentData()
-        base = self.group().header[idx] if (self.group() is not None
-                                            and idx is not None) else "曲线"
-        self.proc_name.setText(f"{base} {self.method.currentText()}")
+        base = (self.group().header[idx] if (self.group() is not None
+                                             and idx is not None)
+                else i18n.tr("lbl.derived.curve"))
+        # 默认列名用 METHODS 第三项（语言无关），不用 currentText()——
+        # 后者在英文态会把列名变成 "Alt Low-pass filter"，写进工程就改不回来了
+        tail = next((t for _k, v, t in self.METHODS if v == key), "")
+        self.proc_name.setText(f"{base} {tail}".strip())
 
     def process_values(self):
         """返回 (源列下标, 新列名, 方法, 参数1, 参数2)。"""
@@ -2406,32 +2445,36 @@ class DerivedDialog(QDialog):
     def _validate(self) -> bool:
         g = self.group()
         if g is None:
-            self.info.setText("✗ 没有数据组")
+            i18n.set_text(self.info, "err.derived.no_group")
             return False
         if self.mode() == "process":
             key = self.method.currentData()
             p1 = self.p1.value()
             if key in ("lowpass", "highpass", "resample") and p1 <= 0:
-                self.info.setText("✗ 参数 1 必须大于 0")
+                i18n.set_text(self.info, "err.derived.p1_le0")
                 return False
             if key == "bandpass" and not (0 < p1 < self.p2.value()):
-                self.info.setText("✗ 低截止须在 0 与高截止之间")
+                i18n.set_text(self.info, "err.derived.band")
                 return False
             idx = self.col.currentData()
             if idx is None or g.num[idx] is None:
-                self.info.setText("✗ 请选择源曲线")
+                i18n.set_text(self.info, "err.derived.no_src")
                 return False
-            self.info.setText(f"✓ 处理 {g.header[idx]}（{self.method.currentText()}）")
+            i18n.set_text(self.info, "ok.derived.proc", name=g.header[idx],
+                          method=self.method.currentText())
             return True
         try:
             arr = _eval_derived(g, self.expr_edit.text())
         except ValueError as exc:
+            # exc 是表达式引擎抛的中文消息（数据层，未走词表）：这里只保证
+            # 不再挂着上一条 key，切语言不会把它又渲染回来
+            i18n.unbind(self.info)
             self.info.setText(f"✗ {exc}")
             return False
         finite = arr[np.isfinite(arr)]
         lo = f"{finite.min():.6g}" if finite.size else "—"
         hi = f"{finite.max():.6g}" if finite.size else "—"
-        self.info.setText(f"✓ {arr.size} 点，范围 {lo} ~ {hi}")
+        i18n.set_text(self.info, "ok.derived.expr", n=arr.size, lo=lo, hi=hi)
         return True
 
     def accept(self) -> None:

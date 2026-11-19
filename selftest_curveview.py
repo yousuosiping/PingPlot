@@ -7418,6 +7418,85 @@ finally:
     i18n.LANG = _orig_lang81
     shutil.rmtree(_root81, ignore_errors=True)
 
+print("\n=== 82. i18n P2：自定义数据（DerivedDialog）===")
+_orig_lang82 = i18n.LANG
+_root82 = tempfile.mkdtemp(prefix="cv82_")
+_src82 = os.path.join(_root82, "d.csv")
+try:
+    with open(_src82, "w", encoding="utf-8") as _f:
+        _f.write("T,Alt,Roll\n")
+        for _i in range(40):
+            _f.write(f"{_i * 0.1},{1400 + _i},{_i % 5}\n")
+    w82 = cv.MainWindow()
+    w82.load_paths([_src82])
+    app.processEvents()
+
+    i18n.LANG = "zh"
+    _d82 = cv.DerivedDialog(w82._groups, 0, w82)
+    try:
+        _labels82 = [w.text() for w in _d82.findChildren(_QL76)]
+        check("自定义数据：标题/标签/两个页签/验证按钮由 key 渲染",
+              _d82.windowTitle() == "自定义数据"
+              and _d82.tabs.tabText(0) == "表达式"
+              and _d82.tabs.tabText(1) == "滤波与重采样"
+              and _d82.btn_test.text() == "验证"
+              and "数据组" in _labels82 and "参数 2（带通用）" in _labels82,
+              f"{_d82.tabs.tabText(0)}/{_d82.tabs.tabText(1)}")
+        _m82 = [_d82.method.itemText(i) for i in range(_d82.method.count())]
+        check("自定义数据：五个方法项由 key 渲染、值是内部值",
+              _m82 == ["低通滤波", "高通滤波", "带通滤波", "滑动平均", "重采样"]
+              and [_d82.method.itemData(i) for i in range(5)]
+              == ["lowpass", "highpass", "bandpass", "smooth", "resample"], str(_m82))
+        # 关键：默认列名是"数据"，会写进工程文件，绝不能随界面语言变。
+        # 若用 currentText() 拼，英文态会生成 "T Low-pass filter"，同一个
+        # 工程在中英文下各生一列，来回切语言就多出重复列。
+        _name_zh82 = _d82.proc_name.text()
+        check("自定义数据：默认列名与界面语言无关",
+              _name_zh82.endswith("低通滤波"), _name_zh82)
+        # 可用列提示原先 setText 完立刻被 _sync_proc 覆盖（死代码），现在在 tooltip
+        check("自定义数据：可用列提示在 tooltip 上、带占位符",
+              _d82.info.toolTip().startswith("可用列：")
+              and "Alt" in _d82.info.toolTip()
+              and i18n.text_of(_d82.info, "tooltip") == "hint.derived.cols",
+              _d82.info.toolTip())
+
+        i18n.retranslate_keys(_d82)
+        i18n.LANG = "en"
+        i18n.retranslate_keys(_d82)
+        _labels82e = [w.text() for w in _d82.findChildren(_QL76)]
+        _d82.method.setCurrentIndex(1)      # 触发一次 _sync_proc 重算默认列名
+        check("自定义数据切英文：标题/页签/标签/方法项/提示都变",
+              _d82.windowTitle() == "Custom data"
+              and _d82.tabs.tabText(0) == "Expression"
+              and _d82.tabs.tabText(1) == "Filter & resample"
+              and _d82.btn_test.text() == "Validate"
+              and _d82.method.itemText(1) == "High-pass filter"
+              and _d82.info.text() == "Param 1 = cutoff frequency (Hz)"
+              and "Available columns:" in _d82.info.toolTip(),
+              f"{_d82.tabs.tabText(1)} / {_d82.info.text()}")
+        # 英文态下新算出的默认列名仍是中文后缀——这才叫"语言无关"
+        check("自定义数据切英文后默认列名仍不变（不会生出两个列名）",
+              _d82.proc_name.text().endswith("高通滤波"), _d82.proc_name.text())
+
+        # 清空验证栏必须解绑：否则切语言时 retranslate_keys 会把上一条按旧 key
+        # 又渲染回来，用户明明清空了却看见字自己长出来
+        _d82._validate()
+        _had82 = _d82.info.text()
+        _d82._clear_info()
+        i18n.LANG = "zh"
+        i18n.retranslate_keys(_d82)
+        check("自定义数据：清空验证栏后切语言不复活旧提示",
+              _had82 != "" and _d82.info.text() == ""
+              and i18n.text_of(_d82.info) == "", f"{_had82!r} → {_d82.info.text()!r}")
+    finally:
+        _d82.deleteLater()
+    w82.close()
+    w82.deleteLater()
+    app.processEvents()
+finally:
+    i18n.LANG = _orig_lang82
+    shutil.rmtree(_root82, ignore_errors=True)
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

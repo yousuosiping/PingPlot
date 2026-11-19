@@ -382,6 +382,53 @@ _RAW: dict[str, tuple[str, str]] = {
     "tip.cc.row_del": ("从本子图移除（工作区数据保留）",
                        "Remove from this subplot (workspace data kept)"),
     "cc.follow": ("跟随子图", "Follow subplot"),
+
+    # ---- P2-7 DerivedDialog（自定义数据）
+    "dlg.derived.window": ("自定义数据", "Custom data"),
+    # 与 cc.group 同义，但一个是表头（求短）、一个是表单标签（可长），
+    # 分开成两条：改其中一个的文案不必牵动另一个。
+    "lbl.derived.group": ("数据组", "Data group"),
+    "lbl.derived.name": ("列名", "Column name"),
+    "ph.derived.name": ("新列名，如 Alt_ft", "New column name, e.g. Alt_ft"),
+    "lbl.derived.expr": ("表达式", "Expression"),
+    "ph.derived.expr": ("如 Alt*3.28084 或 deriv(Alt)", "e.g. Alt*3.28084 or deriv(Alt)"),
+    "tip.derived.expr": (
+        "可用：列名直接写；col(\"列名\") 取带空格/中文的列；"
+        "sin/cos/sqrt/abs/exp/log/where/clip；"
+        "deriv(y)/integ(y)/smooth(y,n) 默认用该组横轴。",
+        "Usable: write column names directly; col(\"name\") for names with "
+        "spaces or non-ASCII; sin/cos/sqrt/abs/exp/log/where/clip; "
+        "deriv(y)/integ(y)/smooth(y,n) use the group's X axis by default."),
+    "tab.derived.expr": ("表达式", "Expression"),
+    "tab.derived.proc": ("滤波与重采样", "Filter & resample"),
+    "lbl.derived.src": ("源曲线", "Source curve"),
+    "lbl.derived.method": ("处理", "Process"),
+    "lbl.derived.p1": ("参数 1", "Param 1"),
+    "lbl.derived.p2": ("参数 2（带通用）", "Param 2 (generic)"),
+    "lbl.derived.new_name": ("新列名", "New column name"),
+    "btn.derived.test": ("验证", "Validate"),
+    "hint.derived.cols": ("可用列：{names}{dots}", "Available columns: {names}{dots}"),
+    "hint.derived.cols_more": ("…", "…"),
+    "m.lowpass": ("低通滤波", "Low-pass filter"),
+    "m.highpass": ("高通滤波", "High-pass filter"),
+    "m.bandpass": ("带通滤波", "Band-pass filter"),
+    "m.smooth": ("滑动平均", "Moving average"),
+    "m.resample": ("重采样", "Resample"),
+    "hint.derived.p_cutoff": ("参数 1 = 截止频率 Hz", "Param 1 = cutoff frequency (Hz)"),
+    "hint.derived.p_band": ("参数 1 = 低截止 Hz，参数 2 = 高截止 Hz",
+                            "Param 1 = low cutoff Hz, Param 2 = high cutoff Hz"),
+    "hint.derived.p_win": ("参数 1 = 窗口点数（自动取奇数）",
+                           "Param 1 = window length (odd)"),
+    "hint.derived.p_step": ("参数 1 = 重采样步长（与横轴同单位）",
+                            "Param 1 = resample step (X-axis units)"),
+    "err.derived.no_group": ("✗ 没有数据组", "✗ No data group"),
+    "err.derived.p1_le0": ("✗ 参数 1 必须大于 0", "✗ Param 1 must be > 0"),
+    "err.derived.band": ("✗ 低截止须在 0 与高截止之间",
+                         "✗ Low cutoff must be between 0 and high cutoff"),
+    "err.derived.no_src": ("✗ 请选择源曲线", "✗ Please select a source curve"),
+    "ok.derived.proc": ("✓ 处理 {name}（{method}）", "✓ Processing {name} ({method})"),
+    "ok.derived.expr": ("✓ {n} 点，范围 {lo} ~ {hi}", "✓ {n} points, range {lo} ~ {hi}"),
+    "lbl.derived.curve": ("曲线", "Curve"),
 }
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}
