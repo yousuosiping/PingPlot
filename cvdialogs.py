@@ -1,0 +1,2498 @@
+"""PingPlot 的全部对话框与小部件（Qt 依赖，不依赖主窗口）。
+
+阶段 D 拆分第五刀：curveview.py 里 20 多个 QDialog 以及它们专用的小部件
+（列选择列表、列选择按钮、筛选规则、频谱选项…）搬到这里。对话框只与
+"传进来的数据"和"回调"打交道，不需要知道 MainWindow 的存在，所以这一层
+可以整块搬走；curveview.py 以原名 import 回来，cv.CurveConfigDialog 等
+既有引用（含自测）保持有效。
+
+主题色在本模块留一份全局名，切主题时由 cvtheme 的刷新回调同步。
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import (QColor, QFontDatabase, QIcon, QPainter, QPen,
+                           QPixmap, QPolygonF)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
+                               QDialogButtonBox, QDoubleSpinBox, QFormLayout,
+                               QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu,
+                               QMessageBox, QPushButton, QSpinBox, QTabWidget,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout,
+                               QWidget, QWidgetAction)
+
+import cvi18n as i18n
+import cvtheme
+from cvexpr import _eval_derived
+from cvdata import COLUMN_PICK_THRESHOLD
+from cvformat import _fmt_value
+from cvmodel import (MARK_POINT_MAX, MARK_UNSET, MARKER_STYLES, Group,
+                     PlotStyle, Series, _MARK_CYCLE, _mark_parts,
+                     _next_free_mark, group_x_choices)
+from cvui import (GRID_CHOICES, LINE_STYLES, TICK_CHOICES, _LS2QT,
+                  _ok_cancel, _preset_colors)
+
+if TYPE_CHECKING:      # 仅为类型注解；运行时按鸭子类型用，不真的导入主窗口
+    from curveview import SubPlot
+
+# ---------------------------------------------------------------- 主题色（会刷新）
+_TOK = cvtheme.current_tokens()
+FG = _TOK["FG"]
+FG_MUTED = _TOK["FG_MUTED"]
+PLOT_BG = _TOK["PLOT_BG"]
+ACCENT = _TOK["ACCENT"]
+BORDER = _TOK["BORDER"]
+PANEL_BG = _TOK["PANEL_BG"]
+_TOKEN_KEYS = ("FG", "FG_MUTED", "PLOT_BG", "ACCENT", "BORDER", "PANEL_BG")
+
+
+def refresh_tokens() -> None:
+    """切主题时由 cvtheme 回调：把本模块的 token 全局名换成新主题的。"""
+    t = cvtheme.current_tokens()
+    g = globals()
+    for k in _TOKEN_KEYS:
+        g[k] = t[k]
+
+
+refresh_tokens()
+cvtheme.add_refresher(refresh_tokens)
+
+
+# ------------------------------------------------------------------ 选轴对话框
+
+
+class AxisDialog(QDialog):
+    """挑横轴变量：一个筛选框 + 一个固定大小的列表。"""
+
+    def __init__(self, items: list[tuple[str, str]], current: str,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("选择横轴变量")
+        self.resize(330, 430)
+        self.setMinimumSize(280, 300)
+
+        self.selected = current
+        self._items = list(items)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+
+        self.edit = QLineEdit(self)
+        self.edit.setPlaceholderText("输入关键字筛选…（回车选第一条）")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(self._refilter)
+        self.edit.returnPressed.connect(self._accept_first)
+        lay.addWidget(self.edit)
+
+        self.listw = QListWidget(self)
+        self.listw.setUniformItemSizes(True)
+        self.listw.itemDoubleClicked.connect(lambda _i: self._accept())
+        lay.addWidget(self.listw, 1)
+
+        self.count_label = QLabel("", self)
+        self.count_label.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(self.count_label)
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self._accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._populate()
+        self.edit.setFocus()
+
+    def _populate(self) -> None:
+        key = self.edit.text().strip().lower()
+        keep = self.listw.currentItem()
+        keep_val = keep.data(Qt.UserRole) if keep is not None else self.selected
+
+        self.listw.clear()
+        shown = 0
+        for label, val in self._items:
+            if key and key not in label.lower():
+                continue
+            # 当前生效的那条打勾并加粗，一眼能看出"现在是什么"
+            item = QListWidgetItem(("✓ " if val == self.selected else "   ") + label)
+            item.setData(Qt.UserRole, val)
+            if val == self.selected:
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+            self.listw.addItem(item)
+            shown += 1
+            if val == keep_val:
+                self.listw.setCurrentItem(item)
+
+        self.count_label.setText(f"共 {shown} 条候选")
+        if self.listw.currentRow() < 0 and self.listw.count():
+            self.listw.setCurrentRow(0)
+
+    def _refilter(self, _text: str) -> None:
+        self._populate()
+
+    def _accept_first(self) -> None:
+        if self.listw.currentRow() < 0 and self.listw.count():
+            self.listw.setCurrentRow(0)
+        self._accept()
+
+    def _accept(self) -> None:
+        item = self.listw.currentItem()
+        if item is not None:
+            self.selected = item.data(Qt.UserRole)
+        self.accept()
+
+
+class AddCurveDialog(QDialog):
+    """添加曲线：一行两列——左边选数据组，右边选列名。
+
+    要的是"选一条曲线"这件小事，不该把整个工作区的列摊成一张表让人滚。
+    组多的时侯先在左列挑文件，右列就只剩这个文件的列；键盘上下键能直接选。
+    """
+
+    def __init__(self, rows: list[tuple[str, str, str]],
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("添加曲线")
+        self.selected = ""
+        self._rows = list(rows)          # (数据组, 列名, key)
+        self._tag = ""
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
+
+        form = QGridLayout()
+        form.setHorizontalSpacing(8)
+        form.setVerticalSpacing(6)
+        form.setColumnStretch(1, 1)
+
+        self.gcombo = QComboBox(self)
+        self.gcombo.setToolTip("曲线取自哪个数据文件（数据组）")
+        self.gcombo.currentIndexChanged.connect(self._on_group)
+        self.ncombo = QComboBox(self)
+        self.ncombo.setToolTip("该数据组里的哪一列")
+        # 长文件名不该把窗口撑到半屏：按"最短内容长度"定宽，长名字靠 tooltip
+        for _c in (self.gcombo, self.ncombo):
+            _c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            _c.setMinimumContentsLength(20)
+        for r, (cap, w) in enumerate((("数据组", self.gcombo), ("列名", self.ncombo))):
+            lab = QLabel(cap, self)
+            lab.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+            form.addWidget(lab, r, 0)
+            form.addWidget(w, r, 1)
+        lay.addLayout(form)
+
+        self.count_label = QLabel("", self)
+        self.count_label.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        self.count_label.setWordWrap(True)
+        lay.addWidget(self.count_label)
+        lay.addStretch(1)
+
+        box = _ok_cancel(self)
+        box.button(QDialogButtonBox.Ok).setText("添加")
+        box.accepted.connect(self._accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._fill_groups()
+        self.gcombo.setFocus()
+
+    def _fill_groups(self) -> None:
+        """左列：每个数据组一行（保持传入顺序）。有几条候选就报几列。"""
+        seen: dict[str, int] = {}
+        for tag, _name, _key in self._rows:
+            seen[tag] = seen.get(tag, 0) + 1
+        self.gcombo.blockSignals(True)
+        self.gcombo.clear()
+        for tag, n in seen.items():
+            self.gcombo.addItem(i18n.t(f"{tag}（{n} 列）"), tag)
+        self.gcombo.blockSignals(False)
+        if seen:
+            self.gcombo.setCurrentIndex(0)
+            self._fill_names(self.gcombo.currentData() or "")
+        else:
+            self._fill_names("")
+
+    def _fill_names(self, tag: str) -> None:
+        """右列：换组就换一组列名，默认选第一条。"""
+        self._tag = str(tag or "")
+        self.ncombo.clear()
+        for t, name, key in self._rows:
+            if t == self._tag:
+                self.ncombo.addItem(name, key)
+        if self.ncombo.count():
+            self.ncombo.setCurrentIndex(0)
+        total = sum(1 for t, _n, _k in self._rows if t == self._tag)
+        self.count_label.setText(
+            f"这一组 {total} 列 · 工作区共 {len(self._rows)} 条候选"
+            if self._tag else f"共 {len(self._rows)} 条候选")
+        self.gcombo.setToolTip(f"{self._tag}\n曲线取自这个数据文件" if self._tag else "")
+
+    def _on_group(self, _idx: int) -> None:
+        self._fill_names(self.gcombo.currentData() or "")
+
+    def _accept(self) -> None:
+        val = self.ncombo.currentData()
+        if val:
+            self.selected = str(val)
+            self.accept()
+
+    # 供别的代码/测试按"列名"取当前选择
+    def current_key(self) -> str:
+        return str(self.ncombo.currentData() or "")
+
+
+# ------------------------------------------------------------------ 曲线样式 / 数据筛选
+
+
+@dataclass
+class FilterRule:
+    """一条数据筛选规则：列名 + 比较 + 参数（介于用 v1、v2，其余只用 v1）。"""
+
+    col: str
+    op: str            # eq ne gt ge lt le between notbetween
+    v1: float = 0.0
+    v2: float = 0.0
+    by_group: dict[str, str] = field(default_factory=dict)
+
+    OPS = {
+        "eq": "等于", "ne": "不等于",
+        "gt": "大于", "ge": "大于等于",
+        "lt": "小于", "le": "小于等于",
+        "between": "介于", "notbetween": "不介于",
+    }
+
+    def col_for(self, g: Group) -> str | None:
+        """这条规则在该组数据里用哪一列；None = 该组没有对应列，规则不生效。"""
+        got = self.by_group.get(g.uid) if self.by_group else None
+        if got:
+            return got
+        if self.col and self.col in g.header:
+            return self.col
+        return None
+
+    def apply(self, a: np.ndarray) -> np.ndarray:
+        """对一列数值算行掩码（NaN 行一律 False）。"""
+        ok = np.isfinite(a)
+        with np.errstate(invalid="ignore"):
+            if self.op == "eq":
+                m = a == self.v1
+            elif self.op == "ne":
+                m = a != self.v1
+            elif self.op == "gt":
+                m = a > self.v1
+            elif self.op == "ge":
+                m = a >= self.v1
+            elif self.op == "lt":
+                m = a < self.v1
+            elif self.op == "le":
+                m = a <= self.v1
+            elif self.op == "notbetween":
+                m = (a < self.v1) | (a > self.v2)
+            else:                                   # between（默认）
+                m = (a >= self.v1) & (a <= self.v2)
+        return m & ok
+
+    def describe(self, col: str | None = None) -> str:
+        name = self.OPS.get(self.op, self.op)
+        col = self.col if col is None else col
+        if self.op in ("between", "notbetween"):
+            return f"{col} {name} [{_fmt_value(self.v1)}, {_fmt_value(self.v2)}]"
+        return f"{col} {name} {_fmt_value(self.v1)}"
+
+
+class CurveStyleDialog(QDialog):
+    """单条曲线的颜色、线型与数据点形状：预设色板 + 预设线型，点一下就选。"""
+
+    def __init__(self, name: str, color: str, lstyle: str, parent=None,
+                 mark: str = "") -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"曲线样式 — {name}")
+        self.setMinimumWidth(360)
+        self._color = color
+        self._lstyle = lstyle if lstyle in _LS2QT else "solid"
+        # 认不出的形状（旧工程/手改的 json）退回第一档，不让按钮全部失去选中态
+        self._mark = mark if any(mark == k for _t, k in MARKER_STYLES) else _MARK_CYCLE[0]
+        self._color_btns: dict[str, QPushButton] = {}
+        self._style_btns: dict[str, QPushButton] = {}
+        self._mark_btns: dict[str, QPushButton] = {}
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(8)
+
+        cap1 = QLabel("颜色")
+        cap1.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(cap1)
+
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        for i, hex_color in enumerate(_preset_colors()):
+            b = QPushButton()
+            b.setFixedSize(26, 26)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(hex_color)
+            b.setStyleSheet(
+                f"QPushButton {{ background: {hex_color}; border: 1px solid {BORDER};"
+                f" border-radius: 6px; }}")
+            b.clicked.connect(lambda _c=False, h=hex_color: self._set_color(h))
+            grid.addWidget(b, i // 8, i % 8)
+            self._color_btns[hex_color] = b
+        lay.addLayout(grid)
+
+        cap2 = QLabel("线型")
+        cap2.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(cap2)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        for text, key in LINE_STYLES:
+            b = QPushButton()
+            b.setFixedSize(54, 28)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(text)
+            b.setIcon(_line_icon(key))
+            b.setIconSize(QSize(44, 14))
+            b.clicked.connect(lambda _c=False, k=key: self._set_lstyle(k))
+            row.addWidget(b)
+            self._style_btns[key] = b
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        cap3 = QLabel("数据点形状")
+        cap3.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(cap3)
+
+        mrow = QHBoxLayout()
+        mrow.setSpacing(6)
+        for text, key in MARKER_STYLES:
+            b = QPushButton()
+            b.setFixedSize(40, 28)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(text)
+            b.setIcon(_mark_icon(key))
+            b.setIconSize(QSize(28, 16))
+            b.clicked.connect(lambda _c=False, k=key: self._set_mark(k))
+            mrow.addWidget(b)
+            self._mark_btns[key] = b
+        mrow.addStretch(1)
+        lay.addLayout(mrow)
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._sync()
+
+    # -- 选择 ----------------------------------------------------------
+    def _set_color(self, hex_color: str) -> None:
+        self._color = hex_color
+        self._sync()
+
+    def _set_lstyle(self, key: str) -> None:
+        self._lstyle = key
+        self._sync()
+
+    def _set_mark(self, key: str) -> None:
+        self._mark = key
+        self._sync()
+
+    def _sync(self) -> None:
+        """选中的色块加一圈深色描边（其余保持细边），线型/形状按钮同理。"""
+        for hex_color, b in self._color_btns.items():
+            on = hex_color.lower() == self._color.lower()
+            b.setStyleSheet(
+                f"QPushButton {{ background: {hex_color};"
+                f" border: {3 if on else 1}px solid "
+                f"{'#274a76' if on else BORDER}; border-radius: 6px; }}")
+        for key, b in self._style_btns.items():
+            on = key == self._lstyle
+            b.setStyleSheet(
+                f"QPushButton {{ background: {'#dfe9f7' if on else '#ffffff'};"
+                f" border: 1px solid {'#86aee2' if on else BORDER};"
+                f" border-radius: 6px; }}")
+        for key, b in self._mark_btns.items():
+            on = key == self._mark
+            b.setStyleSheet(
+                f"QPushButton {{ background: {'#dfe9f7' if on else '#ffffff'};"
+                f" border: 1px solid {'#86aee2' if on else BORDER};"
+                f" border-radius: 6px; }}")
+
+    def result_style(self) -> tuple[str, str]:
+        return self._color, self._lstyle
+
+    def result_mark(self) -> str:
+        """单独取形状：result_style 保持两元组，旧调用方不用改。"""
+        return self._mark
+
+
+def _mark_icon(mark: str) -> QIcon:
+    """标记形状小图标：30×18 的方格，按目标形状画一个。"""
+    pm = QPixmap(30, 18)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    symbol, filled = _mark_parts(mark)
+    p.setPen(QPen(QColor(FG), 1.6))
+    p.setBrush(QColor(FG) if filled else Qt.NoBrush)
+    cx, cy, r = 15.0, 9.0, 5.0
+    if symbol == "o":
+        p.drawEllipse(QPointF(cx, cy), r, r)
+    elif symbol == "s":
+        p.drawRect(QRectF(cx - r, cy - r, 2 * r, 2 * r))
+    elif symbol == "t":
+        p.drawPolygon(QPolygonF([QPointF(cx, cy - r - 1.0),
+                                 QPointF(cx + r + 1.0, cy + r),
+                                 QPointF(cx - r - 1.0, cy + r)]))
+    elif symbol == "d":
+        p.drawPolygon(QPolygonF([QPointF(cx, cy - r - 1.0),
+                                 QPointF(cx + r, cy),
+                                 QPointF(cx, cy + r + 1.0),
+                                 QPointF(cx - r, cy)]))
+    elif symbol == "x":
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(cx - r, cy - r), QPointF(cx + r, cy + r))
+        p.drawLine(QPointF(cx - r, cy + r), QPointF(cx + r, cy - r))
+    else:                                   # "+" 以及任何没认出来的形状
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(cx - r - 1.0, cy), QPointF(cx + r + 1.0, cy))
+        p.drawLine(QPointF(cx, cy - r - 1.0), QPointF(cx, cy + r + 1.0))
+    p.end()
+    return QIcon(pm)
+
+
+def _line_icon(key: str) -> QIcon:
+    """线型小图标：一条 44×14 的线，按目标线型画。"""
+    pm = QPixmap(44, 14)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    pen = QPen(QColor(FG), 2.0)
+    pen.setStyle(_LS2QT.get(key, Qt.SolidLine))
+    p.setPen(pen)
+    p.drawLine(2, 7, 42, 7)
+    p.end()
+    return QIcon(pm)
+
+
+def _dedupe_rules(rules: list[FilterRule]) -> list[FilterRule]:
+    out: list[FilterRule] = []
+    seen: set[tuple] = set()
+    for r in rules:
+        k = (r.col, r.op, round(r.v1, 12), round(r.v2, 12), tuple(sorted(r.by_group.items())))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(r)
+    return out
+
+
+class _ColumnList(QListWidget):
+    """左栏：支持 Shift/Ctrl 和按住左键拖过一段连续多选。"""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setSelectionMode(QListWidget.ExtendedSelection)
+        self.setUniformItemSizes(True)
+        self._anchor = -1
+        self._drag = False
+
+    def mousePressEvent(self, ev) -> None:      # noqa: N802
+        idx = self.indexAt(ev.position().toPoint())
+        self._anchor = idx.row() if idx.isValid() else -1
+        mods = ev.modifiers()
+        self._drag = (idx.isValid() and not (mods & (Qt.ShiftModifier | Qt.ControlModifier)))
+        if self._drag:
+            self.clearSelection()
+            self.setCurrentRow(self._anchor)
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev) -> None:       # noqa: N802
+        if not self._drag or self._anchor < 0:
+            super().mouseMoveEvent(ev)
+            return
+        idx = self.indexAt(ev.position().toPoint())
+        if idx.isValid():
+            lo, hi = sorted((self._anchor, idx.row()))
+            self.clearSelection()
+            for r in range(lo, hi + 1):
+                self.item(r).setSelected(True)
+            ev.accept()
+            return
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:    # noqa: N802
+        self._drag = False
+        super().mouseReleaseEvent(ev)
+
+
+class ColumnSelectDialog(QDialog):
+    """宽表载入前的列选择：左栏候选、右栏已选，支持批量移动。"""
+
+    def __init__(self, header: list[str], path: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("选择要载入的列")
+        self.resize(720, 580)
+        self._all = list(header)
+        lay = QVBoxLayout(self)
+        tip = QLabel(f"{os.path.basename(path)} 共 {len(header)} 列（超过 "
+                     f"{COLUMN_PICK_THRESHOLD} 列）。\n"
+                     "左栏可 Shift/Ctrl 多选，或按住左键拖过一段；双击/箭头加入右栏。"
+                     "未选列不解析、不占内存。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(tip)
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("在左栏筛选列…")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(self._refilter)
+        lay.addWidget(self.edit)
+
+        body = QHBoxLayout()
+        left_box = QVBoxLayout()
+        left_box.addWidget(QLabel("可选列"))
+        self.available = _ColumnList()
+        for name in self._all:
+            it = QListWidgetItem(name)
+            it.setSizeHint(QSize(0, 22))
+            self.available.addItem(it)
+        left_box.addWidget(self.available, 1)
+        body.addLayout(left_box, 1)
+
+        mid = QVBoxLayout()
+        mid.addStretch(1)
+        self.btn_add = QPushButton("加入 →")
+        self.btn_remove = QPushButton("← 移回")
+        self.btn_all = QPushButton("全部加入 ⇉")
+        self.btn_none = QPushButton("全部移回 ⇇")
+        self.btn_add.clicked.connect(self._move_right)
+        self.btn_remove.clicked.connect(self._move_left)
+        self.btn_all.clicked.connect(self._move_all)
+        self.btn_none.clicked.connect(self._move_none)
+        for b in (self.btn_add, self.btn_remove, self.btn_all, self.btn_none):
+            mid.addWidget(b)
+        mid.addStretch(1)
+        body.addLayout(mid)
+
+        right_box = QVBoxLayout()
+        right_box.addWidget(QLabel("已选列"))
+        self.selected = _ColumnList()
+        right_box.addWidget(self.selected, 1)
+        body.addLayout(right_box, 1)
+        lay.addLayout(body, 1)
+
+        self.count_label = QLabel()
+        lay.addWidget(self.count_label)
+        self.available.itemDoubleClicked.connect(lambda _it: self._move_right())
+        self.selected.itemDoubleClicked.connect(lambda _it: self._move_left())
+        self._update_count()
+        box = _ok_cancel(self, "载入")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def _move_right(self) -> None:
+        for it in list(self.available.selectedItems()):
+            self.available.takeItem(self.available.row(it))
+            self.selected.addItem(it)
+        self._update_count()
+
+    def _move_left(self) -> None:
+        for it in list(self.selected.selectedItems()):
+            self.selected.takeItem(self.selected.row(it))
+            self.available.addItem(it)
+        self._update_count()
+
+    def _move_all(self) -> None:
+        while self.available.count():
+            self.selected.addItem(self.available.takeItem(0))
+        self._update_count()
+
+    def _move_none(self) -> None:
+        while self.selected.count():
+            self.available.addItem(self.selected.takeItem(0))
+        self._update_count()
+
+    def _update_count(self) -> None:
+        self.count_label.setText(f"已选 {self.selected.count()} / {len(self._all)} 列")
+
+    def _refilter(self, text: str) -> None:
+        key = text.strip().lower()
+        for i in range(self.available.count()):
+            it = self.available.item(i)
+            it.setHidden(bool(key) and key not in it.text().lower())
+
+    def selected_columns(self) -> list[str]:
+        return [self.selected.item(i).text() for i in range(self.selected.count())]
+
+
+class BookmarkDialog(QDialog):
+    """A-B 区间书签：双击/应用切换，名称可改，删除不需要的。"""
+
+    def __init__(self, area, parent=None) -> None:
+        super().__init__(parent)
+        self.area = area
+        self.setWindowTitle("区间书签")
+        self.resize(460, 300)
+        self._filling = False           # 屏蔽填表时触发的 itemChanged
+        lay = QVBoxLayout(self)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["名称", "开始", "结束", "间隔"])
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        # 只有名称列可编辑；起止/间隔是只读快照，改了没有意义
+        self.table.setEditTriggers(QTableWidget.DoubleClicked
+                                   | QTableWidget.EditKeyPressed)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.doubleClicked.connect(self._on_double)
+        self.table.itemChanged.connect(self._on_item_changed)
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        b_apply = QPushButton("应用")
+        b_rename = QPushButton("重命名")
+        b_del = QPushButton("删除")
+        b_close = QPushButton("关闭")
+        b_apply.clicked.connect(self._apply)
+        b_rename.clicked.connect(self._rename)
+        b_del.clicked.connect(self._delete)
+        b_close.clicked.connect(self.reject)
+        row.addWidget(b_apply)
+        row.addWidget(b_rename)
+        row.addWidget(b_del)
+        row.addStretch(1)
+        row.addWidget(b_close)
+        lay.addLayout(row)
+        self._fill()
+
+    def _fill(self) -> None:
+        bms = self.area.ab_bookmarks
+        self._filling = True
+        try:
+            self.table.setRowCount(len(bms))
+            for i, bm in enumerate(bms):
+                self.table.setItem(i, 0, QTableWidgetItem(str(bm.get("name", ""))))
+                for j, v in enumerate((bm.get("a"), bm.get("b")), start=1):
+                    item = QTableWidgetItem(_fmt_value(float(v), 2))
+                    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                    self.table.setItem(i, j, item)
+                span = abs(float(bm.get("b", 0)) - float(bm.get("a", 0)))
+                item = QTableWidgetItem(_fmt_value(span, 3))
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                self.table.setItem(i, 3, item)
+        finally:
+            self._filling = False
+
+    def _index(self) -> int:
+        rows = self.table.selectionModel().selectedRows()
+        return rows[0].row() if rows else -1
+
+    def _on_double(self, index) -> None:
+        # 名称列交给编辑器，其余列双击＝应用并定位
+        if index.column() == 0:
+            return
+        self._apply()
+
+    def _rename(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.table.setCurrentCell(i, 0)
+            self.table.editItem(self.table.item(i, 0))
+
+    def _on_item_changed(self, item) -> None:
+        """名称列编辑落定 → 写回书签并通知工程已改；空名回退旧值。"""
+        if self._filling or item.column() != 0:
+            return
+        i = item.row()
+        if not (0 <= i < len(self.area.ab_bookmarks)):
+            return
+        name = item.text().strip()
+        if not name:
+            self._filling = True
+            item.setText(str(self.area.ab_bookmarks[i].get("name", "")))
+            self._filling = False
+            return
+        if name == self.area.ab_bookmarks[i].get("name", ""):
+            return
+        self.area.ab_bookmarks[i]["name"] = name
+        self.area.changed.emit()
+
+    def _apply(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.area.goto_ab_bookmark(i)
+            self.accept()
+
+    def _delete(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.area.delete_ab_bookmark(i)
+            self._fill()
+
+
+class AddEventDialog(QDialog):
+    """添加时间点：名称（可空）、时刻，或按条件取第一个满足点。
+
+    条件与「筛选数据」同一套：列 + 运算符 + 阈值。区别只是这里不裁剪数据，
+    只在命中行里取第一行的横轴值当时间点的时刻。
+    """
+
+    def __init__(self, area, x0: float, parent=None) -> None:
+        super().__init__(parent)
+        self.area = area
+        self.x_value = float(x0)
+        self._col = ""
+        self.setWindowTitle("添加时间点")
+        self.resize(470, 260)
+
+        lay = QVBoxLayout(self)
+        form = QFormLayout()
+        form.setSpacing(6)
+
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("可留空：竖线旁不显示名字")
+        form.addRow("名称", self.name_edit)
+
+        self.x_edit = QLineEdit(_fmt_value(self.x_value, 4))
+        self.x_edit.setToolTip("时间点在横轴上的位置；勾选条件时以条件算出的点为准")
+        form.addRow("时刻", self.x_edit)
+
+        self.chk_cond = QCheckBox("按条件定位：取第一个满足条件的点")
+        self.chk_cond.toggled.connect(self._sync_cond_enabled)
+        form.addRow(self.chk_cond)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.col_btn = QPushButton("选择列…")
+        self.col_btn.clicked.connect(self._pick_col)
+        self.op_combo = QComboBox()
+        for key, label in FilterRule.OPS.items():
+            self.op_combo.addItem(label, key)
+        self.op_combo.currentIndexChanged.connect(self._update_preview)
+        self.v1 = QDoubleSpinBox()
+        self.v2 = QDoubleSpinBox()
+        for sp in (self.v1, self.v2):
+            sp.setRange(-1e12, 1e12)
+            sp.setDecimals(3)
+            sp.setFixedWidth(86)
+            sp.setKeyboardTracking(False)   # 别每敲一个字符就扫一遍数据
+            sp.valueChanged.connect(self._update_preview)
+        row.addWidget(self.col_btn, 1)
+        row.addWidget(self.op_combo)
+        row.addWidget(self.v1)
+        row.addWidget(self.v2)
+        form.addRow("条件", row)
+
+        self.chk_readings = QCheckBox("显示曲线读数")
+        self.chk_readings.setToolTip("读数框贴曲线交点，时刻块贴横轴刻度行（与 A-B 的 A 一致）")
+        self.chk_readings.setChecked(True)
+        self.chk_simple = QCheckBox("简化显示（不画竖线）")
+        self.chk_simple.setToolTip("不画竖线与轴下时刻块，读数框换成三行："
+                                   "名称 / X: … / Y: …")
+        self.chk_simple.toggled.connect(self._sync_simple)
+        flags = QHBoxLayout()
+        flags.addWidget(self.chk_readings)
+        flags.addWidget(self.chk_simple)
+        flags.addStretch(1)
+        form.addRow("显示", flags)
+        lay.addLayout(form)
+
+        self.hint = QLabel("")
+        self.hint.setObjectName("hintLabel")
+        self.hint.setWordWrap(True)
+        lay.addWidget(self.hint, 1)
+
+        box = _ok_cancel(self)
+        box.button(QDialogButtonBox.Ok).setText("添加")
+        box.accepted.connect(self._accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._cols, _g = area.event_source()
+        if self._cols:
+            self._col = self._cols[0]
+            self.col_btn.setText(self._col)
+        else:
+            self.chk_cond.setEnabled(False)
+            self.hint.setText("当前没有可用的数据列，只能按时刻添加。")
+        self._sync_cond_enabled(False)
+
+    # -- 条件 ----------------------------------------------------------
+    def _sync_cond_enabled(self, on: bool) -> None:
+        for w in (self.col_btn, self.op_combo, self.v1, self.v2):
+            w.setEnabled(bool(on))
+        self._update_preview()
+
+    def _sync_simple(self, on: bool) -> None:
+        """简化形态只影响时刻块的画法；读数是否显示仍由读数开关自己决定。"""
+        self.chk_readings.setToolTip(
+            "简化形态：读数框换成三行（名称 / X / Y）；关掉后只剩交点圆点"
+            if on else
+            "读数框贴曲线交点，时刻块贴横轴刻度行（与 A-B 的 A 一致）")
+
+    def _pick_col(self) -> None:
+        if not self._cols:
+            return
+        dlg = FilterRuleDialog(self._cols, self._col, self)
+        if dlg.exec() == QDialog.Accepted and dlg.selected:
+            self._col = dlg.selected
+            self.col_btn.setText(self._col)
+            self._update_preview()
+
+    def _eval(self) -> float | None:
+        if not self._col:
+            return None
+        op = str(self.op_combo.currentData() or "gt")
+        return self.area.first_x_where(
+            self._col, op, float(self.v1.value()), float(self.v2.value()))
+
+    def _update_preview(self, *_a) -> None:
+        if not self.chk_cond.isChecked():
+            self.hint.setText("")
+            return
+        if not self._col:
+            self.hint.setText("先选一列。")
+            return
+        x = self._eval()
+        self.hint.setText("没有采样点满足该条件，阈值调一调再试。"
+                          if x is None else f"第一个满足条件的点：{_fmt_value(x, 4)}")
+
+    def _accept(self) -> None:
+        if self.chk_cond.isChecked():
+            x = self._eval()
+            if x is None:
+                self.hint.setText("没有采样点满足该条件，请调整阈值。")
+                return
+            self.x_value = float(x)
+        else:
+            try:
+                x = float(self.x_edit.text().strip())
+            except ValueError:
+                self.hint.setText("时刻需要是数字。")
+                return
+            if not np.isfinite(x):
+                self.hint.setText("时刻需要是有限数值。")
+                return
+            self.x_value = x
+        self.accept()
+
+    def event_name(self) -> str:
+        return self.name_edit.text().strip()
+
+    def readings_on(self) -> bool:
+        return self.chk_readings.isChecked()
+
+    def simple_on(self) -> bool:
+        return self.chk_simple.isChecked()
+
+
+class EventDialog(QDialog):
+    """时间点管理：切换到时刻，改名字，删除。"""
+
+    def __init__(self, area, parent=None) -> None:
+        super().__init__(parent)
+        self.area = area
+        self.setWindowTitle("时间点管理")
+        self.resize(560, 320)
+        self._filling = False
+        lay = QVBoxLayout(self)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["名称", "时刻", "读数", "简化"])
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        # 名称那一格双击才改名；读数/简化是勾选框，不进入文字编辑
+        self.table.setEditTriggers(QTableWidget.DoubleClicked
+                                   | QTableWidget.EditKeyPressed)
+        hh = self.table.horizontalHeader()
+        hh.setStretchLastSection(False)
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        for _c in (1, 2, 3):
+            hh.setSectionResizeMode(_c, QHeaderView.ResizeToContents)
+        self.table.doubleClicked.connect(self._on_double)
+        self.table.itemChanged.connect(self._on_item_changed)
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        b_add = QPushButton("添加…")
+        b_goto = QPushButton("定位")
+        b_rename = QPushButton("重命名")
+        b_del = QPushButton("删除")
+        b_close = QPushButton("关闭")
+        b_add.clicked.connect(self._add)
+        b_goto.clicked.connect(self._goto)
+        b_rename.clicked.connect(self._rename)
+        b_del.clicked.connect(self._delete)
+        b_close.clicked.connect(self.reject)
+        for b in (b_add, b_goto, b_rename, b_del):
+            row.addWidget(b)
+        row.addStretch(1)
+        row.addWidget(b_close)
+        lay.addLayout(row)
+        self._fill()
+
+    def _fill(self) -> None:
+        self._filling = True
+        try:
+            self.table.setRowCount(len(self.area.event_marks))
+            for i, ev in enumerate(self.area.event_marks):
+                name_item = QTableWidgetItem(str(ev.get("name", "")))
+                self.table.setItem(i, 0, name_item)
+                x_item = QTableWidgetItem(_fmt_value(float(ev.get("x", 0.0)), 2))
+                x_item.setFlags(x_item.flags() & ~Qt.ItemIsEditable)
+                self.table.setItem(i, 1, x_item)
+                self.table.setItem(
+                    i, 2, self._flag_item(bool(ev.get("readings", True))))
+                self.table.setItem(
+                    i, 3, self._flag_item(bool(ev.get("simple", False))))
+        finally:
+            self._filling = False
+
+    def _index(self) -> int:
+        rows = self.table.selectionModel().selectedRows()
+        return rows[0].row() if rows else -1
+
+    def _on_double(self, index) -> None:
+        if index.column() == 0:
+            return
+        self._goto()
+
+    @staticmethod
+    def _flag_item(on: bool) -> QTableWidgetItem:
+        """只带勾选框的格子（不能输入文字）。"""
+        it = QTableWidgetItem("")
+        it.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        it.setCheckState(Qt.Checked if on else Qt.Unchecked)
+        return it
+
+    def _on_item_changed(self, item) -> None:
+        if self._filling:
+            return
+        i = item.row()
+        if not (0 <= i < len(self.area.event_marks)):
+            return
+        ev = self.area.event_marks[i]
+        if item.column() == 0:
+            # 允许清空：空名只是"竖线旁不写名字"，时间点本身还在
+            name = item.text().strip()
+            if name != str(ev.get("name", "")):
+                self.area.rename_event(i, name)
+        elif item.column() == 2:
+            on = item.checkState() == Qt.Checked
+            if on != bool(ev.get("readings", True)):
+                self.area.set_event_flag(i, "readings", on)
+        elif item.column() == 3:
+            on = item.checkState() == Qt.Checked
+            if on != bool(ev.get("simple", False)):
+                self.area.set_event_flag(i, "simple", on)
+
+    def _add(self) -> None:
+        self.area._add_event_here()
+        self._fill()
+
+    def _goto(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.area.goto_event(i)
+
+    def _rename(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.table.setCurrentCell(i, 0)
+            self.table.editItem(self.table.item(i, 0))
+
+    def _delete(self) -> None:
+        i = self._index()
+        if i >= 0:
+            self.area.delete_event(i)
+            self._fill()
+
+
+class FilterRuleDialog(QDialog):
+    """挑一条筛选规则的列名：和「设置横轴」同一个样子。"""
+
+    def __init__(self, columns: list[str], current: str = "",
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("选择筛选变量")
+        self.resize(330, 430)
+        self.setMinimumSize(280, 300)
+        self.selected = current
+        self._items = [(n, n) for n in columns]
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+
+        self.edit = QLineEdit(self)
+        self.edit.setPlaceholderText("输入关键字筛选…（回车选第一条）")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(self._refilter)
+        self.edit.returnPressed.connect(self._accept_first)
+        lay.addWidget(self.edit)
+
+        self.listw = QListWidget(self)
+        self.listw.setUniformItemSizes(True)
+        self.listw.itemDoubleClicked.connect(lambda _i: self._accept())
+        # 列表本身就是滚动栏：对话框高度压到 430，列名再多也只在这个框里滚
+        self.listw.setMinimumHeight(200)
+        lay.addWidget(self.listw, 1)
+
+        self.count_label = QLabel("", self)
+        self.count_label.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(self.count_label)
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self._accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._populate()
+        self.edit.setFocus()
+
+    def _populate(self) -> None:
+        key = self.edit.text().strip().lower()
+        self.listw.clear()
+        shown = 0
+        for label, val in self._items:
+            if key and key not in label.lower():
+                continue
+            item = QListWidgetItem(("✓ " if val == self.selected else "   ") + label)
+            item.setData(Qt.UserRole, val)
+            if val == self.selected:
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+            self.listw.addItem(item)
+            shown += 1
+        self.count_label.setText(f"共 {shown} 条候选")
+        if self.listw.currentRow() < 0 and self.listw.count():
+            self.listw.setCurrentRow(0)
+
+    def _refilter(self, _text: str) -> None:
+        self._populate()
+
+    def _accept_first(self) -> None:
+        if self.listw.currentRow() < 0 and self.listw.count():
+            self.listw.setCurrentRow(0)
+        self._accept()
+
+    def _accept(self) -> None:
+        item = self.listw.currentItem()
+        if item is not None:
+            self.selected = item.data(Qt.UserRole)
+        self.accept()
+
+
+class ColumnPickerButton(QPushButton):
+    """一个按钮，点开就是"关键字过滤 + 滚动列表"的选列对话框。"""
+
+    def __init__(self, columns: list[str], current: str = "", parent=None,
+                 title: str = "选择列") -> None:
+        super().__init__(parent)
+        self._columns = list(columns)
+        self.value = current
+        self._title = title
+        self.setCursor(Qt.PointingHandCursor)
+        # 描边 + 末尾小三角：平铺样式的按钮放在表格里会像一段文字，看不出能点
+        self.setStyleSheet(
+            f"QPushButton {{ border: 1px solid {BORDER}; border-radius: 4px;"
+            f" background: {PANEL_BG}; color: {FG}; padding: 2px 6px;"
+            f" text-align: left; }}"
+            f"QPushButton:hover {{ border-color: {ACCENT}; }}"
+        )
+        self.setFixedHeight(26)
+        self.clicked.connect(self._open)
+        self._sync_text()
+
+    def _sync_text(self) -> None:
+        self.setText(self.value or "（选择列…）")
+        self.setToolTip("点击选择列（可输入关键字筛选）：" + (self.value or "未选"))
+
+    def _open(self) -> None:
+        dlg = FilterRuleDialog(self._columns, self.value, self, )
+        dlg.setWindowTitle(self._title)
+        if dlg.exec() == QDialog.Accepted and dlg.selected:
+            self.value = dlg.selected
+            self._sync_text()
+
+    def currentText(self) -> str:           # 与 QComboBox 同名，读回规则时不用分支
+        return self.value
+
+class FilterDialog(QDialog):
+    """数据筛选规则编辑器（条件之间是与的关系）。"""
+
+    def __init__(self, columns: list[str], rules: list[FilterRule], parent=None,
+                 source_name: str = "",
+                 sources: list[tuple[str, str, list[str]]] | None = None,
+                 source_uid: str = "") -> None:
+        super().__init__(parent)
+        self.setWindowTitle("数据筛选（整区跨数据源，按横轴区间生效）")
+        self.setMinimumSize(560, 390)
+        self._columns = list(columns)
+        self._source_name = source_name
+        self._sources = list(sources or [])
+        self._source_uid = source_uid or (self._sources[0][0] if self._sources else "")
+        self._saved_rules: dict[str, list[FilterRule]] = {
+            self._source_uid: list(rules)}
+
+        lay = QVBoxLayout(self)
+        if self._sources:
+            row_src = QHBoxLayout()
+            row_src.addWidget(QLabel("筛选依据数据源："))
+            self.source_combo = QComboBox()
+            for uid, tag, _cols in self._sources:
+                self.source_combo.addItem(tag, uid)
+            at = max(0, self.source_combo.findData(self._source_uid))
+            self.source_combo.setCurrentIndex(at)
+            self.source_combo.currentIndexChanged.connect(self._switch_source)
+            row_src.addWidget(self.source_combo, 1)
+            lay.addLayout(row_src)
+        tip = QLabel("规则在所选数据源上计算，转成横轴区间后作用于整个绘图区的"
+                     "所有数据源；没有该横轴列的数据源会跳过、不筛选。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(tip)
+
+        self.table = QTableWidget(0, 5, self)
+        self.table.setHorizontalHeaderLabels(["选", "列", "条件", "值 1", "值 2"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        # 值 1 / 值 2 平分剩余宽度；原来只让最后一列 stretch，值 2 比值 1 宽出一截
+        hh = self.table.horizontalHeader()
+        hh.setStretchLastSection(False)
+        hh.setSectionResizeMode(0, QHeaderView.Fixed)
+        hh.setSectionResizeMode(1, QHeaderView.Interactive)
+        hh.setSectionResizeMode(2, QHeaderView.Fixed)
+        hh.setSectionResizeMode(3, QHeaderView.Stretch)
+        hh.setSectionResizeMode(4, QHeaderView.Stretch)
+        hh.resizeSection(0, 34)
+        hh.resizeSection(1, 190)
+        hh.resizeSection(2, 110)
+        lay.addWidget(self.table, 1)
+
+        row = QHBoxLayout()
+        self.btn_add = QPushButton("添加条件")
+        self.btn_del = QPushButton("删除所选")
+        self.btn_add.clicked.connect(lambda: self._add_rule(FilterRule(self._columns[0] if self._columns else "", "between")))
+        self.btn_del.clicked.connect(self._del_selected)
+        row.addWidget(self.btn_add)
+        row.addWidget(self.btn_del)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        box = _ok_cancel(self, "应用")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        self._rebuild_rules(rules)
+
+    def _rebuild_rules(self, rules: list[FilterRule]) -> None:
+        self.table.setRowCount(0)
+        for r in rules:
+            self._add_rule(r)
+        if self.table.rowCount() == 0 and self._columns:
+            self._add_rule(FilterRule(self._columns[0], "between"))
+
+    def _switch_source(self, _idx: int) -> None:
+        """切换依据数据源：保存当前规则，换成该源的列和它自己的草稿。"""
+        if self._source_uid:
+            self._saved_rules[self._source_uid] = self.rules()
+        uid = self.source_combo.currentData()
+        self._source_uid = str(uid)
+        cols = next((c for u, _t, c in self._sources if u == uid), [])
+        self._columns = list(cols)
+        self._source_name = next((t for u, t, _c in self._sources if u == uid), "")
+        self._rebuild_rules(self._saved_rules.get(self._source_uid, []))
+
+    def selected_uid(self) -> str:
+        return self._source_uid
+
+    def _add_rule(self, rule: FilterRule) -> None:
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+
+        # 第一列是"选"：格子里全是下拉框/数字框，点行选中很容易点到控件上，
+        # 想删某一条条件得先能勾上它。勾选只用于删除，不影响规则本身是否生效。
+        pick = QTableWidgetItem()
+        pick.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        pick.setCheckState(Qt.Unchecked)
+        pick.setToolTip("勾选后可点「删除所选」")
+        self.table.setItem(r, 0, pick)
+
+        col_combo = ColumnPickerButton(self._columns, rule.col, self,
+                                       "选择筛选变量")
+        self.table.setCellWidget(r, 1, col_combo)
+
+        op_combo = QComboBox()
+        for key, text in FilterRule.OPS.items():
+            op_combo.addItem(text, key)
+        op_combo.setCurrentIndex(list(FilterRule.OPS).index(rule.op) if rule.op in FilterRule.OPS else list(FilterRule.OPS).index("between"))
+        self.table.setCellWidget(r, 2, op_combo)
+
+        # 小数位默认 3：6 位的 "0.000000" 在窄格子里又长又难读
+        v1 = QDoubleSpinBox()
+        v1.setRange(-1e12, 1e12)
+        v1.setDecimals(3)
+        v1.setSingleStep(0.1)
+        v1.setValue(rule.v1)
+        self.table.setCellWidget(r, 3, v1)
+
+        v2 = QDoubleSpinBox()
+        v2.setRange(-1e12, 1e12)
+        v2.setDecimals(3)
+        v2.setSingleStep(0.1)
+        v2.setValue(rule.v2)
+        self.table.setCellWidget(r, 4, v2)
+
+        op_combo.currentIndexChanged.connect(lambda _i, c=v2: self._sync_op(row=op_combo, v2=c))
+        self._sync_op(op_combo, v2)
+        self.table.resizeRowToContents(r)
+
+    def _sync_op(self, row: QComboBox, v2: QDoubleSpinBox) -> None:
+        op = row.currentData()
+        two = op in ("between", "notbetween")
+        v2.setEnabled(two)
+        v2.setToolTip("介于/不介于的第二个值" if two else "仅介于/不介于需要第二个值")
+
+    def _del_selected(self) -> None:
+        """删掉勾选的条件；一个都没勾时退回"当前行"的选择。"""
+        rows = [r for r in range(self.table.rowCount())
+                if (it := self.table.item(r, 0)) is not None
+                and it.checkState() == Qt.Checked]
+        if not rows:
+            rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
+        for r in sorted(rows, reverse=True):
+            self.table.removeRow(r)
+
+    def rules(self) -> list[FilterRule]:
+        out = []
+        for r in range(self.table.rowCount()):
+            col_w = self.table.cellWidget(r, 1)
+            op_w = self.table.cellWidget(r, 2)
+            v1 = self.table.cellWidget(r, 3)
+            v2 = self.table.cellWidget(r, 4)
+            col = col_w.currentText().strip() if col_w else ""
+            op = op_w.currentData() if op_w else "between"
+            if not col:
+                continue
+            out.append(FilterRule(col=col, op=op,
+                                  v1=float(v1.value()), v2=float(v2.value())))
+        return out
+
+
+class TruthDialog(QDialog):
+    """每条曲线各自的真值（均方根误差的参考）。"""
+
+    def __init__(self, curves: list[tuple[str, str]], columns: list[str],
+                 modes: dict[str, tuple[str, object]], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("真值设置（均方根误差的参考）")
+        self.setMinimumSize(620, 420)
+        self._columns = list(columns)
+        self._rows: list[tuple[str, str, QComboBox, QDoubleSpinBox]] = []
+        self._pick_prev = ""
+
+        lay = QVBoxLayout(self)
+        tip = QLabel("每条曲线单独设真值；不设的曲线，均方根误差显示「—」。"
+                     "常量与所选列都按 AB 区间内的同一批行对齐。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(tip)
+
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("过滤曲线…")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(self._refilter)
+        lay.addWidget(self.edit)
+
+        self.table = QTableWidget(0, 3, self)
+        self.table.setHorizontalHeaderLabels(["曲线", "真值来源", "常量值"])
+        self.table.verticalHeader().setVisible(False)
+        hh = self.table.horizontalHeader()
+        hh.setStretchLastSection(False)
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.Fixed)
+        hh.setSectionResizeMode(2, QHeaderView.Fixed)
+        hh.resizeSection(1, 190)
+        hh.resizeSection(2, 120)
+        lay.addWidget(self.table, 1)
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+        for key, label in curves:
+            self._add_row(key, label, modes.get(key, ("none", None)))
+
+    def _add_row(self, key: str, label: str, mode: tuple[str, object]) -> None:
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+
+        it = QTableWidgetItem(label)
+        it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        it.setData(Qt.UserRole, key)
+        self.table.setItem(r, 0, it)
+
+        combo = QComboBox()
+        combo.addItem("不设（RMSE 显示 —）", ("none", None))
+        combo.addItem("手动输入常量", ("const", None))
+        # 选列走"搜索列名…"：列多时下拉会排到屏幕外（和设置横轴同一套窗口）
+        combo.addItem("选数据列（可搜索）…", ("pick", None))
+        kind, val = mode
+        idx = 0
+        if kind == "col" and val:
+            # 当前选中的列直接作为一个下拉项显示，免得每次都要再点开搜索框
+            combo.addItem(f"列：{val}", ("col", val))
+            idx = combo.count() - 1
+        elif kind == "const":
+            idx = 1
+        combo.setCurrentIndex(idx)
+        self.table.setCellWidget(r, 1, combo)
+
+        spin = QDoubleSpinBox()
+        spin.setRange(-1e12, 1e12)
+        spin.setDecimals(3)
+        spin.setSingleStep(0.1)
+        spin.setValue(float(val) if kind == "const" and val is not None else 0.0)
+        spin.setEnabled(kind == "const")
+        self.table.setCellWidget(r, 2, spin)
+        # 连接必须放在 spin 建好之后：setCurrentIndex 会同步发一次信号，
+        # 早连的话回调里 local 变量 spin 还不存在（UnboundLocalError）
+        combo.currentIndexChanged.connect(
+            lambda _i, c=combo, s=spin: self._on_mode_changed(c, s))
+
+        self._rows.append((key, label.lower(), combo, spin))
+
+    def _on_mode_changed(self, combo: QComboBox, spin: QDoubleSpinBox) -> None:
+        """切到「选数据列…」：弹搜索窗口，选完折回下拉的展示项。"""
+        data = combo.currentData()
+        if data and data[0] == "pick":
+            prev = self._pick_prev or (self._columns[0] if self._columns else "")
+            dlg = FilterRuleDialog(self._columns, prev, self)
+            dlg.setWindowTitle("选择真值来源列")
+            combo.blockSignals(True)
+            if dlg.exec() == QDialog.Accepted and dlg.selected:
+                self._pick_prev = dlg.selected
+                combo.setItemData(combo.currentIndex(), ("col", dlg.selected))
+                combo.setItemText(combo.currentIndex(), f"列：{dlg.selected}")
+            else:
+                # 取消：退回上一个有效选择（不设/常量/某列），不留一个悬空的"选…"
+                back = next((i for i in range(combo.count())
+                             if (d := combo.itemData(i)) and d[0] in ("none", "const", "col")),
+                            1)
+                combo.setCurrentIndex(back)
+            combo.blockSignals(False)
+            self._pick_prev = ""
+        data = combo.currentData()
+        spin.setEnabled(bool(data) and data[0] == "const")
+
+    def _refilter(self, text: str) -> None:
+        key = text.strip().lower()
+        for r, (_k, label, _c, _s) in enumerate(self._rows):
+            self.table.setRowHidden(r, bool(key) and key not in label)
+
+    def modes(self) -> dict[str, tuple[str, object]]:
+        """读回设定：没设真值的曲线不写进字典（默认就是 none）。"""
+        out: dict[str, tuple[str, object]] = {}
+        for key, _label, combo, spin in self._rows:
+            kind, val = combo.currentData()
+            if kind == "const":
+                out[key] = ("const", float(spin.value()))
+            elif kind == "col":
+                out[key] = ("col", val)
+        return out
+
+
+# ------------------------------------------------------------------ 频谱辅助
+
+
+SPECTRUM_WINDOWS = (
+    ("矩形（无窗）", "rect"),
+    ("汉宁窗", "hann"),
+    ("汉明窗", "hamming"),
+    ("布莱克曼窗", "blackman"),
+    ("平顶窗", "flattop"),
+)
+SPECTRUM_DETRENDS = (("去线性趋势", "linear"), ("去均值", "mean"), ("不处理", "none"))
+SPECTRUM_OUTPUTS = (
+    ("幅值谱", "amp"),
+    ("功率谱", "power"),
+    ("功率谱密度 PSD", "psd"),
+    ("幅值 (dB)", "db"),
+)
+
+
+@dataclass
+class SpectrumOptions:
+    window: str = "hann"
+    detrend: str = "linear"
+    output: str = "amp"
+    segments: int = 1
+    overlap: float = 0.5
+
+    def to_dict(self) -> dict:
+        return {"window": self.window, "detrend": self.detrend,
+                "output": self.output, "segments": int(self.segments),
+                "overlap": float(self.overlap)}
+
+    @classmethod
+    def from_dict(cls, d: dict | None) -> "SpectrumOptions":
+        d = d or {}
+        o = cls()
+        if d.get("window") in {k for _t, k in SPECTRUM_WINDOWS}:
+            o.window = str(d["window"])
+        if d.get("detrend") in {k for _t, k in SPECTRUM_DETRENDS}:
+            o.detrend = str(d["detrend"])
+        if d.get("output") in {k for _t, k in SPECTRUM_OUTPUTS}:
+            o.output = str(d["output"])
+        try:
+            o.segments = max(1, min(32, int(d.get("segments", 1))))
+            o.overlap = max(0.0, min(0.9, float(d.get("overlap", 0.5))))
+        except (TypeError, ValueError):
+            pass
+        return o
+
+
+class SpectrumDialog(QDialog):
+    """频谱增强选项：窗、去趋势、输出类型、Welch 分段平均。"""
+
+    def __init__(self, opt: SpectrumOptions, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("频谱分析设置")
+        self.setMinimumWidth(380)
+        form = QFormLayout(self)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+        self.win = QComboBox()
+        for text, key in SPECTRUM_WINDOWS:
+            self.win.addItem(text, key)
+        self.win.setCurrentIndex(max(0, self.win.findData(opt.window)))
+        form.addRow("窗函数", self.win)
+        self.detr = QComboBox()
+        for text, key in SPECTRUM_DETRENDS:
+            self.detr.addItem(text, key)
+        self.detr.setCurrentIndex(max(0, self.detr.findData(opt.detrend)))
+        form.addRow("去趋势", self.detr)
+        self.out = QComboBox()
+        for text, key in SPECTRUM_OUTPUTS:
+            self.out.addItem(text, key)
+        self.out.setCurrentIndex(max(0, self.out.findData(opt.output)))
+        form.addRow("输出", self.out)
+        self.seg = QSpinBox()
+        self.seg.setRange(1, 32)
+        self.seg.setValue(max(1, int(opt.segments)))
+        self.seg.setToolTip("1 = 整段；>1 用 Welch 分段平均（重叠 50%）")
+        form.addRow("分段平均段数", self.seg)
+        self.ov = QComboBox()
+        for text, val in (("50%", 0.5), ("0%", 0.0), ("75%", 0.75)):
+            self.ov.addItem(text, val)
+        self.ov.setCurrentIndex(max(0, self.ov.findData(opt.overlap)))
+        form.addRow("分段重叠", self.ov)
+        tip = QLabel("分段 >1 时按 Welch 平均，频谱更平滑、频率分辨率下降。\n"
+                     "PSD 单位是 值²/Hz；dB 以 1 为参考。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        form.addRow("", tip)
+        box = _ok_cancel(self, "分析")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        form.addRow(box)
+        self.seg.valueChanged.connect(
+            lambda v: self.ov.setEnabled(int(v) > 1))
+        self.ov.setEnabled(self.seg.value() > 1)
+
+    def options(self) -> SpectrumOptions:
+        return SpectrumOptions(
+            window=self.win.currentData(),
+            detrend=self.detr.currentData(),
+            output=self.out.currentData(),
+            segments=self.seg.value(),
+            overlap=float(self.ov.currentData()),
+        )
+
+class TitleDialog(QDialog):
+    """子图标题 + 横轴标题 + 纵轴标题，一处改完。
+
+    留空 = 用自动的那个（占位文字写的就是自动值），所以"清空"不是把标题
+    弄没，而是交还给数据自己说话。
+    """
+
+    def __init__(self, title: str, x_title: str, y_title: str,
+                 auto_x: str, auto_y: str,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("更改标题")
+        self.setMinimumWidth(430)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 12)
+        lay.setSpacing(8)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+        self.title_edit = QLineEdit(title or "", self)
+        self.title_edit.setPlaceholderText("（不显示标题）")
+        self.title_edit.setClearButtonEnabled(True)
+        form.addRow("子图标题", self.title_edit)
+
+        self.x_edit = QLineEdit(x_title or "", self)
+        self.x_edit.setPlaceholderText(f"自动：{auto_x or '（空）'}")
+        self.x_edit.setClearButtonEnabled(True)
+        form.addRow("横轴标题", self.x_edit)
+
+        self.y_edit = QLineEdit(y_title or "", self)
+        self.y_edit.setPlaceholderText(f"自动：{auto_y or '（空）'}")
+        self.y_edit.setClearButtonEnabled(True)
+        form.addRow("纵轴标题", self.y_edit)
+        lay.addLayout(form)
+
+        tip = QLabel("留空即用括号里的自动标题（横轴是所选列名，纵轴按样式）。"
+                     "填了以填的为准，导出图片时一起带上。", self)
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(tip)
+
+        box = _ok_cancel(self, "确定")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def result_titles(self) -> tuple[str, str, str]:
+        return (self.title_edit.text().strip(),
+                self.x_edit.text().strip(),
+                self.y_edit.text().strip())
+
+# "更改曲线"表格的列：一个控件里把"画哪几条 + 各自对着什么画"全说清。
+# 颜色这一列用户没点名，但去掉就没地方改单条颜色了（右键那条路太深），
+# 所以留在 Y 轴与线型之间，其余顺序与需求一致。
+CC_COLUMNS = ("显示", "数据组", "X 轴", "Y 轴", "图例名", "颜色", "线型", "标记", "独立Y", "删除")
+(CC_SHOW, CC_GROUP, CC_X, CC_Y, CC_LEGEND, CC_COLOR, CC_LINE,
+ CC_MARK, CC_INDEP, CC_DEL) = range(len(CC_COLUMNS))
+
+
+class CurveConfigDialog(QDialog):
+    """更改曲线：一张表，一行一条曲线。
+
+    以前 X 轴单独一页、Y 轴另一页，改一条曲线的颜色要来回切页；现在合并
+    成一张表——"数据组"和"Y 轴"各占一列，不再把"组名/列名"拼进同一个格子
+    （拼在一起时长文件名会把列名挤没），X 轴也能逐条选。
+
+    本窗口只收集意图，点确定后由 SubPlot.apply_curve_config 一次性落地，
+    这样取消就是真的什么都没改。
+    """
+
+    def __init__(self, sp: "SubPlot", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.sp = sp
+        self.setWindowTitle(f"更改曲线 — {sp.display_name()}")
+        self.resize(1100, 560)
+        self.setMinimumSize(780, 420)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+
+        # 本子图的基准横轴：各行的 X 选"跟随子图"时就用它
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        lbl = QLabel("本子图横轴", self)
+        lbl.setToolTip("各行的 X 轴选「跟随子图」时用这一列")
+        head.addWidget(lbl)
+        self.x_base = QComboBox(self)
+        for text, val in sp.x_candidates():
+            self.x_base.addItem(text, val)
+        self.x_base.setCurrentIndex(max(0, self.x_base.findData(sp.x_sel)))
+        self.x_base.setMinimumWidth(220)
+        self.x_base.setToolTip("只影响 X 轴选「跟随子图」的行；逐行选了的各行各用各的")
+        head.addWidget(self.x_base)
+        head.addStretch(1)
+        self.count = QLabel("", self)
+        self.count.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        head.addWidget(self.count)
+        root.addLayout(head)
+
+        self.table = QTableWidget(0, len(CC_COLUMNS), self)
+        self.table.setHorizontalHeaderLabels(list(CC_COLUMNS))
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionMode(QTableWidget.NoSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        hh = self.table.horizontalHeader()
+        # 全部列统一 Interactive：拖哪一列只改那一列，绝不挤窄别的列。
+        # 旧版把 Y 轴设成 Stretch，它只能吸收"剩余宽度"——其余列一占满，
+        # 打开时 Y 轴就只剩 ~60px，且拖动任意列都会把它越挤越窄。现在给
+        # Y 轴固定初始宽度（够放下下拉框），窗口同步加宽以容纳所有列。
+        hh.setStretchLastSection(False)
+        # 删除列要留出按钮 + 单元格内边距：高分屏上少 12px 就开始截字
+        for col, width in ((CC_SHOW, 46), (CC_GROUP, 168), (CC_X, 150),
+                           (CC_Y, 168), (CC_LEGEND, 130), (CC_COLOR, 46),
+                           (CC_LINE, 104), (CC_MARK, 96), (CC_INDEP, 60),
+                           (CC_DEL, 78)):
+            hh.setSectionResizeMode(col, QHeaderView.Interactive)
+            hh.resizeSection(col, width)
+        root.addWidget(self.table, 1)
+
+        bar = QHBoxLayout()
+        add = QPushButton("＋ 添加曲线…", self)
+        add.setToolTip("从工作区已有数据里挑一条加到本子图")
+        add.clicked.connect(self._add_curve)
+        bar.addWidget(add)
+        bar.addStretch(1)
+        root.addLayout(bar)
+
+        tip = QLabel("“显示”取消勾选＝隐藏（仍在表里，可随时勾回）；“删除”才真正"
+                     "从本子图移除。「数据组 / 列名 / X 轴」三列点开就能改，改完"
+                     "整行换成那条曲线；X 轴选「跟随子图」= 用上排那个基准横轴。"
+                     "颜色/线型/标记是整条曲线的属性，别处引用到同一条也会跟着变。",
+                     self)
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        root.addWidget(tip)
+
+        box = _ok_cancel(self, "应用")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        root.addWidget(box)
+
+        self.entries: list[dict] = []
+        self._seed()
+        self._sync_count()
+
+    # -- 表格 ----------------------------------------------------------
+    def selected_x(self) -> str:
+        """本子图的基准横轴（各行"跟随子图"时用它）。"""
+        data = self.x_base.currentData()
+        return self.sp.x_sel if data is None else str(data)
+
+    def _seed(self) -> None:
+        """列出"属于本子图"的曲线 = 现有可见 + 已隐藏的。"""
+        groups = list(getattr(self.sp, "_groups", []) or [])
+        by_key = {s.key: (g, s) for g in groups for s in g.series}
+        order: list[str] = []
+        for key in list(self.sp.visible) + [k for k in self.sp.hidden_keys
+                                            if k not in self.sp.visible]:
+            if key in by_key and key not in order:
+                order.append(key)
+        order.sort(key=lambda k: by_key[k][0].uid + f"/{by_key[k][1].idx:04d}")
+        for key in order:
+            g, s = by_key[key]
+            self._add_row(g, s, shown=key in self.sp.visible,
+                          indep=key in self.sp.indep_keys)
+
+    def _add_row(self, g: Group, s: Series, shown: bool = True,
+                 indep: bool = False) -> None:
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        entry = {"key": s.key, "row": row, "group": g, "series": s}
+
+        chk = QTableWidgetItem()
+        chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+        chk.setCheckState(Qt.Checked if shown else Qt.Unchecked)
+        self.table.setItem(row, CC_SHOW, chk)
+        entry["chk"] = chk
+
+        # 数据组 / Y 轴 / X 轴：三个都能点开改。以前前两个是死文字，选错了
+        # 只能删掉重加；现在点一下就能换文件（换同名列）或换列，整行跟着走。
+        gcombo = QComboBox()
+        for gr in (getattr(self.sp, "_groups", []) or []):
+            gcombo.addItem(gr.tag or gr.short, gr.uid)
+        gcombo.setToolTip("这条曲线来自哪个文件；换了会取该文件里的同名那一列")
+        gcombo.setCurrentIndex(max(0, gcombo.findData(g.uid)))
+        gcombo.currentIndexChanged.connect(
+            lambda _i, e=entry, c=gcombo: self._on_group_pick(e, c.currentData()))
+        self.table.setCellWidget(row, CC_GROUP, gcombo)
+        entry["gcombo"] = gcombo
+
+        ycombo = QComboBox()
+        ycombo.setToolTip("这条曲线画哪一列（纵轴数据）")
+        ycombo.currentIndexChanged.connect(
+            lambda _i, e=entry, c=ycombo: self._on_series_pick(e, c.currentData()))
+        self.table.setCellWidget(row, CC_Y, ycombo)
+        entry["ycombo"] = ycombo
+
+        combo = QComboBox()
+        combo.setToolTip("这条曲线的横轴列；“跟随子图”= 用上排的基准横轴")
+        self.table.setCellWidget(row, CC_X, combo)
+        entry["xcombo"] = combo
+        self._fill_series_combos(entry, g, s)
+
+        # 图例名：留空＝用列名；填了只改图例文字，导出仍按原列名
+        nameedit = QLineEdit(s.legend or "", self.table)
+        nameedit.setPlaceholderText(s.name)
+        nameedit.setToolTip(
+            "这一条在图例里显示的名字；留空＝用列名。"
+            "只改图例文字，不影响导出与数据组归属")
+        self.table.setCellWidget(row, CC_LEGEND, nameedit)
+        entry["nameedit"] = nameedit
+
+        btn = QPushButton()
+        btn.setFixedSize(26, 22)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setToolTip("改颜色")
+        self._paint_swatch(btn, s.color)
+        btn.clicked.connect(lambda _c=False, e=entry: self._pick_color(e))
+        self.table.setCellWidget(row, CC_COLOR, btn)
+        entry["color"] = s.color
+        entry["btn"] = btn
+
+        lcombo = QComboBox()
+        for text, val in LINE_STYLES:
+            lcombo.addItem(text, val)
+        lcombo.setCurrentIndex(max(0, lcombo.findData(s.lstyle)))
+        lcombo.currentIndexChanged.connect(
+            lambda _i, e=entry, c=lcombo: e.update(lstyle=c.currentData()))
+        self.table.setCellWidget(row, CC_LINE, lcombo)
+        entry["lstyle"] = s.lstyle
+        entry["lcombo"] = lcombo
+
+        mcombo = QComboBox()
+        mcombo.addItem(MARK_UNSET, "")
+        for text, mkey in MARKER_STYLES:
+            mcombo.addItem(_mark_icon(mkey), text, mkey)
+        mcombo.setCurrentIndex(max(0, mcombo.findData(s.mark or "")))
+        mcombo.setToolTip("数据点标记的形状（总开关在「绘图样式 → 数据点」）")
+        mcombo.currentIndexChanged.connect(
+            lambda _i, e=entry, c=mcombo: e.update(mark=c.currentData() or ""))
+        self.table.setCellWidget(row, CC_MARK, mcombo)
+        entry["mark"] = s.mark
+        entry["mcombo"] = mcombo
+
+        ichk = QTableWidgetItem()
+        ichk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+        ichk.setCheckState(Qt.Checked if indep else Qt.Unchecked)
+        self.table.setItem(row, CC_INDEP, ichk)
+        entry["indep"] = ichk
+
+        dele = QPushButton("删除")
+        dele.setFixedSize(58, 24)
+        dele.setToolTip("从本子图移除（工作区数据保留）")
+        dele.clicked.connect(lambda _c=False, e=entry: self._delete_row(e))
+        self.table.setCellWidget(row, CC_DEL, dele)
+        entry["deleted"] = False
+        self.entries.append(entry)
+
+    def _sync_count(self) -> None:
+        n = sum(1 for e in self.entries if not e["deleted"])
+        self.count.setText(f"共 {n} 条曲线")
+
+    # -- 逐行换曲线（数据组 / 列名 / X 轴） ----------------------------
+    def _fill_series_combos(self, entry: dict, g: Group, s: Series) -> None:
+        """把这一行的「数据组 / 列名 / X 轴」三个下拉灌成 g、s 的现场值。
+
+        灌值期间一律屏蔽信号：这里是"照着现场摆控件"，不是用户在选，
+        不屏蔽会自己触发一轮换绑，把别的行也搅乱。
+        """
+        gcombo = entry["gcombo"]
+        gi = gcombo.findData(g.uid)
+        if gi < 0:                      # 该组不在下拉里（理论上不会）也补上
+            gcombo.blockSignals(True)
+            gcombo.addItem(g.tag or g.short, g.uid)
+            gi = gcombo.count() - 1
+            gcombo.blockSignals(False)
+        if gi != gcombo.currentIndex():
+            gcombo.blockSignals(True)
+            gcombo.setCurrentIndex(gi)
+            gcombo.blockSignals(False)
+        gcombo.setToolTip(f"{g.path}\n{len(g.series)} 列")
+
+        ycombo = entry["ycombo"]
+        ycombo.blockSignals(True)
+        ycombo.clear()
+        for t in g.series:
+            ycombo.addItem(t.name, t.key)
+        yi = ycombo.findData(s.key)
+        ycombo.setCurrentIndex(yi if yi >= 0 else 0)
+        ycombo.blockSignals(False)
+        ycombo.setToolTip(f"{s.name}：{len(s)} 点，范围 {s.lo:.6g} ~ {s.hi:.6g}")
+
+        xcombo = entry["xcombo"]
+        xcombo.blockSignals(True)
+        xcombo.clear()
+        xcombo.addItem("跟随子图", None)
+        for text, val in group_x_choices(g):
+            xcombo.addItem(text, val)
+        xi = 0 if s.xsel is None else xcombo.findData(s.xsel)
+        xcombo.setCurrentIndex(xi if xi >= 0 else 0)
+        xcombo.blockSignals(False)
+
+        nameedit = entry.get("nameedit")
+        if nameedit is not None:
+            nameedit.setText(s.legend or "")
+            nameedit.setPlaceholderText(s.name)
+
+    def _on_group_pick(self, entry: dict, uid: str) -> None:
+        """换数据组：优先取同名列，该组没有同名列就取第一列。"""
+        g = next((gr for gr in (getattr(self.sp, "_groups", []) or [])
+                  if gr.uid == uid), None)
+        if g is None or not g.series:
+            return
+        cur = entry["series"]
+        s = next((t for t in g.series if t.name == cur.name), g.series[0])
+        self._rebind(entry, g, s)
+
+    def _on_series_pick(self, entry: dict, key: str) -> None:
+        """换列名：这一行直接改画另一条曲线。"""
+        if not key:
+            return
+        hit = next(((gr, t) for gr in (getattr(self.sp, "_groups", []) or [])
+                    for t in gr.series if t.key == key), None)
+        if hit is None:
+            return
+        self._rebind(entry, *hit)
+
+    def _rebind(self, entry: dict, g: Group, s: Series) -> None:
+        """把一行换到另一条曲线上；颜色/线型/形状/横轴跟着新曲线走。
+
+        同一条曲线在本格只占一行：别的行还占着它，就把那一行撤掉——两行
+        画同一条曲线，删哪一行都删不干净，留着只会让人以为删不掉。
+        """
+        if entry["deleted"] or (entry["key"] == s.key and entry["group"] is g):
+            return
+        for other in self.entries:
+            if other is not entry and not other["deleted"] and other["key"] == s.key:
+                other["deleted"] = True
+                self.table.hideRow(other["row"])
+        entry["key"], entry["group"], entry["series"] = s.key, g, s
+        self._fill_series_combos(entry, g, s)
+        entry["color"] = s.color
+        self._paint_swatch(entry["btn"], s.color)
+        entry["lstyle"] = s.lstyle
+        lc = entry["lcombo"]
+        lc.blockSignals(True)
+        lc.setCurrentIndex(max(0, lc.findData(s.lstyle)))
+        lc.blockSignals(False)
+        # 形状：新曲线的形状若和本表里别人撞了，先给它留一个空位
+        marks = {str(e.get("mark") or "") for e in self.entries
+                 if e is not entry and not e["deleted"]}
+        mark = s.mark if (s.mark and s.mark not in marks) else _next_free_mark(marks)
+        entry["mark"] = mark
+        mc = entry["mcombo"]
+        mc.blockSignals(True)
+        mc.setCurrentIndex(max(0, mc.findData(mark)))
+        mc.blockSignals(False)
+        self._sync_count()
+
+    def _add_curve(self) -> None:
+        """从工作区已有曲线里挑一条加进来（一行两列：先挑数据组，再挑列名）。"""
+        existing = {e["key"] for e in self.entries if not e["deleted"]}
+        rows: list[tuple[str, str, str]] = []
+        for g in self.sp._groups:
+            for s in g.series:
+                if s.key in existing or not s.name:
+                    continue
+                rows.append((g.tag or g.short, s.name, s.key))
+        if not rows:
+            QMessageBox.information(self, "添加曲线", "工作区里没有可添加的曲线了")
+            return
+        dlg = AddCurveDialog(rows, self)
+        if dlg.exec() != QDialog.Accepted or not dlg.selected:
+            return
+        hit = next(((g, s) for g in self.sp._groups for s in g.series
+                    if s.key == dlg.selected), None)
+        if hit is None:
+            return
+        g, s = hit
+        # 新加进来的曲线：没形状的要定一个，形状撞了也要换——别组数据是
+        # 各自从"空心圆"发起来的，两组混在一格就全是同一个 symbol。
+        used = {str(e.get("mark") or "") for e in self.entries
+                if not e["deleted"]}
+        used |= {t.mark for gr in self.sp._groups for t in gr.series
+                 if t.mark and t.key in self.sp.visible}
+        if not s.mark or s.mark in used:
+            s.mark = _next_free_mark(used)
+        self._add_row(g, s, shown=True, indep=False)
+        self._sync_count()
+
+    # -- 颜色 ----------------------------------------------------------
+    @staticmethod
+    def _paint_swatch(btn: QPushButton, hex_color: str) -> None:
+        btn.setStyleSheet(
+            f"QPushButton {{ background:{hex_color};"
+            f" border:1px solid {BORDER}; border-radius:4px; }}")
+
+    def _color_menu(self, entry: dict) -> QMenu:
+        """色板：一格一色，点一下就换。"""
+        m = QMenu(self)
+        panel = QWidget(m)
+        grid = QGridLayout(panel)
+        grid.setSpacing(5)
+        for i, hex_color in enumerate(_preset_colors()):
+            sw = QPushButton()
+            sw.setFixedSize(26, 26)
+            sw.setCursor(Qt.PointingHandCursor)
+            sw.setToolTip(hex_color)
+            sw.setStyleSheet(
+                f"QPushButton {{ background:{hex_color};"
+                f" border:1px solid {BORDER}; border-radius:6px; }}")
+            sw.clicked.connect(
+                lambda _c=False, h=hex_color, e=entry, w=m: self._set_color(e, h, w))
+            grid.addWidget(sw, i // 8, i % 8)
+        act = QWidgetAction(m)
+        act.setDefaultWidget(panel)
+        m.addAction(act)
+        return m
+
+    def _set_color(self, entry: dict, hex_color: str, menu: QMenu) -> None:
+        entry["color"] = hex_color
+        self._paint_swatch(entry["btn"], hex_color)
+        menu.hide()
+
+    def _pick_color(self, entry: dict) -> None:
+        btn = entry["btn"]
+        m = self._color_menu(entry)
+        m.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+    def _delete_row(self, entry: dict) -> None:
+        entry["deleted"] = True
+        self.table.hideRow(entry["row"])
+        self._sync_count()
+
+    def result_rows(self) -> list[dict]:
+        """读回每条曲线的最终意图（读控件现场值，不依赖信号是否触发过）。"""
+        out = []
+        for e in self.entries:
+            out.append({
+                "key": e["key"],
+                "deleted": bool(e["deleted"]),
+                "shown": e["chk"].checkState() == Qt.Checked,
+                "indep": e["indep"].checkState() == Qt.Checked,
+                "color": str(e["color"]),
+                "lstyle": str(e["lstyle"]),
+                "mark": str(e.get("mark") or ""),
+                "legend": str(e["nameedit"].text()).strip()
+                if e.get("nameedit") is not None else "",
+                # None = 跟随子图；"" = 该文件自动时间列；X_INDEX = 行号
+                "xsel": e["xcombo"].currentData(),
+            })
+        return out
+
+class Plot3DDialog(QDialog):
+    """选 3D 曲线用的 X / Y / Z 三列（一条三维折线）。"""
+
+    def __init__(self, columns: list[str], cur: tuple[str, str, str], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("3D 曲线（指定 X / Y / Z 列）")
+        self.setMinimumWidth(380)
+        lay = QVBoxLayout(self)
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+
+        # 三个轴都走"按钮 + 可搜索滚动列表"（和筛选/真值选列同一个窗口），
+        # 列多的时候不用在长下拉里翻
+        self.pickers: list[ColumnPickerButton] = []
+        for i, title in enumerate(("X 轴列", "Y 轴列", "Z 轴列")):
+            cur_col = cur[i] if cur[i] in columns else (
+                columns[min(i, len(columns) - 1)] if columns else "")
+            btn = ColumnPickerButton(columns, cur_col, self, f"选择{title}")
+            form.addRow(title, btn)
+            self.pickers.append(btn)
+        lay.addLayout(form)
+
+        tip = QLabel("一条三维折线：X/Y/Z 各取一列，按当前筛选后的行画。"
+                     "左键拖动旋转、滚轮缩放，右键可切回 2D。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(tip)
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def result_cols(self) -> tuple[str, str, str]:
+        return tuple(p.currentText() for p in self.pickers)  # type: ignore[return-value]
+
+# ------------------------------------------------------------------ 样式对话框
+
+
+# 字体家族名里的粗细/斜体后缀：去掉最后一个词后若仍是另一个家族，
+# 且该词在这些后缀里，就认定是变体（如 "Segoe UI" + "Semibold"）
+_VARIANT_TAILS = {
+    "bold", "semibold", "semilight", "light", "regular", "italic", "oblique",
+    "black", "thin", "heavy", "medium", "extralight", "extrabold",
+    "demibold", "narrow", "condensed",
+}
+
+
+def _font_families_for_dialog() -> list[str]:
+    """样式对话框的字体清单：全部字体、剔除变体家族、中文字体排前。"""
+    all_fams = list(QFontDatabase.families())
+    cn_fams = list(QFontDatabase.families(QFontDatabase.WritingSystem.SimplifiedChinese))
+    if len(all_fams) < 2:                 # offscreen 等无字体环境
+        return list(dict.fromkeys(cn_fams or [QApplication.font().family()]))
+    fam_set = set(all_fams)
+    cn_set = set(cn_fams)
+
+    def is_variant(f: str) -> bool:
+        parts = f.split(" ")
+        if len(parts) < 2:
+            return False
+        return (" ".join(parts[:-1]) in fam_set
+                and parts[-1].lower() in _VARIANT_TAILS)
+
+    kept = [f for f in all_fams if f and not is_variant(f)]
+    return [f for f in kept if f in cn_set] + [f for f in kept if f not in cn_set]
+
+
+class ExportDataDialog(QDialog):
+    """导出数据：范围 / 是否只导 A-B 区间（固定宽表）。"""
+
+    def __init__(self, has_ab: bool, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("导出数据")
+        self.setMinimumWidth(320)
+        form = QFormLayout(self)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+        self.scope = QComboBox()
+        for text, key in (("当前子图", "sub"), ("当前绘图区", "area"),
+                          ("全部绘图区", "all")):
+            self.scope.addItem(text, key)
+        self.scope.setCurrentIndex(1)
+        form.addRow("范围", self.scope)
+        self.range = QComboBox()
+        self.range.addItem("全部数据", False)
+        self.range.addItem("只导 A-B 区间", True)
+        self.range.setEnabled(has_ab)
+        if not has_ab:
+            self.range.setToolTip("当前绘图区没有开启 A-B 区间")
+        form.addRow("区间", self.range)
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        form.addRow(box)
+
+    def options(self) -> tuple[str, bool]:
+        return (self.scope.currentData(), bool(self.range.currentData()))
+
+
+class IndepAxisDialog(QDialog):
+    """选择哪些可见曲线走独立 Y 轴。"""
+
+    def __init__(self, entries: list[tuple[str, str]], checked,
+                 parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("独立 Y 轴曲线")
+        self.setMinimumWidth(300)
+        self._entries = list(entries)
+        lay = QVBoxLayout(self)
+        tip = QLabel("勾选的曲线各用一条左侧独立轴，其余用主左轴；\n"
+                     "读数仍显示原始值。")
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        self.listw = QListWidget()
+        self.listw.setSpacing(0)
+        self.listw.setUniformItemSizes(True)
+        checked = set(checked or ())
+        for key, label in self._entries:
+            it = QListWidgetItem(label)
+            it.setData(Qt.UserRole, key)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if key in checked else Qt.Unchecked)
+            it.setSizeHint(QSize(0, 24))
+            self.listw.addItem(it)
+        lay.addWidget(self.listw, 1)
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def keys(self) -> set[str]:
+        out = set()
+        for i in range(self.listw.count()):
+            it = self.listw.item(i)
+            if it.checkState() == Qt.Checked:
+                out.add(str(it.data(Qt.UserRole)))
+        return out
+
+
+class DerivedDialog(QDialog):
+    """统一的新建数据对话框：表达式 / 滤波与重采样两页，共用数据组与验证栏。
+
+    两者本质都是"从已有列生成新数据"，只是算法不同；合成一个窗口后，
+    文件菜单和组右键都只留一个「自定义数据…」入口，不必记两个对话框。
+    """
+
+    METHODS = (("低通滤波", "lowpass"), ("高通滤波", "highpass"),
+               ("带通滤波", "bandpass"), ("滑动平均", "smooth"),
+               ("重采样", "resample"))
+
+    def __init__(self, groups: list[Group], index: int = 0, parent=None,
+                 tab: str = "expr") -> None:
+        super().__init__(parent)
+        self.groups = groups
+        self.setWindowTitle("自定义数据")
+        self.setMinimumWidth(480)
+        root = QVBoxLayout(self)
+        root.setSpacing(8)
+
+        # 数据组两页共用：切组时表达式的可用列、处理的源曲线一起刷新
+        top = QFormLayout()
+        top.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.group_combo = QComboBox()
+        for g in groups:
+            self.group_combo.addItem(g.tag, g.uid)
+        self.group_combo.setCurrentIndex(max(0, min(index, len(groups) - 1)))
+        top.addRow("数据组", self.group_combo)
+        root.addLayout(top)
+
+        self.tabs = QTabWidget()
+        root.addWidget(self.tabs, 1)
+
+        # -- 表达式页 --
+        expr_page = QWidget()
+        ef = QFormLayout(expr_page)
+        ef.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        ef.setSpacing(8)
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("新列名，如 Alt_ft")
+        ef.addRow("列名", self.name_edit)
+        self.expr_edit = QLineEdit()
+        self.expr_edit.setPlaceholderText("如 Alt*3.28084 或 deriv(Alt)")
+        self.expr_edit.textChanged.connect(lambda _t: self.info.setText(""))
+        ef.addRow("表达式", self.expr_edit)
+        tip = QLabel("可用：列名直接写；col(\"列名\") 取带空格/中文的列；"
+                     "sin/cos/sqrt/abs/exp/log/where/clip；"
+                     "deriv(y)/integ(y)/smooth(y,n) 默认用该组横轴。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        ef.addRow("", tip)
+        self.tabs.addTab(expr_page, "表达式")
+
+        # -- 滤波与重采样页（低通/高通/带通/滑动平均/重采样）--
+        proc_page = QWidget()
+        pf = QFormLayout(proc_page)
+        pf.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        pf.setSpacing(8)
+        self.col = QComboBox()
+        pf.addRow("源曲线", self.col)
+        self.method = QComboBox()
+        for name, key in self.METHODS:
+            self.method.addItem(name, key)
+        pf.addRow("处理", self.method)
+        self.p1 = QDoubleSpinBox()
+        self.p1.setRange(0.0, 1e9)
+        self.p1.setDecimals(4)
+        self.p1.setValue(5.0)
+        self.p2 = QDoubleSpinBox()
+        self.p2.setRange(0.0, 1e9)
+        self.p2.setDecimals(4)
+        self.p2.setValue(20.0)
+        pf.addRow("参数 1", self.p1)
+        pf.addRow("参数 2（带通用）", self.p2)
+        self.proc_name = QLineEdit()
+        pf.addRow("新列名", self.proc_name)
+        self.tabs.addTab(proc_page, "滤波与重采样")
+
+        # 验证/确认栏两页共用，错误信息也落在同一处
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        self.info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        root.addWidget(self.info)
+        row = QHBoxLayout()
+        self.btn_test = QPushButton("验证")
+        self.btn_test.clicked.connect(self._validate)
+        row.addWidget(self.btn_test)
+        row.addStretch(1)
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        row.addWidget(box)
+        root.addLayout(row)
+
+        self.group_combo.currentIndexChanged.connect(self._sync_columns)
+        self.method.currentIndexChanged.connect(self._sync_proc)
+        self.col.currentIndexChanged.connect(self._sync_proc)
+        self.tabs.setCurrentIndex(1 if tab == "process" else 0)
+        self._sync_columns()
+
+    def group(self) -> Group | None:
+        uid = self.group_combo.currentData()
+        return next((g for g in self.groups if g.uid == uid), None)
+
+    def mode(self) -> str:
+        """当前页：expr=表达式，process=滤波与重采样。"""
+        return "process" if self.tabs.currentIndex() == 1 else "expr"
+
+    def _sync_columns(self) -> None:
+        """切数据组：表达式提示可用列，处理页重建源曲线下拉。"""
+        g = self.group()
+        if g is None:
+            return
+        names = [h for h, a in zip(g.header, g.num) if a is not None]
+        self.info.setText("可用列：" + "、".join(names[:12])
+                          + ("…" if len(names) > 12 else ""))
+        self.info.setToolTip("、".join(names))
+        self.col.clear()
+        for i, h in enumerate(g.header):
+            if g.num[i] is not None and h:
+                self.col.addItem(h, i)
+        self._sync_proc()
+
+    def _sync_proc(self) -> None:
+        key = self.method.currentData()
+        if key in ("lowpass", "highpass"):
+            self.info.setText("参数 1 = 截止频率 Hz")
+            self.p2.setEnabled(False)
+        elif key == "bandpass":
+            self.info.setText("参数 1 = 低截止 Hz，参数 2 = 高截止 Hz")
+            self.p2.setEnabled(True)
+        elif key == "smooth":
+            self.info.setText("参数 1 = 窗口点数（自动取奇数）")
+            self.p2.setEnabled(False)
+        else:
+            self.info.setText("参数 1 = 重采样步长（与横轴同单位）")
+            self.p2.setEnabled(False)
+        idx = self.col.currentData()
+        base = self.group().header[idx] if (self.group() is not None
+                                            and idx is not None) else "曲线"
+        self.proc_name.setText(f"{base} {self.method.currentText()}")
+
+    def process_values(self):
+        """返回 (源列下标, 新列名, 方法, 参数1, 参数2)。"""
+        return (int(self.col.currentData() or 0), self.proc_name.text().strip(),
+                str(self.method.currentData()), float(self.p1.value()),
+                float(self.p2.value()))
+
+    def _validate(self) -> bool:
+        g = self.group()
+        if g is None:
+            self.info.setText("✗ 没有数据组")
+            return False
+        if self.mode() == "process":
+            key = self.method.currentData()
+            p1 = self.p1.value()
+            if key in ("lowpass", "highpass", "resample") and p1 <= 0:
+                self.info.setText("✗ 参数 1 必须大于 0")
+                return False
+            if key == "bandpass" and not (0 < p1 < self.p2.value()):
+                self.info.setText("✗ 低截止须在 0 与高截止之间")
+                return False
+            idx = self.col.currentData()
+            if idx is None or g.num[idx] is None:
+                self.info.setText("✗ 请选择源曲线")
+                return False
+            self.info.setText(f"✓ 处理 {g.header[idx]}（{self.method.currentText()}）")
+            return True
+        try:
+            arr = _eval_derived(g, self.expr_edit.text())
+        except ValueError as exc:
+            self.info.setText(f"✗ {exc}")
+            return False
+        finite = arr[np.isfinite(arr)]
+        lo = f"{finite.min():.6g}" if finite.size else "—"
+        hi = f"{finite.max():.6g}" if finite.size else "—"
+        self.info.setText(f"✓ {arr.size} 点，范围 {lo} ~ {hi}")
+        return True
+
+    def accept(self) -> None:
+        if self._validate():
+            super().accept()
+
+
+class StyleDialog(QDialog):
+    """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽。"""
+
+    def __init__(self, style: PlotStyle, parent: QWidget | None = None,
+                 scopes: tuple[str, ...] = ("sub", "area", "all"),
+                 points: int = 0, scope_points: dict[str, int] | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("绘图样式")
+        self.setMinimumWidth(360)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setSpacing(8)
+
+        # 名字别用 font/size/width：QWidget 自带同名方法，被实例属性遮住后
+        # Qt 内部或调试代码里一调 self.width() 就会 TypeError。
+        # 列出系统全部字体，但**粗细/斜体变体家族不要**（"Segoe UI Semibold"
+        # 这类）——字形交给下面的粗体/斜体开关；变体挤在列表里只会把主字体
+        # 淹没。支持中文的字体排在前面（中文界面里最常选），其余跟在后面。
+        self.font_combo = QComboBox()
+        self.font_combo.addItem("（跟随应用默认）", "")
+        for fam in _font_families_for_dialog():
+            self.font_combo.addItem(fam, fam)
+        if style.font_family:
+            fi = self.font_combo.findData(style.font_family)
+            if fi >= 0:
+                self.font_combo.setCurrentIndex(fi)
+            else:                      # 系统里已不存在的字体：补一项保证可见
+                self.font_combo.insertItem(1, style.font_family, style.font_family)
+                self.font_combo.setCurrentIndex(1)
+        self.font_combo.setMaximumWidth(220)
+        form.addRow("字体", self.font_combo)
+
+        # 字形独立于字体家族：变体家族不进上面的列表，粗斜体在这里勾
+        shape = QWidget()
+        sl = QHBoxLayout(shape)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(12)
+        self.bold_chk = QCheckBox("粗体")
+        self.bold_chk.setChecked(style.font_bold)
+        self.italic_chk = QCheckBox("斜体")
+        self.italic_chk.setChecked(style.font_italic)
+        sl.addWidget(self.bold_chk)
+        sl.addWidget(self.italic_chk)
+        sl.addStretch(1)
+        form.addRow("字形", shape)
+
+        self.size_spin = QSpinBox()
+        self.size_spin.setRange(50, 300)
+        self.size_spin.setValue(style.font_size)
+        self.size_spin.setSuffix(" %")
+        self.size_spin.setToolTip(
+            "相对字号：100 = 按子图大小自动\n"
+            "单格时自动偏大、多格时自动偏小，保持各布局下观感一致"
+        )
+        self.size_spin.setMaximumWidth(110)
+        form.addRow("字号", self.size_spin)
+
+        self.grid = QComboBox()
+        for text, key in GRID_CHOICES:
+            self.grid.addItem(text, key)
+        gi = self.grid.findData(style.grid)
+        self.grid.setCurrentIndex(gi if gi >= 0 else 1)
+        self.grid.setMaximumWidth(180)
+        form.addRow("网格线", self.grid)
+
+        self.ticks = QComboBox()
+        for text, key in TICK_CHOICES:
+            self.ticks.addItem(text, key)
+        ti = self.ticks.findData(style.ticks)
+        self.ticks.setCurrentIndex(ti if ti >= 0 else 1)
+        self.ticks.setMaximumWidth(180)
+        form.addRow("刻度线", self.ticks)
+
+        self.alpha = QSpinBox()
+        self.alpha.setRange(5, 100)
+        self.alpha.setValue(int(round(style.grid_alpha * 100)))
+        self.alpha.setSuffix(" %")
+        self.alpha.setMaximumWidth(110)
+        form.addRow("网格浓度", self.alpha)
+
+        def chk(text: str, on: bool, tip: str = "") -> QCheckBox:
+            c = QCheckBox(text)
+            c.setChecked(on)
+            c.setToolTip(tip)
+            return c
+
+        self.box = chk("显示绘图边框", style.box)
+        self.axis_labels = chk("显示轴标题", style.axis_labels)
+        self.log_y = chk("对数 Y 轴", style.log_y)
+        self.legend_tag = chk(
+            "图例前带数据名", style.legend_tag,
+            "多组数据画在同一格时，图例显示为「文件名/列名」，免得同名曲线分不清\n"
+            "关掉就只写列名（名字太长时可关）")
+        for label, w in (("边框", self.box), ("轴标题", self.axis_labels),
+                         ("坐标轴", self.log_y), ("图例", self.legend_tag)):
+            form.addRow(label, w)
+
+        self.lw_spin = QDoubleSpinBox()
+        self.lw_spin.setRange(20, 300)
+        self.lw_spin.setSingleStep(10)
+        self.lw_spin.setDecimals(0)
+        self.lw_spin.setValue(style.line_width)
+        self.lw_spin.setSuffix(" %")
+        self.lw_spin.setToolTip("相对线宽：100 = 按子图大小自动")
+        self.lw_spin.setMaximumWidth(110)
+        form.addRow("曲线线宽", self.lw_spin)
+
+        # 数据点标记：这里只有"画不画 / 多大"，形状逐条在
+        # 「更改曲线 → Y 轴」里定——和颜色一样，形状是曲线自己的身份。
+        self.marks_chk = chk(
+            "显示数据点标记", style.marks,
+            "在每条曲线的采样点上打标记。\n"
+            "形状逐条不同，在「更改曲线」的「标记」列里改。\n"
+            f"当前视野超过 {MARK_POINT_MAX:,} 个点时先不画，放大后自动恢复。")
+        form.addRow("数据点", self.marks_chk)
+
+        self.mark_size_spin = QSpinBox()
+        self.mark_size_spin.setRange(30, 300)
+        self.mark_size_spin.setSingleStep(10)
+        self.mark_size_spin.setValue(int(round(style.mark_size)))
+        self.mark_size_spin.setSuffix(" %")
+        self.mark_size_spin.setToolTip("相对大小：100 = 随子图大小自动，和线宽同一口径")
+        self.mark_size_spin.setMaximumWidth(110)
+        form.addRow("标记大小", self.mark_size_spin)
+
+        # 点数提醒：报的是**当前可视范围**的点数，不是全部数据。超上限时
+        # 不再"建议"，而是明说确定后会取消显示——别让人以为开了却看不到点。
+        self.mark_hint = QLabel("", self)
+        self.mark_hint.setWordWrap(True)
+        self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        form.addRow("", self.mark_hint)
+        self.marks_chk.toggled.connect(self._sync_mark_hint)
+        self._points = int(points)
+        self._scope_points = dict(scope_points or {})
+        self._sync_mark_hint()
+
+        self.scope = QComboBox()
+        names = {"sub": "当前子图", "area": "整个绘图区", "all": "所有绘图区"}
+        for s in scopes:
+            self.scope.addItem(names.get(s, s), s)
+        # 默认所有绘图区：调样式多半是想全局统一，逐区调是少数场景
+        di = self.scope.findData("all")
+        if di >= 0:
+            self.scope.setCurrentIndex(di)
+        self.scope.setMaximumWidth(180)
+        self.scope.currentIndexChanged.connect(self._sync_mark_hint)
+        form.addRow("应用范围", self.scope)
+        self._sync_mark_hint()       # 范围定了才知道该报哪一档的点数
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addSpacing(4)
+        lay.addWidget(box)
+
+    def _cur_points(self) -> int:
+        """当前"应用范围"下、可视范围内的采样点数。"""
+        scope = getattr(self, "scope", None)
+        key = scope.currentData() if scope is not None else None
+        return int(getattr(self, "_scope_points", {}).get(key, self._points))
+
+    def _sync_mark_hint(self) -> None:
+        """点数提醒：超上限时说明这一屏先不画，放大后会自己回来。"""
+        pts = self._cur_points()
+        over = pts > MARK_POINT_MAX
+        if over:
+            self.mark_hint.setText(
+                f"当前视野约 {pts:,} 个点，超过上限 {MARK_POINT_MAX:,}："
+                f"这一屏不画标记，缩放到点数少于该值时自动恢复")
+            self.mark_hint.setStyleSheet("color:#d9822b; font-size:11px;")
+        else:
+            self.mark_hint.setText("形状逐条在「更改曲线」的「标记」列里改")
+            self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+
+    def result_style(self) -> PlotStyle:
+        fam = self.font_combo.currentData() or ""
+        return PlotStyle(
+            font_family=fam,
+            font_size=int(self.size_spin.value()),
+            font_bold=self.bold_chk.isChecked(),
+            font_italic=self.italic_chk.isChecked(),
+            grid=self.grid.currentData(),
+            ticks=self.ticks.currentData(),
+            grid_alpha=self.alpha.value() / 100.0,
+            box=self.box.isChecked(),
+            axis_labels=self.axis_labels.isChecked(),
+            log_y=self.log_y.isChecked(),
+            line_width=float(self.lw_spin.value()),
+            legend_tag=self.legend_tag.isChecked(),
+            marks=self.marks_chk.isChecked(),
+            mark_size=float(self.mark_size_spin.value()),
+        )
+
+    def scope_value(self) -> str:
+        return self.scope.currentData()

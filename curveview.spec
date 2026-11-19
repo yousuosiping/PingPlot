@@ -50,7 +50,7 @@ with open(_version_file, "w", encoding="utf-8") as _f:
 hiddenimports = []
 for _m in ("cvtheme", "cvmodel", "cvstats", "cvstream", "cvlog",
            "cvprocess", "cvxlsx", "cvi18n", "cvconfig", "cvformat", "cvdata",
-           "cvexpr"):
+           "cvexpr", "cvui", "cvdialogs"):
     hiddenimports += collect_submodules(_m)
 
 block_cipher = None

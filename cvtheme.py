@@ -161,12 +161,28 @@ def theme_label(name: str) -> str:
 # 两边同步由 apply_theme() 调 set_current() 保证。
 _CURRENT = DEFAULT_THEME
 _TOK_CACHE: dict[str, dict] = {}
+_REFRESHERS: list = []
+
+
+def add_refresher(fn) -> None:
+    """登记"主题变了请刷新你自己的 token 全局名"的回调（幂等）。
+
+    curveview 用 globals().update() 刷新自己的那份；其它模块（cvui/cvdialogs）
+    各有自己的 token 全局名，靠这个回调同步，避免各写一套监听。
+    """
+    if fn not in _REFRESHERS:
+        _REFRESHERS.append(fn)
 
 
 def set_current(name: str) -> str:
-    """记录当前主题名（非法名退回默认）。"""
+    """记录当前主题名（非法名退回默认），并通知所有已登记的模块刷新。"""
     global _CURRENT
     _CURRENT = name if name in THEMES else DEFAULT_THEME
+    for fn in tuple(_REFRESHERS):
+        try:
+            fn()
+        except Exception:
+            pass
     return _CURRENT
 
 

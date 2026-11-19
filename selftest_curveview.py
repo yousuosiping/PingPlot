@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QP
 
 import curveview as cv
 import cvi18n as i18n
+import cvdialogs as cvd
 
 # 自测里不要弹“保存/恢复”框，也不写 recovery 文件
 cv.ASK_BEFORE_CLOSE = False
@@ -5273,9 +5274,14 @@ try:
 
     _fake65 = _FakeAdd65([("x", "y", "z")], w65)
     _fake65.selected = _k_roll
-    cv.AddCurveDialog = lambda rows, *a, **k: (_seen65.append(list(rows)), _fake65)[1]
+    # CurveConfigDialog 已随第五刀搬到 cvdialogs：它读的是 cvdialogs 模块里的
+    # AddCurveDialog，所以补丁要同时打在那边（cv.* 只覆盖本模块命名空间）。
+    _fake_add = lambda rows, *a, **k: (_seen65.append(list(rows)), _fake65)[1]
+    cv.AddCurveDialog = _fake_add
+    cvd.AddCurveDialog = _fake_add
     dlg65._add_curve()
     cv.AddCurveDialog = _RealAdd65
+    cvd.AddCurveDialog = _RealAdd65
     check("添加曲线进表（带数据组与列名两列）",
           [e["key"] for e in dlg65.entries] == [_k_alt, _k_roll],
           str([e["key"] for e in dlg65.entries]))
@@ -6538,6 +6544,51 @@ try:
 finally:
     cv.ColumnSelectDialog.exec = _exec72a
     shutil.rmtree(_root72a, ignore_errors=True)
+
+# ---------------------------------------------------------------- 73. 拆分后的分层不变量
+print("\n=== 73. 模块分层：cvformat/cvdata/cvexpr/cvmodel/cvui/cvdialogs ===")
+try:
+    import cvdata
+    import cvformat
+    import cvmodel
+    import cvexpr
+    import cvtheme
+    import cvui
+
+    # ① 符号是同一个对象：curveview 只是"原名转发"，不存在两份实现
+    check("数据类来自 cvmodel（同一对象，不是副本）",
+          cv.Series is cvmodel.Series and cv.Group is cvmodel.Group, "")
+    check("格式化来自 cvformat",
+          cv._fmt_value is cvformat._fmt_value
+          and cv._nearest_index is cvformat._nearest_index, "")
+    check("解析来自 cvdata",
+          cv._parse_time is cvdata._parse_time
+          and cv.peek_columns is cvdata.peek_columns, "")
+    check("对话框来自 cvdialogs",
+          cv.CurveConfigDialog is cvd.CurveConfigDialog
+          and cv.TitleDialog is cvd.TitleDialog
+          and cv.StyleDialog is cvd.StyleDialog, "")
+    check("UI 小件来自 cvui",
+          cv._ok_cancel is cvui._ok_cancel and cv.LINE_STYLES is cvui.LINE_STYLES, "")
+
+    # ② 主题切换要"穿透"到下沉模块，不能只更新 curveview 自己那份
+    _o73 = cvtheme.current()
+    cvtheme.set_current("dark")
+    _dark = (cvui.PLOT_BG, cvd.PANEL_BG, cv.PLOT_BG)
+    cvtheme.set_current("light")
+    _light = (cvui.PLOT_BG, cvd.PANEL_BG, cv.PLOT_BG)
+    check("切主题时 cvui/cvdialogs 的 token 跟着刷新",
+          _dark[0] != _light[0] and _dark[1] != _light[1]
+          and _dark[2] == cv.PLOT_BG, f"{_dark} -> {_light}")
+    cvtheme.set_current(_o73)
+    cv.apply_theme(_o73, QApplication.instance(), None)
+
+    # ③ 曲线取色读"当前主题"的调色板（不是 import 时的快照）
+    _pal_now = cvtheme.current_palette()
+    _c73 = cv._color_for("Alt")
+    check("_color_for 取自当前主题调色板", _c73 in _pal_now, _c73)
+except Exception as exc:      # pragma: no cover - 出问题要看得到
+    check("模块分层检查未抛异常", False, repr(exc))
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
