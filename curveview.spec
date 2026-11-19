@@ -51,7 +51,8 @@ hiddenimports = []
 for _m in ("cvtheme", "cvmodel", "cvstats", "cvstream", "cvlog",
            "cvprocess", "cvxlsx", "cvi18n", "cvconfig", "cvformat", "cvdata",
            "cvexpr", "cvui", "cvdialogs", "cvcanvas", "cvplot",
-           "cvapp", "cvexport", "cvtree", "cvproject", "cv3dmath"):
+           "cvapp", "cvexport", "cvtree", "cvproject", "cv3dmath",
+           "cvstrings"):
     hiddenimports += collect_submodules(_m)
 
 block_cipher = None

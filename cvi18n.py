@@ -13,12 +13,30 @@
 3. ``LANG`` 存 "zh"/"en"，偏好写进 settings.json 的 ``lang`` 键（与主题同源）。
 4. 内部 key（线型 solid、标记 o_open、筛选条件、窗函数等）不进词典；它们的
    显示名即便被 t() 翻成英文，读回一律走 currentData，逻辑不受影响。
+
+稳定 key 通道（#8/#18，P0 起）
+------------------------------
+上面 1-4 是**旧机制**，靠"中文原文 + 子串替换 + show 扫全树"兜底，问题在
+355 个片段键、98 个只能整串匹配的短词、无上下文、``_SRC`` 无限增长。
+
+新通道另起一套、与旧机制**并存且互不干扰**：
+
+* ``tr("hint.points", n=3)``：按稳定 key 查 ``cvstrings.TEXT``，具名占位符渲染；
+  查不到就返回 key 本身并记进 ``MISSING``（自测能看见，不再静默漏译）。
+* ``set_text(widget, "btn.add", slot="text")``：把控件某个文本槽**绑到 key 上**
+  （键存在控件自身的 ``_tr_bind`` 字典里），立即按当前语言渲染。
+* ``retranslate_keys(root)``：切语言时只遍历带绑定槽的控件，按 key 重渲染。
+  —— 幂等、有界，不依赖反查表，因此不会出现 M1 那类"往返错乱"。
+
+``tr()`` 的输出**绝不再经过 t()**，两套的输入集因此不相交：P1-P3 逐步把裸中文
+字面量换成 key，P4 再拆掉旧机制。
 """
 from __future__ import annotations
 
 import json
 import os
 import cvconfig
+import cvstrings
 from typing import Any
 
 # ---------------------------------------------------------------- 语言状态
@@ -549,6 +567,132 @@ def _to_zh(text: str) -> str:
     return _SRC.get(text, text)
 
 
+# ---------------------------------------------------------------- 稳定 key 通道
+_MISSING: set[str] = set()        # 查表失败的 key（自测/开发期可见，不静默）
+
+
+def missing_keys() -> set[str]:
+    """返回目前为止查表失败的 key 集合（副本）。"""
+    return set(_MISSING)
+
+
+def clear_missing() -> None:
+    _MISSING.clear()
+
+
+def tr(key: str, **kw: Any) -> str:
+    """按稳定 key 取当前语言文本，并用具名占位符渲染。
+
+    - 查不到 key（或对应语言缺条目）→ 返回 key 本身，并记进 ``MISSING``。
+      宁可界面上出现 "dlg.style.title" 这种显眼的 key，也不要静默显示中文/空白。
+    - ``{n}`` 之类的具名占位符由调用方以关键字传入；占位符对不上同样记 MISSING。
+    - 输出**不再经过 t()**：两套机制输入集不相交（见模块文档）。
+    """
+    if not isinstance(key, str) or not key:
+        return key
+    ent = cvstrings.TEXT.get(key)
+    if ent is None:
+        _MISSING.add(key)
+        return key
+    text = ent.en if LANG == "en" else ent.zh
+    if not text:
+        _MISSING.add(key)
+        return text or key
+    if kw:
+        try:
+            text = text.format(**kw)
+        except (KeyError, IndexError, ValueError):
+            _MISSING.add(key)
+    return text
+
+
+# 控件上保存"哪个槽绑了哪个 key"的属性名；值是 {slot: (key, kw)}。
+_TR_BIND = "_tr_bind"
+
+
+def _render_slot(obj: Any, slot: str, key: str, kw: dict) -> None:
+    """把 key 渲染进控件的某个文本槽。槽名见 set_text() 的说明。"""
+    text = tr(key, **kw)
+    try:
+        if slot == "text":
+            obj.setText(text)
+        elif slot == "tooltip":
+            obj.setToolTip(text)
+        elif slot == "window_title":
+            obj.setWindowTitle(text)
+        elif slot == "title":            # QMenu / QGroupBox
+            obj.setTitle(text)
+        elif slot == "placeholder":
+            obj.setPlaceholderText(text)
+        elif slot.startswith("tab:"):
+            obj.setTabText(int(slot[4:]), text)
+        elif slot.startswith("item:"):   # QComboBox 项
+            obj.setItemText(int(slot[5:]), text)
+        elif slot.startswith("table_item:"):   # QTableWidgetItem: row:col
+            r, c = slot[11:].split(":")
+            obj.setText(int(r), int(c), text)
+    except (AttributeError, TypeError, IndexError, RuntimeError):
+        # 控件已被销毁或槽型不匹配：文本没设上也别炸，MISSING 里已有记录
+        pass
+
+
+def set_text(obj: Any, key: str, slot: str = "text", **kw: Any) -> str:
+    """把控件的一个文本槽绑到稳定 key 上并立即渲染，返回渲染结果。
+
+    slot 取值：text / tooltip / window_title / title / placeholder /
+    ``tab:<i>`` / ``item:<i>`` / ``table_item:<r>:<c>``。
+    绑定信息挂在控件自身的 ``_tr_bind`` 上（不是全局表），所以切语言时无需
+    反查、也不会随运行时间增长。
+    """
+    book = getattr(obj, _TR_BIND, None)
+    if book is None:
+        book = {}
+        try:
+            setattr(obj, _TR_BIND, book)
+        except (AttributeError, TypeError):
+            return tr(key, **kw)
+    book[slot] = (key, dict(kw))
+    _render_slot(obj, slot, key, kw)
+    return tr(key, **kw)
+
+
+def text_of(obj: Any, slot: str = "text") -> str:
+    """读回控件某槽当前绑定（自测与调试用）；没绑定时返回空串。"""
+    book = getattr(obj, _TR_BIND, None) or {}
+    item = book.get(slot)
+    return item[0] if item else ""
+
+
+def retranslate_keys(root: Any) -> int:
+    """按 key 重渲染 root 及其后代上所有已绑定的文本槽，返回刷新条数。
+
+    与 ``retranslate_tree`` 的分工：那个按"文本内容"猜着翻（旧机制），这个按
+    "控件自己记着的 key"精确重渲染（新机制）。切语言时先跑旧的、再跑新的，
+    新机制后跑，因此 key 绑定的控件不会被旧机制二次改写。
+    """
+    from PySide6.QtCore import QObject
+
+    targets = [root]
+    if isinstance(root, QObject):
+        try:
+            targets += root.findChildren(QObject)
+        except RuntimeError:
+            pass
+    seen: set[int] = set()
+    n = 0
+    for obj in targets:
+        if obj is None or id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        book = getattr(obj, _TR_BIND, None)
+        if not book:
+            continue
+        for slot, (key, kw) in list(book.items()):
+            _render_slot(obj, slot, key, kw)
+            n += 1
+    return n
+
+
 # ---------------------------------------------------------------- 控件树刷新
 def _has_key(s: str) -> bool:
     """文本里是否含有词典 key（用于判断"值不值得翻译"）。"""
@@ -745,6 +889,8 @@ def install_show_filter(app: Any) -> None:
                         if top is not None and hasattr(top, "_protect_data_texts"):
                             top._protect_data_texts()
                         retranslate_tree(obj)
+                        # key 绑定的控件按 key 精确重渲染（新机制，后跑为准）
+                        retranslate_keys(obj)
                     except Exception:
                         pass
             return False

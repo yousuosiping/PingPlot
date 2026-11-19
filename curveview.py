@@ -1226,6 +1226,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._protect_data_texts()      # 数据列名即便与词典 key 相同也不翻
         # 重译主窗口整棵控件树（菜单、按钮、标签、表头、combo、tooltip…）
         i18n.retranslate_tree(self)
+        # 旧机制按"文本内容"猜着翻；key 绑定的控件再按自己记着的 key 精确重渲染。
+        # 顺序不能反：新机制后跑，绑定的控件才不会被旧机制二次改写。
+        i18n.retranslate_keys(self)
         # 语言菜单当前语言条目文字同步（English 两种语言下都一样，中文会变）
         for key, label in (("zh", "中文"), ("en", "English")):
             act = self._lang_acts.get(key)

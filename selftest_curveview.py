@@ -6685,8 +6685,84 @@ try:
 except Exception as exc:      # pragma: no cover - 出问题要看得到
     check("模块分层检查未抛异常", False, repr(exc))
 
-# ---------------------------------------------------------------- 收尾
-for p in (NUM, BIG, GBK, DATE, DUP):
+print("\n=== 74. i18n 稳定 key 地基（#8/#18 P0：tr/set_text/retranslate_keys） ===")
+try:
+    import cvstrings
+    from PySide6.QtWidgets import QPushButton
+
+    # 临时词条：只在本次自测期间存在，结束前删掉，不污染生产词表
+    cvstrings.TEXT["_selftest.greet"] = cvstrings.Entry("共 {n} 点", "{n} points")
+    cvstrings.TEXT["_selftest.tip"] = cvstrings.Entry("双击展开", "double-click to expand")
+    _old_lang74 = i18n.LANG
+    try:
+        i18n.LANG = "zh"
+        i18n.clear_missing()
+        check("tr 中文取原文并按具名占位符渲染",
+              i18n.tr("_selftest.greet", n=3) == "共 3 点",
+              i18n.tr("_selftest.greet", n=3))
+        i18n.LANG = "en"
+        check("tr 英文取译文、语序由英文自己排",
+              i18n.tr("_selftest.greet", n=3) == "3 points",
+              i18n.tr("_selftest.greet", n=3))
+        check("查不到的 key 原样返回（不静默显示中文）",
+              i18n.tr("nope.nothing") == "nope.nothing", i18n.tr("nope.nothing"))
+        check("查不到的 key 记进 MISSING，自测可见",
+              "nope.nothing" in i18n.missing_keys(), str(i18n.missing_keys()))
+
+        # 词表结构自检：缺译文、占位符不一致都要抓得住
+        cvstrings.TEXT["_selftest.only_zh"] = cvstrings.Entry("只有中文", "")
+        cvstrings.TEXT["_selftest.mis"] = cvstrings.Entry("{n} 点", "{m} points")
+        _probs74 = cvstrings.problems()
+        check("词表自检抓出缺译文", any("_selftest.only_zh" in p for p in _probs74),
+              str([p for p in _probs74 if "only_zh" in p]))
+        check("词表自检抓出占位符不一致", any("_selftest.mis" in p for p in _probs74),
+              str([p for p in _probs74 if "mis" in p]))
+        del cvstrings.TEXT["_selftest.only_zh"]
+        del cvstrings.TEXT["_selftest.mis"]
+
+        # set_text 绑定 → 切语言即时生效 → 切回来逐字还原（幂等）
+        _lbl74 = QLabel()
+        _btn74 = QPushButton()
+        i18n.LANG = "zh"
+        i18n.set_text(_lbl74, "_selftest.greet", n=7)
+        i18n.set_text(_btn74, "_selftest.tip", slot="tooltip")
+        _zh74 = (_lbl74.text(), _btn74.toolTip())
+        i18n.LANG = "en"
+        _n74 = i18n.retranslate_keys(_lbl74)
+        _n74 += i18n.retranslate_keys(_btn74)
+        _en74 = (_lbl74.text(), _btn74.toolTip())
+        i18n.LANG = "zh"
+        i18n.retranslate_keys(_lbl74)
+        i18n.retranslate_keys(_btn74)
+        check("绑 key 的控件切语言即刻变",
+              _zh74 == ("共 7 点", "双击展开") and _en74 == ("7 points", "double-click to expand"),
+              f"{_zh74} -> {_en74}")
+        check("切回中文逐字还原（往返幂等，M1 那类错乱结构上不可能）",
+              (_lbl74.text(), _btn74.toolTip()) == _zh74,
+              f"{(_lbl74.text(), _btn74.toolTip())}")
+        check("同一控件可绑多个槽、各槽独立刷新", _n74 == 2, str(_n74))
+        check("绑定信息挂在控件自身、不占全局表",
+              i18n.text_of(_lbl74) == "_selftest.greet"
+              and i18n.text_of(_btn74, "tooltip") == "_selftest.tip", "")
+        check("tr 的输出不登记进旧反查表（两套输入集不相交）",
+              "共 7 点" not in i18n._SRC, str(i18n._SRC.get("共 7 点")))
+
+        # 旧机制仍在，且与新机制互不影响
+        i18n.LANG = "en"
+        check("旧 t() 通道照常工作（并存期不回归）", i18n.t("确定") == "OK", i18n.t("确定"))
+        _lbl74.deleteLater()
+        _btn74.deleteLater()
+    finally:
+        i18n.LANG = _old_lang74
+        i18n.clear_missing()
+        cvstrings.TEXT.pop("_selftest.greet", None)
+        cvstrings.TEXT.pop("_selftest.tip", None)
+    check("生产词表结构健康（双语齐全、占位符对齐、键名带区域前缀）",
+          not cvstrings.problems(), str(cvstrings.problems()[:3]))
+except Exception as exc:      # pragma: no cover
+    check("i18n 稳定 key 检查未抛异常", False, repr(exc))
+
+# ---------------------------------------------------------------- 收尾for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
         os.remove(p)
 
