@@ -4412,7 +4412,7 @@ _w58.resize(1000, 700)
 _w58.show()
 app.processEvents()
 _orig58 = cv.MainWindow._choose_columns
-cv.MainWindow._choose_columns = lambda self, path, header: (True, {"SysTime", "C3"})
+cv.MainWindow._choose_columns = lambda self, path, header, remembered=None: (True, {"SysTime", "C3"})
 try:
     _w58.load_paths([_wide58])
     app.processEvents()
@@ -6449,6 +6449,78 @@ finally:
     i18n.LANG = _orig_lang72
     i18n._SRC.clear()
     i18n._SRC.update(_orig_src72)
+
+# ---------------------------------------------------------------- 72a. M2/M3：宽表列选择随工程 + 拼接文本数据保护
+print("\n=== 72a. M2 工程保存列选择 + M3 拼接文本数据不误翻 ===")
+# --- M3：数据名恰为词典 key 时拼进句子不被翻 ---
+_orig_lang72a = i18n.LANG
+_orig_src72a = dict(i18n._SRC)
+try:
+    i18n.LANG = "en"
+    i18n._SRC.clear()
+    i18n.clear_protected()
+    i18n.protect(["绘图区", "数据文件"])
+    _m3out = i18n.t("X 轴数据列 — 绘图区")
+    check("M3 拼接文本里的数据名不误翻", "绘图区" in _m3out
+          and "X-axis data column" in _m3out, _m3out)
+    _m3out2 = i18n.t("X 轴数据列 — 数据文件")
+    check("M3 第二个数据名也不误翻", "数据文件" in _m3out2, _m3out2)
+    i18n.clear_protected()
+    check("M3 普通界面文本仍翻译", i18n.t("共 5 条曲线") != "共 5 条曲线", "")
+finally:
+    i18n.LANG = _orig_lang72a
+    i18n._SRC.clear()
+    i18n._SRC.update(_orig_src72a)
+
+# --- M2：宽表列选择随工程保存/载入，不弹框 ---
+_root72a = tempfile.mkdtemp(prefix="m2_72a_")
+_wide72a = os.path.join(_root72a, "wide.csv")
+_cols72a = ["SysTime"] + [f"C{i}" for i in range(1, 205)]
+with open(_wide72a, "w", encoding="utf-8") as _f:
+    _f.write(",".join(_cols72a) + "\n")
+    for _i in range(40):
+        _f.write(",".join([str(_i)] + [str(_i + _j) for _j in range(1, 205)]) + "\n")
+_exec72a = cv.ColumnSelectDialog.exec
+_calls72a = {"n": 0}
+def _spy_exec72a(self):
+    _calls72a["n"] += 1
+    return QDialog.Rejected
+cv.ColumnSelectDialog.exec = _spy_exec72a
+try:
+    _w72a = cv.MainWindow()
+    _w72a.resize(1200, 800)
+    _keeps72a = {os.path.normcase(os.path.abspath(_wide72a)):
+                 ["SysTime", "C1", "C50", "C200"]}
+    _w72a._loading = True
+    _w72a.load_paths([_wide72a], keeps=_keeps72a)
+    _w72a._loading = False
+    app.processEvents()
+    _g72a = _w72a._groups[0]
+    check("M2 工程载入宽表不弹列选择框", _calls72a["n"] == 0, str(_calls72a["n"]))
+    check("M2 工程载入还原列选择",
+          _g72a.header == ["SysTime", "C1", "C50", "C200"], str(_g72a.header))
+    _pd72a = _w72a._project_dict()
+    check("M2 工程记录 column_keeps",
+          bool(_pd72a.get("column_keeps"))
+          and _pd72a["column_keeps"][0]["cols"] == ["SysTime", "C1", "C50", "C200"],
+          str(_pd72a.get("column_keeps")))
+    _proj72a = os.path.join(_root72a, "p.json")
+    import json as _json72a
+    _json72a.dump(_pd72a, open(_proj72a, "w", encoding="utf-8"))
+    _w72b = cv.MainWindow()
+    _w72b.load_project(_proj72a)
+    app.processEvents()
+    check("M2 工程往返后列选择不丢",
+          _calls72a["n"] == 0 and _w72b._groups[0].header == ["SysTime", "C1", "C50", "C200"],
+          str(_w72b._groups[0].header))
+    _w72b.close()
+    _w72b.deleteLater()
+    _w72a.close()
+    _w72a.deleteLater()
+    app.processEvents()
+finally:
+    cv.ColumnSelectDialog.exec = _exec72a
+    shutil.rmtree(_root72a, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

@@ -992,6 +992,9 @@ class Group:
     exprs: list[tuple[str, str]] = field(default_factory=list)
     processed: list[dict] = field(default_factory=list)
     streamed: bool = False      # 是否走了流式读取
+    # 宽表载入时用户选中的列（None = 全列）。随工程保存，重新载入时免弹框、
+    # 且列选择不丢（优化项 M2）。保存时可据此判断该组是否曾做过列裁剪。
+    kept_columns: list[str] | None = None
     _xcache: dict = field(default_factory=dict, repr=False)
 
     # -- 横轴 ----------------------------------------------------------
@@ -11959,10 +11962,23 @@ class MainWindow(QMainWindow):
                 return
 
     # -- 载入 / 移除 ----------------------------------------------------
-    def _choose_columns(self, path: str,
-                        header: list[str]) -> tuple[bool, set[str] | None]:
-        """列数超过阈值时让用户选列；返回 (是否继续, keep)。"""
+    def _choose_columns(self, path: str, header: list[str],
+                        remembered: list[str] | None = None
+                        ) -> tuple[bool, set[str] | None]:
+        """列数超过阈值时让用户选列；返回 (是否继续, keep)。
+
+        remembered: 工程里记下的列选择——有则直接用、不弹框（M2）。
+        载入工程（self._loading）时也一律不弹框：宁可全载入，也不能在
+        无人值守的载入流程里卡一个模态对话框。
+        """
         if len(header) <= COLUMN_PICK_THRESHOLD:
+            return True, None
+        if remembered:
+            # 只保留仍存在于文件里的列（列被删/改名时优雅降级）
+            valid = set(remembered) & set(header)
+            if valid:
+                return True, valid
+        if getattr(self, "_loading", False):
             return True, None
         # 选列时把等待光标收掉，否则对话框里鼠标一直转圈
         had_wait = QApplication.overrideCursor() is not None
@@ -11981,10 +11997,16 @@ class MainWindow(QMainWindow):
             return False, None
         return True, sel
 
-    def load_paths(self, paths: list[str]) -> None:
-        """载入若干文件，追加到工作区（同名同路径的会替换，不产生重复）。"""
+    def load_paths(self, paths: list[str],
+                   keeps: dict[str, list[str]] | None = None) -> None:
+        """载入若干文件，追加到工作区（同名同路径的会替换，不产生重复）。
+
+        keeps: 路径(normcase abs) → 该文件的列选择。工程载入时传入，跳过宽表
+        列选择弹框并还原当时的选择（优化项 M2）；普通打开数据文件不传。
+        """
         self._record_undo()
         ok, failed = 0, []
+        keeps = keeps or {}
         old_exprs = {os.path.abspath(g.path): list(g.exprs)
                      for g in self._groups if g.exprs}
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -11992,11 +12014,15 @@ class MainWindow(QMainWindow):
             for p in paths:
                 try:
                     hdr = peek_columns(p)
-                    go_on, keep = self._choose_columns(p, hdr)
+                    pkey = os.path.normcase(os.path.abspath(p))
+                    remembered = keeps.get(pkey)
+                    go_on, keep = self._choose_columns(p, hdr, remembered=remembered)
                     if not go_on:
                         failed.append(f"{os.path.basename(p)}：已取消列选择")
                         continue
                     g = load_group(p, self._next_uid(), keep)
+                    if keep is not None:
+                        g.kept_columns = [c for c in hdr if c in keep]
                     for dname, dexpr in old_exprs.get(os.path.abspath(p), []):
                         try:
                             self._append_derived(g, dname, dexpr)
@@ -12494,6 +12520,13 @@ class MainWindow(QMainWindow):
         return {
             "app": "curveview", "version": 3,
             "files": [os.path.abspath(g.path) for g in self._groups],
+            # M2：宽表（>200 列）用户选过的列要随工程存下来，否则重新载入时
+            # 既弹选择框又丢列选择。g.header 已是裁剪后的列名，原样记录。
+            # 用 list of dict 而非 dict，让 _replace_paths 能随文件搬迁改 path。
+            "column_keeps": [
+                {"path": os.path.abspath(g.path), "cols": list(g.header)}
+                for g in self._groups if getattr(g, "kept_columns", None)
+            ],
             "series": series,
             "derived_exprs": [
                 {"group": os.path.abspath(g.path), "name": name, "expr": expr}
@@ -13218,7 +13251,14 @@ class MainWindow(QMainWindow):
         self._loading = True
         try:
             self._reset_for_project()
-            self.load_paths(files)
+            # M2：宽表的列选择随工程保存，载入时还原，免弹框且不丢列。
+            # column_keeps 的 path 已随 data 一起被 _replace_paths 更新。
+            keeps = {
+                os.path.normcase(os.path.abspath(rec["path"])): list(rec.get("cols") or [])
+                for rec in (data.get("column_keeps") or [])
+                if isinstance(rec, dict) and rec.get("path")
+            }
+            self.load_paths(files, keeps=keeps)
             self._apply_derived_exprs(data)
             self._apply_processed(data)
             self._apply_series_styles(data)

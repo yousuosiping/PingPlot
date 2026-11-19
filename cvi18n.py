@@ -518,13 +518,26 @@ def t(text: Any) -> Any:
     """
     if not isinstance(text, str) or not text:
         return text
-    if text in _PROTECTED:          # 数据列名等：永不翻译
+    if text in _PROTECTED:          # 整串就是数据列名等：永不翻译
         return text
     out = text
+    # M3：数据名拼进句子（如 f"X 轴数据列 — {g.tag}"）时，tag 若恰是词典
+    # key（"绘图区""数据文件"），整串判断挡不住，会被当界面词误翻。先把本句
+    # 中实际出现的受保护片段替换成无中文占位符，翻译后再还原。长片段优先，
+    # 避免短片段先占掉长片段的一部分。
+    slots: dict[str, str] = {}
+    if _PROTECTED and LANG == "en":
+        for i, frag in enumerate(sorted(_PROTECTED, key=len, reverse=True)):
+            if frag and frag in out:
+                ph = f"\x00P{i}\x00"
+                out = out.replace(frag, ph)
+                slots[ph] = frag
     if LANG == "en":
         for k in _ensure_keys():
             if k in out and _substring_safe(k, text):
                 out = out.replace(k, ZH2EN[k])
+    for ph, frag in slots.items():
+        out = out.replace(ph, frag)
     # 登记：只有走到这里的文本才参与即时切换（数据文本从不经过 t）。
     if out not in _SRC:
         _SRC[out] = text
