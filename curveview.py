@@ -22,6 +22,14 @@ import cvxlsx
 import cvprocess
 import cvconfig
 import cvi18n as i18n
+# cvformat：纯显示格式化（阶段 D 拆分第一刀）。原名 import 回本模块命名空间，
+# 使 cv._fmt_value / cv._fmt_stat / cv._group4 等既有引用（含自测）继续有效。
+# 部分符号本模块内不再直接调用（仅自测/外部按原名引用），故统一 noqa F401。
+from cvformat import (  # noqa: F401
+    _NARROW_SP, _human_size, _short_mtime, _full_mtime, _group4, _fmt_value,
+    _fmt_stat, _nearest_index, _fmt_small_at_least, _fmt_label, _html_escape,
+    _fmt_count, _timeish,
+)
 from cvstream import (decode_bytes as _decode_bytes,
                       split_line as _split_line,
                       split_text_rows as _split_text_rows,
@@ -1904,137 +1912,6 @@ def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
     g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
     g.x_col = X_AUTO
     return g
-
-
-def _human_size(n: float) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024:
-            return f"{int(n)} {unit}" if unit == "B" else f"{n:.1f} {unit}"
-        n /= 1024
-    return f"{n:.1f} TB"
-
-
-def _short_mtime(ts: float) -> str:
-    """文件列表里的修改时间：今年的只写"月-日 时:分"，往年的带上年份。
-
-    列宽就那么点，写全 "2026-11-18 21:05" 会把文件名挤掉一半；完整的时刻
-    放在条目的 tooltip 里。
-    """
-    try:
-        dt = datetime.fromtimestamp(float(ts))
-    except (OSError, OverflowError, ValueError):
-        return ""
-    if dt.year == datetime.now().year:
-        return dt.strftime("%m-%d %H:%M")
-    return dt.strftime("%Y-%m-%d")
-
-
-def _full_mtime(ts: float) -> str:
-    """完整的修改时刻（tooltip 用）：列表里那列只写得出"月-日 时:分"。"""
-    try:
-        return datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M:%S")
-    except (OSError, OverflowError, ValueError):
-        return "—"
-
-
-# 万分隔用的窄空格：中文报表里千分位的逗号容易被误读成小数点，
-# 也和外文数字习惯混着看；按 4 位一组（万位）分开更清楚
-_NARROW_SP = "\u2009"
-
-
-def _group4(text: str) -> str:
-    """整数部分每 4 位插一个窄空格（万分隔）；负号与小数部分原样保留。"""
-    neg = text.startswith("-")
-    body = text[1:] if neg else text
-    ip, dot, fp = body.partition(".")
-    groups: list[str] = []
-    while len(ip) > 4:
-        groups.insert(0, ip[-4:])
-        ip = ip[:-4]
-    groups.insert(0, ip)
-    out = _NARROW_SP.join(groups)
-    if dot:
-        out += "." + fp
-    return ("-" + out) if neg else out
-
-
-def _fmt_value(v: float, digits: int = 2) -> str:
-    """读数格式：默认 2 位小数；太小/太大改用科学计数，整数部分万分隔。"""
-    if v is None or not np.isfinite(float(v)):
-        return "—"
-    v = float(v)
-    if v == 0 or 1e-2 <= abs(v) < 1e5:
-        return _group4(f"{v:.{digits}f}")
-    m, e = f"{v:.4e}".split("e")
-    return f"{m}e{int(e)}"
-
-
-def _fmt_stat(v) -> str:
-    """底部统计的数值：最多 2 位小数；极端值用 2 位小数的科学计数。"""
-    if v is None or not np.isfinite(float(v)):
-        return "—"
-    v = float(v)
-    if v != 0 and (abs(v) >= 1e6 or abs(v) < 1e-3):
-        return f"{v:.2e}"
-    text = f"{v:.2f}".rstrip("0").rstrip(".")
-    return _group4(text if text else "0")
-
-
-def _nearest_index(xs: np.ndarray, x: float, *, sorted_ok: bool | None) -> int:
-    """找 xs 里离 x 最近的下标（优化项 #10：统一 8 处重复 + 修非单调 X 取错行）。
-
-    sorted_ok=True：xs 已确认单调递增，走 O(log n) 的 searchsorted（快路径）。
-    sorted_ok=False：明确非单调，走 O(n) 线性扫描（正确）。
-    sorted_ok=None：自动检测单调性后择路（用于无法预知排序的调用点）。
-    """
-    if xs.size == 0:
-        return 0
-    if sorted_ok is None:
-        sorted_ok = xs.size < 3 or bool(np.all(np.diff(xs) >= 0))
-    if not sorted_ok:
-        return int(np.argmin(np.abs(xs - x)))
-    i = int(np.searchsorted(xs, x))
-    i = min(max(i, 0), xs.size - 1)
-    if i > 0 and abs(xs[i - 1] - x) < abs(xs[i] - x):
-        i -= 1
-    return i
-
-
-def _fmt_small_at_least(v: float, digits: int = 2) -> str:
-    """底栏的主频/积分：**至少** digits 位小数，不转科学计数。"""
-    if v is None or not np.isfinite(float(v)):
-        return "—"
-    v = float(v)
-    if v == 0 or abs(v) >= 1.0:
-        return _group4(f"{v:.{digits}f}")
-    need = digits - math.floor(math.log10(abs(v))) - 1
-    return _group4(f"{v:.{max(digits, min(6, need))}f}")
-
-
-def _fmt_label(v: float) -> str:
-    """图上读数框（AB 读数、悬停读数）：与底栏口径一致。"""
-    if v is None or not np.isfinite(float(v)):
-        return "—"
-    return _fmt_small_at_least(v, 2) if abs(float(v)) < 1.0 else _fmt_value(v, 2)
-
-
-def _html_escape(text: str) -> str:
-    """用户输入的名字进 TextItem 的 HTML 前先转义，避免 < & 之类把排版打乱。"""
-    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;"))
-
-
-def _fmt_count(n: float) -> str:
-    """计数（数据量）：整数 + 万分隔。"""
-    return _group4(f"{int(round(n))}")
-
-
-def _timeish(name: str) -> bool:
-    """列名看起来是不是"时间（秒）"：频谱换算 Hz 与否靠它判断。"""
-    s = (name or "").strip().lower()
-    if s in ("t", "s", "sec", "secs", "second", "seconds"):
-        return True
-    return any(k in s for k in ("time", "时间", "秒"))
 
 
 # ------------------------------------------------------------------ 绘图样式
