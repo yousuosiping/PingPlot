@@ -716,6 +716,163 @@ _RAW: dict[str, tuple[str, str]] = {
     "spec.ydb": ("幅值 (dB)", "Amplitude (dB)"),
 }
 
+_RAW.update({
+    # ===== P3-3：主窗口 / 文件树 / 状态栏 =====
+    "err.no_numeric_col": ("：没有找到可用的数值列", ": no usable numeric columns"),
+    "err.no_plottable_col": ("{base}: 没找到可画的数值列（用 --list-columns 看列名）",
+                             "{base}: no plottable numeric columns (use --list-columns to list names)"),
+    "lbl.date_suffix": ("（日期）", " (date)"),
+    "main.status.nothing_undo": ("没有可撤销的操作", "Nothing to undo"),
+    "main.status.undone": ("已撤销", "Undone"),
+    "main.status.nothing_redo": ("没有可重做的操作", "Nothing to redo"),
+    "main.status.redone": ("已重做", "Redone"),
+    "main.recover.title": ("恢复上次会话", "Restore last session"),
+    "main.recover.text": (
+        "检测到上次没有正常退出，要恢复当时的绘图设置吗？\n（{files} 个数据文件，{areas} 个绘图区）",
+        "The last session did not exit normally. Restore its plot setup?\n({files} data files, {areas} plot areas)"),
+    "main.close.title": ("关闭 {name}", "Close {name}"),
+    "main.close.unsaved": ("当前绘图设置还没保存，要先保存吗？",
+                           "Current plot setup is unsaved. Save it first?"),
+    "main.path.title": ("工作目录", "Working directory"),
+    "main.path.enter": ("输入目录后回车", "Type a directory and press Enter"),
+    "main.path.parent": ("上一级目录", "Parent directory"),
+    "main.path.browse": ("浏览目录…", "Browse…"),
+    "tree.files.title": ("文件", "Files"),
+    "tree.files.tip": (
+        "点击折叠/展开文件区\n文件夹：双击进入；数据文件：双击载入（多选后按 Enter 一起载入）\n"
+        "灰色文件不能载入，只是列出来便于对照\n右键可在资源管理器中打开",
+        "Click to collapse/expand the Files section\nFolder: double-click to open; "
+        "Data file: double-click to load (select several, then Enter)\n"
+        "Grayed-out files cannot be loaded; listed for reference only\nRight-click to open in File Explorer"),
+    "tree.size": ("大小", "Size"),
+    "tree.modified": ("修改时间", "Modified"),
+    "tree.files.tree_tip": (
+        "文件夹：双击进入\n数据文件（csv/txt/tsv/dat/xlsx）：双击载入，选中多个后按 Enter 一起载入\n"
+        "灰色文件不能载入，只是列出来便于对照\n右键可在资源管理器中打开",
+        "Folder: double-click to open\nData file (csv/txt/tsv/dat/xlsx): double-click to load; "
+        "select several, then Enter\nGrayed-out files cannot be loaded; listed for reference only\n"
+        "Right-click to open in File Explorer"),
+    "tree.workspace.title": ("工作区", "Workspace"),
+    "tree.workspace.tip": ("点击折叠/展开工作区", "Click to collapse/expand workspace"),
+    "tree.collapse_all": ("全部折叠", "Collapse all"),
+    "tree.collapse_all.tip": ("一键折叠/展开所有文件分组", "Collapse/expand all file groups"),
+    "tree.filter.ph": ("过滤列名…", "Filter column names…"),
+    "tree.tree.tip": ("勾选 → 画到当前子图；双击列名高亮；右键组名可移除文件",
+                      "Check → plot to current subplot; double-click column to highlight; "
+                      "right-click group to remove file"),
+})
+_RAW.update({
+    # ===== P3-3：语言 / 关于 / A-B 面板 / 绘图区 =====
+    "lang.zh": ("中文", "Chinese"), "lang.en": ("English", "English"),
+    "status.lang.zh": ("界面语言：中文", "Interface language: Chinese"),
+    "status.lang.en": ("Interface language: English", "Interface language: English"),
+    "about.body": ("PySide6 + pyqtgraph 实现；CSV / 文本 / Excel 导入，多子图对比、"
+                   "AB 游标统计、频谱、3D 正交投影、时间点与书签标记。",
+                   "Built with PySide6 + pyqtgraph; CSV/text/Excel import, multi-subplot "
+                   "comparison, A-B cursor stats, spectra, 3D orthographic projection, "
+                   "time points and bookmark markers."),
+    "hint.theme": ("界面主题：{name}", "Theme: {name}"),
+    "ab.title": ("AB 区间统计", "A-B interval statistics"),
+    "btn.truth": ("真值…", "Reference…"),
+    "tip.truth.button": ("为每条曲线分别设定 RMSE（均方根误差）的参考真值：\n"
+                         "不设 / 手动输入常量 / 选数据里的某一列",
+                         "Set an RMSE reference per curve:\nnone / manual constant / select a data column"),
+    "btn.export_stats": ("导出统计", "Export stats"),
+    "tip.export_stats": ("把当前 AB 统计表导出为 CSV（可用 Excel 打开）",
+                         "Export the A-B stats table to CSV (openable in Excel)"),
+    "ab.info": ("A = {a}    B = {b}    间隔 {span}    {n} 条曲线",
+                "A = {a}    B = {b}    span {span}    {n} curves"),
+    "ab.hint": ("开启绘图区头部的「AB 分析」后，这里给出区间统计",
+                "Enable 'AB analysis' in the plot header to see interval stats here"),
+    "ab.truth_count": ("{n}/{total} 条设了真值", "{n}/{total} curves have references"),
+    "ab.plot_first": ("先画曲线、打开 AB 分析，再设真值",
+                      "Plot curves and enable AB analysis before setting references"),
+    "area.rename": ("重命名本绘图区…", "Rename this plot area…"),
+    "area.zoom_suffix": (" 放大", " zoomed"),
+    "area.copied": ("已复制到新绘图区：{name}", "Copied to new plot area: {name}"),
+    "area.keep_one": ("至少保留一个绘图区", "Keep at least one plot area"),
+    "area.rename_title": ("重命名绘图区", "Rename plot area"),
+    "area.name_prompt": ("名称：", "Name: "),
+    "style.updated": ("样式已更新（{scope}）", "Style updated ({scope})"),
+    "scope.sub": ("当前子图", "Current subplot"),
+    "scope.area": ("整个绘图区", "Entire plot area"),
+    "scope.all": ("所有绘图区", "All plot areas"),
+})
+_RAW.update({
+    # ===== P3-3：文件区 / 载入 / 重载 / 自定义数据 / CLI =====
+    "status.dir_missing": ("目录不存在：{path}", "Directory does not exist: {path}"),
+    "status.dir_read_fail": ("读目录失败：{exc}", "Failed to read directory: {exc}"),
+    "tree.enter_dir": ("\n双击进入该目录", "\nDouble-click to enter this folder"),
+    "tree.modified_tip": ("\n修改时间：{time}", "\nModified: {time}"),
+    "tree.not_data": ("\n不是数据文件，双击不载入", "\nNot a data file; double-click does not load"),
+    "tree.loaded": ("\n已载入", "\nLoaded"),
+    "tree.empty_dir": ("{path} 是空目录", "{path} is an empty directory"),
+    "tree.no_data_files": ("{path} 下没有可载入的数据文件（{exts}）",
+                           "{path} has no loadable data files ({exts})"),
+    "dlg.pick_workdir": ("选择工作目录", "Select working directory"),
+    "status.no_selected_data": ("选中项里没有可载入的数据文件", "No loadable data files in selection"),
+    "status.skipped_n": ("已跳过 {n} 个文件夹/非数据文件", "Skipped {n} folders/non-data files"),
+    "err.not_data_support": ("{name}：不是数据文件，只支持 {exts}",
+                             "{name}: not a data file; only {exts} are supported"),
+    "menu.open_folder": ("打开此文件夹", "Open this folder"),
+    "menu.open_workdir": ("在资源管理器中打开工作目录", "Open working directory in Explorer"),
+    "err.open_failed": ("打开失败：{exc}", "Failed to open: {exc}"),
+    "status.cols_none": ("{name}：没有选择任何列，已跳过",
+                         "{name}: no columns selected, skipped"),
+    "status.cols_cancel": ("{name}：已取消列选择", "{name}: column selection cancelled"),
+    "status.loaded_n": ("已载入 {ok} 个文件，工作区共 {groups} 组 / {points} 点，默认全不选",
+                        "Loaded {ok} files; workspace has {groups} groups / {points} points, none selected"),
+    "status.load_failed": ("载入失败：{msg}", "Load failed: {msg}"),
+    "err.data_missing_reload": ("数据文件不存在，无法重新载入", "Data file not found; cannot reload"),
+    "err.reload_failed": ("重新载入失败：{exc}", "Reload failed: {exc}"),
+    "status.reloaded": ("已重新载入：{name}", "Reloaded: {name}"),
+    "dlg.data_dir": ("数据目录", "Data directory"),
+    "status.relocated_n": ("已重定位 {n} 个数据文件", "Relocated {n} data files"),
+    "status.relocate_none": ("在所选目录里没有找到同名文件",
+                             "No file with the same name found in the chosen directory"),
+    "name.derived": ("派生{n}", "Derived {n}"),
+    "err.no_data_group": ("没有可用的数据组", "No data groups available"),
+    "status.derived_added": ("已添加自定义数据：{name}", "Custom data added: {name}"),
+    "status.processed_added": ("已生成处理曲线：{name}", "Processed curve generated: {name}"),
+    "status.load_first_derived": ("先载入数据再建自定义数据", "Load data before creating custom data"),
+    "dlg.open_data": ("打开数据文件（可多选）", "Open data files (multiple allowed)"),
+    "file.filter.data": ("数据文件 (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm);;所有文件 (*)",
+                         "Data files (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm);;All files (*)"),
+    "status.title_groups": ("{name} — {n} 组数据", "{name} — {n} data groups"),
+    "status.readout_more": ("    …共 {n} 条", "    …{n} items total"),
+    # ----- CLI -----
+    "cli.description": ("{name} {version} — 通用曲线查看器", "{name} {version} — general-purpose curve viewer"),
+    "arg.csv.metavar": ("文件", "FILE"),
+    "arg.csv.help": ("载入数据文件（csv/txt/tsv/dat/xlsx），可重复给出多个",
+                     "Load data files (csv/txt/tsv/dat/xlsx); repeatable"),
+    "arg.x.help": ("指定 X 轴列名；none 表示用序号", "Specify X-axis column; 'none' uses row index"),
+    "arg.columns.help": ("只画这些列，逗号分隔（列名）", "Plot only these columns (comma-separated)"),
+    "arg.select.help": ("载入后自动勾选这些列（逗号分隔）", "Auto-select these columns after load (comma-separated)"),
+    "arg.rows.help": ("子图行数（默认 1）", "Subplot rows (default 1)"),
+    "arg.cols.help": ("子图列数（默认 1）", "Subplot columns (default 1)"),
+    "arg.keep.help": ("保留全零/常量列", "Keep all-zero/constant columns"),
+    "arg.list.help": ("列出 CSV 的列名后退出", "List CSV column names and exit"),
+    "arg.workdir.help": ("启动时的工作目录", "Working directory at startup"),
+    "cli.list_needs_csv": ("--list-columns 需要同时给 --csv", "--list-columns requires --csv as well"),
+    "cli.error": ("错误：{msg}", "Error: {msg}"),
+    "cli.index_word": ("序号", "Number"),
+    "cli.no_column_x": ("错误：没有名为 {want!r} 的列，无法作为 X 轴",
+                        "Error: no column named {want!r} cannot be used as X axis"),
+    "cli.near_cols": ("  相近的列：{names}", "  Similar columns: {names}"),
+    "cli.list_hint": ("  用 --list-columns 查看全部列名；用 --x none 改用序号",
+                      "  Use --list-columns to list all names; use --x none for indices"),
+    "cli.warn_missing": ("警告：这些列不存在，已忽略：{names}",
+                         "Warning: these columns do not exist and were ignored: {names}"),
+    "cli.err_columns_none": ("错误：--columns 没有匹配到任何列", "Error: --columns matched no columns"),
+    "cli.warn_select_none": ("警告：--select 没有匹配到任何列：{names}",
+                             "Warning: --select matched no columns: {names}"),
+})
+_RAW.update({
+    "area.close_short": ("关闭本绘图区", "Close this plot area"),
+    "hint.style.mark_over_legacy": (
+        "当前视野约 {n} 个点，超过标记上限 {max}，这一屏先不画标记（放大后自动恢复）",
+        "About {n} points in view, over the {max} marker limit; markers are hidden this view (return on zoom-in)"),
+})
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}
 
 LANGS = ("zh", "en")

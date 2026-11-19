@@ -421,7 +421,7 @@ def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None) -> Group
                                 time_flags, buckets, nrows)
             if g is not None:
                 return g
-    raise ValueError(f"{os.path.basename(path)}：没有找到可用的数值列")
+    raise ValueError(os.path.basename(path) + i18n.tr("err.no_numeric_col"))
 
 
 def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
@@ -457,7 +457,7 @@ def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
                 t = _time_column(cols[i])
                 if t is not None:
                     g.times[i] = t
-                    g.candidates.append((i, f"{header[i]}（日期）"))
+                    g.candidates.append((i, header[i] + i18n.tr("lbl.date_suffix")))
 
     g.x_idx = _pick_default_x(g.candidates, header)
     # 所有能当横轴的列（按原始列序，日期列用带"（日期）"的标签区分）。
@@ -471,7 +471,7 @@ def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
             g.x_any.append((i, header[i]))
     build_series(g)
     if not g.series:
-        raise ValueError(f"{base}: 没找到可画的数值列（用 --list-columns 看列名）")
+        raise ValueError(i18n.tr("err.no_plottable_col", base=base))
     g._xcache[g.x_idx] = x_values(g, g.x_idx)
     g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
     g.x_col = X_AUTO
@@ -577,7 +577,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         bar.addPermanentWidget(self._hint)
         self.setStatusBar(bar)
 
-        self.add_area("绘图区 1")
+        self.add_area()
         self.set_workdir(self._workdir)
         # 点绘图区以外的地方（左侧面板、工具条、标签栏、绘图区头部）要把
         # 子图的高亮收掉。事件走的是各控件自己，只能挂到 QApplication 上；
@@ -665,7 +665,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     g.candidates = list(rec.get("candidates") or [])
                     g.x_any = list(rec.get("x_any") or [])
                     g.x_idx, g.x_kind = rec.get("x_idx"), rec.get("x_kind", "index")
-                    g.x_label = rec.get("x_label", "序号")
+                    g.x_label = rec.get("x_label", i18n.tr("x.index_label"))
                     g.x_col = rec.get("x_col", X_AUTO)
                     g._xcache.clear()
                     groups.append(g)
@@ -710,23 +710,23 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
     def undo(self) -> None:
         if not self._undo_stack:
-            self._flash("没有可撤销的操作", 3000)
+            self._flash(i18n.tr("main.status.nothing_undo"), 3000)
             return
         snap = self._undo_stack.pop()
         cur = self._ui_snapshot()
         if self._restore_ui(snap):
             self._redo_stack.append(cur)
-            self._flash("已撤销", 2000)
+            self._flash(i18n.tr("main.status.undone"), 2000)
 
     def redo(self) -> None:
         if not self._redo_stack:
-            self._flash("没有可重做的操作", 3000)
+            self._flash(i18n.tr("main.status.nothing_redo"), 3000)
             return
         snap = self._redo_stack.pop()
         cur = self._ui_snapshot()
         if self._restore_ui(snap):
             self._undo_stack.append(cur)
-            self._flash("已重做", 2000)
+            self._flash(i18n.tr("main.status.redone"), 2000)
 
     def _mark_dirty(self) -> None:
         if self._loading or not self._groups:
@@ -764,9 +764,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             _remove_recovery()
             return
         r = QMessageBox.question(
-            self, "恢复上次会话",
-            "检测到上次没有正常退出，要恢复当时的绘图设置吗？\n"
-            f"（{len(files)} 个数据文件，{len(data.get('areas') or [])} 个绘图区）",
+            self, i18n.tr("main.recover.title"),
+            i18n.tr("main.recover.text", files=len(files),
+                    areas=len(data.get("areas") or [])),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
         if r != QMessageBox.Yes:
             _remove_recovery()
@@ -779,8 +779,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def closeEvent(self, ev) -> None:      # noqa: N802
         if ASK_BEFORE_CLOSE and self._dirty and self._groups:
             r = QMessageBox.question(
-                self, f"关闭 {APP_NAME}",
-                "当前绘图设置还没保存，要先保存吗？",
+                self, i18n.tr("main.close.title", name=APP_NAME),
+                i18n.tr("main.close.unsaved"),
                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
                 QMessageBox.Save)
             if r == QMessageBox.Cancel:
@@ -808,12 +808,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         lay.setContentsMargins(10, 6, 10, 6)
         lay.setSpacing(4)
 
-        cap = QLabel("工作目录")
+        cap = QLabel()
+        i18n.set_text(cap, "main.path.title")
         cap.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         lay.addWidget(cap)
 
         self.path_edit = QLineEdit()
-        self.path_edit.setPlaceholderText("输入目录后回车")
+        i18n.set_text(self.path_edit, "main.path.enter", slot="placeholder")
         self.path_edit.returnPressed.connect(self._on_path_enter)
         lay.addWidget(self.path_edit, 1)
 
@@ -822,7 +823,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.btn_up.setIcon(_glyph_icon("up", 15, FG))
         self.btn_up.setIconSize(QSize(15, 15))
         self.btn_up.setFixedSize(30, 26)
-        self.btn_up.setToolTip("上一级目录")
+        i18n.set_text(self.btn_up, "main.path.parent", slot="tooltip")
         self.btn_up.clicked.connect(self._go_up)
         lay.addWidget(self.btn_up)
 
@@ -830,7 +831,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.btn_browse.setIcon(_glyph_icon("folder", 15, FG))
         self.btn_browse.setIconSize(QSize(15, 15))
         self.btn_browse.setFixedSize(30, 26)
-        self.btn_browse.setToolTip("浏览目录…")
+        i18n.set_text(self.btn_browse, "main.path.browse", slot="tooltip")
         self.btn_browse.clicked.connect(self._browse_dir)
         lay.addWidget(self.btn_browse)
 
@@ -918,18 +919,16 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         flay.setContentsMargins(0, 0, 0, 0)
         flay.setSpacing(4)
         # 标题本身可点：收起后文件区只剩这一行，空间全让给工作区
-        self.btn_files = self._section_header(
-            "文件",
-            "点击折叠/展开文件区\n"
-            "文件夹：双击进入；数据文件：双击载入（多选后按 Enter 一起载入）\n"
-            "灰色文件不能载入，只是列出来便于对照\n"
-            "右键可在资源管理器中打开"
-        )
+        self.btn_files = self._section_header("", "")
+        i18n.set_text(self.btn_files, "tree.files.title")
+        i18n.set_text(self.btn_files, "tree.files.tip", slot="tooltip")
         self.btn_files.toggled.connect(self._toggle_file_section)
         flay.addWidget(self.btn_files)
 
         self.file_tree = QTreeWidget()
-        self.file_tree.setHeaderLabels([i18n.t(x) for x in ("文件", "大小", "修改时间")])
+        self.file_tree.setHeaderLabels([i18n.tr("tree.files.title"), i18n.tr("tree.size"), i18n.tr("tree.modified")])
+        for _i, _k in enumerate(("tree.files.title", "tree.size", "tree.modified")):
+            i18n.set_text(self.file_tree, _k, slot=f"header:{_i}")
         self.file_tree.setRootIsDecorated(False)
         self.file_tree.setUniformRowHeights(True)
         self.file_tree.setAlternatingRowColors(True)
@@ -949,12 +948,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.file_tree.itemDoubleClicked.connect(self._open_file_item)
         self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.file_tree.customContextMenuRequested.connect(self._on_file_menu)
-        self.file_tree.setToolTip(
-            "文件夹：双击进入\n"
-            "数据文件（csv/txt/tsv/dat/xlsx）：双击载入，选中多个后按 Enter 一起载入\n"
-            "灰色文件不能载入，只是列出来便于对照\n"
-            "右键可在资源管理器中打开"
-        )
+        i18n.set_text(self.file_tree, "tree.files.tree_tip", slot="tooltip")
         # 「载入所选」按钮已去掉：双击是主路径，多选交给 Enter，
         # 面板上留一行按钮占地方还容易误点。
         act_enter = QAction(self.file_tree)
@@ -974,14 +968,16 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         hl = QHBoxLayout(head)
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(6)
-        self.btn_ws = self._section_header("工作区", "点击折叠/展开工作区")
+        self.btn_ws = self._section_header("", "")
+        i18n.set_text(self.btn_ws, "tree.workspace.title")
+        i18n.set_text(self.btn_ws, "tree.workspace.tip", slot="tooltip")
         self.btn_ws.toggled.connect(self._toggle_ws_section)
         hl.addWidget(self.btn_ws)
         hl.addStretch(1)
 
         self.btn_fold = QToolButton()
-        self.btn_fold.setText("全部折叠")
-        self.btn_fold.setToolTip("一键折叠/展开所有文件分组")
+        i18n.set_text(self.btn_fold, "tree.collapse_all")
+        i18n.set_text(self.btn_fold, "tree.collapse_all.tip", slot="tooltip")
         self.btn_fold.setAutoRaise(True)
         self.btn_fold.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         self.btn_fold.clicked.connect(self._toggle_fold_all)
@@ -989,7 +985,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         wlay.addWidget(head)
 
         self.filter = QLineEdit()
-        self.filter.setPlaceholderText("过滤列名…")
+        i18n.set_text(self.filter, "tree.filter.ph", slot="placeholder")
         self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self._apply_filter)
         wlay.addWidget(self.filter)
@@ -1006,9 +1002,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.tree.itemDoubleClicked.connect(self._on_tree_double_clicked)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._on_tree_menu)
-        self.tree.setToolTip(
-            "勾选 → 画到当前子图；双击列名高亮；右键组名可移除文件"
-        )
+        i18n.set_text(self.tree, "tree.tree.tip", slot="tooltip")
         wlay.addWidget(self.tree, 1)
 
         vsplit = QSplitter(Qt.Vertical)
@@ -1162,8 +1156,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._lang_acts: dict[str, QAction] = {}
         self._lang_group = QActionGroup(self)
         self._lang_group.setExclusive(True)
-        for key, label in (("zh", "中文"), ("en", "English")):
-            act = QAction(i18n.t(label), self)
+        for key, label_key in (("zh", "lang.zh"), ("en", "lang.en")):
+            act = QAction(i18n.tr(label_key), self)
             act.setCheckable(True)
             act.setChecked(key == i18n.LANG)
             act.triggered.connect(lambda _c=False, k=key: self.set_language(k))
@@ -1179,17 +1173,15 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def _show_about(self) -> None:
         """关于框：版本号取自 APP_VERSION，与 exe 属性、安装包同源。"""
         box = QMessageBox(self)
-        box.setWindowTitle(f"关于 {APP_NAME}")
+        box.setWindowTitle(i18n.tr("menu.help.about", name=APP_NAME))
         box.setIconPixmap(_app_icon().pixmap(64, 64))
         box.setTextFormat(Qt.RichText)
         box.setText(
             f"<b style='font-size:15px'>{APP_NAME}</b> "
             f"<span style='color:#888'>v{APP_VERSION}</span><br><br>"
-            "<span style='color:#888'>PySide6 + pyqtgraph 实现；"
-            "CSV / 文本 / Excel 导入，多子图对比、AB 游标统计、频谱、"
-            "3D 正交投影、时间点与书签标记。</span>")
+            f"<span style='color:#888'>{i18n.tr('about.body')}</span>")
         box.setStandardButtons(QMessageBox.Ok)
-        box.button(QMessageBox.Ok).setText("关闭")
+        box.button(QMessageBox.Ok).setText(i18n.tr("btn.close"))
         box.exec()
 
     def set_theme(self, name: str) -> None:
@@ -1199,7 +1191,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         act = self._theme_acts.get(key)
         if act is not None:
             act.setChecked(True)
-        self._hint.setText(i18n.t(f"界面主题：{cvtheme.theme_label(key)}"))
+        self._hint.setText(i18n.tr("hint.theme", name=cvtheme.theme_label(key)))
 
     def _protect_data_texts(self) -> None:
         """把当前所有数据列名/组名/图例名登记为"永不翻译"。
@@ -1245,15 +1237,15 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         for _area in self.areas():
             _area.retranslate_dynamic()
         # 语言菜单当前语言条目文字同步（English 两种语言下都一样，中文会变）
-        for key, label in (("zh", "中文"), ("en", "English")):
+        for key, label_key in (("zh", "lang.zh"), ("en", "lang.en")):
             act = self._lang_acts.get(key)
             if act is not None:
-                act.setText(i18n.t(label))
+                act.setText(i18n.tr(label_key))
                 act.setChecked(key == i18n.LANG)
         # 标题栏与状态栏提示
         self.setWindowTitle(i18n.t(APP_TITLE))
-        self._hint.setText(i18n.t("界面语言：中文" if i18n.LANG == "zh"
-                                  else "Interface language: English"))
+        self._hint.setText(i18n.tr("status.lang.zh" if i18n.LANG == "zh"
+                                   else "status.lang.en"))
 
     def refresh_theme(self) -> None:
         """把当前主题刷到窗口里所有常驻控件（画布、图标、文件树）。"""
@@ -1287,7 +1279,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         lay.setSpacing(4)
 
         head = QHBoxLayout()
-        cap = QLabel("AB 区间统计")
+        cap = QLabel()
+        i18n.set_text(cap, "ab.title")
         cap.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         head.addWidget(cap)
         self.ab_info = QLabel("")
@@ -1298,26 +1291,27 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.truth_info = QLabel("")
         self.truth_info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         head.addWidget(self.truth_info)
-        self.btn_truth = QPushButton("真值…")
+        self.btn_truth = QPushButton()
+        i18n.set_text(self.btn_truth, "btn.truth")
         self.btn_truth.setObjectName("flatBtn")
         self.btn_truth.setFixedHeight(24)
-        self.btn_truth.setToolTip(
-            "为每条曲线分别设定 RMSE（均方根误差）的参考真值：\n"
-            "不设 / 手动输入常量 / 选数据里的某一列"
-        )
+        i18n.set_text(self.btn_truth, "tip.truth.button", slot="tooltip")
         self.btn_truth.clicked.connect(self._open_truth_dialog)
         head.addWidget(self.btn_truth)
 
-        self.btn_export_stats = QPushButton("导出统计")
+        self.btn_export_stats = QPushButton()
+        i18n.set_text(self.btn_export_stats, "btn.export_stats")
         self.btn_export_stats.setObjectName("flatBtn")
         self.btn_export_stats.setFixedHeight(24)
-        self.btn_export_stats.setToolTip("把当前 AB 统计表导出为 CSV（可用 Excel 打开）")
+        i18n.set_text(self.btn_export_stats, "tip.export_stats", slot="tooltip")
         self.btn_export_stats.clicked.connect(lambda: self.export_ab_stats())
         head.addWidget(self.btn_export_stats)
         lay.addLayout(head)
 
         self.ab_table = QTableWidget(0, len(AB_COLUMNS))
         self.ab_table.setHorizontalHeaderLabels([i18n.tr(c) for c, _ in AB_COLUMNS])
+        for _i, (_k, _) in enumerate(AB_COLUMNS):
+            i18n.set_text(self.ab_table, _k, slot=f"header:{_i}")
         self.ab_table.verticalHeader().setVisible(False)
         self.ab_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.ab_table.setAlternatingRowColors(True)
@@ -1342,16 +1336,17 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             kind = rows[0]["xkind"]
             bj = bool(rows[0].get("bj"))
             donly = bool(rows[0].get("date_only"))
-            self.ab_info.setText(i18n.t(
-                f"A = {_fmt_ab_x(a.ab_a, kind, bj, donly)}    B = {_fmt_ab_x(a.ab_b, kind, bj, donly)}"
-                f"    间隔 {_fmt_ab_span(abs(a.ab_b - a.ab_a), kind)}"
-                f"    {len(rows)} 条曲线"
-            ))
+            self.ab_info.setText(i18n.tr(
+                "ab.info",
+                a=_fmt_ab_x(a.ab_a, kind, bj, donly),
+                b=_fmt_ab_x(a.ab_b, kind, bj, donly),
+                span=_fmt_ab_span(abs(a.ab_b - a.ab_a), kind),
+                n=len(rows)))
             if not self.act_bottom.isChecked() and not self._bottom_hidden_by_user:
                 self.act_bottom.setChecked(True)
             self._sync_truth_ui(a)
         elif not rows:
-            self.ab_info.setText("开启绘图区头部的「AB 分析」后，这里给出区间统计")
+            self.ab_info.setText(i18n.tr("ab.hint"))
 
     def _hide_bottom_panel(self) -> None:
         """无游标时收起底栏（不记成"用户手动关的"，下次开 A-B 还会自动弹）。"""
@@ -1373,7 +1368,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             return
         n = len([k for k, v in area.truth_modes.items() if v and v[0] != "none"])
         total = len(area.ab_curve_list())
-        self.truth_info.setText(i18n.t(f"{n}/{total} 条设了真值") if total else "")
+        self.truth_info.setText(i18n.tr("ab.truth_count", n=n, total=total) if total else "")
 
     def _open_truth_dialog(self) -> None:
         """每条曲线各自的真值。"""
@@ -1382,7 +1377,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             return
         curves = a.ab_curve_list()
         if not curves:
-            self._flash("先画曲线、打开 AB 分析，再设真值", 5000)
+            self._flash(i18n.tr("ab.plot_first"), 5000)
             return
         dlg = TruthDialog(curves, a.filter_columns(), a.truth_modes, self)
         if dlg.exec() != QDialog.Accepted:
@@ -1460,10 +1455,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def _build_area_menu(self, area: PlotArea) -> QMenu:
         """下拉框上的右键菜单：改名挪到这儿（原来靠双击 tab）。"""
         m = QMenu(self)
-        m.addAction("重命名本绘图区…",
+        m.addAction(i18n.tr("area.rename"),
                     lambda: self._rename_area(self.tabs.indexOf(area)))
-        m.addAction("新建绘图区", lambda: self.add_area())
-        act = m.addAction("关闭本绘图区",
+        m.addAction(i18n.tr("area.add"), lambda: self.add_area())
+        act = m.addAction(i18n.tr("area.close_short"),
                           lambda: self._close_area(self.tabs.indexOf(area)))
         act.setEnabled(self.tabs.count() > 1)
         return m
@@ -1472,7 +1467,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         """把某个子图（含勾选、横轴、样式、数据范围、筛选、游标、3D）复制成新绘图区。"""
         # 源绘图区要按子图去找：调用时当前页未必是它（比如刚看过频谱页）
         src = getattr(sp, "owner_area", None) or self.area()
-        area = self.add_area(f"{sp.display_name()} 放大", 1, 1)
+        area = self.add_area(sp.display_name() + i18n.tr("area.zoom_suffix"), 1, 1)
         area.set_layout(1, 1, confirm=False)
         new_sp = area.subplots[0]
         new_sp.set_style(replace(sp.pstyle))
@@ -1500,13 +1495,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             area.set_ab(src.ab_a, src.ab_b)
         area.set_active(new_sp)
         self.tabs.setCurrentWidget(area)
-        self._flash(f"已复制到新绘图区：{area.area_name}", 5000)
+        self._flash(i18n.tr("area.copied", name=area.area_name), 5000)
         return area
 
     def _close_area(self, idx: int) -> None:
         self._record_undo()
         if self.tabs.count() <= 1:
-            self._flash("至少保留一个绘图区", 4000)
+            self._flash(i18n.tr("area.keep_one"), 4000)
             return
         w = self.tabs.widget(idx)
         self.tabs.removeTab(idx)
@@ -1525,14 +1520,16 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             a._emit_ab_stats()
         else:
             self._fill_ab_table([])
-            self.ab_info.setText("开启绘图区头部的「AB 分析」后，这里给出区间统计")
+            self.ab_info.setText(i18n.tr("ab.hint"))
 
     def _rename_area(self, idx: int) -> None:
         """改名入口：头部下拉的右键菜单。名字会进导出文件名。"""
         w = self.tabs.widget(idx)
         if not isinstance(w, PlotArea):
             return
-        text, ok = QInputDialog.getText(self, "重命名绘图区", "名称：", text=w.area_name)
+        text, ok = QInputDialog.getText(
+            self, i18n.tr("area.rename_title"), i18n.tr("area.name_prompt"),
+            text=w.area_name)
         if ok and text.strip():
             w.area_name = text.strip()
             self.tabs.setTabText(idx, w.area_name)
@@ -1586,16 +1583,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             for ar in self.areas():
                 ar.apply_style(style)
         if dense:
-            self._flash(
-                f"当前视野约 {total:,} 个点，超过标记上限 {MARK_POINT_MAX:,}，"
-                f"这一屏先不画标记（放大后自动恢复）",
-                9000,
-            )
+            self._flash(i18n.tr("hint.style.mark_over_legacy", n=f"{total:,}",
+                                max=f"{MARK_POINT_MAX:,}"), 9000)
             return
-        self._flash(
-            f"样式已更新（{ {'sub':'当前子图','area':'整个绘图区','all':'所有绘图区'}[scope] }）",
-            5000,
-        )
+        self._flash(i18n.tr("style.updated", scope=i18n.tr(f"scope.{scope}")), 5000)
 
     def _autoscale_active(self) -> None:
         sp = self.subplot()
@@ -1608,7 +1599,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         if not path:
             return False
         if not os.path.isdir(path):
-            self._flash(f"目录不存在：{path}", 8000)
+            self._flash(i18n.tr("status.dir_missing", path=path), 8000)
             self.path_edit.setText(self._workdir)
             return False
         self._workdir = os.path.normpath(path)
@@ -1633,7 +1624,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             with os.scandir(self._workdir) as it:
                 entries = list(it)
         except OSError as exc:
-            self._flash(f"读目录失败：{exc}", 8000)
+            self._flash(i18n.tr("status.dir_read_fail", exc=exc), 8000)
             return
 
         dirs: list[str] = []
@@ -1659,7 +1650,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             it.setIcon(0, _glyph_icon("folder", 15))
             it.setData(0, Qt.UserRole, p)
             it.setData(0, Qt.UserRole + 1, "dir")
-            it.setToolTip(0, f"{name}\n{p}\n双击进入该目录")
+            it.setToolTip(0, f"{name}\n{p}" + i18n.tr("tree.enter_dir"))
             self.file_tree.addTopLevelItem(it)
 
         for name, size, mtime in files:
@@ -1676,11 +1667,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                                       FG_MUTED if ok else FG_FAINT))
             it.setData(0, Qt.UserRole, p)
             it.setData(0, Qt.UserRole + 1, "data" if ok else "other")
-            tip = f"{name}\n{p}\n修改时间：{_full_mtime(mtime)}"
+            tip = f"{name}\n{p}" + i18n.tr("tree.modified_tip", time=_full_mtime(mtime))
             if not ok:
-                tip += "\n不是数据文件，双击不载入"
+                tip += i18n.tr("tree.not_data")
             elif is_loaded:
-                tip += "\n已载入"
+                tip += i18n.tr("tree.loaded")
             it.setToolTip(0, tip)
             it.setToolTip(2, _full_mtime(mtime))
             if not ok:
@@ -1701,16 +1692,16 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self.file_tree.addTopLevelItem(it)
 
         if not dirs and not files:
-            self._flash(f"{self._workdir} 是空目录", 4000)
+            self._flash(i18n.tr("tree.empty_dir", path=self._workdir), 4000)
         elif not n_data and not dirs:
-            self._flash(f"{self._workdir} 下没有可载入的数据文件（"
-                        + "/".join(x.lstrip(".") for x in DATA_EXTS) + "）", 6000)
+            self._flash(i18n.tr("tree.no_data_files", path=self._workdir,
+                                exts="/".join(x.lstrip(".") for x in DATA_EXTS)), 6000)
 
     def _on_path_enter(self) -> None:
         self.set_workdir(self.path_edit.text())
 
     def _browse_dir(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "选择工作目录", self._workdir)
+        d = QFileDialog.getExistingDirectory(self, i18n.tr("dlg.pick_workdir"), self._workdir)
         if d:
             self.set_workdir(d)
 
@@ -1730,10 +1721,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             if p:
                 paths.append(p)
         if not paths:
-            self._flash("选中项里没有可载入的数据文件", 5000)
+            self._flash(i18n.tr("status.no_selected_data"), 5000)
             return
         if skipped:
-            self._flash(f"已跳过 {skipped} 个文件夹/非数据文件", 3000)
+            self._flash(i18n.tr("status.skipped_n", n=skipped), 3000)
         self.load_paths(paths)
 
     def _open_file_item(self, item: QTreeWidgetItem, _col: int = 0) -> None:
@@ -1746,8 +1737,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         elif kind == "data":
             self.load_paths([path])
         else:
-            self._flash(f"{os.path.basename(path)}：不是数据文件，"
-                        f"只支持 " + "/".join(x.lstrip(".") for x in DATA_EXTS), 6000)
+            self._flash(i18n.tr("err.not_data_support", name=os.path.basename(path),
+                                exts="/".join(x.lstrip(".") for x in DATA_EXTS)), 6000)
 
     # -- 文件区右键 ----------------------------------------------------
     def _on_file_menu(self, pos) -> None:
@@ -1759,9 +1750,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         it = self.file_tree.itemAt(pos)
         if it is not None and it.data(0, Qt.UserRole + 1) == "dir":
             p = it.data(0, Qt.UserRole)
-            m.addAction("打开此文件夹", lambda: self._reveal_path(p))
+            m.addAction(i18n.tr("menu.open_folder"), lambda: self._reveal_path(p))
             m.addSeparator()
-        m.addAction("在资源管理器中打开工作目录",
+        m.addAction(i18n.tr("menu.open_workdir"),
                     lambda: self._reveal_path(self._workdir))
         return m
 
@@ -1769,7 +1760,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         try:
             os.startfile(path)          # Windows
         except OSError as exc:
-            self._flash(f"打开失败：{exc}", 8000)
+            self._flash(i18n.tr("err.open_failed", exc=exc), 8000)
 
     def _select_file_in_tree(self, path: str) -> None:
         target = os.path.normcase(os.path.abspath(path))
@@ -1812,7 +1803,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             if had_wait:
                 QApplication.setOverrideCursor(Qt.WaitCursor)
         if not sel:
-            self._flash(f"{os.path.basename(path)}：没有选择任何列，已跳过", 6000)
+            self._flash(i18n.tr("status.cols_none", name=os.path.basename(path)), 6000)
             return False, None
         return True, sel
 
@@ -1837,7 +1828,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     remembered = keeps.get(pkey)
                     go_on, keep = self._choose_columns(p, hdr, remembered=remembered)
                     if not go_on:
-                        failed.append(f"{os.path.basename(p)}：已取消列选择")
+                        failed.append(i18n.tr("status.cols_cancel", name=os.path.basename(p)))
                         continue
                     g = load_group(p, self._next_uid(), keep)
                     if keep is not None:
@@ -1876,13 +1867,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             QTimer.singleShot(0, self._autoscale_active)
             n = sum(len(s) for g in self._groups for s in g.series)
             self._mark_dirty()
-            self._flash(
-                f"已载入 {ok} 个文件，工作区共 {len(self._groups)} 组 / "
-                f"{_fmt_count(n)} 点，默认全不选",
-                9000,
-            )
+            self._flash(i18n.tr("status.loaded_n", ok=ok, groups=len(self._groups),
+                                points=_fmt_count(n)), 9000)
         if failed:
-            self._flash("载入失败：" + "；".join(failed[:2]), 12000)
+            self._flash(i18n.tr("status.load_failed", msg="；".join(failed[:2])), 12000)
         if not self._groups:
             self.setWindowTitle(APP_TITLE)
 
@@ -1893,7 +1881,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def reload_group(self, g: Group | None) -> None:
         """重新读同一文件：保留颜色/线型、可见曲线、派生/处理定义。"""
         if g is None or not os.path.exists(g.path):
-            self._flash("数据文件不存在，无法重新载入", 6000)
+            self._flash(i18n.tr("err.data_missing_reload"), 6000)
             return
         keep = {n for n in g.header if n}
         old_style = {s.name: (s.color, s.lstyle, s.mark, s.xsel, s.legend)
@@ -1903,7 +1891,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         try:
             ng = load_group(g.path, g.uid, keep)
         except (ValueError, OSError) as exc:
-            self._flash(f"重新载入失败：{exc}", 8000)
+            self._flash(i18n.tr("err.reload_failed", exc=exc), 8000)
             return
         for s in ng.series:
             if s.name in old_style:
@@ -1922,7 +1910,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._rebuild_tree()
         self._refresh_files()
         self._mark_dirty()
-        self._flash(f"已重新载入：{os.path.basename(g.path)}", 6000)
+        self._flash(i18n.tr("status.reloaded", name=os.path.basename(g.path)), 6000)
 
     def relocate_data(self, folder: str | None = None) -> int:
         """把工作区里缺失的数据文件按文件名重定位到新目录。"""
@@ -1930,7 +1918,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             return 0
         if folder is None:
             folder = QFileDialog.getExistingDirectory(
-                self, "数据目录", os.path.dirname(self._groups[0].path))
+                self, i18n.tr("dlg.data_dir"), os.path.dirname(self._groups[0].path))
         if not folder or not os.path.isdir(folder):
             return 0
         found = 0
@@ -1947,15 +1935,15 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self._rebuild_tree()
             self._refresh_files()
             self._mark_dirty()
-            self._flash(f"已重定位 {found} 个数据文件", 6000)
+            self._flash(i18n.tr("status.relocated_n", n=found), 6000)
         else:
-            self._flash("在所选目录里没有找到同名文件", 6000)
+            self._flash(i18n.tr("status.relocate_none"), 6000)
         return found
 
     def _append_derived(self, g: Group, name: str, expr: str) -> str:
         """算表达式并追加成新列（不刷新 UI，供载入工程/重载文件用）。"""
         arr = _eval_derived(g, expr)
-        base = (name or "").strip() or f"派生{len(g.header) + 1}"
+        base = (name or "").strip() or i18n.tr("name.derived", n=len(g.header) + 1)
         base = re.sub(r"\s+", " ", base)
         uniq, k = base, 2
         while uniq in g.header:
@@ -1977,7 +1965,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         """从 UI 新建自定义数据：重算工作区/树，并默认画到当前子图。"""
         self._record_undo()
         if g is None:
-            raise ValueError("没有可用的数据组")
+            raise ValueError(i18n.tr("err.no_data_group"))
         col = self._append_derived(g, name, expr)
         for a in self.areas():
             a.set_groups(self._groups)
@@ -1989,7 +1977,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             sp.visible.add(key)
             sp.refresh()
         self._mark_dirty()
-        self._flash(f"已添加自定义数据：{col}", 6000)
+        self._flash(i18n.tr("status.derived_added", name=col), 6000)
         return key
 
     def _append_processed_group(self, src: Group, col: int, name: str,
@@ -2049,7 +2037,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         if activate and sp is not None:
             sp.visible.add(g.series[0].key)
             sp.refresh()
-        self._flash(f"已生成处理曲线：{g.series[0].name}", 6000)
+        self._flash(i18n.tr("status.processed_added", name=g.series[0].name), 6000)
         return g
 
     def _apply_processed(self, data: dict) -> None:
@@ -2072,7 +2060,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
     def open_derived_dialog(self, group: Group | None = None) -> None:
         if not self._groups:
-            self._flash("先载入数据再建自定义数据", 5000)
+            self._flash(i18n.tr("status.load_first_derived"), 5000)
             return
         if group is None:
             a = self.area()
@@ -2091,7 +2079,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self.add_derived_column(g, dlg.name_edit.text(),
                                     dlg.expr_edit.text())
         except ValueError as exc:
-            QMessageBox.warning(self, "自定义数据", str(exc))
+            QMessageBox.warning(self, i18n.tr("dlg.derived.window"), str(exc))
 
     def _apply_derived_exprs(self, data: dict) -> None:
         recs = data.get("derived_exprs") or []
@@ -2113,8 +2101,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
     def open_csv(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "打开数据文件（可多选）", self._workdir,
-            "数据文件 (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm);;所有文件 (*)"
+            self, i18n.tr("dlg.open_data"), self._workdir,
+            i18n.tr("file.filter.data")
         )
         if not paths:
             return
@@ -2123,7 +2111,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         if os.path.normpath(d) != self._workdir:
             self.set_workdir(d)
         self._select_file_in_tree(paths[-1])
-        self.setWindowTitle(f"{APP_NAME} — {len(self._groups)} 组数据")
+        self.setWindowTitle(i18n.tr("status.title_groups", name=APP_NAME, n=len(self._groups)))
 
     # -- 剪贴板 --------------------------------------------------------
     # -- 状态栏 --------------------------------------------------------
@@ -2164,7 +2152,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         parts = [f"{k} {_fmt_value(v)}" for k, v in values.items()]
         tail = "    " + "    ".join(parts)
         if len(parts) > 6:
-            tail = "    " + "    ".join(parts[:6]) + f"    …共 {len(parts)} 条"
+            tail = "    " + "    ".join(parts[:6]) + i18n.tr("status.readout_more", n=len(parts))
         # 多子图时标一下读数来自哪一格，免得看串
         owner = getattr(canvas, "owner_sub", None)
         who = f"{owner.display_name()}  " if owner is not None else ""
@@ -2202,22 +2190,22 @@ def main(argv: list[str] | None = None) -> int:
         pass
     i18n.init_from_settings()          # 早于 argparse：--help 也跟随语言
     ap = argparse.ArgumentParser(
-        description=i18n.t(f"{APP_NAME} {APP_VERSION} — 通用曲线查看器"))
-    ap.add_argument("--csv", action="append", metavar=i18n.t("文件"),
-                    help=i18n.t("载入数据文件（csv/txt/tsv/dat/xlsx），可重复给出多个"))
-    ap.add_argument("--x", dest="x_col", help=i18n.t("指定 X 轴列名；none 表示用序号"))
-    ap.add_argument("--columns", help=i18n.t("只画这些列，逗号分隔（列名）"))
-    ap.add_argument("--select", help=i18n.t("载入后自动勾选这些列（逗号分隔）"))
-    ap.add_argument("--rows", type=int, default=1, help=i18n.t("子图行数（默认 1）"))
-    ap.add_argument("--cols", type=int, default=1, help=i18n.t("子图列数（默认 1）"))
-    ap.add_argument("--keep-constant", action="store_true", help=i18n.t("保留全零/常量列"))
-    ap.add_argument("--list-columns", action="store_true", help=i18n.t("列出 CSV 的列名后退出"))
-    ap.add_argument("--workdir", help=i18n.t("启动时的工作目录"))
+        description=i18n.tr("cli.description", name=APP_NAME, version=APP_VERSION))
+    ap.add_argument("--csv", action="append", metavar=i18n.tr("arg.csv.metavar"),
+                    help=i18n.tr("arg.csv.help"))
+    ap.add_argument("--x", dest="x_col", help=i18n.tr("arg.x.help"))
+    ap.add_argument("--columns", help=i18n.tr("arg.columns.help"))
+    ap.add_argument("--select", help=i18n.tr("arg.select.help"))
+    ap.add_argument("--rows", type=int, default=1, help=i18n.tr("arg.rows.help"))
+    ap.add_argument("--cols", type=int, default=1, help=i18n.tr("arg.cols.help"))
+    ap.add_argument("--keep-constant", action="store_true", help=i18n.tr("arg.keep.help"))
+    ap.add_argument("--list-columns", action="store_true", help=i18n.tr("arg.list.help"))
+    ap.add_argument("--workdir", help=i18n.tr("arg.workdir.help"))
     args = ap.parse_args(argv)
 
     if args.list_columns:
         if not args.csv:
-            ap.error("--list-columns 需要同时给 --csv")
+            ap.error(i18n.tr("cli.list_needs_csv"))
         for i, name in enumerate(available_columns(args.csv[0])):
             print(f"{i:3d}  {name}")
         return 0
@@ -2245,7 +2233,7 @@ def main(argv: list[str] | None = None) -> int:
             groups = [load_group(p, win._next_uid()) for p in args.csv]
         except (ValueError, OSError) as exc:
             # 命令行场景不该甩一屏 traceback
-            print(f"错误：{exc}", file=sys.stderr)
+            print(i18n.tr("cli.error", msg=exc), file=sys.stderr)
             return 2
         win._groups = groups
         win._retag_groups()
@@ -2255,19 +2243,18 @@ def main(argv: list[str] | None = None) -> int:
         # 却看着一张按别的列画的图做判断 —— 这类错最难发现。
         if args.x_col:
             want = args.x_col.strip()
-            if want.lower() in ("none", "index", "序号"):
+            if want.lower() in ("none", "index", i18n.tr("cli.index_word")):
                 for g in win._groups:
                     g.x_idx = None
             else:
                 all_names = [n for g in win._groups for _, n in g.x_any]
                 hits = [g for g in win._groups if any(n == want for _, n in g.x_any)]
                 if not hits:
-                    print(f"错误：没有名为 {want!r} 的列，无法作为 X 轴", file=sys.stderr)
+                    print(i18n.tr("cli.no_column_x", want=want), file=sys.stderr)
                     near = difflib.get_close_matches(want, all_names, n=6, cutoff=0.5)
                     if near:
-                        print(f"  相近的列：{', '.join(near)}", file=sys.stderr)
-                    print("  用 --list-columns 查看全部列名；用 --x none 改用序号",
-                          file=sys.stderr)
+                        print(i18n.tr("cli.near_cols", names=", ".join(near)), file=sys.stderr)
+                    print(i18n.tr("cli.list_hint"), file=sys.stderr)
                     return 2
                 for g in win._groups:
                     if any(n == want for _, n in g.x_any):
@@ -2284,9 +2271,9 @@ def main(argv: list[str] | None = None) -> int:
                 for g in win._groups:
                     g.series = [s for s in g.series if s.name.lower() in keep]
                 if missing:
-                    print(f"警告：这些列不存在，已忽略：{', '.join(missing)}", file=sys.stderr)
+                    print(i18n.tr("cli.warn_missing", names=", ".join(missing)), file=sys.stderr)
                 if not any(g.series for g in win._groups):
-                    print("错误：--columns 没有匹配到任何列", file=sys.stderr)
+                    print(i18n.tr("cli.err_columns_none"), file=sys.stderr)
                     return 2
 
         for a in win.areas():
@@ -2298,8 +2285,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.select:
             names = {c.strip().lower() for c in args.select.split(",") if c.strip()}
             if names and win.select_columns(names) == 0:
-                print(f"警告：--select 没有匹配到任何列：{', '.join(sorted(names))}",
-                      file=sys.stderr)
+                print(i18n.tr("cli.warn_select_none",
+                              names=", ".join(sorted(names))), file=sys.stderr)
 
     # 数据载入会重建文件树/底栏表/工具条等控件；这些新建文本必须在载入之后再
     # 重译一遍，否则英文偏好下截图里会残留中文表头/按钮。源码关键处已用 t()，

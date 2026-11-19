@@ -7812,6 +7812,61 @@ finally:
     i18n.set_lang(_orig_lang86)
     _w86.deleteLater()
 
+print("\n=== 87. i18n P3-3：curveview 裸中文清零 ===")
+_orig_lang87 = i18n.LANG
+try:
+    import ast as _ast87
+    _f87 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "curveview.py")
+    _src87 = open(_f87, encoding="utf-8").read()
+    _tree87 = _ast87.parse(_src87)
+    _docs87 = set()
+    for _n in _ast87.walk(_tree87):
+        if isinstance(_n, (_ast87.Module, _ast87.FunctionDef,
+                           _ast87.AsyncFunctionDef, _ast87.ClassDef)) and _n.body:
+            _d = _n.body[0]
+            if (isinstance(_d, _ast87.Expr)
+                    and isinstance(_d.value, _ast87.Constant)
+                    and isinstance(_d.value.value, str)):
+                _docs87.add(id(_d.value))
+    _left87 = [_n.value[:24] for _n in _ast87.walk(_tree87)
+               if isinstance(_n, _ast87.Constant)
+               and isinstance(_n.value, str) and id(_n) not in _docs87
+               and any("\u4e00" <= c <= "\u9fff" for c in _n.value)]
+    check("curveview 里已无裸中文字面量（docstring 除外）",
+          not _left87, str(_left87[:4]))
+
+    # 所有字面量 key 都必须真的在词表里：防止 tr("xxx") 拼错后只在
+    # 某个冷门路径上才显示 key。
+    _used87 = set()
+    for _n in _ast87.walk(_tree87):
+        if not isinstance(_n, _ast87.Call):
+            continue
+        _fn = _n.func
+        if not (isinstance(_fn, _ast87.Attribute)
+                and isinstance(_fn.value, _ast87.Name)
+                and _fn.value.id == "i18n"
+                and _fn.attr in ("tr", "set_text")):
+            continue
+        if _n.args and isinstance(_n.args[0], _ast87.Constant) \
+                and isinstance(_n.args[0].value, str):
+            _used87.add(_n.args[0].value)
+    _miss87 = sorted(k for k in _used87 if k not in cvstrings.TEXT)
+    check("curveview 里引用的字面量 key 都在词表", not _miss87,
+          str(_miss87[:8]))
+    check("词表结构健康（双语/占位符/命名）", not cvstrings.problems(),
+          str(cvstrings.problems()[:4]))
+
+    i18n.LANG = "en"
+    check("主窗口状态文案有英文 key",
+          i18n.tr("main.status.undone") == "Undone"
+          and i18n.tr("ab.truth_count", n=1, total=2)
+          == "1/2 curves have references", "")
+    i18n.LANG = "zh"
+    check("同一 key 可切回中文",
+          i18n.tr("main.status.undone") == "已撤销", "")
+finally:
+    i18n.LANG = _orig_lang87
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
