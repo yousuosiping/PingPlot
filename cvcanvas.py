@@ -1057,7 +1057,8 @@ class PlotCanvas(pg.PlotWidget):
         # ViewBox 自带的 border 以边界为中线，贴不准轴线，关掉
         self._plot.vb.border = None
         self._plot.vb.borderRect.setPen(pg.mkPen(None))
-        pen = pg.mkPen(GRID, width=1)
+        # 方框与坐标轴同粗：都用 _rel_lw()，避免线宽随子图变化时两者不一致
+        pen = pg.mkPen(GRID, width=max(1.0, self._rel_lw()))
         self._box.set_frame_pen(pen if self._style.box else pg.mkPen(None))
 
     def _visible_items(self) -> list[tuple[str, pg.PlotDataItem]]:

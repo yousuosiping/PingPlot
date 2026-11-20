@@ -1624,6 +1624,17 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         loaded = {os.path.normcase(os.path.abspath(g.path)) for g in self._groups}
         n_data = 0
 
+        # 上层文件夹入口：双击返回父目录。只在确实有父级时显示（盘符根不显示）。
+        _parent = os.path.dirname(self._workdir.rstrip("\\/"))
+        if _parent and _parent != self._workdir.rstrip("\\/"):
+            up = QTreeWidgetItem([i18n.tr("tree.parent_dir"), "", ""])
+            up.setIcon(0, _glyph_icon("up", 15))
+            up.setData(0, Qt.UserRole, _parent)
+            up.setData(0, Qt.UserRole + 1, "up")
+            up.setToolTip(0, i18n.tr("tree.parent_dir_tip", path=_parent))
+            up.setForeground(0, QBrush(QColor(FG_MUTED)))
+            self.file_tree.addTopLevelItem(up)
+
         for name in dirs:
             p = os.path.join(self._workdir, name)
             it = QTreeWidgetItem([name, "", ""])
@@ -1712,7 +1723,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         if not path:
             return
         kind = item.data(0, Qt.UserRole + 1)
-        if kind == "dir":
+        if kind == "up":
+            self._go_up()
+        elif kind == "dir":
             self.set_workdir(path)
         elif kind == "data":
             self.load_paths([path])

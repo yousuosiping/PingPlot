@@ -1383,10 +1383,10 @@ class SubPlot(QFrame):
         kind, label = self.x_axis_meta()
         self.canvas.set_x_axis(kind, label, self.x_date_only())
         axis_changed = (self.canvas._xkind, self.canvas._xlabel) != old_axis
-        multi = len(self._groups) > 1
         alive: set[str] = set()
         # 这份数据的统一横轴动过：所有"跟随自动"的曲线必须重切（签名里带上它）
         xgen = {id(g): getattr(g, "x_col", X_AUTO) for g in self._groups}
+        multi = len(self._groups) > 1
         feeds: list[tuple] = []
         for g in self._groups:
             tag = (g.tag or g.short) if multi else ""
@@ -3180,9 +3180,13 @@ class PlotArea(QWidget):
             self._notify(i18n.tr("spec.no_curves"))
             return
         opt = options or SpectrumOptions()
-        lo = hi = None
-        if self.ab_on:
+        # 频谱永远只分析 A-B 游标区间（用户约定）。A-B 没开时游标位置可能还是
+        # 初始的 0/1，不能直接拿来裁数据；按当前视野取 20%/80% 作谱区间，
+        # 但不改游标状态——只是给频谱一个合理窗口，界面上看不到 A-B 竖线。
+        if self.ab_on and np.isfinite(self.ab_a) and np.isfinite(self.ab_b):
             lo, hi = min(self.ab_a, self.ab_b), max(self.ab_a, self.ab_b)
+        else:
+            lo, hi = self._default_ab(sp)
         kind, xlabel = sp.x_axis_meta()
         if kind == "time" or _timeish(xlabel):
             # SysTime/t 这类以秒为单位的数值轴，频率就是 Hz
@@ -3271,8 +3275,7 @@ class PlotArea(QWidget):
             s2.visible = {s.key for g in groups for s in g.series}
             s2.refresh()
             s2.autoscale()
-        span_note = i18n.tr("spec.span_ab" if lo is not None
-                            else "spec.span_all")
+        span_note = i18n.tr("spec.span_ab" if self.ab_on else "spec.span_view")
         seg_note = (i18n.tr("spec.seg_note", n=opt.segments)
                     if opt.segments > 1 else "")
         self._notify(i18n.tr("spec.done", n=len(groups),

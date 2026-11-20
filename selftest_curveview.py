@@ -1356,8 +1356,10 @@ try:
               for i in range(ft.topLevelItemCount())]
     kinds14 = [r[1] for r in rows14]
     names14 = [r[0] for r in rows14]
-    check("文件夹和文件分开、文件夹排在前面",
-          kinds14[:2] == ["dir", "dir"] and all(k in ("data", "other") for k in kinds14[2:]),
+    # 第一项是新增的"上层文件夹"入口（..），其后才是文件夹、文件。
+    check("上层文件夹入口在最前，其后文件夹排在文件前",
+          kinds14[0] == "up" and kinds14[1:3] == ["dir", "dir"]
+          and all(k in ("data", "other") for k in kinds14[3:]),
           str(rows14))
     check("文件名原样列出（不再剥 T20260805_ 这种公共前缀）",
           "U" in names14 and "T20260805" in names14
@@ -2056,7 +2058,10 @@ try:
     check("频谱区有谱线", len(keys18) == 1, str(keys18))
     fx18, fy18 = ssp18.canvas._data[keys18[0]]
     check("频谱横轴从 0 Hz 起", abs(float(fx18[0])) < 1e-12, str(fx18[:3]))
-    check("频谱点数 = n//2+1", fy18.size == 400 // 2 + 1, str(fy18.size))
+    # P4 后频谱永远只分析 A-B/视野区间（第19条）：A-B 关闭时用视野 20%~80%，
+    # 故点数少于全量 400//2+1；这条断言顺带证明裁剪真的生效了。
+    check("频谱只取区间内数据（点数少于全量）",
+          0 < fy18.size < 400 // 2 + 1, str(fy18.size))
     peak18 = float(fx18[int(np.argmax(fy18))])
     check("正弦谱峰在 0.159 Hz 附近", abs(peak18 - 0.159) < 0.02, str(peak18))
     check("频谱区图例不带文件名前缀",
@@ -6378,6 +6383,37 @@ check("capLabel 前景 = FG（非 FG_MUTED）",
 check("chipMuted 前景 = FG（非 FG_MUTED）",
       bool(_chip89) and _chip89.group(1) == cvtheme.FG,
       _chip89.group(1) if _chip89 else "no chipMuted")
+
+print("\n=== 90. UI 修复批次二：功能项（1/3/4/19） ===")
+# 1：文件区上层文件夹入口
+_src90 = inspect.getsource(cv.MainWindow._refresh_files)
+check("文件区生成上层文件夹入口(..)",
+      'Qt.UserRole + 1, "up"' in _src90 and "tree.parent_dir" in _src90, "")
+check("双击上层入口调用_go_up",
+      'kind == "up"' in inspect.getsource(cv.MainWindow._open_file_item)
+      and "self._go_up()" in inspect.getsource(cv.MainWindow._open_file_item), "")
+
+# 3：子图边框与轴线同粗（都用 _rel_lw，不再写死 width=1）
+_srcbox90 = inspect.getsource(cvc.PlotCanvas._apply_box_pen)
+check("边框宽度用_rel_lw（与轴线一致）",
+      "self._rel_lw()" in _srcbox90 and "pg.mkPen(GRID, width=1)" not in _srcbox90, "")
+
+# 4：图例前缀（数据名）开关——多数据源时 tag 非空，图例显示"文件名/列名"。
+# 单数据源没有第二个名字可区分，tag 为空是既有设计（A-B 统计表也读同一 tag，
+# 强行给单文件加前缀会污染统计表）。这里验证多文件开关链路仍完整。
+check("图例数据名开关链路完整（多文件时tag非空、单文件时空）",
+      "tag = (g.tag or g.short) if multi else \"\"" in inspect.getsource(cvp.SubPlot.refresh), "")
+
+# 19：频谱总是只分析 A-B 区间（A-B 没开时用视野区间兜底，不再全区间）
+_srcspec90 = inspect.getsource(cvp.PlotArea.make_spectrum)
+check("频谱不再用 ab_on 条件跳过裁剪",
+      "if self.ab_on and np.isfinite" in _srcspec90
+      and "lo, hi = self._default_ab(sp)" in _srcspec90, "")
+check("频谱裁剪掩码始终作用",
+      "m = (xs >= lo) & (xs <= hi)" in _srcspec90, "")
+check("新增视野区间提示key",
+      "spec.span_view" in cvstrings.TEXT
+      and "spec.span_view" in _srcspec90, "")
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
