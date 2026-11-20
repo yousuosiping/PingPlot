@@ -1920,7 +1920,8 @@ class PlotCanvas(pg.PlotWidget):
             text = f"{tag} ({self._fmt_x_value(xv)}, {_fmt_value(yv, 2)})"
             size = max(7, int(round(self.eff_font_pt() - 2)))
             t = pg.TextItem(
-                html=f"<span style='font-size:{size}pt'>{text}</span>",
+                html=(f"<span style='font-family:{_css_family(self._style.font_family)}; "
+                      f"font-size:{size}pt'>{text}</span>"),
                 color=PLOT_FG,
                 anchor=(ax, ay),
                 fill=_label_brush(240),
@@ -1947,6 +1948,7 @@ class PlotCanvas(pg.PlotWidget):
         size = max(8, int(round(self.eff_font_pt() - 1)))
         # 文字色若在当前画布底上读不清（暗色主题里的近黑标注），自动换成前景色
         return (f"<span style='color:{_readable_ink(ann.color)}; "
+                f"font-family:{_css_family(self._style.font_family)}; "
                 f"font-size:{size}pt'>{label}</span>")
 
     def _make_ann_group(self, ann: Annotation):
