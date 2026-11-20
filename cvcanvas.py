@@ -1223,9 +1223,11 @@ class PlotCanvas(pg.PlotWidget):
         # family / size / bold / italic 这四个键（"font-family" 那种
         # CSS 键名放进去永远不渲染）；且 opts 改完必须重新 setText
         # 才会重建 HTML——只 setAttr 不 setText 是改不动显示的。
-        # LabelItem 的 family 只吃单个字符串，塞不进回退链；默认给宋体
-        # （中文列名 + 西文都有字形），显式字体时尊重用户选择。
-        fam = st.font_family or _CJK_FALLBACK
+        # family 用 CSS 回退链（"Arial", "SimSun"）：实测 pyqtgraph 的
+        # LabelItem.setText 会把逗号分隔的字体列表渲染成 font-family:'Arial','SimSun'，
+        # 中文列名由宋体兜底。此前按旧注释只给单个字体（默认宋体/显式无回退），
+        # 与刻度/轴标题/标注的 Arial+宋体链不一致——图例字体看着"不对"即此。
+        fam = _css_family(st.font_family)
         size_css = f"{max(7, self.eff_font_pt())}pt"
         for _sample, label in self._legend.items:
             label.setAttr("family", fam)

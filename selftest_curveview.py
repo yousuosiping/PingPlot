@@ -1630,12 +1630,12 @@ if leg16.items:
     lbl16 = leg16.items[0][1]
     # toHtml 会把样式规范化（font-weight:700、冒号后无空格），归一化后再比
     n16 = str(lbl16.item.toHtml()).replace(" ", "")
-    # 默认字体族现在是模块定义的宋体（中文回退），不再取 QApplication 系统字体
-    fam16 = sp16.canvas._style.font_family or cvc._CJK_FALLBACK
+    # 字体族必须是 Arial+宋体回退链（不再孤立单字体）：toHtml 里渲染成
+    # font-family:'Arial','SimSun'，两个字体名都在才算中文有兜底
     sz16 = f"{max(7, sp16.canvas.eff_font_pt())}pt"
     check("图例 HTML 真的应用了 family/bold/size",
           "font-weight:700" in n16 and f"font-size:{sz16}" in n16
-          and lbl16.opts.get("family") == fam16,   # family=默认字体时 toHtml 会省略，查 opts
+          and cvc._DEFAULT_FONT in n16 and cvc._CJK_FALLBACK in n16,
           n16[-160:])
     # 布局变小：有效字号变小，图例 HTML 必须跟着重建（旧 bug：签名用百分比不重建）
     a16.set_layout(2, 2, confirm=False)
@@ -6439,6 +6439,11 @@ check("默认字体族=Arial+宋体回退",
       str(_f0.families()))
 check("CSS字体族带中文回退",
       "SimSun" in cvc._css_family("") and "Arial" in cvc._css_family(""), "")
+# 图例/叠加层文字也须带 Arial+宋体回退链（此前是孤立单字体：默认宋体、
+# 显式无回退），实测 pyqtgraph LabelItem 能把逗号列表渲染成 font-family:'Arial','SimSun'
+check("图例字体族用CSS回退链",
+      "fam = _css_family(st.font_family)" in inspect.getsource(
+          cvc.PlotCanvas._refresh_legend), "")
 
 # 13：刻度间距随字号（不再是写死 3）
 _srccstyle = inspect.getsource(cvc.PlotCanvas.apply_style)
@@ -6463,6 +6468,9 @@ check("resize 后重排字号",
 # 5：极值标注用有效字号且尺寸变化会重标
 check("极值文字用 eff_font_pt",
       "self.eff_font_pt()" in inspect.getsource(cvc.PlotCanvas.mark_extremes), "")
+check("峰谷值/标注文字带字体族回退",
+      "_css_family" in inspect.getsource(cvc.PlotCanvas.mark_extremes)
+      and "_css_family" in inspect.getsource(cvc.PlotCanvas._ann_html), "")
 
 print("\n=== 92. UI 修复批次四：轴线宽与刻度（2/12/17） ===")
 # 2/12：轴线宽固定 1px，消除首帧粗、缩放才恢复的跳变
