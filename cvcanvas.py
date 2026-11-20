@@ -198,18 +198,22 @@ class _ArrowItem(pg.GraphicsObject):
         p.setPen(pg.mkPen(col, width=max(1, int(round(lw)))))
         # 线
         p.drawLine(QPointF(0.0, 0.0), QPointF(self.x, self.y))
-        # 箭头头：终点处两条短线，角度随方向；长度用像素换算到数据坐标
-        length = (self.x ** 2 + self.y ** 2) ** 0.5
-        if length <= 1e-12:
+        if (self.x ** 2 + self.y ** 2) <= 1e-24:
             return
-        ux, uy = self.x / length, self.y / length
-        # 头部沿像素各向同性：用 x/y 各自的数据比例，保证屏幕上对称
-        hl = self.head_px * dpx
-        hw = self.head_px * 0.42 * dpy
-        tipx, tipy = self.x, self.y
-        bx, by = tipx - hl * ux, tipy - hl * uy
-        p.drawLine(QPointF(tipx, tipy), QPointF(bx - hw * uy, by + hw * ux))
-        p.drawLine(QPointF(tipx, tipy), QPointF(bx + hw * uy, by - hw * ux))
+        # 箭头头：整支在屏幕像素空间里算好，再换回数据坐标。
+        # 早先沿数据坐标单位向量退缩、再用 x/y 各自的 dpx/dpy 张开：
+        # x 跨 1000 而 y 跨 2 时，竖直箭头的头会被拉成一根细针（截图问题）。
+        # 这里先把方向转成屏幕向量，头部长度/张角就都是像素各向同性的。
+        tip_sx, tip_sy = self.x / dpx, self.y / dpy
+        slen = math.hypot(tip_sx, tip_sy)
+        ux, uy = tip_sx / slen, tip_sy / slen
+        bx = tip_sx - self.head_px * ux
+        by = tip_sy - self.head_px * uy
+        hw = self.head_px * 0.42
+        for sign in (1, -1):
+            wx, wy = bx - sign * hw * uy, by + sign * hw * ux
+            p.drawLine(QPointF(self.x, self.y),
+                       QPointF(wx * dpx, wy * dpy))
 
 
 class FrameItem(QGraphicsItem):
@@ -2033,7 +2037,11 @@ class PlotCanvas(pg.PlotWidget):
             tx = xv - pad_x if left else xv + pad_x
             ty = yv - pad_y if low else yv + pad_y
             text = f"{tag} ({self._fmt_x_value(xv)}, {_fmt_value(yv, 2)})"
-            size = max(7, int(round(self.eff_font_pt() - 2)))
+            # 用未取整的 _base_font_pt 连续算：eff_font_pt 是 round 后的整数，
+            # 常见短边 300~600px 时 eff 只有 8/9，减 2 后全卡在 7pt 下限，
+            # 窗口缩放时字号几乎不变（用户反馈"看不到变化"）。这里保持严格
+            # 线性，拖动窗口即可看到字跟着涨；峰谷值比正文小 1pt。
+            size = round(max(7.0, self._base_font_pt() * self._style.font_size / 100.0 - 1.0), 1)
             t = pg.TextItem(
                 html=(f"<span style='font-family:{_css_family(self._style.font_family)}; "
                       f"font-size:{size}pt'>{text}</span>"),

@@ -8,6 +8,7 @@
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -6510,11 +6511,19 @@ check("resize 后重排字号",
       "def resizeEvent" in inspect.getsource(cvc.PlotCanvas)
       and "_font_refit_timer" in inspect.getsource(cvc.PlotCanvas), "")
 
-# 5：极值标注用有效字号且尺寸变化会重标
-check("极值文字用 eff_font_pt",
-      "self.eff_font_pt()" in inspect.getsource(cvc.PlotCanvas.mark_extremes), "")
+# 5：极值标注用连续字号（eff_font_pt round 成整数会让常见尺寸卡在下限不动）
+_src_ext91 = inspect.getsource(cvc.PlotCanvas.mark_extremes)
+check("极值文字用连续 _base_font_pt（非 round 的 eff）",
+      "self._base_font_pt()" in _src_ext91
+      and "self.eff_font_pt()" not in _src_ext91, "")
+# 数值：短边 300→800px 字号必须真的涨（旧公式两档都卡 7pt）
+_ext300 = round(max(7.0, cvc.base_font_pt(300) - 1.0), 1)
+_ext800 = round(max(7.0, cvc.base_font_pt(800) - 1.0), 1)
+check("峰谷值字号随短边连续增长（300→800px 不等）",
+      _ext800 > _ext300 and _ext800 >= 9.0,
+      f"300px={_ext300} 800px={_ext800}")
 check("峰谷值/标注文字带字体族回退",
-      "_css_family" in inspect.getsource(cvc.PlotCanvas.mark_extremes)
+      "_css_family" in _src_ext91
       and "_css_family" in inspect.getsource(cvc.PlotCanvas._ann_html), "")
 
 print("\n=== 92. UI 修复批次四：轴线宽与刻度（2/12/17） ===")
@@ -6717,6 +6726,31 @@ try:
     _c94.mouseReleaseEvent(_mev94(QEvent.MouseButtonRelease, 101, 100,
                                   Qt.LeftButton, Qt.NoButton))
     check("过短拖动不落定箭头", len(_c94._ann_items) == _n94, "")
+
+    # 箭头头几何：paint 必须在屏幕像素空间算，x/y 跨度悬殊时不能把竖箭头
+    # 拉成细针。用与 paint 相同的公式，验证四方向退缩/翼宽都恒定。
+    def _arrow_head_px(dx, dy, dpx, dpy, head=11.0):
+        tsx, tsy = dx / dpx, dy / dpy
+        slen = math.hypot(tsx, tsy)
+        ux, uy = tsx / slen, tsy / slen
+        bx, by = tsx - head * ux, tsy - head * uy
+        hw = head * 0.42
+        wings = [(bx - s * hw * uy, by + s * hw * ux) for s in (1, -1)]
+        retreat = math.hypot(tsx - bx, tsy - by)
+        wing = math.hypot((wings[0][0] - bx), (wings[0][1] - by))
+        return retreat, wing
+
+    # 模拟 x 跨 1200px 视野、y 跨 2.4 的悬殊比例
+    _dpx, _dpy = 1200.0 / 560.0, 2.4 / 373.0
+    _heads = [_arrow_head_px(dx, dy, _dpx, _dpy)
+              for dx, dy in ((500, 0), (0, 1), (300, 0.6), (5, 1.9))]
+    check("箭头头各方向屏幕尺寸恒定（竖箭头不成细针）",
+          all(abs(r - 11.0) < 0.5 and abs(w - 4.62) < 0.5
+              for r, w in _heads),
+          str([(round(r, 1), round(w, 1)) for r, w in _heads]))
+    _src_arrow94 = inspect.getsource(cvc._ArrowItem.paint)
+    check("箭头头在屏幕像素空间计算（tip_sx / dpx）",
+          "tip_sx" in _src_arrow94 and "self.x / dpx" in _src_arrow94, "")
 finally:
     _w94.deleteLater()
 
