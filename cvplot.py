@@ -2476,6 +2476,7 @@ class PlotArea(QWidget):
         self.ab_mode = mode
         self.ab_on = mode != "off"
         self._sync_ab_button()
+        self._sync_analysis_buttons()   # 频谱按钮随 A-B 开关置灰/放行
         if mode != "off":
             if was == "off":
                 # 非时间横轴上重开 A-B 别拿该轴的值去重设：A/B 是时间窗口，
@@ -3162,6 +3163,9 @@ class PlotArea(QWidget):
         return all(g.kind == "spectrum" for g in self._groups)
 
     def _ask_spectrum(self) -> None:
+        if not self.ab_on:
+            self._notify(i18n.tr("spec.need_ab"))
+            return
         sp = self.active or next(
             (s for s in self.subplots if s.canvas.visible_keys()), None)
         if sp is None or not sp.canvas.visible_keys():
@@ -3181,14 +3185,13 @@ class PlotArea(QWidget):
         if sp is None or not sp.canvas.visible_keys():
             self._notify(i18n.tr("spec.no_curves"))
             return
+        # 频谱必须先开 A-B 区间（用户约定）：没有区间就不许做，不再拿视野兜底。
+        # 游标位置初始是 0/1，没开时用它会把数据裁空；直接拒绝更明确。
+        if not self.ab_on or not (np.isfinite(self.ab_a) and np.isfinite(self.ab_b)):
+            self._notify(i18n.tr("spec.need_ab"))
+            return
         opt = options or SpectrumOptions()
-        # 频谱永远只分析 A-B 游标区间（用户约定）。A-B 没开时游标位置可能还是
-        # 初始的 0/1，不能直接拿来裁数据；按当前视野取 20%/80% 作谱区间，
-        # 但不改游标状态——只是给频谱一个合理窗口，界面上看不到 A-B 竖线。
-        if self.ab_on and np.isfinite(self.ab_a) and np.isfinite(self.ab_b):
-            lo, hi = min(self.ab_a, self.ab_b), max(self.ab_a, self.ab_b)
-        else:
-            lo, hi = self._default_ab(sp)
+        lo, hi = min(self.ab_a, self.ab_b), max(self.ab_a, self.ab_b)
         kind, xlabel = sp.x_axis_meta()
         if kind == "time" or _timeish(xlabel):
             # SysTime/t 这类以秒为单位的数值轴，频率就是 Hz
@@ -3277,7 +3280,7 @@ class PlotArea(QWidget):
             s2.visible = {s.key for g in groups for s in g.series}
             s2.refresh()
             s2.autoscale()
-        span_note = i18n.tr("spec.span_ab" if self.ab_on else "spec.span_view")
+        span_note = i18n.tr("spec.span_ab")
         seg_note = (i18n.tr("spec.seg_note", n=opt.segments)
                     if opt.segments > 1 else "")
         self._notify(i18n.tr("spec.done", n=len(groups),
@@ -3298,14 +3301,16 @@ class PlotArea(QWidget):
             self.sync_link_now()
 
     def _sync_analysis_buttons(self) -> None:
-        """频谱区里「频谱」按钮置灰：谱线不能再做一次谱。"""
+        """「频谱」按钮置灰：频谱区(谱线不能再做谱)或未开 A-B 区间(不许做谱)。"""
         spec = self.is_spectrum_area()
-        self.btn_spec.setEnabled(not spec)
-        # 用 set_text 而不是裸 setToolTip：按钮 tooltip 有两个状态，
-        # 但都要能跟着语言切换（绑定会覆盖 _build_header 里的默认 key）。
-        i18n.set_text(self.btn_spec,
-                      "spec.already_short" if spec else "area.spec_tip",
-                      slot="tooltip")
+        no_ab = not self.ab_on
+        self.btn_spec.setEnabled(not spec and not no_ab)
+        # 用 set_text 而不是裸 setToolTip：按钮 tooltip 有多个状态，
+        # 都要能跟着语言切换（绑定会覆盖 _build_header 里的默认 key）。
+        key = ("spec.already_short" if spec
+               else "spec.need_ab_short" if no_ab
+               else "area.spec_tip")
+        i18n.set_text(self.btn_spec, key, slot="tooltip")
 
     def _on_sub_changed(self) -> None:
         self.changed.emit()

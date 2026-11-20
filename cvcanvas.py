@@ -1034,12 +1034,15 @@ class PlotCanvas(pg.PlotWidget):
     def _nice_major(self, span: float, length_px: float) -> float:
         """按视野跨度与像素长度挑"好看"的主刻度间距（1/2/2.5/5 ×10^k）。
 
-        每刻度的最小间距随字号走：标签字号越大，数字越宽，固定 80px 会
-        让相邻刻度文字重叠（第17条）。按有效字号估算一格约 8 个字符宽。
+        每刻度最小间距随字号走：标签字号越大数字越宽，间距太小会重叠（第17条）。
+        下限 48px 兼顾小尺寸子图别太疏；大字号按约 5.5 倍字宽放大防重叠。
         """
         if not np.isfinite(span) or span <= 0 or length_px <= 0:
             return 0.0
-        min_gap = max(80.0, self.eff_font_pt() * 8.0)
+        # 下限 80→48px：解决小尺寸子图刻度过疏（300px 轴/默认字号原本只画 2 个
+        # 刻度）。系数同步 8→5.5：字号下限 6pt 时 eff*8=48，若保留 ×8 则下限
+        # 改动完全无效；5.5 让下限在常见字号真起作用，大字号仍随字号加大防重叠。
+        min_gap = max(48.0, self.eff_font_pt() * 5.5)
         target = max(2.0, length_px / min_gap)   # 每 min_gap 像素一个主刻度
         raw = span / target
         mag = 10.0 ** math.floor(math.log10(raw))
@@ -1095,9 +1098,17 @@ class PlotCanvas(pg.PlotWidget):
         if len(levels) >= 2:
             minor = [float(v) for v in levels[1][1]]
         elif levels:
-            step = float(levels[0][0]) / 5.0
-            first = np.ceil(lo / step) * step
-            minor = [float(v) for v in np.arange(first, hi + step * 0.5, step)]
+            # pyqtgraph 在某些跨度/小步长下返回的 spacing(None) 不可用；
+            # 退到用主刻度值表推步长，再拿不到就放弃次刻度（别让 float(None) 崩）
+            sp = levels[0][0]
+            if sp is None and len(major) >= 2:
+                sp = major[1] - major[0]
+            if sp is None or not np.isfinite(float(sp)) or float(sp) <= 0:
+                minor = []
+            else:
+                step = float(sp) / 5.0
+                first = np.ceil(lo / step) * step
+                minor = [float(v) for v in np.arange(first, hi + step * 0.5, step)]
         else:
             minor = []
         return major, minor

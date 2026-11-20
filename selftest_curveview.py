@@ -2049,6 +2049,7 @@ try:
     sp18.refresh()
     app.processEvents()
     n_area18 = len(w18.areas())
+    a18.set_ab_mode("two")            # 频谱必须先开 A-B（默认区间=视野 20%~80%）
     a18.make_spectrum()
     app.processEvents()
     check("频谱另开一个绘图区", len(w18.areas()) == n_area18 + 1,
@@ -2517,6 +2518,7 @@ try:
     # 8) 频谱区随工程还原
     a23.set_active(a23.subplots[0])
     before_areas = len(w23.areas())
+    a23.set_ab_mode("two")            # 频谱必须先开 A-B
     a23.make_spectrum()
     app.processEvents()
     check("先做一张频谱", len(w23.areas()) == before_areas + 1,
@@ -4512,6 +4514,7 @@ try:
     sp59.visible = {s.key for s in g59.series if s.name == "Alt"}
     sp59.refresh()
     before59 = len(w59.areas())
+    w59.area().set_ab_mode("two")     # 频谱必须先开 A-B
     w59.area().make_spectrum(cv.SpectrumOptions(
         window="hamming", detrend="mean", output="psd", segments=1))
     app.processEvents()
@@ -6408,16 +6411,58 @@ check("边框与轴线都固定1px（同粗）",
 check("图例数据名开关链路完整（多文件时tag非空、单文件时空）",
       "tag = (g.tag or g.short) if multi else \"\"" in inspect.getsource(cvp.SubPlot.refresh), "")
 
-# 19：频谱总是只分析 A-B 区间（A-B 没开时用视野区间兜底，不再全区间）
+# 19：频谱强制要求先开 A-B，只分析 A-B 区间（不再有视野兜底）
 _srcspec90 = inspect.getsource(cvp.PlotArea.make_spectrum)
-check("频谱不再用 ab_on 条件跳过裁剪",
-      "if self.ab_on and np.isfinite" in _srcspec90
-      and "lo, hi = self._default_ab(sp)" in _srcspec90, "")
-check("频谱裁剪掩码始终作用",
+_srcask90 = inspect.getsource(cvp.PlotArea._ask_spectrum)
+check("未开 A-B 时 make_spectrum 拒绝",
+      "if not self.ab_on or not (np.isfinite(self.ab_a)" in _srcspec90
+      and 'i18n.tr("spec.need_ab")' in _srcspec90, "")
+check("点按钮未开 A-B 也提示拒绝",
+      "if not self.ab_on:" in _srcask90
+      and 'i18n.tr("spec.need_ab")' in _srcask90, "")
+check("频谱裁剪用 A-B 且无视野兜底",
+      "lo, hi = min(self.ab_a, self.ab_b), max(self.ab_a, self.ab_b)" in _srcspec90
+      and "_default_ab(sp)" not in _srcspec90, "")
+check("频谱裁剪掩码仍作用",
       "m = (xs >= lo) & (xs <= hi)" in _srcspec90, "")
-check("新增视野区间提示key",
-      "spec.span_view" in cvstrings.TEXT
-      and "spec.span_view" in _srcspec90, "")
+check("未开 A-B 提示key中英齐备",
+      "spec.need_ab" in cvstrings.TEXT
+      and all(len(cvstrings.TEXT["spec.need_ab"][i]) > 0 for i in (0, 1)), "")
+check("频谱按钮随 A-B 置灰",
+      "no_ab = not self.ab_on" in inspect.getsource(
+          cvp.PlotArea._sync_analysis_buttons)
+      and "spec.need_ab_short" in cvstrings.TEXT, "")
+check("A-B 切换同步频谱按钮",
+      "_sync_analysis_buttons()" in inspect.getsource(cvp.PlotArea.set_ab_mode), "")
+# 功能验证：未开 A-B 时按钮置灰、make_spectrum 不生成新绘图区；开 A-B 后放行
+_w90 = cv.MainWindow()
+try:
+    _w90.show()
+    import tempfile as _tf90
+    _p90 = os.path.join(_tf90.gettempdir(), "spec_ab_gate.csv")
+    _xx90 = np.arange(200)
+    np.savetxt(_p90, np.c_[_xx90 * 0.1, np.sin(_xx90 / 5.0)],
+               delimiter=",", header="t,v", comments="")
+    _w90.load_paths([_p90])
+    app.processEvents()
+    _a90 = _w90.area()
+    check("未开 A-B 时频谱按钮置灰", not _a90.btn_spec.isEnabled(),
+          str(_a90.btn_spec.isEnabled()))
+    _n90 = len(_w90.areas())
+    _a90.make_spectrum()               # 没开 A-B，应被拒绝
+    app.processEvents()
+    check("未开 A-B 时 make_spectrum 不生成绘图区",
+          len(_w90.areas()) == _n90, f"{_n90}→{len(_w90.areas())}")
+    _a90.set_ab_mode("two")
+    app.processEvents()
+    check("开 A-B 后频谱按钮放行", _a90.btn_spec.isEnabled(),
+          str(_a90.btn_spec.isEnabled()))
+    _a90.set_ab_mode("off")
+    app.processEvents()
+    check("关 A-B 后频谱按钮再置灰", not _a90.btn_spec.isEnabled(),
+          str(_a90.btn_spec.isEnabled()))
+finally:
+    _w90.deleteLater()
 
 print("\n=== 91. UI 修复批次三：字体字号体系（5/13/14/16/20） ===")
 # 20：字号严格线性、大子图突破旧 15pt 封顶
@@ -6506,6 +6551,8 @@ finally:
 _srcmajor = inspect.getsource(cvc.PlotCanvas._nice_major)
 check("刻度最小间距随字号",
       "self.eff_font_pt()" in _srcmajor and "min_gap" in _srcmajor, "")
+check("min_gap 下限 48px + 系数 5.5（小图不再过疏）",
+      "max(48.0, self.eff_font_pt() * 5.5)" in _srcmajor, "")
 check("刻度签名量化细化（//2 而非 //8）",
       "length // 2" in inspect.getsource(cvc.PlotCanvas._sync_ticks), "")
 # 刻度纯计算：大字号 → 主刻度更疏（步长大或相等）
@@ -6517,6 +6564,11 @@ try:
     _s250 = _sp92.canvas._nice_major(1000.0, 400.0)
     check("大字号下刻度更疏（步长不减）", _s250 >= _s100,
           f"100%={_s100} 250%={_s250}")
+    # 小尺寸子图(300px/默认字号):新 min_gap 下刻度数应≥4(旧下限80时仅2)
+    _sp92.canvas._style = cv.replace(_sp92.canvas._style, font_size=100)
+    _step_small = _sp92.canvas._nice_major(1000.0, 300.0)
+    check("小图刻度不再只有2个", 1000.0 / _step_small >= 4,
+          f"step={_step_small},count={1000.0/_step_small}")
 finally:
     _sp92.deleteLater()
 
