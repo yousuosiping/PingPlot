@@ -67,6 +67,18 @@ def base_font_pt(d: float) -> float:
     return max(7.0, min(24.0, 6.4 + 0.005 * d))
 
 
+def overlay_pt(d: float) -> float:
+    """叠加层文字（文字标注/峰谷值）的字号基准：随子图短边 d **等比**走。
+
+    刻度用 ``base_font_pt``：斜率 0.005，短边要 200px 才涨 1pt，240→1200px
+    总共 7→12pt；叠加层再套一个 8pt 下限，于是 3×3 小图和单图看起来一样大，
+    用户反复反馈"标注字不跟着子图变"。标注是注释不是坐标轴，按图幅等比更符合
+    直觉：短边 520px 时约 10pt（和原来的手感一致），250px 约 4.8→6pt，
+    1200px 约 23pt，同一批图缩放到不同大小后，字与图的相对比例保持不变。
+    """
+    return max(6.0, min(44.0, d / 52.0))
+
+
 # ---------------------------------------------------------------- 主题色（会刷新）
 _TOK = cvtheme.current_tokens()
 AB_A = _TOK["AB_A"]
@@ -163,6 +175,15 @@ class _ArrowItem(pg.GraphicsObject):
         if self.selected != bool(on):
             self.selected = bool(on)
             self.update()
+
+    def set_metrics(self, width: float, head_px: float) -> None:
+        """子图尺寸变了：线宽/头长跟着重设（和文字标注同比例）。"""
+        if (abs(self.width - width) < 1e-3
+                and abs(self.head_px - head_px) < 1e-3):
+            return
+        self.prepareGeometryChange()
+        self.width, self.head_px = float(width), float(head_px)
+        self.update()
 
     def boundingRect(self) -> QRectF:      # noqa: N802
         # 两端都留余量给箭头头和线宽；数据坐标下的 head 换算paint里做，这里
@@ -893,6 +914,24 @@ class PlotCanvas(pg.PlotWidget):
         """相对字号的基准（pt）：严格随子图短边线性增长。"""
         return base_font_pt(max(120, min(self.width(), self.height())))
 
+    def _overlay_pt(self) -> float:
+        """叠加层字号基准（pt）：按短边等比，比刻度变化明显。
+
+        再兜一个下限——不小于刻度字号：3×3 小图里标注不该比坐标轴数字还小。
+        """
+        d = max(120, min(self.width(), self.height()))
+        return max(self._base_font_pt(), overlay_pt(d))
+
+    def _arrow_metrics(self) -> tuple[float, float]:
+        """箭头线宽/头长（屏幕像素）：与叠加层字号同比例，避免一个大一个小。
+
+        锚点取 520px 短边 ≈ 原默认 2.0px 线宽 / 11px 头长：常见单图手感不变，
+        3×3 变小、大图变大，和文字标注始终成比例。
+        """
+        ov = self._overlay_pt()
+        return (max(1.2, min(6.0, ov * 0.19)),
+                max(6.0, min(34.0, ov * 1.05)))
+
     def _base_lw(self) -> float:
         """相对线宽的基准（px）：随子图尺寸走，粗细观感一致。"""
         d = max(120, min(self.width(), self.height()))
@@ -988,6 +1027,9 @@ class PlotCanvas(pg.PlotWidget):
             lab = entry.get("label")
             if lab is not None:
                 lab.setHtml(self._ann_html(entry["ann"]))
+            elif hasattr(entry.get("group"), "set_metrics"):
+                # 箭头：线宽/头长跟文字标注同比例缩放，别一个大一个小
+                entry["group"].set_metrics(*self._arrow_metrics())
         # 峰谷值文字块：开着就按新字号重建
         if getattr(self, "_extremes_on", False):
             self.mark_extremes()
@@ -2037,11 +2079,10 @@ class PlotCanvas(pg.PlotWidget):
             tx = xv - pad_x if left else xv + pad_x
             ty = yv - pad_y if low else yv + pad_y
             text = f"{tag} ({self._fmt_x_value(xv)}, {_fmt_value(yv, 2)})"
-            # 用未取整的 _base_font_pt 连续算：eff_font_pt 是 round 后的整数，
-            # 常见短边 300~600px 时 eff 只有 8/9，减 2 后全卡在 7pt 下限，
-            # 窗口缩放时字号几乎不变（用户反馈"看不到变化"）。这里保持严格
-            # 线性，拖动窗口即可看到字跟着涨；峰谷值比正文小 1pt。
-            size = round(max(7.0, self._base_font_pt() * self._style.font_size / 100.0 - 1.0), 1)
+            # 峰谷值跟着叠加层等比字号走（比标注略小一点），刻度那套 base_font_pt
+            # 变化太弱、再加 8pt 下限，小图大图几乎一样大，看不出随图幅缩放。
+            size = round(max(5.5, self._overlay_pt() * self._style.font_size
+                             / 100.0 * 0.85), 1)
             t = pg.TextItem(
                 html=(f"<span style='font-family:{_css_family(self._style.font_family)}; "
                       f"font-size:{size}pt'>{text}</span>"),
@@ -2068,18 +2109,23 @@ class PlotCanvas(pg.PlotWidget):
 
     def _ann_html(self, ann: Annotation) -> str:
         label = (ann.text or i18n.tr("btn.annotation")).replace("\n", "<br>")
-        # 与峰谷值同理：eff_font_pt 是 round 后的整数，短边 300~600px 时
-        # eff 只有 8/9，减 1 后被下限 8 吃掉，字号不随窗口缩放。改用未取整
-        # 的 _base_font_pt 连续算；取 base（下限8）保持比峰谷值(base-1)大1pt。
-        size = round(max(8.0, self._base_font_pt() * self._style.font_size / 100.0), 1)
+        # 标注用叠加层等比字号：短边 250px≈6pt、520px≈10pt、1200px≈23pt。
+        # 刻度那套 base_font_pt（0.005 斜率 + 8pt 下限）在常见尺寸里只差 1~2pt，
+        # 用户看到的就是"字不跟着子图变"。
+        size = round(max(6.0, self._overlay_pt() * self._style.font_size / 100.0), 1)
         # 文字色若在当前画布底上读不清（暗色主题里的近黑标注），自动换成前景色
         return (f"<span style='color:{_readable_ink(ann.color)}; "
                 f"font-family:{_css_family(self._style.font_family)}; "
                 f"font-size:{size}pt'>{label}</span>")
 
     def _make_ann_group(self, ann: Annotation):
-        """纯文字标注：画布底色 + 细边框，可拖动。"""
-        text = pg.TextItem("", color=_readable_ink(ann.color), anchor=(0, 0.5),
+        """纯文字标注：画布底色 + 细边框，可拖动。
+
+        锚点取**正中**：字号随子图尺寸变化时，文字块以锚点为中心向四周长，
+        视觉位置不漂。早先锚在左中 (0, 0.5)，字号一变大文字只往右长，标注
+        和旁边箭头的相对位置就看着变了。
+        """
+        text = pg.TextItem("", color=_readable_ink(ann.color), anchor=(0.5, 0.5),
                            fill=_label_brush(245),
                            border=pg.mkPen(ANN_BORDER, width=1.0))
         text.setHtml(self._ann_html(ann))
@@ -2217,7 +2263,8 @@ class PlotCanvas(pg.PlotWidget):
         col = color or ACCENT
         ann = Annotation("arrow", "", float(x), float(y), col,
                          0.0, float(dx), float(dy))
-        item = _ArrowItem(float(dx), float(dy), col)
+        aw, ah = self._arrow_metrics()
+        item = _ArrowItem(float(dx), float(dy), col, width=aw, head_px=ah)
         item.setPos(float(x), float(y))
         self._plot.vb.addItem(item, ignoreBounds=True)
         entry = {"kind": "arrow", "ann": ann, "group": item}

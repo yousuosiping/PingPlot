@@ -24,6 +24,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import (QColor, QDropEvent, QKeyEvent, QMouseEvent, QPainter,
                            QPicture, QWheelEvent, QTextDocument)
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QPushButton
 
 import curveview as cv
@@ -4557,8 +4558,21 @@ try:
     check("文字标注已加入", len(sp60.canvas._ann_items) == 2
           and len(sp60.canvas.annotation_state()) == 2, "")
     _e0_60 = sp60.canvas._ann_items[0]
-    _pt60 = sp60.canvas.mapFromScene(
-        _e0_60["group"].sceneBoundingRect().center())
+    _rect0_60 = _e0_60["group"].sceneBoundingRect()
+    _leg60 = sp60.canvas._legend.sceneBoundingRect()
+    # 标注可能压在右上角的图例下面（图例优先接管按下＝拖动图例），
+    # 取一个仍在标注内、又不落在图例里的点再点。
+    _pt_scene60 = None
+    for _cand60 in (_rect0_60.center(),
+                    QPointF(_rect0_60.right() - 4, _rect0_60.center().y()),
+                    QPointF(_rect0_60.center().x(), _rect0_60.bottom() - 4),
+                    QPointF(_rect0_60.left() + 4, _rect0_60.center().y())):
+        if _rect0_60.contains(_cand60) and not _leg60.contains(_cand60):
+            _pt_scene60 = _cand60
+            break
+    if _pt_scene60 is None:
+        _pt_scene60 = _rect0_60.center()
+    _pt60 = sp60.canvas.mapFromScene(_pt_scene60)
     sp60.canvas._select_annotation(None)
     QTest.mouseClick(sp60.canvas.viewport(), Qt.LeftButton, pos=_pt60)
     check("鼠标点击文字标注高亮",
@@ -6511,34 +6525,63 @@ check("resize 后重排字号",
       "def resizeEvent" in inspect.getsource(cvc.PlotCanvas)
       and "_font_refit_timer" in inspect.getsource(cvc.PlotCanvas), "")
 
-# 5：极值标注用连续字号（eff_font_pt round 成整数会让常见尺寸卡在下限不动）
+# 5：标注/峰谷值用"叠加层等比字号"overlay_pt——刻度那套 0.005 斜率加 8pt 下限，
+#    240→1200px 只从 8pt 涨到 12.4pt，用户看到的就是"标注字不跟着子图变"。
 _src_ext91 = inspect.getsource(cvc.PlotCanvas.mark_extremes)
-check("极值文字用连续 _base_font_pt（非 round 的 eff）",
-      "self._base_font_pt()" in _src_ext91
-      and "self.eff_font_pt()" not in _src_ext91, "")
-# 数值：短边 300→800px 字号必须真的涨（旧公式两档都卡 7pt）
-_ext300 = round(max(7.0, cvc.base_font_pt(300) - 1.0), 1)
-_ext800 = round(max(7.0, cvc.base_font_pt(800) - 1.0), 1)
-check("峰谷值字号随短边连续增长（300→800px 不等）",
-      _ext800 > _ext300 and _ext800 >= 9.0,
-      f"300px={_ext300} 800px={_ext800}")
+_src_ann91 = inspect.getsource(cvc.PlotCanvas._ann_html)
+check("标注与峰谷值字号走 overlay_pt",
+      "self._overlay_pt()" in _src_ann91
+      and "self._overlay_pt()" in _src_ext91
+      and "self._base_font_pt()" not in _src_ann91, "")
+check("叠加层字号不小于刻度字号（小图不缩没）",
+      "max(self._base_font_pt(), overlay_pt(d))"
+      in inspect.getsource(cvc.PlotCanvas._overlay_pt), "")
+
+
+def _ov91(d):
+    """和 _overlay_pt() 同一套规则：等比与刻度字号取大。"""
+    return round(max(6.0, max(cvc.base_font_pt(d), cvc.overlay_pt(d))), 1)
+
+
+check("标注字号随短边明显变化（240→1200px ≥2.5 倍）",
+      _ov91(1200) >= _ov91(240) * 2.5, f"240px={_ov91(240)} 1200px={_ov91(1200)}")
 check("峰谷值/标注文字带字体族回退",
       "_css_family" in _src_ext91
       and "_css_family" in inspect.getsource(cvc.PlotCanvas._ann_html), "")
 
-# 文字标注同样用连续字号，且比峰谷值大 1pt 层级
-_src_ann91 = inspect.getsource(cvc.PlotCanvas._ann_html)
-check("文字标注用连续 _base_font_pt（非 round 的 eff）",
-      "self._base_font_pt()" in _src_ann91
-      and "self.eff_font_pt()" not in _src_ann91, "")
-_ann300 = round(max(8.0, cvc.base_font_pt(300)), 1)
-_ann800 = round(max(8.0, cvc.base_font_pt(800)), 1)
-check("文字标注字号随短边连续增长（300→800px 不等）",
-      _ann800 > _ann300 and _ann800 >= 10.0,
-      f"300px={_ann300} 800px={_ann800}")
-check("文字标注比峰谷值大 1pt 层级",
-      abs((_ann800 - _ext800) - 1.0) < 0.3,
-      f"标注={_ann800} 峰谷={_ext800}")
+# 实测：字号与箭头尺寸都随子图变化，且标注锚点不动（位置不漂）
+_sp91 = cv.SubPlot()
+_c91 = _sp91.canvas
+_sp91.resize(320, 240)
+_sp91.show()
+app.processEvents()
+_c91._refit_fonts()
+app.processEvents()
+_small91 = _c91._overlay_pt()
+_ar91 = _c91.add_arrow(10.0, 0.0, 40.0, 0.3, cvc.ACCENT)
+_c91.add_annotation("text", "测", 30.0, 0.2, cvc.PLOT_FG)
+_h_small91 = _ar91["group"].head_px
+_w_small91 = _ar91["group"].width
+_sp91.resize(1300, 1300)
+app.processEvents()
+_c91._refit_fonts()
+app.processEvents()
+check("实测叠加层字号随子图变大",
+      _c91._overlay_pt() >= _small91 * 2.5,
+      f"320x240={_small91:.1f} 1300x1300={_c91._overlay_pt():.1f}")
+check("箭头头长/线宽随子图同比变大",
+      _ar91["group"].head_px >= _h_small91 * 2
+      and _ar91["group"].width > _w_small91,
+      f"头 {_h_small91:.1f}->{_ar91['group'].head_px:.1f} "
+      f"线 {_w_small91:.2f}->{_ar91['group'].width:.2f}")
+check("标注锚点用正中（字号变了位置不漂）",
+      "anchor=(0.5, 0.5)"
+      in inspect.getsource(cvc.PlotCanvas._make_ann_group), "")
+_pos91 = _c91._ann_items[-1]["label"].pos()
+check("标注锚点仍停在原数据坐标",
+      abs(_pos91.x() - 30.0) < 1e-6 and abs(_pos91.y() - 0.2) < 1e-6,
+      f"pos=({_pos91.x():.3f}, {_pos91.y():.3f})")
+_sp91.deleteLater()
 
 print("\n=== 92. UI 修复批次四：轴线宽与刻度（2/12/17） ===")
 # 2/12：轴线宽固定 1px，消除首帧粗、缩放才恢复的跳变
@@ -6613,8 +6656,6 @@ check("横轴取值对无效输入有兜底",
 
 # 功能验证：可编辑 combo 点正文默认不弹列表（"下拉出不来"的根因），
 # _SearchCombo 把它补回来；打字过滤后点开必须恢复完整列表。
-from PySide6.QtTest import QTest as _QTest93
-
 _srcsc = inspect.getsource(cvd._SearchCombo)
 check("可搜索下拉自己接管鼠标弹列表",
       "def mousePressEvent" in _srcsc and "def showPopup" in _srcsc
@@ -6632,7 +6673,7 @@ _n93 = _fc93.count()
 check("字体下拉是可搜索下拉", isinstance(_fc93, cvd._SearchCombo),
       type(_fc93).__name__)
 # 输入框子控件盖住框体中间：点它才是用户最常走的那条路径（之前不弹）
-_QTest93.mouseClick(_le93, Qt.LeftButton,
+QTest.mouseClick(_le93, Qt.LeftButton,
                     pos=QPoint(_le93.width() // 2, _le93.height() // 2))
 app.processEvents()
 check("点输入框区域即弹出字体列表", _view93.isVisible(),
@@ -6651,10 +6692,10 @@ app.processEvents()
 _names93 = [_fc93.itemText(i) for i in range(_n93)]
 _tgt93 = next((n for n in _names93[1:] if len(n) > 4), _names93[-1])
 # 真实路径：点开列表（自动全选原文本）后直接敲字，应当替换而不是追加
-_QTest93.mouseClick(_le93, Qt.LeftButton,
+QTest.mouseClick(_le93, Qt.LeftButton,
                     pos=QPoint(_le93.width() // 2, _le93.height() // 2))
 app.processEvents()
-_QTest93.keyClicks(_le93, _tgt93[:4])
+QTest.keyClicks(_le93, _tgt93[:4])
 app.processEvents()
 _kept93 = [_fc93.itemText(i) for i in range(_n93) if not _view93.isRowHidden(i)]
 check("点开后打字过滤只剩匹配项",
