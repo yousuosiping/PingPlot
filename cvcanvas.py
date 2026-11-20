@@ -2068,7 +2068,10 @@ class PlotCanvas(pg.PlotWidget):
 
     def _ann_html(self, ann: Annotation) -> str:
         label = (ann.text or i18n.tr("btn.annotation")).replace("\n", "<br>")
-        size = max(8, int(round(self.eff_font_pt() - 1)))
+        # 与峰谷值同理：eff_font_pt 是 round 后的整数，短边 300~600px 时
+        # eff 只有 8/9，减 1 后被下限 8 吃掉，字号不随窗口缩放。改用未取整
+        # 的 _base_font_pt 连续算；取 base（下限8）保持比峰谷值(base-1)大1pt。
+        size = round(max(8.0, self._base_font_pt() * self._style.font_size / 100.0), 1)
         # 文字色若在当前画布底上读不清（暗色主题里的近黑标注），自动换成前景色
         return (f"<span style='color:{_readable_ink(ann.color)}; "
                 f"font-family:{_css_family(self._style.font_family)}; "

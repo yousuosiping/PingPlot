@@ -6526,6 +6526,20 @@ check("峰谷值/标注文字带字体族回退",
       "_css_family" in _src_ext91
       and "_css_family" in inspect.getsource(cvc.PlotCanvas._ann_html), "")
 
+# 文字标注同样用连续字号，且比峰谷值大 1pt 层级
+_src_ann91 = inspect.getsource(cvc.PlotCanvas._ann_html)
+check("文字标注用连续 _base_font_pt（非 round 的 eff）",
+      "self._base_font_pt()" in _src_ann91
+      and "self.eff_font_pt()" not in _src_ann91, "")
+_ann300 = round(max(8.0, cvc.base_font_pt(300)), 1)
+_ann800 = round(max(8.0, cvc.base_font_pt(800)), 1)
+check("文字标注字号随短边连续增长（300→800px 不等）",
+      _ann800 > _ann300 and _ann800 >= 10.0,
+      f"300px={_ann300} 800px={_ann800}")
+check("文字标注比峰谷值大 1pt 层级",
+      abs((_ann800 - _ext800) - 1.0) < 0.3,
+      f"标注={_ann800} 峰谷={_ext800}")
+
 print("\n=== 92. UI 修复批次四：轴线宽与刻度（2/12/17） ===")
 # 2/12：轴线宽固定 1px，消除首帧粗、缩放才恢复的跳变
 check("轴线宽固定1px（不再随尺寸跳变）",
@@ -6582,22 +6596,64 @@ finally:
     _sp92.deleteLater()
 
 print("\n=== 93. UI 修复批次五：搜索下拉与缩放性能（15/6/11） ===")
-# 15：字体下拉与更改曲线基准横轴可搜索（editable + QCompleter）
+# 15：字体下拉与更改曲线基准横轴可搜索——且点框体就得弹列表
 _srcdlg = inspect.getsource(cvd.StyleDialog.__init__)
-check("字体下拉可编辑+补全器",
-      "self.font_combo.setEditable(True)" in _srcdlg
-      and "QCompleter" in _srcdlg, "")
+check("字体下拉用可搜索下拉",
+      "self.font_combo = _SearchCombo()" in _srcdlg, "")
 _srcresult = inspect.getsource(cvd.StyleDialog.result_style)
 check("字体取值兼容用户输入",
       "_fam_data is None" in _srcresult
       and "currentText()" in _srcresult, "")
 _srccc = inspect.getsource(cvd.CurveConfigDialog.__init__)
-check("更改曲线横轴可搜索",
-      "self.x_base.setEditable(True)" in _srccc
-      and "QCompleter" in _srccc, "")
+check("更改曲线横轴用可搜索下拉",
+      "self.x_base = _SearchCombo(self)" in _srccc, "")
 # selected_x 已有 data=None 兜底，editable 才安全
 check("横轴取值对无效输入有兜底",
       "data is None" in inspect.getsource(cvd.CurveConfigDialog.selected_x), "")
+
+# 功能验证：可编辑 combo 点正文默认不弹列表（"下拉出不来"的根因），
+# _SearchCombo 把它补回来；打字过滤后点开必须恢复完整列表。
+_srcsc = inspect.getsource(cvd._SearchCombo)
+check("可搜索下拉自己接管鼠标弹列表",
+      "def mousePressEvent" in _srcsc and "def showPopup" in _srcsc
+      and "def _filter_rows" in _srcsc, "")
+_d93 = cvd.StyleDialog(cv.PlotStyle())
+_d93.show()
+app.processEvents()
+_fc93 = _d93.font_combo
+_view93 = _fc93.view()
+_n93 = _fc93.count()
+check("字体下拉是可搜索下拉", isinstance(_fc93, cvd._SearchCombo),
+      type(_fc93).__name__)
+_p93 = QPoint(20, _fc93.height() // 2)
+_fc93.mousePressEvent(QMouseEvent(
+    QMouseEvent.MouseButtonPress, _p93, _fc93.mapToGlobal(_p93),
+    Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+app.processEvents()
+check("点框体正文即弹出字体列表", _view93.isVisible(),
+      f"visible={_view93.isVisible()}")
+_fc93.hidePopup()
+app.processEvents()
+_names93 = [_fc93.itemText(i) for i in range(_n93)]
+_tgt93 = next((n for n in _names93[1:] if len(n) > 4), _names93[-1])
+_fc93._filter_rows(_tgt93[:4])
+_kept93 = [_fc93.itemText(i) for i in range(_n93) if not _view93.isRowHidden(i)]
+check("打字过滤只剩匹配项",
+      bool(_kept93) and all(_tgt93[:4].lower() in k.lower() for k in _kept93),
+      f"prefix={_tgt93[:4]!r} kept={_kept93[:3]}")
+_fc93.showPopup()
+check("点开后恢复完整列表",
+      not any(_view93.isRowHidden(i) for i in range(_n93)),
+      f"hidden={sum(_view93.isRowHidden(i) for i in range(_n93))}")
+_fc93.setEditText("SomeNewFont")
+check("手输新字体名按文本生效",
+      _d93.result_style().font_family == "SomeNewFont",
+      f"family={_d93.result_style().font_family!r}")
+_fc93.setCurrentIndex(0)
+check("选中默认项仍取空字体（跟随应用默认）",
+      _d93.result_style().font_family == "",
+      f"family={_d93.result_style().font_family!r}")
+_d93.deleteLater()
 
 # 6/11：缩放中切快速下采样，停下恢复
 check("缩放中降为subsample、停下恢复peak",

@@ -18,7 +18,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFontDatabase, QIcon, QPainter, QPen,
                            QPixmap, QPolygonF)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QCompleter,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
                                QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu,
@@ -1700,6 +1700,81 @@ CC_COLUMNS = ("cc.show", "cc.group", "cc.x", "cc.y", "cc.legend",
  CC_MARK, CC_INDEP, CC_DEL) = range(len(CC_COLUMNS))
 
 
+class _SearchCombo(QComboBox):
+    """可打字搜索、点框体任意位置都能弹出列表的下拉框。
+
+    这两处（绘图样式里的字体、更改曲线里的基准横轴）原来为了"能搜索"改成
+    editable，结果踩了两个坑，用户看到的现象就是"下拉菜单出不来了"：
+
+    1. **可编辑的 combo 点正文不再弹列表**——只读时点框体任何地方都会弹，改
+       成 editable 后 Qt 把点正文当成"定位光标"，只有右端 18px 的箭头才弹。
+       用户按老习惯点框体，什么都没发生。
+    2. 再挂 QCompleter(PopupCompletion) 之后，补全器 popup 和 combo 自己的
+       列表抢鼠标，点箭头也常常一闪就关；而且那个 popup 是没吃主题样式的裸
+       QListView，出来了也不像下拉。
+
+    所以这里不挂补全器，改为：
+    * 左键点框体任意位置 → 打开列表（和只读 combo 的手感一致），焦点仍留在
+      输入框，点完立刻能打字；
+    * 打字按子串过滤列表行（隐藏不匹配项），有匹配就顺手弹出；
+    * 箭头/代码调 showPopup 一律先恢复全部行，弹的永远是完整列表；
+    * currentData() 为 None（用户直接敲了新字体名）由调用处回退 currentText
+      或原值，这部分行为不变。
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setMaxVisibleItems(16)
+        self.lineEdit().textEdited.connect(self._filter_rows)
+
+    def _show_all_rows(self) -> None:
+        view = self.view()
+        for i in range(self.count()):
+            if view.isRowHidden(i):
+                view.setRowHidden(i, False)
+
+    def _filter_rows(self, text: str) -> None:
+        """打字过滤：子串匹配（大小写不敏感），只在用户输入时生效。"""
+        self._show_all_rows()
+        needle = (text or "").strip().lower()
+        if not needle:
+            return
+        view = self.view()
+        hits = 0
+        for i in range(self.count()):
+            miss = needle not in self.itemText(i).lower()
+            view.setRowHidden(i, miss)
+            if not miss:
+                hits += 1
+        if hits and not view.isVisible():
+            # 这里要弹的是**筛过**的列表，所以绕开 showPopup() 里的
+            # “恢复全部行”，直接走基类实现；否则刚过滤完就被自己还原了。
+            super().showPopup()
+        elif not hits and view.isVisible():
+            self.hidePopup()          # 一个都不匹配就别留一个空列表杵着
+
+    def showPopup(self) -> None:              # noqa: N802
+        self._show_all_rows()                 # 点开永远给完整列表
+        super().showPopup()
+
+    def mousePressEvent(self, ev) -> None:    # noqa: N802
+        if ev.button() != Qt.LeftButton:
+            super().mousePressEvent(ev)
+            return
+        self.showPopup()
+        le = self.lineEdit()
+        if le is not None and self.view().isVisible():
+            # 列表起来了：焦点给输入框并全选原文本，点完直接打字就是"搜"，
+            # 不用先把旧字体名删掉。
+            le.setFocus(Qt.MouseFocusReason)
+            le.selectAll()
+            ev.accept()
+            return
+        super().mousePressEvent(ev)           # 没弹出来就退回默认：定位光标
+
+
 class CurveConfigDialog(QDialog):
     """更改曲线：一张表，一行一条曲线。
 
@@ -1730,19 +1805,12 @@ class CurveConfigDialog(QDialog):
         i18n.set_text(lbl, "lbl.cc.xbase")
         i18n.set_text(lbl, "tip.cc.xbase_lbl", slot="tooltip")
         head.addWidget(lbl)
-        self.x_base = QComboBox(self)
+        self.x_base = _SearchCombo(self)
         for text, val in sp.x_candidates():
             self.x_base.addItem(text, val)
         self.x_base.setCurrentIndex(max(0, self.x_base.findData(sp.x_sel)))
-        # 列可能上百：可编辑+补全过滤（第15条）。selected_x() 对 currentData
+        # 列可能上百：可输入子串过滤（第15条）。selected_x() 对 currentData
         # 为 None（输入了无效文本）已回退原 x_sel，故可安全开启 editable。
-        self.x_base.setEditable(True)
-        _xc = QCompleter(
-            [self.x_base.itemText(i) for i in range(self.x_base.count())],
-            self.x_base)
-        _xc.setCaseSensitivity(Qt.CaseInsensitive)
-        _xc.setCompletionMode(QCompleter.PopupCompletion)
-        self.x_base.setCompleter(_xc)
         self.x_base.setMinimumWidth(220)
         i18n.set_text(self.x_base, "tip.cc.xbase", slot="tooltip")
         head.addWidget(self.x_base)
@@ -2528,7 +2596,7 @@ class StyleDialog(QDialog):
         # 列出系统全部字体，但**粗细/斜体变体家族不要**（"Segoe UI Semibold"
         # 这类）——字形交给下面的粗体/斜体开关；变体挤在列表里只会把主字体
         # 淹没。支持中文的字体排在前面（中文界面里最常选），其余跟在后面。
-        self.font_combo = QComboBox()
+        self.font_combo = _SearchCombo()
         self.font_combo.addItem("", "")
         i18n.set_text(self.font_combo, "dlg.style.font_default", slot="item:0")
         for fam in _font_families_for_dialog():
@@ -2540,16 +2608,8 @@ class StyleDialog(QDialog):
             else:                      # 系统里已不存在的字体：补一项保证可见
                 self.font_combo.insertItem(1, style.font_family, style.font_family)
                 self.font_combo.setCurrentIndex(1)
-        # 字体多到几百项：可编辑 + 补全器，输入即过滤（第15条）。
+        # 字体多到几百项：可输入子串过滤，点箭头弹完整列表（第15条）。
         # currentData() 对用户输入的新字体返回 None，取值处回退 currentText。
-        self.font_combo.setEditable(True)
-        _fc = QCompleter([d for d in
-                          (self.font_combo.itemData(i)
-                           for i in range(1, self.font_combo.count())) if d],
-                         self.font_combo)
-        _fc.setCaseSensitivity(Qt.CaseInsensitive)
-        _fc.setCompletionMode(QCompleter.PopupCompletion)
-        self.font_combo.setCompleter(_fc)
         self.font_combo.setMaximumWidth(220)
         _row("lbl.style.font", self.font_combo)
 
@@ -2703,10 +2763,16 @@ class StyleDialog(QDialog):
             self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
 
     def result_style(self) -> PlotStyle:
-        _fam_data = self.font_combo.currentData()
-        # 可编辑后：从列表选走 data（默认项 data="" 保持空串语义）；
-        # 用户直接输入了字体名时 currentData 为 None，回退到输入文本。
-        fam = self.font_combo.currentText() if _fam_data is None else _fam_data
+        _idx = self.font_combo.currentIndex()
+        _text = self.font_combo.currentText().strip()
+        # 从列表里选：文本就是该项文本 → 用 data（默认项 data="" 保持空串语义）。
+        # 用户直接敲了新字体名：文本和当前项对不上，就得用敲进去的文本——
+        # 只看 currentData() 不够，editable 下手输时它仍是旧项的数据。
+        if _text and _text != self.font_combo.itemText(_idx).strip():
+            fam = _text
+        else:
+            _fam_data = self.font_combo.currentData()
+            fam = "" if _fam_data is None else _fam_data
         return PlotStyle(
             font_family=fam,
             font_size=int(self.size_spin.value()),
