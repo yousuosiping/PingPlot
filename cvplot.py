@@ -834,6 +834,8 @@ class SubPlot(QFrame):
         self._refresh_pending = False
 
         self.canvas.activated.connect(lambda: self.activated.emit(self))
+        # 字号随尺寸重排完 → 轴宽需求变了，转发给绘图区重新取齐
+        self.canvas.fonts_refit.connect(self.axes_dirty.emit)
         # 右键出菜单：菜单是弹出窗口，永远不在渲染结果里
         self.canvas.setContextMenuPolicy(Qt.CustomContextMenu)
         self.canvas.customContextMenuRequested.connect(self._show_menu)

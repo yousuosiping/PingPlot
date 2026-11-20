@@ -270,6 +270,7 @@ class PlotCanvas(pg.PlotWidget):
     ab_dragged = Signal(object, str, float)             # 本画布, "a"/"b", 新 x
     event_dragged = Signal(object, int, float)          # 本画布, 时间点索引, 新 x
     event_selected = Signal(object, int)                # 本画布, 时间点索引（方向键微调用）
+    fonts_refit = Signal()                              # 字号按新尺寸重排完（轴宽需重算）
 
     def __init__(self, parent: QWidget | None = None) -> None:
         # 用自定义 ViewBox：左键框选缩放、右键拖动平移（见 RubberViewBox）
@@ -806,7 +807,10 @@ class PlotCanvas(pg.PlotWidget):
         tick_font = _ui_font(style.font_family, self.eff_font_pt(),
                              style.font_bold, style.font_italic)
 
-        axis_lw = max(1.0, self._rel_lw())
+        # 轴线宽固定 1px（细线）：原先随子图尺寸在 1.0~2.6 间变，首帧缓存
+        # 未刷新时会画出粗轴、缩放后才恢复（第2/12条）。轴是边框，恒定细线
+        # 既消除跳变，也让 3×3 与单图的观感一致。曲线/标记线宽仍随尺寸走。
+        axis_lw = 1.0
         # 刻度文字与轴的间距随字号缩放（写死 3px 时，大字号下数字会挤到轴/标题）。
         tick_offset = max(3, round(self.eff_font_pt() * 0.35))
         for side in ("left", "bottom"):
@@ -890,6 +894,7 @@ class PlotCanvas(pg.PlotWidget):
         if not self.isVisible():
             return
         self.apply_style(self._style)
+        self.fonts_refit.emit()   # 字号变了，轴宽要按新字号重算
 
     def resizeEvent(self, ev) -> None:  # noqa: N802
         super().resizeEvent(ev)
@@ -1011,12 +1016,16 @@ class PlotCanvas(pg.PlotWidget):
         length = geo.width() if side == "bottom" else geo.height()
         return float(lo), float(hi), max(40.0, float(length))
 
-    @staticmethod
-    def _nice_major(span: float, length_px: float) -> float:
-        """按视野跨度与像素长度挑一个"好看"的主刻度间距（1/2/2.5/5 ×10^k）。"""
+    def _nice_major(self, span: float, length_px: float) -> float:
+        """按视野跨度与像素长度挑"好看"的主刻度间距（1/2/2.5/5 ×10^k）。
+
+        每刻度的最小间距随字号走：标签字号越大，数字越宽，固定 80px 会
+        让相邻刻度文字重叠（第17条）。按有效字号估算一格约 8 个字符宽。
+        """
         if not np.isfinite(span) or span <= 0 or length_px <= 0:
             return 0.0
-        target = max(2.0, length_px / 80.0)      # 大约每 80px 一个主刻度
+        min_gap = max(80.0, self.eff_font_pt() * 8.0)
+        target = max(2.0, length_px / min_gap)   # 每 min_gap 像素一个主刻度
         raw = span / target
         mag = 10.0 ** math.floor(math.log10(raw))
         step = mag
@@ -1043,7 +1052,7 @@ class PlotCanvas(pg.PlotWidget):
                 ax.setStyle(tickLength=0 if mode == "none" else tick_len)
                 continue
             major = self._nice_major(abs(float(hi) - float(lo)), length)
-            sig = (mode, round(major, 9), int(length // 8), tick_len)
+            sig = (mode, round(major, 9), int(length // 2), tick_len)
             if self._tick_sig.get(side) == sig:
                 continue
             self._tick_sig[side] = sig
@@ -1127,8 +1136,8 @@ class PlotCanvas(pg.PlotWidget):
         # ViewBox 自带的 border 以边界为中线，贴不准轴线，关掉
         self._plot.vb.border = None
         self._plot.vb.borderRect.setPen(pg.mkPen(None))
-        # 方框与坐标轴同粗：都用 _rel_lw()，避免线宽随子图变化时两者不一致
-        pen = pg.mkPen(GRID, width=max(1.0, self._rel_lw()))
+        # 方框与坐标轴同粗：轴线固定 1px，方框也固定 1px（第3条）
+        pen = pg.mkPen(GRID, width=1.0)
         self._box.set_frame_pen(pen if self._style.box else pg.mkPen(None))
 
     def _visible_items(self) -> list[tuple[str, pg.PlotDataItem]]:

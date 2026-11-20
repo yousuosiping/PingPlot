@@ -6394,10 +6394,13 @@ check("双击上层入口调用_go_up",
       'kind == "up"' in inspect.getsource(cv.MainWindow._open_file_item)
       and "self._go_up()" in inspect.getsource(cv.MainWindow._open_file_item), "")
 
-# 3：子图边框与轴线同粗（都用 _rel_lw，不再写死 width=1）
+# 3：子图边框与轴线同粗——两者都固定 1px（第2/12条：轴线随尺寸变导致首帧粗、
+# 缩放才恢复，故统一固定细线）
 _srcbox90 = inspect.getsource(cvc.PlotCanvas._apply_box_pen)
-check("边框宽度用_rel_lw（与轴线一致）",
-      "self._rel_lw()" in _srcbox90 and "pg.mkPen(GRID, width=1)" not in _srcbox90, "")
+_srccstyle_lw = inspect.getsource(cvc.PlotCanvas.apply_style)
+check("边框与轴线都固定1px（同粗）",
+      "pg.mkPen(GRID, width=1.0)" in _srcbox90
+      and "axis_lw = 1.0" in _srccstyle_lw, "")
 
 # 4：图例前缀（数据名）开关——多数据源时 tag 非空，图例显示"文件名/列名"。
 # 单数据源没有第二个名字可区分，tag 为空是既有设计（A-B 统计表也读同一 tag，
@@ -6460,6 +6463,54 @@ check("resize 后重排字号",
 # 5：极值标注用有效字号且尺寸变化会重标
 check("极值文字用 eff_font_pt",
       "self.eff_font_pt()" in inspect.getsource(cvc.PlotCanvas.mark_extremes), "")
+
+print("\n=== 92. UI 修复批次四：轴线宽与刻度（2/12/17） ===")
+# 2/12：轴线宽固定 1px，消除首帧粗、缩放才恢复的跳变
+check("轴线宽固定1px（不再随尺寸跳变）",
+      "axis_lw = 1.0" in _srccstyle_lw
+      and "ax.setPen(pg.mkPen(GRID, width=axis_lw))" in _srccstyle_lw, "")
+# 实测不同布局轴线 pen 一致
+_w92 = cv.MainWindow()
+try:
+    _w92.show()
+    import tempfile as _tf92
+    _p92 = os.path.join(_tf92.gettempdir(), "lw_assert.csv")
+    _xx = np.arange(400)
+    np.savetxt(_p92, np.c_[_xx, np.sin(_xx / 10)], delimiter=",",
+               header="t,a", comments="")
+    _w92.load_paths([_p92])
+    app.processEvents()
+    _lw_by_layout: dict[str, set] = {}
+    for _name92, (_r92, _c92) in (("1x1", (1, 1)), ("3x3", (3, 3))):
+        _a92 = _w92.area()
+        _a92.set_layout(_r92, _c92, confirm=False)
+        app.processEvents()
+        _lw_by_layout[_name92] = {
+            round(float(sp.canvas.left_axis().pen().widthF()), 2)
+            for sp in _a92.subplots if sp.canvas.left_axis().isVisible()}
+    check("单图与3×3轴线宽一致（都1px）",
+          all(v == {1.0} for v in _lw_by_layout.values()),
+          str(_lw_by_layout))
+finally:
+    _w92.deleteLater()
+
+# 17：刻度密度随字号（标签变大时加大间距，避免数字重叠）
+_srcmajor = inspect.getsource(cvc.PlotCanvas._nice_major)
+check("刻度最小间距随字号",
+      "self.eff_font_pt()" in _srcmajor and "min_gap" in _srcmajor, "")
+check("刻度签名量化细化（//2 而非 //8）",
+      "length // 2" in inspect.getsource(cvc.PlotCanvas._sync_ticks), "")
+# 刻度纯计算：大字号 → 主刻度更疏（步长大或相等）
+_sp92 = cv.SubPlot()
+try:
+    _sp92.canvas._style = cv.replace(_sp92.canvas._style, font_size=100)
+    _s100 = _sp92.canvas._nice_major(1000.0, 400.0)
+    _sp92.canvas._style = cv.replace(_sp92.canvas._style, font_size=250)
+    _s250 = _sp92.canvas._nice_major(1000.0, 400.0)
+    check("大字号下刻度更疏（步长不减）", _s250 >= _s100,
+          f"100%={_s100} 250%={_s250}")
+finally:
+    _sp92.deleteLater()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
