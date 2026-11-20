@@ -454,7 +454,7 @@ QScrollBar::add-line, QScrollBar::sub-line {{
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QLabel {{ color: {c['FG']}; }}
 /* 小标题/提示文字：图注、字段名、"提示："这类说明性文字 */
-QLabel#capLabel {{ color: {c['FG_MUTED']}; font-size: 12px; }}
+QLabel#capLabel {{ color: {c['FG']}; font-size: 12px; }}
 QLabel#hintLabel {{ color: {c['FG_MUTED']}; }}
 /* 复选框/单选：QSS 不写颜色时走 Fusion 的浅色调色板，暗色主题下文字是黑的、
    指示框是白的，跟底色撞在一起。文字跟前景色走，指示框自己描边填底：
@@ -496,7 +496,7 @@ QToolButton#chipBtn:hover {{ background: {c['HOVER_BG']}; }}
 QToolButton#chipBtn:checked {{ background: {c['SEL_BG']}; color: {c['SEL_FG']}; }}
 QToolButton#chipMuted {{
     border: none; border-radius: 5px; padding: 0 6px;
-    color: {c['FG_MUTED']}; background: transparent;
+    color: {c['FG']}; background: transparent;
 }}
 QToolButton#chipMuted:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}
 QToolTip {{

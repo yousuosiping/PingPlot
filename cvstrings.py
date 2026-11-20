@@ -583,10 +583,13 @@ _RAW: dict[str, tuple[str, str]] = {
     "area.filter_tip": ("筛选数据（整区跨数据源，按横轴区间生效）",
                         "Filter data (area-wide, across sources, by X range)"),
     "area.spec_tip": (
-        "对当前子图的可见曲线做单边幅值谱，另开一个「频谱」绘图区\n"
-        "AB 分析开启时只对 [A, B] 区间做谱",
-        "One-sided amplitude spectrum of this subplot's visible curves, "
-        "in a new plot area\nWith A-B on, only the [A, B] range is analyzed"),
+        "对当前子图的可见曲线做频谱分析，另开一个「频谱」绘图区\n"
+        "可选幅值/功率/功率谱密度/dB，支持窗函数与 Welch 分段\n"
+        "只对当前 A-B 游标区间内的数据做谱",
+        "Analyze the visible curves in a new spectrum plot area\n"
+        "Amplitude / power / PSD / dB output, with window functions and "
+        "Welch segmentation\nOnly data within the current A-B cursor range "
+        "is analyzed"),
     "area.ab_tip": (
         "双线 A-B：点一下开启，再点一下关闭\n区间统计（拖动竖线，其它子图跟着走）",
         "A-B cursors: click to turn on, click again to turn off\n"

@@ -1201,6 +1201,17 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         """
         i18n.set_lang(lang)
         i18n.retranslate_keys(self)
+        # 工作区树与文件树的 item 不是 QObject，tooltip 存不进 _tr_bind，
+        # 只能整棵重建——它们各自按 UserRole 重算 tooltip，展开态由
+        # _ws_folded 保存、文件树无折叠态，重建不会丢用户状态。
+        try:
+            self._rebuild_tree()
+        except Exception:
+            pass
+        try:
+            self._refresh_files()
+        except Exception:
+            pass
         # 第三类：内容随状态拼出来的提示（筛选条件列表、坐标轴标题…），
         # 既没有固定 key 也不在控件属性里，只能按当前语言重算一遍。
         for _area in self.areas():

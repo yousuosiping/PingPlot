@@ -17,6 +17,8 @@ import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import inspect
+
 import numpy as np
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import (QColor, QDropEvent, QKeyEvent, QMouseEvent, QPainter,
@@ -32,6 +34,7 @@ import cvtree as cvt
 import cvexport as cve
 import cvproject as cvj
 import cvstrings
+import cvtheme
 
 # 自测里不要弹“保存/恢复”框，也不写 recovery 文件
 cv.ASK_BEFORE_CLOSE = False
@@ -6343,6 +6346,38 @@ try:
           and cvp.Curve3DView._EDGES is cv3dmath.EDGES, "")
 except Exception as exc:      # pragma: no cover - 出问题要看得到
     check("模块分层检查未抛异常", False, repr(exc))
+
+print("\n=== 89. UI 修复批次一：i18n 残留与配色（7/8/9/10） ===")
+
+# 7/8：切语言必须重建两棵树（item tooltip 存不进 _tr_bind，只能整棵重建）。
+_src89 = inspect.getsource(cv.MainWindow.set_language)
+check("切语言重建工作区树", "_rebuild_tree()" in _src89, "")
+check("切语言重建文件树", "_refresh_files()" in _src89, "")
+# 重建不能丢展开态：工作区树靠 _ws_folded 恢复
+check("工作区树重建恢复折叠态",
+      "not self._ws_folded" in inspect.getsource(cvt.TreeControllerMixin._rebuild_tree), "")
+
+# 9：频谱提示不再以偏概全说"单边幅值谱"，覆盖四种输出且写明 A-B 裁剪
+_tip89 = cvstrings.TEXT["area.spec_tip"]
+check("频谱提示去掉过时的\"单边谱\"表述",
+      "单边" not in _tip89.zh and "One-sided" not in _tip89.en, _tip89.zh[:30])
+check("频谱提示列出多种输出",
+      all(w in _tip89.zh for w in ("功率", "谱密度", "dB")), _tip89.zh[:50])
+check("频谱提示写明A-B区间裁剪",
+      "A-B" in _tip89.zh and "A-B" in _tip89.en, "")
+
+# 10：布局(capLabel)/调整栏数·书签·时间点(chipMuted) 用 FG，与下拉菜单同色。
+# qss() 返回的是已 format 的十六进制，直接比色值：应等于 FG 而非更淡的 FG_MUTED。
+_qss89 = cvtheme.qss()
+_cap89 = re.search(r"QLabel#capLabel \{ color: ([^;]+);", _qss89)
+_chip89 = re.search(r"QToolButton#chipMuted \{[^}]*?color: ([^;]+);", _qss89)
+check("capLabel 前景 = FG（非 FG_MUTED）",
+      bool(_cap89) and _cap89.group(1) == cvtheme.FG
+      and cvtheme.FG != cvtheme.FG_MUTED,
+      _cap89.group(1) if _cap89 else "no capLabel")
+check("chipMuted 前景 = FG（非 FG_MUTED）",
+      bool(_chip89) and _chip89.group(1) == cvtheme.FG,
+      _chip89.group(1) if _chip89 else "no chipMuted")
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
