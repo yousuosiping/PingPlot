@@ -22,8 +22,8 @@ from pyqtgraph.graphicsItems.ScatterPlotItem import drawSymbol as _draw_symbol
 from pyqtgraph.icons import invisibleEye as _invisible_eye
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsItem,
-                               QGraphicsView, QInputDialog, QSpinBox, QWidget)
+from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsView,
+                               QInputDialog, QSpinBox, QWidget)
 
 import cvtheme
 from cvformat import (_fmt_label, _fmt_value, _html_escape, _nearest_index,
@@ -33,6 +33,38 @@ from cvmodel import (Annotation, MARK_POINT_MAX, PlotStyle, _MARK_CYCLE,
                      _is_bj_time_col, _mark_parts)
 from cvui import (BOX_OUT, INDEP_INSET, _LS2QT, _alpha_brush, _label_brush,
                   _readable_ink, _sel_brush)
+
+# 默认字体：英文 Arial、中文宋体。用户没在样式里指定字体时走这一对；
+# 指定了字体时仍把宋体放作中文回退（Qt 遇缺字会按 families 顺序找）。
+_DEFAULT_FONT = "Arial"
+_CJK_FALLBACK = "SimSun"
+
+
+def _ui_font(family: str = "", pt: int = 9,
+             bold: bool = False, italic: bool = False) -> QFont:
+    """构造带中文回退的 QFont，供刻度/标注等 Qt 文本用。"""
+    f = QFont()
+    f.setFamilies([family or _DEFAULT_FONT, _CJK_FALLBACK])
+    f.setPointSize(max(6, pt))
+    f.setBold(bold)
+    f.setItalic(italic)
+    return f
+
+
+def _css_family(family: str = "") -> str:
+    """富文本（轴标题/图例）的 font-family CSS 值，带宋体回退。"""
+    return f'"{family or _DEFAULT_FONT}", "{_CJK_FALLBACK}"'
+
+
+def base_font_pt(d: float) -> float:
+    """字号基准（pt）随子图短边 d 线性增长——纯函数，便于脱离 GUI 验证。
+
+    旧公式 ``1.15*d**0.34`` 且 15pt 封顶：小图全卡 7pt、2000px 以上封顶，
+    大子图复制到 Word 后字偏小。改成斜率 0.005（每 200px 约 +1pt），
+    下限 7pt、上限 24pt 只防超大屏极端值，正常尺寸区间严格线性。
+    """
+    return max(7.0, min(24.0, 6.4 + 0.005 * d))
+
 
 # ---------------------------------------------------------------- 主题色（会刷新）
 _TOK = cvtheme.current_tokens()
@@ -430,6 +462,12 @@ class PlotCanvas(pg.PlotWidget):
         self._extreme_timer.setSingleShot(True)
         self._extreme_timer.setInterval(80)
         self._extreme_timer.timeout.connect(self._re_mark_extremes)
+        # 尺寸变化后按比例重排字号：字号随子图短边走，拖拽/最大化时
+        # 要重新 apply_style 才会更新刻度/标题/标注字号（节流 120ms）
+        self._font_refit_timer = QTimer(self)
+        self._font_refit_timer.setSingleShot(True)
+        self._font_refit_timer.setInterval(120)
+        self._font_refit_timer.timeout.connect(self._refit_fonts)
         # 标记点数预算：视野一变就排队数点，手停再算一趟（同 yfit 节奏）
         self._mark_budget_ok = True
         self._mark_timer = QTimer(self)
@@ -690,11 +728,8 @@ class PlotCanvas(pg.PlotWidget):
             return
         base = max(24, self._base_left_need())
         strip = 56
-        fam = self._style.font_family or QApplication.font().family()
-        tick_font = QFont(fam)
-        tick_font.setPointSize(self.eff_font_pt())
-        tick_font.setBold(self._style.font_bold)
-        tick_font.setItalic(self._style.font_italic)
+        tick_font = _ui_font(self._style.font_family, self.eff_font_pt(),
+                             self._style.font_bold, self._style.font_italic)
         name_font = QFont(tick_font)
         fm = QFontMetrics(tick_font)
         nfm = QFontMetrics(name_font)
@@ -751,9 +786,8 @@ class PlotCanvas(pg.PlotWidget):
             p.end()
 
     def _base_font_pt(self) -> float:
-        """相对字号的基准（pt）：随子图尺寸走。"""
-        d = max(120, min(self.width(), self.height()))
-        return max(7.0, min(15.0, 1.15 * d ** 0.34))
+        """相对字号的基准（pt）：严格随子图短边线性增长。"""
+        return base_font_pt(max(120, min(self.width(), self.height())))
 
     def _base_lw(self) -> float:
         """相对线宽的基准（px）：随子图尺寸走，粗细观感一致。"""
@@ -769,20 +803,19 @@ class PlotCanvas(pg.PlotWidget):
     def apply_style(self, style: PlotStyle) -> None:
         """字体、网格、边框、轴标签、对数、线宽，一次全套。"""
         self._style = replace(style)
-        fam = style.font_family or QApplication.font().family()
-        tick_font = QFont(fam)
-        tick_font.setPointSize(self.eff_font_pt())
-        tick_font.setBold(style.font_bold)
-        tick_font.setItalic(style.font_italic)
+        tick_font = _ui_font(style.font_family, self.eff_font_pt(),
+                             style.font_bold, style.font_italic)
 
         axis_lw = max(1.0, self._rel_lw())
+        # 刻度文字与轴的间距随字号缩放（写死 3px 时，大字号下数字会挤到轴/标题）。
+        tick_offset = max(3, round(self.eff_font_pt() * 0.35))
         for side in ("left", "bottom"):
             ax = self._plot.getAxis(side)
             # 日期轴的月/日/时是多级文字（maxTextLevel 掐成 0 会一个都不显示）；
             # 数值轴和北京时间轴只有一级，保持 0 免得次刻度也标数字。
             date_axis = (isinstance(ax, pg.DateAxisItem)
                          and not isinstance(ax, _ClockAxisItem))
-            ax.setStyle(tickFont=tick_font, tickTextOffset=3,
+            ax.setStyle(tickFont=tick_font, tickTextOffset=tick_offset,
                         maxTextLevel=2 if date_axis else 0)
             ax.setPen(pg.mkPen(GRID, width=axis_lw))
             ax.setTextPen(pg.mkPen(PLOT_FG))
@@ -802,7 +835,7 @@ class PlotCanvas(pg.PlotWidget):
         # 字体名里常有空格，CSS 里要引起来；外层属性用的是单引号，
         # 内层只能用双引号——单引号会把 style 属性拦腰截断
         self._label_kw = {
-            "font-family": f'"{fam}"',
+            "font-family": _css_family(style.font_family),
             "font-size": f"{max(7, self.eff_font_pt() + 1)}pt",
             "color": PLOT_FG,
             "font-weight": "bold" if style.font_bold else "normal",
@@ -826,6 +859,43 @@ class PlotCanvas(pg.PlotWidget):
         # 刚打开标记时立刻按当前视野判一次点数（别让密集标记先闪一帧）
         self._sync_mark_budget()
         self._refresh_vline_pens()   # 标记竖线宽随子图尺寸/样式更新
+        self._restyle_overlay_fonts()  # 竖线时刻/读数、标注、峰谷值字号跟样式
+
+    def _restyle_overlay_fonts(self) -> None:
+        """按当前有效字号重刷叠加层文字（改字号/换样式后必须调）。
+
+        这些文字是 TextItem 的 HTML，改了 style 不会自动重渲染，得重新
+        setHtml。颜色留给 refresh_theme 管，这里只更新字号/字体那部分。
+        """
+        # 时间点竖线的时刻块
+        size = max(7, self.eff_font_pt() - 1)
+        fam_css = _css_family(self._style.font_family)
+        for entry in getattr(self, "_event_items", []):
+            ax = entry.get("axis")
+            if ax is not None and "x" in entry:
+                ax.setHtml(
+                    f"<span style='font-family:{fam_css}; font-size:{size}pt; "
+                    f"color:{AXIS_CHIP_FG}'>{self._ab_fmt_x(entry['x'])}</span>")
+        # 文字标注
+        for entry in getattr(self, "_ann_items", []):
+            lab = entry.get("label")
+            if lab is not None:
+                lab.setHtml(self._ann_html(entry["ann"]))
+        # 峰谷值文字块：开着就按新字号重建
+        if getattr(self, "_extremes_on", False):
+            self.mark_extremes()
+
+    def _refit_fonts(self) -> None:
+        """尺寸稳定后按新短边重排字号：刻度/标题/标注/极值一起更新。"""
+        if not self.isVisible():
+            return
+        self.apply_style(self._style)
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        # 字号随短边变：排队重排（节流，避免拖拽时每帧 apply_style）
+        if getattr(self, "_font_refit_timer", None) is not None:
+            self._font_refit_timer.start()
 
     def refresh_theme(self) -> None:
         """切主题后就地重刷：底色、坐标轴、图例、标记、标注与读数框。
@@ -1129,7 +1199,9 @@ class PlotCanvas(pg.PlotWidget):
         # family / size / bold / italic 这四个键（"font-family" 那种
         # CSS 键名放进去永远不渲染）；且 opts 改完必须重新 setText
         # 才会重建 HTML——只 setAttr 不 setText 是改不动显示的。
-        fam = st.font_family or QApplication.font().family()
+        # LabelItem 的 family 只吃单个字符串，塞不进回退链；默认给宋体
+        # （中文列名 + 西文都有字形），显式字体时尊重用户选择。
+        fam = st.font_family or _CJK_FALLBACK
         size_css = f"{max(7, self.eff_font_pt())}pt"
         for _sample, label in self._legend.items:
             label.setAttr("family", fam)

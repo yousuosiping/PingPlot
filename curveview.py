@@ -503,6 +503,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._last_export_dir = self._workdir
         self._color_of: dict[str, str] = {}   # 列名 -> 颜色，跨文件保持稳定
         self._area_seq = 0
+        # 绘图样式的全局默认：整区/全局改样式时更新，新增绘图区用它初始化，
+        # 否则新建的区/子图会退回出厂样式（第14条）
+        self._global_style = PlotStyle()
         self._ws_folded = False         # 工作区树是否被"全部折叠"了
         self._project_path: str | None = None   # 最近一次存/载的工程文件
         self._dirty = False                    # 有未保存改动
@@ -1378,6 +1381,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                         rows, cols)
         area.changed.connect(self._on_area_changed)
         area.ab_stats.connect(self._on_ab_stats)
+        # 新绘图区沿用全局样式（整区/全局改过字体等设置后要继承）
+        area.default_style = replace(self._global_style)
+        area.apply_style(self._global_style)
         area.set_groups(self._groups)
         self.tabs.addTab(area, area.area_name)
         # 绘图区的切换/新增/关闭/改名走头部工具条（tab 栏已并入那一行）
@@ -1560,6 +1566,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         elif scope == "area":
             a.apply_style(style)
         else:
+            self._global_style = replace(style)
             for ar in self.areas():
                 ar.apply_style(style)
         if dense:

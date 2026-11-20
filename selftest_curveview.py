@@ -1630,7 +1630,8 @@ if leg16.items:
     lbl16 = leg16.items[0][1]
     # toHtml 会把样式规范化（font-weight:700、冒号后无空格），归一化后再比
     n16 = str(lbl16.item.toHtml()).replace(" ", "")
-    fam16 = sp16.canvas._style.font_family or cv.QApplication.font().family()
+    # 默认字体族现在是模块定义的宋体（中文回退），不再取 QApplication 系统字体
+    fam16 = sp16.canvas._style.font_family or cvc._CJK_FALLBACK
     sz16 = f"{max(7, sp16.canvas.eff_font_pt())}pt"
     check("图例 HTML 真的应用了 family/bold/size",
           "font-weight:700" in n16 and f"font-size:{sz16}" in n16
@@ -6414,6 +6415,51 @@ check("频谱裁剪掩码始终作用",
 check("新增视野区间提示key",
       "spec.span_view" in cvstrings.TEXT
       and "spec.span_view" in _srcspec90, "")
+
+print("\n=== 91. UI 修复批次三：字体字号体系（5/13/14/16/20） ===")
+# 20：字号严格线性、大子图突破旧 15pt 封顶
+_bf = cvc.base_font_pt
+check("字号随短边线性（500/1000 中点在直线上）",
+      abs(_bf(1000) - (_bf(500) + _bf(1500)) / 2) < 1e-9,
+      f"{_bf(500)}/{_bf(1000)}/{_bf(1500)}")
+check("大子图字号 > 旧15pt封顶",
+      _bf(2000) > 15.0 and _bf(3000) > _bf(2000),
+      f"2000px={_bf(2000):.1f} 3000px={_bf(3000):.1f}")
+check("小图有下限7pt", _bf(120) >= 7.0 and _bf(100) == _bf(120), "")
+check("超大图有上限24pt", _bf(10000) <= 24.0, "")
+
+# 16：默认字体 Arial + 中文宋体回退
+_f0 = cvc._ui_font("")
+check("默认字体族=Arial+宋体回退",
+      cvc._DEFAULT_FONT == "Arial" and cvc._CJK_FALLBACK == "SimSun"
+      and _f0.families()[0] == "Arial" and "SimSun" in _f0.families(),
+      str(_f0.families()))
+check("CSS字体族带中文回退",
+      "SimSun" in cvc._css_family("") and "Arial" in cvc._css_family(""), "")
+
+# 13：刻度间距随字号（不再是写死 3）
+_srccstyle = inspect.getsource(cvc.PlotCanvas.apply_style)
+check("tickTextOffset 随字号计算",
+      "tickTextOffset=tick_offset" in _srccstyle
+      and "0.35" in _srccstyle, "")
+
+# 14：全局样式继承到新增绘图区 + overlay 字号随样式重刷
+check("全局样式存到 MainWindow",
+      hasattr(cv.MainWindow, "__init__")
+      and "_global_style" in inspect.getsource(cv.MainWindow.__init__), "")
+check("新增绘图区套用全局样式",
+      "area.apply_style(self._global_style)" in inspect.getsource(cv.MainWindow.add_area), "")
+check("样式改动落全局默认（all档）",
+      "self._global_style = replace(style)" in inspect.getsource(cv.MainWindow.open_style_dialog), "")
+check("apply_style 重刷 overlay 字号",
+      "_restyle_overlay_fonts()" in _srccstyle, "")
+check("resize 后重排字号",
+      "def resizeEvent" in inspect.getsource(cvc.PlotCanvas)
+      and "_font_refit_timer" in inspect.getsource(cvc.PlotCanvas), "")
+
+# 5：极值标注用有效字号且尺寸变化会重标
+check("极值文字用 eff_font_pt",
+      "self.eff_font_pt()" in inspect.getsource(cvc.PlotCanvas.mark_extremes), "")
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
