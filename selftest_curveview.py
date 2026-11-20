@@ -6615,6 +6615,111 @@ try:
 finally:
     _ds_sp.deleteLater()
 
+print("\n=== 94. 子图右键箭头：绘制/命中/移动/删除/序列化 ===")
+_w94 = cv.MainWindow()
+try:
+    _w94.show()
+    _p94 = os.path.join(tempfile.gettempdir(), "arrow_test.csv")
+    _xx94 = np.arange(120)
+    np.savetxt(_p94, np.c_[_xx94 * 0.1, np.sin(_xx94 / 6.0)],
+               delimiter=",", header="t,v", comments="")
+    _w94.load_paths([_p94])
+    app.processEvents()
+    _sp94 = _w94.area().subplots[0]
+    _c94 = _sp94.canvas
+    _c94.show()
+    app.processEvents()
+
+    def _mev94(t, x, y, btn, buttons):
+        return QMouseEvent(t, QPointF(x, y), QPointF(x, y),
+                           btn, buttons, Qt.NoModifier)
+
+    # 右键菜单里有箭头项，2D 下才出现
+    _acts94 = [a.text() for a in _sp94._build_menu().actions()]
+    check("右键菜单含添加箭头", i18n.tr("sub.arrow") in _acts94, _acts94)
+
+    # 进入绘制模式 → 拖动画布绘制
+    _sp94._start_arrow()
+    check("触发后进入绘制模式", _c94._arrow_pending)
+    _c94.mousePressEvent(_mev94(QEvent.MouseButtonPress, 90, 90,
+                                Qt.LeftButton, Qt.LeftButton))
+    check("按下定起点并建预览", _c94._arrow_draw_entry is not None
+          and len(_c94._ann_items) == 1, "")
+    _c94.mouseMoveEvent(_mev94(QEvent.MouseMove, 210, 170,
+                               Qt.NoButton, Qt.LeftButton))
+    _prev94 = _c94._arrow_draw_entry
+    check("拖动更新预览终点", abs(_prev94["group"].x) > 0
+          and abs(_prev94["group"].y) > 0,
+          f"{_prev94['group'].x:.2f}/{_prev94['group'].y:.2f}")
+    _c94.mouseReleaseEvent(_mev94(QEvent.MouseButtonRelease, 210, 170,
+                                  Qt.LeftButton, Qt.NoButton))
+    check("松手落定箭头、退出预览",
+          _c94._arrow_draw_entry is None and not _c94._arrow_pending
+          and len(_c94._ann_items) == 1, "")
+
+    # 序列化形态
+    _st94 = _c94.annotation_state()
+    check("箭头序列化为 kind=arrow 带 dx/dy",
+          len(_st94) == 1 and _st94[0]["kind"] == "arrow"
+          and abs(_st94[0]["dx"]) > 0 and abs(_st94[0]["dy"]) > 0,
+          str(_st94))
+
+    # 命中 + 点击高亮
+    _item94 = _c94._ann_items[0]["group"]
+    _mid_scene94 = _item94.mapToScene(_item94.shape().boundingRect().center())
+    _mid94 = _c94.mapFromScene(_mid_scene94)
+    _c94._select_annotation(None)
+    check("点击命中箭头", _c94._ann_at(_mid94) is _c94._ann_items[0], "")
+    _c94._select_annotation(_c94._ann_items[0])
+    check("箭头选中高亮", _c94._selected_ann is _c94._ann_items[0]
+          and _item94.selected, "")
+
+    # 拖动整支箭头（起点数据坐标应变化，dx/dy 不变）
+    _dx_before94 = _st94[0]["dx"]
+    _y_before94 = _st94[0]["y"]
+    _c94.mousePressEvent(_mev94(QEvent.MouseButtonPress, _mid94.x(), _mid94.y(),
+                                Qt.LeftButton, Qt.LeftButton))
+    _c94.mouseMoveEvent(_mev94(QEvent.MouseMove, _mid94.x() + 30, _mid94.y() - 25,
+                               Qt.NoButton, Qt.LeftButton))
+    _c94.mouseReleaseEvent(_mev94(QEvent.MouseButtonRelease,
+                                  _mid94.x() + 30, _mid94.y() - 25,
+                                  Qt.LeftButton, Qt.NoButton))
+    _moved94 = _c94.annotation_state()[0]
+    check("拖动箭头移动位置、偏移保持不变",
+          abs(_moved94["y"] - _y_before94) > 0
+          and abs(_moved94["dx"] - _dx_before94) < 1e-9,
+          f"y {_y_before94:.2f}→{_moved94['y']:.2f}, dx {_dx_before94:.2f}→{_moved94['dx']:.2f}")
+
+    # 撤销靠 set_annotations 还原；Del 删除
+    _c94.set_annotations(_st94)
+    check("set_annotations 还原箭头",
+          len(_c94._ann_items) == 1 and _c94.annotation_state()[0]["kind"] == "arrow", "")
+    _c94._select_annotation(_c94._ann_items[0])
+    _c94.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Delete, Qt.NoModifier))
+    check("Del 删除选中的箭头",
+          not _c94._ann_items and _c94._selected_ann is None, "")
+
+    # Esc 取消绘制（不残留箭头）
+    _n94 = len(_c94._ann_items)
+    _sp94._start_arrow()
+    _c94.mousePressEvent(_mev94(QEvent.MouseButtonPress, 100, 100,
+                                Qt.LeftButton, Qt.LeftButton))
+    check("Esc 前有预览", len(_c94._ann_items) == _n94 + 1, "")
+    _c94.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+    check("Esc 取消绘制、不残留",
+          len(_c94._ann_items) == _n94 and not _c94._arrow_pending
+          and _c94._arrow_draw_entry is None, "")
+
+    # 过短的拖动（误点）不留箭头
+    _sp94._start_arrow()
+    _c94.mousePressEvent(_mev94(QEvent.MouseButtonPress, 100, 100,
+                                Qt.LeftButton, Qt.LeftButton))
+    _c94.mouseReleaseEvent(_mev94(QEvent.MouseButtonRelease, 101, 100,
+                                  Qt.LeftButton, Qt.NoButton))
+    check("过短拖动不落定箭头", len(_c94._ann_items) == _n94, "")
+finally:
+    _w94.deleteLater()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

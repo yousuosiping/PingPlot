@@ -21,7 +21,8 @@ from pyqtgraph.graphicsItems.LegendItem import ItemSample as _LegendSample
 from pyqtgraph.graphicsItems.ScatterPlotItem import drawSymbol as _draw_symbol
 from pyqtgraph.icons import invisibleEye as _invisible_eye
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath,
+                           QPainterPathStroker, QPen)
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsView,
                                QInputDialog, QSpinBox, QWidget)
 
@@ -131,6 +132,84 @@ class _MarkLegendSample(_LegendSample):
                 _draw_symbol(p, symbol, size, pen, brush)
             finally:
                 p.restore()
+
+
+class _ArrowItem(pg.GraphicsObject):
+    """画布上的一支箭头：起点 (0,0) → 终点 (dx,dy)，坐标是数据坐标。
+
+    作为单个可移动图元挂进 ViewBox，起点用 setPos 定在数据位置，终点偏移
+    存在本地坐标里——这样整体移动只要改 setPos，和文字标注拖动完全一致。
+    箭头头/线宽按屏幕像素恒定（用 painter 的世界变换反算数据比例），缩放时
+    不会跟着数据坐标一起被拉长或缩没。终点命中用加粗的 shape，细线也好点。
+    """
+
+    def __init__(self, x: float, y: float, color: str,
+                 width: float = 2.0, head_px: float = 11.0) -> None:
+        super().__init__()
+        self.x, self.y = float(x), float(y)       # 终点相对起点的偏移(数据坐标)
+        self.color = color
+        self.width = float(width)
+        self.head_px = float(head_px)
+        self.selected = False
+        self.setFlag(QGraphicsItem.ItemIsSelectable, True)
+        self.setZValue(1000)
+
+    def set_end(self, dx: float, dy: float) -> None:
+        self.prepareGeometryChange()
+        self.x, self.y = float(dx), float(dy)
+        self.update()
+
+    def set_selected(self, on: bool) -> None:
+        if self.selected != bool(on):
+            self.selected = bool(on)
+            self.update()
+
+    def boundingRect(self) -> QRectF:      # noqa: N802
+        # 两端都留余量给箭头头和线宽；数据坐标下的 head 换算paint里做，这里
+        # 给个保守的固定像素余量（按常见缩放，宁可包围盒大一点也不漏刷新）。
+        x0, x1 = min(0.0, self.x), max(0.0, self.x)
+        y0, y1 = min(0.0, self.y), max(0.0, self.y)
+        pad = max(6.0, self.head_px)
+        return QRectF(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad)
+
+    def shape(self):                       # noqa: N802
+        """命中轮廓：沿线加粗的笔迹，避免只有几像素的细线点不中。"""
+        path = QPainterPath()
+        path.moveTo(0.0, 0.0)
+        path.lineTo(self.x, self.y)
+        stroker = QPainterPathStroker()
+        stroker.setWidth(max(10.0, self.head_px))
+        return stroker.createStroke(path)
+
+    def _data_per_px(self, p: QPainter) -> tuple[float, float]:
+        """painter 世界变换下，1 屏幕像素≈多少数据单位（x/y 分别算）。"""
+        tr = p.worldTransform()
+        # 世界变换把本地(数据)坐标映射到设备(像素)；m11 是 x 方向像素/数据
+        sx = abs(tr.m11())
+        sy = abs(tr.m22())
+        return (1.0 / sx if sx > 1e-12 else 1.0,
+                1.0 / sy if sy > 1e-12 else 1.0)
+
+    def paint(self, p: QPainter, *args) -> None:  # noqa: N802
+        p.setRenderHint(QPainter.Antialiasing, True)
+        dpx, dpy = self._data_per_px(p)
+        col = QColor(ACCENT) if self.selected else QColor(self.color)
+        lw = (self.width + (1.2 if self.selected else 0.0))
+        p.setPen(pg.mkPen(col, width=max(1, int(round(lw)))))
+        # 线
+        p.drawLine(QPointF(0.0, 0.0), QPointF(self.x, self.y))
+        # 箭头头：终点处两条短线，角度随方向；长度用像素换算到数据坐标
+        length = (self.x ** 2 + self.y ** 2) ** 0.5
+        if length <= 1e-12:
+            return
+        ux, uy = self.x / length, self.y / length
+        # 头部沿像素各向同性：用 x/y 各自的数据比例，保证屏幕上对称
+        hl = self.head_px * dpx
+        hw = self.head_px * 0.42 * dpy
+        tipx, tipy = self.x, self.y
+        bx, by = tipx - hl * ux, tipy - hl * uy
+        p.drawLine(QPointF(tipx, tipy), QPointF(bx - hw * uy, by + hw * ux))
+        p.drawLine(QPointF(tipx, tipy), QPointF(bx + hw * uy, by - hw * ux))
 
 
 class FrameItem(QGraphicsItem):
@@ -350,6 +429,11 @@ class PlotCanvas(pg.PlotWidget):
         self._event_sync = False             # 广播同步时屏蔽 sigPositionChanged
         self._ann_drag: dict | None = None
         self._ann_drag_off = None
+        # 箭头绘制模式：右键菜单触发后，下一次画布左键按下=起点、拖动=预览、
+        # 松手=落定。预览图元临时挂 viewBox，落定后转成正式 _ann_items 条目。
+        self._arrow_pending = False
+        self._arrow_draw_entry: dict | None = None
+        self._arrow_start: tuple[float, float] | None = None
         self._measure_items: list[object] = []
         self._extreme_items: list[object] = []
         self._extremes_on = False   # 峰谷值开关：开着时随缩放自动重标
@@ -950,9 +1034,14 @@ class PlotCanvas(pg.PlotWidget):
                            f"{self._ab_fmt_x(entry['x'])}</span>")
                 ax.fill = _alpha_brush(AXIS_CHIP_BG, 245)
                 ax.update()
-        # 文字标注：选中态保留强调色边框
+        # 文字标注：选中态保留强调色边框；箭头只更新选中外观和颜色
         for entry in self._ann_items:
             sel = entry is self._selected_ann
+            if entry.get("kind") == "arrow":
+                item = entry["group"]
+                item.color = entry["ann"].color
+                item.set_selected(sel)
+                continue
             lab = entry["label"]
             lab.border = pg.mkPen(ACCENT if sel else ANN_BORDER,
                                   width=2.0 if sel else 1.0)
@@ -1816,26 +1905,39 @@ class PlotCanvas(pg.PlotWidget):
         self._refresh_labels()
 
     def _ann_at(self, pos):
-        """视口坐标命中的标注（按显示顺序倒序，后加的更靠前）。"""
+        """视口坐标命中的标注/箭头（按显示顺序倒序，后加的更靠前）。"""
         p = self.mapToScene(pos)
         for entry in reversed(self._ann_items):
-            if entry["group"].sceneBoundingRect().contains(p):
+            item = entry["group"]
+            if entry.get("kind") == "arrow":
+                # 箭头沿线是细笔迹，用 shape() 的加粗 stroke 命中；shape 是
+                # item 本地坐标，需先把场景点转进去
+                local = item.mapFromScene(p)
+                if item.shape().contains(local):
+                    return entry
+            elif item.sceneBoundingRect().contains(p):
                 return entry
         return None
+
+    def _apply_ann_selection(self, entry, on: bool) -> None:
+        """给一条标注/箭头设置选中外观（文字改边框底色，箭头改自身颜色）。"""
+        if entry is None:
+            return
+        if entry.get("kind") == "arrow":
+            entry["group"].set_selected(on)
+        else:
+            lab = entry["label"]
+            lab.border = pg.mkPen(ACCENT if on else ANN_BORDER,
+                                  width=2.0 if on else 1.0)
+            lab.fill = _sel_brush(245) if on else _label_brush(245)
+            lab.update()
 
     def _select_annotation(self, entry) -> None:
         if self._selected_ann is entry:
             return
-        if self._selected_ann is not None:
-            old = self._selected_ann
-            old["label"].border = pg.mkPen(ANN_BORDER, width=1.0)
-            old["label"].fill = _label_brush(245)
-            old["label"].update()
+        self._apply_ann_selection(self._selected_ann, False)
         self._selected_ann = entry
-        if entry is not None:
-            entry["label"].border = pg.mkPen(ACCENT, width=2.0)
-            entry["label"].fill = _sel_brush(245)
-            entry["label"].update()
+        self._apply_ann_selection(entry, True)
 
     def set_annotation_text(self, entry, text: str) -> None:
         """改标注文字（双击编辑走这里，测试也可直接调用）。"""
@@ -1998,6 +2100,7 @@ class PlotCanvas(pg.PlotWidget):
         self.setFocus()
 
     def clear_annotations(self) -> None:
+        self.cancel_arrow_draw()
         for entry in self._ann_items:
             try:
                 self._plot.vb.removeItem(entry["group"])
@@ -2006,14 +2109,112 @@ class PlotCanvas(pg.PlotWidget):
         self._ann_items = []
         self._selected_ann = None
 
+    # -- 箭头绘制模式 -------------------------------------------------
+    def begin_arrow_draw(self) -> None:
+        """进入绘制模式：下一次在画布按下左键定起点，拖动，松手落定。"""
+        self._arrow_pending = True
+        self._arrow_start = None
+        self._arrow_draw_entry = None
+        self.setCursor(Qt.CrossCursor)
+        self.setFocus()
+
+    def cancel_arrow_draw(self) -> None:
+        """取消绘制：清掉临时预览图元，恢复光标。"""
+        entry = self._arrow_draw_entry
+        if entry is not None:
+            try:
+                self._plot.vb.removeItem(entry["group"])
+            except RuntimeError:
+                pass
+            if entry in self._ann_items:
+                self._ann_items.remove(entry)
+            if self._selected_ann is entry:
+                self._selected_ann = None
+        self._arrow_draw_entry = None
+        self._arrow_start = None
+        self._arrow_pending = False
+        self.unsetCursor()
+
+    def _view_pos(self, screen_pos) -> tuple[float, float]:
+        """视口坐标 → 数据坐标。"""
+        scene = self.mapToScene(screen_pos)
+        pt = self._plot.vb.mapSceneToView(scene)
+        return float(pt.x()), float(pt.y())
+
+    def _arrow_press(self, ev) -> bool:
+        """绘制模式下按下左键=定起点并建预览；返回是否已消费事件。"""
+        if not self._arrow_pending or ev.button() != Qt.LeftButton:
+            return False
+        x, y = self._view_pos(ev.position().toPoint())
+        self._arrow_start = (x, y)
+        entry = self.add_arrow(x, y, 0.0, 0.0, color=ACCENT, select=True)
+        self._arrow_draw_entry = entry
+        self._arrow_pending = False
+        ev.accept()
+        return True
+
+    def _arrow_move(self, ev) -> bool:
+        """绘制模式下拖动=更新预览终点。"""
+        if self._arrow_draw_entry is None or self._arrow_start is None:
+            return False
+        x, y = self._view_pos(ev.position().toPoint())
+        x0, y0 = self._arrow_start
+        self._arrow_draw_entry["group"].set_end(x - x0, y - y0)
+        ev.accept()
+        return True
+
+    def _arrow_release(self, ev) -> bool:
+        """松手：终点太近则丢弃，否则把预览正式落定。"""
+        entry = self._arrow_draw_entry
+        if entry is None:
+            return False
+        x0, y0 = self._arrow_start
+        x, y = self._view_pos(ev.position().toPoint())
+        dx, dy = x - x0, y - y0
+        # 屏幕上太短的（<6px）视为误点，丢弃
+        p0 = self.mapFromScene(self._plot.vb.mapViewToScene(QPointF(x0, y0)))
+        if (ev.position().toPoint() - p0).manhattanLength() < 6:
+            self.cancel_arrow_draw()
+        else:
+            entry["group"].set_end(dx, dy)
+            entry["ann"].dx, entry["ann"].dy = dx, dy
+            self._arrow_draw_entry = None
+            self._arrow_start = None
+            self.unsetCursor()
+            owner = getattr(self, "owner_sub", None)
+            if owner is not None:
+                owner.changed.emit()
+        ev.accept()
+        return True
+
     def set_annotations(self, states: list[dict] | None) -> None:
         self.clear_annotations()
         for d in states or []:
-            if str(d.get("kind", "text")) != "text":
-                continue
-            self.add_annotation("text", str(d.get("text", "")),
-                                float(d.get("x", 0.0)), float(d.get("y", 0.0)),
-                                str(d.get("color", PLOT_FG)))
+            kind = str(d.get("kind", "text"))
+            if kind == "arrow":
+                self.add_arrow(float(d.get("x", 0.0)), float(d.get("y", 0.0)),
+                               float(d.get("dx", 0.0)), float(d.get("dy", 0.0)),
+                               str(d.get("color", ACCENT)), select=False)
+            elif kind == "text":
+                self.add_annotation("text", str(d.get("text", "")),
+                                    float(d.get("x", 0.0)), float(d.get("y", 0.0)),
+                                    str(d.get("color", PLOT_FG)))
+
+    def add_arrow(self, x: float, y: float, dx: float, dy: float,
+                  color: str | None = None, select: bool = True) -> dict:
+        """落定一支箭头：起点 (x,y)，终点偏移 (dx,dy)。返回标注条目。"""
+        col = color or ACCENT
+        ann = Annotation("arrow", "", float(x), float(y), col,
+                         0.0, float(dx), float(dy))
+        item = _ArrowItem(float(dx), float(dy), col)
+        item.setPos(float(x), float(y))
+        self._plot.vb.addItem(item, ignoreBounds=True)
+        entry = {"kind": "arrow", "ann": ann, "group": item}
+        self._ann_items.append(entry)
+        if select:
+            self._select_annotation(entry)
+            self.setFocus()
+        return entry
 
     def annotation_state(self) -> list[dict]:
         out: list[dict] = []
@@ -2024,8 +2225,12 @@ class PlotCanvas(pg.PlotWidget):
                 x, y = float(pt.x()), float(pt.y())
             except RuntimeError:
                 x, y = ann.x, ann.y
-            out.append({"kind": "text", "text": ann.text,
-                        "x": x, "y": y, "color": ann.color})
+            if entry.get("kind") == "arrow":
+                out.append({"kind": "arrow", "x": x, "y": y,
+                            "dx": ann.dx, "dy": ann.dy, "color": ann.color})
+            else:
+                out.append({"kind": "text", "text": ann.text,
+                            "x": x, "y": y, "color": ann.color})
         return out
 
     # -- 时间点标记（全区共享的时刻竖线）---------------------------------
@@ -2344,6 +2549,11 @@ class PlotCanvas(pg.PlotWidget):
             owner.changed.emit()
 
     def keyPressEvent(self, ev) -> None:      # noqa: N802
+        if ev.key() == Qt.Key_Escape and (self._arrow_pending
+                                          or self._arrow_draw_entry is not None):
+            self.cancel_arrow_draw()
+            ev.accept()
+            return
         if ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self._selected_ann is not None:
             self.delete_selected_annotation()
             ev.accept()
@@ -2368,6 +2578,8 @@ class PlotCanvas(pg.PlotWidget):
 
     def mousePressEvent(self, ev) -> None:    # noqa: N802
         self.setFocus()
+        if self._arrow_press(ev):
+            return
         pos = ev.position().toPoint()
         entry = self._ann_at(pos)
         if entry is not None and ev.button() == Qt.LeftButton:
@@ -2381,6 +2593,8 @@ class PlotCanvas(pg.PlotWidget):
         super().mousePressEvent(ev)
 
     def mouseMoveEvent(self, ev) -> None:     # noqa: N802
+        if self._arrow_move(ev):
+            return
         if self._ann_drag is not None and self._ann_drag_off is not None:
             group = self._ann_drag["group"]
             target = self.mapToScene(ev.position().toPoint()) - self._ann_drag_off
@@ -2393,6 +2607,8 @@ class PlotCanvas(pg.PlotWidget):
         super().mouseMoveEvent(ev)
 
     def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        if self._arrow_release(ev):
+            return
         if self._ann_drag is not None:
             entry = self._ann_drag
             pt = self._plot.vb.mapSceneToView(entry["group"].scenePos())

@@ -937,6 +937,14 @@ class SubPlot(QFrame):
             self.canvas.add_annotation("text", text.strip())
             self.changed.emit()
 
+    def _start_arrow(self) -> None:
+        """进入箭头绘制模式：提示用户，然后等画布左键按下拖动。"""
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
+        self.canvas.begin_arrow_draw()
+        self._notify(i18n.tr("hint.arrow.draw"))
+
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。
 
@@ -977,6 +985,8 @@ class SubPlot(QFrame):
         # 方法保留作编程入口，但不再挂菜单。
         m.addAction(i18n.tr("sub.extremes"), self.canvas.toggle_extremes)
         m.addAction(i18n.tr("sub.annotation"), self._add_text_annotation)
+        if not self._in_3d:
+            m.addAction(i18n.tr("sub.arrow"), self._start_arrow)
         m.addAction(i18n.tr("sub.titles"), self._ask_titles)
         m.addAction(i18n.tr("sub.clear"), self.clear_curves)
         m.addAction(i18n.tr("sub.copy"), self._copy_self)
