@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFontDatabase, QIcon, QPainter, QPen,
                            QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
@@ -1728,6 +1728,9 @@ class _SearchCombo(QComboBox):
         self.setInsertPolicy(QComboBox.NoInsert)
         self.setMaxVisibleItems(16)
         self.lineEdit().textEdited.connect(self._filter_rows)
+        # 输入框盖住了框体绝大部分（QSS padding 之外只剩几像素边沿），
+        # 点它的事件到不了 mousePressEvent，必须单独盯一下。
+        self.lineEdit().installEventFilter(self)
 
     def _show_all_rows(self) -> None:
         view = self.view()
@@ -1773,6 +1776,28 @@ class _SearchCombo(QComboBox):
             ev.accept()
             return
         super().mousePressEvent(ev)           # 没弹出来就退回默认：定位光标
+
+    def eventFilter(self, obj, ev) -> bool:   # noqa: N802
+        """输入框上的左键按下 = 打开列表。
+
+        可编辑 combo 的 QLineEdit 子控件实测占满中间区域（220×24 的框，输入框
+        是 8,4,186,16），点在它上面的事件根本到不了 self.mousePressEvent——只有
+        顶部/底部几像素边沿和右端箭头落得进来。用户看到的就是"只有点靠上边沿
+        才弹"。这里在输入框上补一次。
+        """
+        if (obj is self.lineEdit() and ev.type() == QEvent.MouseButtonPress
+                and ev.button() == Qt.LeftButton
+                and not self.view().isVisible()):
+            self.showPopup()
+            le = self.lineEdit()
+            le.setFocus(Qt.MouseFocusReason)
+            if self.view().isVisible():
+                le.selectAll()
+                # 必须消费掉：否则 QLineEdit 自己的按下处理会把选区取消、把光标
+                # 插到点击处，接着打字就成了在旧字体名后面追加，搜不出来。
+                return True
+            return False                      # 没弹出来就交回默认处理
+        return super().eventFilter(obj, ev)
 
 
 class CurveConfigDialog(QDialog):

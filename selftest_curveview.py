@@ -6613,34 +6613,59 @@ check("横轴取值对无效输入有兜底",
 
 # 功能验证：可编辑 combo 点正文默认不弹列表（"下拉出不来"的根因），
 # _SearchCombo 把它补回来；打字过滤后点开必须恢复完整列表。
+from PySide6.QtTest import QTest as _QTest93
+
 _srcsc = inspect.getsource(cvd._SearchCombo)
 check("可搜索下拉自己接管鼠标弹列表",
       "def mousePressEvent" in _srcsc and "def showPopup" in _srcsc
       and "def _filter_rows" in _srcsc, "")
+check("可搜索下拉在输入框上补事件过滤",
+      "def eventFilter" in _srcsc
+      and "self.lineEdit().installEventFilter(self)" in _srcsc, "")
 _d93 = cvd.StyleDialog(cv.PlotStyle())
 _d93.show()
 app.processEvents()
 _fc93 = _d93.font_combo
 _view93 = _fc93.view()
+_le93 = _fc93.lineEdit()
 _n93 = _fc93.count()
 check("字体下拉是可搜索下拉", isinstance(_fc93, cvd._SearchCombo),
       type(_fc93).__name__)
-_p93 = QPoint(20, _fc93.height() // 2)
+# 输入框子控件盖住框体中间：点它才是用户最常走的那条路径（之前不弹）
+_QTest93.mouseClick(_le93, Qt.LeftButton,
+                    pos=QPoint(_le93.width() // 2, _le93.height() // 2))
+app.processEvents()
+check("点输入框区域即弹出字体列表", _view93.isVisible(),
+      f"visible={_view93.isVisible()} lineEdit={_le93.geometry()}")
+_fc93.hidePopup()
+app.processEvents()
+_p93 = QPoint(20, 1)
 _fc93.mousePressEvent(QMouseEvent(
     QMouseEvent.MouseButtonPress, _p93, _fc93.mapToGlobal(_p93),
     Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
 app.processEvents()
-check("点框体正文即弹出字体列表", _view93.isVisible(),
+check("点框体边沿也弹出字体列表", _view93.isVisible(),
       f"visible={_view93.isVisible()}")
 _fc93.hidePopup()
 app.processEvents()
 _names93 = [_fc93.itemText(i) for i in range(_n93)]
 _tgt93 = next((n for n in _names93[1:] if len(n) > 4), _names93[-1])
-_fc93._filter_rows(_tgt93[:4])
+# 真实路径：点开列表（自动全选原文本）后直接敲字，应当替换而不是追加
+_QTest93.mouseClick(_le93, Qt.LeftButton,
+                    pos=QPoint(_le93.width() // 2, _le93.height() // 2))
+app.processEvents()
+_QTest93.keyClicks(_le93, _tgt93[:4])
+app.processEvents()
 _kept93 = [_fc93.itemText(i) for i in range(_n93) if not _view93.isRowHidden(i)]
-check("打字过滤只剩匹配项",
-      bool(_kept93) and all(_tgt93[:4].lower() in k.lower() for k in _kept93),
-      f"prefix={_tgt93[:4]!r} kept={_kept93[:3]}")
+check("点开后打字过滤只剩匹配项",
+      bool(_kept93)
+      and all(_tgt93[:4].lower() in k.lower() for k in _kept93),
+      f"输入={_le93.text()!r} kept={_kept93[:3]}")
+check("点开后打字是替换不是追加（原文本已全选）",
+      "（" not in _le93.text(), f"输入={_le93.text()!r}")
+_fc93.hidePopup()
+app.processEvents()
+_fc93._filter_rows(_tgt93[:4])
 _fc93.showPopup()
 check("点开后恢复完整列表",
       not any(_view93.isRowHidden(i) for i in range(_n93)),
