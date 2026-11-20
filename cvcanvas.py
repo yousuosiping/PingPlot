@@ -520,6 +520,7 @@ class PlotCanvas(pg.PlotWidget):
             return
         self._busy = True
         self._set_curves_antialias(False)
+        self._set_curves_downsample(False)
 
     def wheelEvent(self, ev) -> None:          # noqa: N802 (Qt 命名)
         self._mark_busy()
@@ -607,6 +608,7 @@ class PlotCanvas(pg.PlotWidget):
             return
         self._busy = False
         self._set_curves_antialias(True)
+        self._set_curves_downsample(True)
         if getattr(self, "_grid_dirty", False):
             self._grid_dirty = False
             self._update_grids()
@@ -627,6 +629,19 @@ class PlotCanvas(pg.PlotWidget):
             if sc is not None:
                 sc.opts["antialias"] = want
                 sc.update()
+
+    def _set_curves_downsample(self, full: bool) -> None:
+        """缩放中用 subsample（快），停下恢复 peak（保住尖峰）。
+
+        大数据/频谱线有几十万点，peak 下采样每帧要逐段比较取极值；拖动时
+        先换 subsample（只按可见范围抽点），帧耗时明显下降。缩放中是临时
+        状态，尖峰短暂不显示可接受；手停立即恢复 peak，静止图不变。
+        """
+        method = "peak" if full else "subsample"
+        for item in self._curves.values():
+            if item.opts.get("downsampleMethod") == method:
+                continue
+            item.setDownsampling(auto=True, method=method)
 
     # -- 样式 ----------------------------------------------------------
     def _new_axis(self, side: str, kind: str) -> pg.AxisItem:
@@ -1441,6 +1456,7 @@ class PlotCanvas(pg.PlotWidget):
             if self._busy:
                 # 正在缩放时新建的曲线也要走快速路径，否则一帧就回到 200ms
                 self._set_curves_antialias(False)
+                self._set_curves_downsample(False)
         yd_src = np.asarray(y if disp is None else disp, dtype=float)
         self._base_disp[key] = yd_src
         self._breaks[key] = breaks

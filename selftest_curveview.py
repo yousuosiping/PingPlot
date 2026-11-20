@@ -6512,6 +6512,49 @@ try:
 finally:
     _sp92.deleteLater()
 
+print("\n=== 93. UI 修复批次五：搜索下拉与缩放性能（15/6/11） ===")
+# 15：字体下拉与更改曲线基准横轴可搜索（editable + QCompleter）
+_srcdlg = inspect.getsource(cvd.StyleDialog.__init__)
+check("字体下拉可编辑+补全器",
+      "self.font_combo.setEditable(True)" in _srcdlg
+      and "QCompleter" in _srcdlg, "")
+_srcresult = inspect.getsource(cvd.StyleDialog.result_style)
+check("字体取值兼容用户输入",
+      "_fam_data is None" in _srcresult
+      and "currentText()" in _srcresult, "")
+_srccc = inspect.getsource(cvd.CurveConfigDialog.__init__)
+check("更改曲线横轴可搜索",
+      "self.x_base.setEditable(True)" in _srccc
+      and "QCompleter" in _srccc, "")
+# selected_x 已有 data=None 兜底，editable 才安全
+check("横轴取值对无效输入有兜底",
+      "data is None" in inspect.getsource(cvd.CurveConfigDialog.selected_x), "")
+
+# 6/11：缩放中切快速下采样，停下恢复
+check("缩放中降为subsample、停下恢复peak",
+      "_set_curves_downsample(False)" in inspect.getsource(cvc.PlotCanvas._mark_busy)
+      and "_set_curves_downsample(True)" in inspect.getsource(cvc.PlotCanvas._end_busy), "")
+_src_ds = inspect.getsource(cvc.PlotCanvas._set_curves_downsample)
+check("下采样方法两态正确",
+      '"peak" if full else "subsample"' in _src_ds, "")
+# 实测：busy 切换真的改了 item 的 downsampleMethod
+_ds_sp = cv.SubPlot()
+try:
+    _xx_ds = np.arange(20000)
+    _ds_sp.canvas.set_curve("k", _xx_ds.astype(float), np.sin(_xx_ds / 50),
+                            "#fff", "n", "#fff")
+    _it_ds = _ds_sp.canvas._curves["k"]
+    _normal = _it_ds.opts.get("downsampleMethod")
+    _ds_sp.canvas._mark_busy()
+    _busy_m = _it_ds.opts.get("downsampleMethod")
+    _ds_sp.canvas._end_busy()
+    _restored = _it_ds.opts.get("downsampleMethod")
+    check("busy切换downsample实测生效",
+          _normal == "peak" and _busy_m == "subsample" and _restored == "peak",
+          f"{_normal}/{_busy_m}/{_restored}")
+finally:
+    _ds_sp.deleteLater()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

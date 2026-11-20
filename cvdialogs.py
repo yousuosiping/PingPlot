@@ -18,8 +18,8 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFontDatabase, QIcon, QPainter, QPen,
                            QPixmap, QPolygonF)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
-                               QDialogButtonBox, QDoubleSpinBox, QFormLayout,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QCompleter,
+                               QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QSpinBox, QTabWidget,
@@ -1734,6 +1734,15 @@ class CurveConfigDialog(QDialog):
         for text, val in sp.x_candidates():
             self.x_base.addItem(text, val)
         self.x_base.setCurrentIndex(max(0, self.x_base.findData(sp.x_sel)))
+        # 列可能上百：可编辑+补全过滤（第15条）。selected_x() 对 currentData
+        # 为 None（输入了无效文本）已回退原 x_sel，故可安全开启 editable。
+        self.x_base.setEditable(True)
+        _xc = QCompleter(
+            [self.x_base.itemText(i) for i in range(self.x_base.count())],
+            self.x_base)
+        _xc.setCaseSensitivity(Qt.CaseInsensitive)
+        _xc.setCompletionMode(QCompleter.PopupCompletion)
+        self.x_base.setCompleter(_xc)
         self.x_base.setMinimumWidth(220)
         i18n.set_text(self.x_base, "tip.cc.xbase", slot="tooltip")
         head.addWidget(self.x_base)
@@ -2531,6 +2540,16 @@ class StyleDialog(QDialog):
             else:                      # 系统里已不存在的字体：补一项保证可见
                 self.font_combo.insertItem(1, style.font_family, style.font_family)
                 self.font_combo.setCurrentIndex(1)
+        # 字体多到几百项：可编辑 + 补全器，输入即过滤（第15条）。
+        # currentData() 对用户输入的新字体返回 None，取值处回退 currentText。
+        self.font_combo.setEditable(True)
+        _fc = QCompleter([d for d in
+                          (self.font_combo.itemData(i)
+                           for i in range(1, self.font_combo.count())) if d],
+                         self.font_combo)
+        _fc.setCaseSensitivity(Qt.CaseInsensitive)
+        _fc.setCompletionMode(QCompleter.PopupCompletion)
+        self.font_combo.setCompleter(_fc)
         self.font_combo.setMaximumWidth(220)
         _row("lbl.style.font", self.font_combo)
 
@@ -2684,7 +2703,10 @@ class StyleDialog(QDialog):
             self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
 
     def result_style(self) -> PlotStyle:
-        fam = self.font_combo.currentData() or ""
+        _fam_data = self.font_combo.currentData()
+        # 可编辑后：从列表选走 data（默认项 data="" 保持空串语义）；
+        # 用户直接输入了字体名时 currentData 为 None，回退到输入文本。
+        fam = self.font_combo.currentText() if _fam_data is None else _fam_data
         return PlotStyle(
             font_family=fam,
             font_size=int(self.size_spin.value()),
