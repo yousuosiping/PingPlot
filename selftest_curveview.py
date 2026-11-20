@@ -6235,6 +6235,115 @@ try:
 finally:
     i18n.LANG = _orig_lang87
 
+print("\n=== 88. 架构不变量：模块分层/主题穿透/3D 委托（P4 误删后补回） ===")
+# 这一节在 P4 删旧 i18n 机制时被连带删掉（64493ae），但它验证的是架构拆分
+# 本身能否成立，与 i18n 无关。补回来防止以后改 import * 转发或 add_refresher
+# 时失去保护。代码当时未回归，丢的只是测试网。
+try:
+    import cvdata
+    import cvformat
+    import cvmodel
+    import cvtheme
+    import cvui
+
+    # ① 符号是同一个对象：curveview 只是"原名转发"，不存在两份实现
+    check("数据类来自 cvmodel（同一对象，不是副本）",
+          cv.Series is cvmodel.Series and cv.Group is cvmodel.Group, "")
+    check("格式化来自 cvformat",
+          cv._fmt_value is cvformat._fmt_value
+          and cv._nearest_index is cvformat._nearest_index, "")
+    check("解析来自 cvdata",
+          cv._parse_time is cvdata._parse_time
+          and cv.peek_columns is cvdata.peek_columns, "")
+    check("对话框来自 cvdialogs",
+          cv.CurveConfigDialog is cvd.CurveConfigDialog
+          and cv.TitleDialog is cvd.TitleDialog
+          and cv.StyleDialog is cvd.StyleDialog, "")
+    check("UI 小件来自 cvui",
+          cv._ok_cancel is cvui._ok_cancel and cv.LINE_STYLES is cvui.LINE_STYLES, "")
+
+    # ② 主题切换要"穿透"到下沉模块，不能只更新 curveview 自己那份
+    _o88 = cvtheme.current()
+    cvtheme.set_current("dark")
+    _dark88 = (cvui.PLOT_BG, cvd.PANEL_BG, cv.PLOT_BG)
+    cvtheme.set_current("light")
+    _light88 = (cvui.PLOT_BG, cvd.PANEL_BG, cv.PLOT_BG)
+    check("切主题时 cvui/cvdialogs 的 token 跟着刷新",
+          _dark88[0] != _light88[0] and _dark88[1] != _light88[1]
+          and _dark88[2] == cv.PLOT_BG, f"{_dark88} -> {_light88}")
+    cvtheme.set_current(_o88)
+    cv.apply_theme(_o88, QApplication.instance(), None)
+
+    # ③ 曲线取色读"当前主题"的调色板（不是 import 时的快照）
+    _pal88 = cvtheme.current_palette()
+    check("_color_for 取自当前主题调色板",
+          cv._color_for("Alt") in _pal88, cv._color_for("Alt"))
+
+    # ④ 绘图层/外壳层下沉后，主题色同样要跟着切
+    check("PlotCanvas 来自 cvcanvas（同一对象）", cv.PlotCanvas is cvc.PlotCanvas, "")
+    cvtheme.set_current("dark")
+    _cvdark88 = cvc.PLOT_BG
+    cvtheme.set_current("light")
+    check("cvcanvas 的主题色随切换刷新", _cvdark88 != cvc.PLOT_BG,
+          f"{_cvdark88} -> {cvc.PLOT_BG}")
+    check("SubPlot/PlotArea 来自 cvplot（同一对象）",
+          cv.SubPlot is cvp.SubPlot and cv.PlotArea is cvp.PlotArea
+          and cv.Curve3DView is cvp.Curve3DView, "")
+    cvtheme.set_current("dark")
+    _vv88 = (cvp.PLOT_BG, cvp.EVENT_COLOR)
+    cvtheme.set_current("light")
+    check("cvplot 的主题色随切换刷新",
+          _vv88[0] != cvp.PLOT_BG and _vv88[1] != cvp.EVENT_COLOR,
+          f"{_vv88} -> {(cvp.PLOT_BG, cvp.EVENT_COLOR)}")
+    cvtheme.set_current(_o88)
+    cv.apply_theme(_o88, QApplication.instance(), None)
+
+    # ⑤ 三个 mixin 以多继承挂回 MainWindow：方法只有一份，self 语义没变
+    check("MainWindow 继承 ExportMixin（导出方法只此一份）",
+          issubclass(cv.MainWindow, cve.ExportMixin)
+          and cv.MainWindow.export_image is cve.ExportMixin.export_image, "")
+    check("MainWindow 继承 TreeControllerMixin（树方法只此一份）",
+          issubclass(cv.MainWindow, cvt.TreeControllerMixin)
+          and cv.MainWindow.remove_group is cvt.TreeControllerMixin.remove_group, "")
+    check("MainWindow 继承 ProjectStoreMixin（工程存取只此一份）",
+          issubclass(cv.MainWindow, cvj.ProjectStoreMixin)
+          and cv.MainWindow.save_project is cvj.ProjectStoreMixin.save_project, "")
+    cvtheme.set_current("dark")
+    _ex88 = cve.PLOT_BG
+    cvtheme.set_current("light")
+    check("cvexport 的主题色随切换刷新", _ex88 != cve.PLOT_BG,
+          f"{_ex88} -> {cve.PLOT_BG}")
+    cvtheme.set_current(_o88)
+    cv.apply_theme(_o88, QApplication.instance(), None)
+
+    # ⑥ 3D 纯数学已抽到 cv3dmath：不建窗口就能断言（这正是抽它的理由）
+    import cv3dmath
+    _corners88 = cv3dmath.corner_points()
+    check("立方体 8 角全为 ±1、棱 12 条",
+          _corners88.shape == (8, 3)
+          and abs(abs(_corners88).sum() - 24.0) < 1e-9
+          and len(cv3dmath.EDGES) == 12, str(_corners88.shape))
+    _sx88, _sy88, _d88 = cv3dmath.project(
+        np.zeros((1, 3)), 30, 40, 1.0, 2.0, -3.0)
+    check("原点投影 = 平移量、深度 0",
+          abs(float(_sx88[0]) - 2.0) < 1e-9
+          and abs(float(_sy88[0]) + 3.0) < 1e-9
+          and abs(float(_d88[0])) < 1e-9, f"{_sx88}/{_sy88}/{_d88}")
+    _tk88 = cv3dmath.nice_ticks(0.0, 9530.0)
+    check("刻度值 1/2/2.5/5 序列、不超目标数",
+          bool(_tk88) and len(_tk88) <= 6 and _tk88[0] >= 0
+          and len({round(_tk88[i + 1] - _tk88[i], 6)
+                   for i in range(len(_tk88) - 1)}) == 1, str(_tk88))
+    check("框重叠判定（贴合算叠、拉开算不叠）",
+          cv3dmath.boxes_overlap((0, 0, 1, 1), (1.0, 1.0, 2, 2))
+          and not cv3dmath.boxes_overlap((0, 0, 1, 1), (1.5, 1.5, 2, 2)), "")
+    check("cvplot 的数学方法只是委托（同一套结果）",
+          cvp.Curve3DView._nice_ticks(0.0, 100.0)
+          == cv3dmath.nice_ticks(0.0, 100.0)
+          and cvp.Curve3DView._EDGES is cv3dmath.EDGES, "")
+except Exception as exc:      # pragma: no cover - 出问题要看得到
+    check("模块分层检查未抛异常", False, repr(exc))
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

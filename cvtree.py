@@ -257,8 +257,8 @@ class TreeControllerMixin:
     def _toggle_fold_all(self) -> None:
         """一键折叠 / 展开工作区里所有文件分组。"""
         self._ws_folded = not self._ws_folded
-        # 动态设的文本要过 i18n.t()：否则 Show 过滤器之后才触发的折叠切换
-        # 会把按钮文字写回中文，英文态残留（同树 item tooltip 的成因）。
+        # 折叠态文字按当前语言现取现渲染（切语言后首次点按即生效）。
+        # P4 后走稳定 key 通道；旧 i18n.t()/show 扫树机制已删除。
         self.btn_fold.setText(i18n.tr("tree.expand_all" if self._ws_folded
                                        else "tree.collapse_all"))
         for i in range(self.tree.topLevelItemCount()):
