@@ -7256,8 +7256,9 @@ try:
     _a97.add_event("T1", 20.0)
     app.processEvents()
     _evtxt97 = [t.toPlainText() for t in _c97._event_items[0]["readings"]]
-    check("自定义横轴时间点读数写成 (x, y)",
-          bool(_evtxt97) and all(s.startswith("(") for s in _evtxt97),
+    check("自定义横轴时间点读数写成“名字 (x, y)”",
+          bool(_evtxt97) and all(s.startswith("T1 (") and s.endswith(")")
+                                 for s in _evtxt97),
           str(_evtxt97))
 
     _dlg97 = cv.AddEventDialog(_a97, 20.0)
@@ -7355,7 +7356,7 @@ check("折返横轴：鼠标在右端读到 (3, 30)",
       str(_hover_at(_c98, 3.0, 30.0)))
 _ev_t98 = _c98._event_items[0]
 check("时间点按时刻对齐整行（t=5 → x=1 的第二行）",
-      [it.toPlainText() for it in _ev_t98["readings"]] == ["(1.00, 50.00)"],
+      [it.toPlainText() for it in _ev_t98["readings"]] == ["T1 (1.00, 50.00)"],
       str([it.toPlainText() for it in _ev_t98["readings"]]))
 _dots98 = _ev_t98["dots"].getData()
 check("时间点圆点也落在那一行上",
@@ -7363,7 +7364,7 @@ check("时间点圆点也落在那一行上",
 # 没有 t 的旧时间点：退回按 x 取最近点（第一处 x=1），行为与旧版一致
 _ev_old98 = _c98._event_items[1]
 check("没有时刻的旧时间点仍按 x 取最近点",
-      [it.toPlainText() for it in _ev_old98["readings"]] == ["(1.00, 10.00)"],
+      [it.toPlainText() for it in _ev_old98["readings"]] == ["T2 (1.00, 10.00)"],
       str([it.toPlainText() for it in _ev_old98["readings"]]))
 check("横轴位置反查时刻", abs((_c98.time_at_x(3.0) or -1) - 3.0) < 1e-6,
       str(_c98.time_at_x(3.0)))
@@ -7400,12 +7401,12 @@ _ev99 = _c99._event_items[-1]
 check("时间点按时刻落在本格横轴上（不按存着的 x）",
       abs(float(_ev99["line"].value()) - float(_m99[15])) < 1e-9,
       f"{_ev99['line'].value()} want {_m99[15]}")
-check("轴下时刻块写本格横轴值",
-      _ev99["axis"].toPlainText() == _c99._ab_fmt_x(float(_m99[15])),
-      _ev99["axis"].toPlainText())
-check("时间点读数取的是该时刻那一行",
+check("点模式不画轴下时刻块（横轴不是时刻）",
+      _ev99["axis"] is None and not _ev99["label"].isVisible(),
+      f"axis={_ev99['axis']}")
+check("时间点读数取的是该时刻那一行（带名字）",
       _ev99["readings"][0].toPlainText()
-      == _c99._fmt_xy(float(_m99[15]), float(_y99[15])),
+      == f"T {_c99._fmt_xy(float(_m99[15]), float(_y99[15]))}",
       _ev99["readings"][0].toPlainText())
 check("时间点读数用时间点自己的颜色",
       _ev99["readings"][0].border.color().name() == "#8b5cf6",
@@ -7455,6 +7456,113 @@ app.processEvents()
 check("图例之外按住仍是旋转", abs(_v99._yaw - _yaw99) > 1e-6, str(_v99._yaw))
 _c99.deleteLater()
 _v99.deleteLater()
+
+print("\n100. 自定义横轴格：时间点与游标都改标点（不画竖线），跨子图也出读数")
+_t100 = np.arange(0.0, 41.0)
+# 折返的横轴：同一经度在去程/回程各出现一次
+_lon100 = np.concatenate([np.linspace(110.0, 111.0, 21), np.linspace(111.0, 110.0, 20)])
+_lat100 = 41.0 + 0.01 * _t100
+_c100 = cvc.PlotCanvas()
+_c100.resize(640, 420)
+_c100.show()
+_c100.set_x_axis("value", "Lon")
+_c100.set_curve("k100", _lon100, _lat100, "#cc3333", "alt")
+_c100.mark_time_series({"k100": _t100})
+app.processEvents()
+_c100.set_events([{"name": "时刻1", "x": _lon100[12], "t": 12.0,
+                   "color": "#8b5cf6"}])
+app.processEvents()
+_ev100 = _c100._event_items[-1]
+check("自定义横轴：时间点不画竖线", not _ev100["line"].isVisible(),
+      str(_ev100["line"].isVisible()))
+check("自定义横轴：时间点不画轴下时刻块与顶部名字块",
+      _ev100["axis"] is None and not _ev100["label"].isVisible(),
+      f"axis={_ev100['axis']} label={_ev100['label'].isVisible()}")
+check("自定义横轴：时间点在数据行上打点",
+      _ev100["dots"].isVisible()
+      and abs(float(_ev100["dots"].data[0][0]) - float(_lon100[12])) < 1e-9,
+      str(_ev100["dots"].data[0]))
+check("自定义横轴：时间点读数写成“名字 (x, y)”",
+      _ev100["readings"][0].toPlainText()
+      == f"时刻1 {_c100._fmt_xy(float(_lon100[12]), float(_lat100[12]))}",
+      _ev100["readings"][0].toPlainText())
+(_hx100, _hy100) = float(_lon100[20]), float(_lat100[20])
+_spt100 = _c100._plot.vb.mapViewToScene(QPointF(_hx100, _hy100))
+_vp100 = _c100.mapFromScene(_spt100)
+QApplication.sendEvent(_c100.viewport(), QMouseEvent(
+    QEvent.MouseMove, QPointF(_vp100), QPointF(_spt100),
+    Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+app.processEvents()
+check("自定义横轴：本格悬停不画竖线、只标点",
+      not _c100._vline.isVisible() and _c100._dots.isVisible(),
+      f"vline={_c100._vline.isVisible()} dots={_c100._dots.isVisible()}")
+check("自定义横轴：本格悬停有 (x, y) 读数",
+      any(lab.isVisible() and lab.toPlainText().startswith("(")
+          for lab in _c100._hover_labels.values()),
+      str({k: v.toPlainText() for k, v in _c100._hover_labels.items()
+           if v.isVisible()}))
+_c100.deleteLater()
+
+# 跨子图：鼠标在时间轴格里划，经纬度格要标点 + 读数
+_root100 = tempfile.mkdtemp(prefix="cv100_")
+_p100 = os.path.join(_root100, "pos.csv")
+with open(_p100, "w", encoding="utf-8") as f:
+    f.write("Time,Lon,Lat\n")
+    for i in range(80):
+        t = float(i)
+        f.write(f"{t:.1f},{110.0 + 0.01 * ((i % 20) if i < 40 else (40 - i % 20))},"
+                f"{41.0 + 0.001 * i:.4f}\n")
+_w100 = cv.MainWindow()
+_w100.resize(1200, 760)
+_w100.set_workdir(_root100)
+_w100.load_paths([_p100])
+app.processEvents()
+_a100 = _w100.area()
+_a100.set_layout(1, 2, confirm=False)
+app.processEvents()
+_g100 = _w100._groups[0]
+_sp100a, _sp100b = _a100.subplots[0], _a100.subplots[1]
+_sp100a.visible = {s.key for s in _g100.series if s.name == "Lat"}
+_sp100a.x_sel = "Time"
+_sp100b.visible = {s.key for s in _g100.series if s.name == "Lat"}
+_sp100b.x_sel = "Lon"
+_sp100a.refresh()
+_sp100b.refresh()
+_a100.set_active(_sp100a)
+app.processEvents()
+_ca100, _cb100 = _sp100a.canvas, _sp100b.canvas
+_ka100 = _ca100.visible_keys()[0]
+_ax100, _ay100 = _ca100._data[_ka100]
+_j100 = 20
+_spt100b = _ca100._plot.vb.mapViewToScene(
+    QPointF(float(_ax100[_j100]), float(_ay100[_j100])))
+_vp100b = _ca100.mapFromScene(_spt100b)
+QApplication.sendEvent(_ca100.viewport(), QMouseEvent(
+    QEvent.MouseMove, QPointF(_vp100b), QPointF(_spt100b),
+    Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+app.processEvents()
+check("跨子图：鼠标在时间轴格时，自定义横轴格标出对应点",
+      _cb100._markdot.isVisible() and bool(len(_cb100._markdot.data)),
+      f"visible={_cb100._markdot.isVisible()} n={len(_cb100._markdot.data)}")
+check("跨子图：自定义横轴格同时给出读数",
+      any(lab.isVisible() and lab.toPlainText().startswith("(")
+          for lab in _cb100._hover_labels.values()),
+      str({k: v.toPlainText() for k, v in _cb100._hover_labels.items()
+           if v.isVisible()}))
+check("跨子图：自定义横轴格不画竖线/参考线",
+      not _cb100._vline.isVisible() and not _cb100._guide.isVisible(),
+      f"vline={_cb100._vline.isVisible()} guide={_cb100._guide.isVisible()}")
+# 鼠标离开绘图区：点与读数都要收掉
+QApplication.sendEvent(_ca100.viewport(), QMouseEvent(
+    QEvent.Leave, QPointF(_vp100b), QPointF(_spt100b),
+    Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+app.processEvents()
+check("离开绘图区后自定义横轴格的点与读数一起收掉",
+      not _cb100._markdot.isVisible()
+      and not any(lab.isVisible() for lab in _cb100._hover_labels.values()),
+      f"dot={_cb100._markdot.isVisible()}")
+_w100.deleteLater()
+shutil.rmtree(_root100, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

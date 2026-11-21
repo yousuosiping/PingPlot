@@ -3919,7 +3919,18 @@ class PlotArea(QWidget):
             if sp.canvas is canvas:
                 continue
             same_axis = self._same_x_axis(owner, sp) and not sp._in_3d
-            if same_axis:
+            # 自定义横轴的格子没有"竖线"可言：一律标点 + 读数（和三维页一样）。
+            # 原来只给同一横轴的格子画参考线、别的格子干脆不动，所以鼠标在
+            # 时间轴上划时，经纬度/空速那几格一声不吭。
+            point_mode = (not sp._in_3d and hasattr(sp.canvas, "_pair_readout")
+                          and sp.canvas._pair_readout())
+            if point_mode:
+                sp.canvas.show_guide(None)
+                if tval is not None and np.isfinite(tval):
+                    sp.canvas.mark_at_time(float(tval))
+                else:
+                    sp.canvas.clear_mark()
+            elif same_axis:
                 sp.canvas.show_guide(None if not values else x)
                 sp.canvas.clear_mark()
             elif tval is not None and np.isfinite(tval):

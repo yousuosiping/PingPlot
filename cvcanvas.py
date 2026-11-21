@@ -2594,6 +2594,10 @@ class PlotCanvas(pg.PlotWidget):
             x = self._x_for_event(x, t)
             # 读数开关独立生效：简化形态也能关（关掉后只剩交点圆点）
             show_readings = bool(d.get("readings", True))
+            # 自定义横轴（经纬度/空速这类列）上，"时刻"不对应一个竖条：同一时刻
+            # 落在这一格就是某一个采样点。这种格不画竖线、不画轴下时刻块与顶部
+            # 名字块，只在该行上打点，读数写"名字 (x, y)"——和三维页一个观感。
+            point_mode = self._pair_readout() and not simple
             lw = self._vline_lw()
             line = pg.InfiniteLine(
                 pos=x, angle=90, movable=True,
@@ -2609,6 +2613,11 @@ class PlotCanvas(pg.PlotWidget):
                 hover_c.setAlpha(150)
                 line.setHoverPen(pg.mkPen(hover_c, width=lw, dash=[9, 6]))
             self.addItem(line, ignoreBounds=True)
+            if point_mode:
+                # 点模式下这条线只当"位置记录"用：不显示、也不能拖（拖一个看不见
+                # 的线只会误触），位置由时刻决定
+                line.setVisible(False)
+                line.setMovable(False)
             line.sigPositionChanged.connect(
                 lambda _ln, k=idx: self._on_event_line_moved(k))
             line.sigClicked.connect(
@@ -2627,7 +2636,7 @@ class PlotCanvas(pg.PlotWidget):
                 f"<span style='color:{color};font-size:{size}pt'>"
                 f"{_html_escape(name)}</span>")
             txt.setZValue(1001)
-            txt.setVisible(bool(name) and not simple)
+            txt.setVisible(bool(name) and not simple and not point_mode)
             self.scene().addItem(txt)
 
             # 曲线读数：与 A-B 的 A 同一套取点逻辑，每条可见曲线一个小方框
@@ -2635,11 +2644,13 @@ class PlotCanvas(pg.PlotWidget):
             if show_readings:
                 readings = [self._event_reading_item(key, simple, color)
                             for key, _px, _py, _r in self.ab_points_at(x, t)]
-            # 时刻块只挂在轴刻度行；简化形态的时刻写在读数框里
-            ax = None if simple else self._event_axis_text(self._ab_fmt_x(x))
+            # 时刻块只挂在轴刻度行；简化形态与点模式不画（点模式的横轴不是
+            # 时刻，轴下再挂一个时刻块只会和刻度打架，x 已经在读数框里）
+            ax = None if (simple or point_mode) else self._event_axis_text(self._ab_fmt_x(x))
             entry = {"line": line, "dots": dots, "label": txt, "axis": ax,
                      "readings": readings, "name": name, "x": x, "color": color,
-                     "simple": simple, "show_readings": show_readings, "t": t}
+                     "simple": simple, "show_readings": show_readings, "t": t,
+                     "point": point_mode}
             self._event_items.append(entry)
             self._refresh_event_readings(entry)
             self._place_event_column(entry)
@@ -2680,10 +2691,14 @@ class PlotCanvas(pg.PlotWidget):
         dots = entry.get("dots")
         if dots is not None:
             xs, ys, brushes = [], [], []
+            # 点模式跟三维页一样，整组点用时间点自己的颜色（读数框也是这个色），
+            # 不然紫框旁边挂几个曲线色的点，看着像两拨东西
+            ink = str(entry.get("color") or EVENT_COLOR)
             for key, px, py, row in pairs:
                 xs.append(px)
                 ys.append(self.disp_y(key, px, py, row))
-                brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+                brushes.append(pg.mkBrush(
+                    ink if entry.get("point") else self._color.get(key, PALETTE[0])))
             dots.setData(x=xs, y=ys, brush=brushes,
                          pen=pg.mkPen(MARKER_OUTLINE, width=1.2))
             dots.setVisible(bool(xs))
@@ -2706,7 +2721,10 @@ class PlotCanvas(pg.PlotWidget):
                 lines = [head, f"X: {_fmt_label(px) if pair else x_txt}",
                          f"Y: {_fmt_label(py)}"]
             else:
-                lines = [self._fmt_xy(px, py) if pair else _fmt_label(py)]
+                xy = self._fmt_xy(px, py) if pair else _fmt_label(py)
+                # 点模式（自定义横轴）没有竖线与名字块，名字并入读数框，
+                # 和三维页的 "时间点 (x, y, z)" 一个写法
+                lines = [f"{name} {xy}" if (name and entry.get("point")) else xy]
             # 文本没变就不重设 HTML：平移/缩放时每帧重建 QTextDocument 太费
             if item.toPlainText() != "\n".join(lines):
                 item.setHtml("<br>".join(
@@ -2745,7 +2763,8 @@ class PlotCanvas(pg.PlotWidget):
         label = entry.get("label")
         if label is None:
             return
-        show = bool(entry.get("name")) and not entry.get("simple")
+        show = (bool(entry.get("name")) and not entry.get("simple")
+                and not entry.get("point"))
         label.setVisible(show)
         if not show:
             return
@@ -2905,6 +2924,30 @@ class PlotCanvas(pg.PlotWidget):
                     return
         super().keyPressEvent(ev)
 
+    def _event_point_at(self, pos) -> int | None:
+        """点中自定义横轴上时间点的那个圆点：返回事件序号。
+
+        点模式没有竖线可抓，圆点就是唯一能点的东西；点一下记为"当前时间点"，
+        左右方向键仍可微调（和点竖线是同一套选中机制）。
+        """
+        if not self._event_items:
+            return None
+        p = self.mapToScene(pos)
+        best: tuple[float, int] | None = None
+        for i, entry in enumerate(self._event_items):
+            if not entry.get("point"):
+                continue
+            dots = entry.get("dots")
+            if dots is None or not dots.isVisible():
+                continue
+            xs, ys = dots.getData()[0], dots.getData()[1]
+            for x, y in zip(xs, ys):
+                sp = self._plot.vb.mapViewToScene(QPointF(float(x), float(y)))
+                d = math.hypot(sp.x() - p.x(), sp.y() - p.y())
+                if d <= 9.0 and (best is None or d < best[0]):
+                    best = (d, i)
+        return None if best is None else best[1]
+
     def mousePressEvent(self, ev) -> None:    # noqa: N802
         self.setFocus()
         if self._arrow_press(ev):
@@ -2918,6 +2961,12 @@ class PlotCanvas(pg.PlotWidget):
                 self._arrow_handle_drag = handle
                 self.setCursor(self._handle_cursor(handle[0]))
                 self._hide_cursor()
+                ev.accept()
+                return
+            # 点模式的时间点：以圆点当把手（竖线不画了，但还得能选中）
+            idx = self._event_point_at(pos)
+            if idx is not None:
+                self._on_event_line_clicked(idx)
                 ev.accept()
                 return
         entry = self._ann_at(pos)
@@ -2985,8 +3034,14 @@ class PlotCanvas(pg.PlotWidget):
         self._apply_pens()
 
     def mark_at_time(self, tval: float) -> None:
-        """在"时间 tval"对应的一行上打点（自定义横轴 / 兄弟子图的移动点）。"""
+        """在"时间 tval"对应的一行上打点（自定义横轴 / 兄弟子图的移动点）。
+
+        除了圆点还要给读数：鼠标在别的子图里动时，自定义横轴的这一格没有
+        竖线可指，只有一两个点却不说数值，等于没联动。读数写成 (x, y)，
+        与三维页的游标点一致。
+        """
         xs, ys, brushes = [], [], []
+        near: dict[str, tuple[float, float, float]] = {}
         for key, item in self._curves.items():
             if not item.isVisible():
                 continue
@@ -3006,16 +3061,27 @@ class PlotCanvas(pg.PlotWidget):
             if j > 0 and abs(tv[j - 1] - tval) < abs(tv[j] - tval):
                 j -= 1
             row = int(idx[j])
-            xs.append(float(pair[0][row]))
-            ys.append(self.disp_y(key, pair[0][row], float(pair[1][row])))
+            px, py = float(pair[0][row]), float(pair[1][row])
+            dy = self.disp_y(key, px, py, row)
+            near[key] = (px, py, dy)
+            xs.append(px)
+            ys.append(dy)
             brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+        self._vline.setVisible(False)
         self._markdot.setData(x=xs, y=ys, brush=brushes,
                               pen=pg.mkPen(PLOT_BG, width=1.2))
         self._markdot.setVisible(bool(xs))
+        if near:
+            self._sync_hover_labels(0.0, near)
+        else:
+            for lab in getattr(self, "_hover_labels", {}).values():
+                lab.setVisible(False)
 
     def clear_mark(self) -> None:
         if getattr(self, "_markdot", None) is not None:
             self._markdot.setVisible(False)
+        for lab in getattr(self, "_hover_labels", {}).values():
+            lab.setVisible(False)
 
     def mark_time_series(self, ts: dict[str, np.ndarray]) -> None:
         """每条曲线对应的"时间列"数组（和 _data 里的行一一对应），打点用。"""
@@ -3514,7 +3580,8 @@ class PlotCanvas(pg.PlotWidget):
             brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
 
         self._vline.setPos(xd)
-        self._vline.setVisible(True)
+        # 自定义横轴格只标点、不画竖直游标线（横轴不是时间，竖线没有含义）
+        self._vline.setVisible(not pair_mode)
         self._dots.setData(x=xs, y=ys, brush=brushes)
         self._dots.setVisible(bool(xs))
         self._sync_hover_labels(xd, near)
