@@ -1660,7 +1660,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             # 文件名照原样显示：以前会剥掉同目录的公共前缀并在前面加"…"，
             # 结果列表里全是半截名字，找文件时反而对不上。
             it = QTreeWidgetItem([name, _human_size(size), _short_mtime(mtime)])
-            it.setTextAlignment(2, int(Qt.AlignRight | Qt.AlignVCenter))
+            # 不要 int(...)：PySide6 的 setTextAlignment(column, int) 已废弃，
+            # 每次调用都往 stderr 打 DeprecationWarning（GUI 版看不见，但日志脏）
+            it.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
             it.setIcon(0, _glyph_icon("data" if ok else "other", 15,
                                       FG_MUTED if ok else FG_FAINT))
             it.setData(0, Qt.UserRole, p)

@@ -14,8 +14,9 @@ curveview.py 的老位置。发版只改这里的 APP_VERSION 一处。
 from __future__ import annotations
 
 APP_NAME = "PingPlot"
-# 1.2.18：i18n P4 完成——删除旧 ZH2EN/_SRC/子串替换/show 扫树，稳定 key 成为唯一通道；
-# 20 个 UI 模块裸中文清零；架构阶段 A-D 完成。
-APP_VERSION = "1.2.18"
+# 1.2.19：箭头标注（拖动绘制/整支拖动/拖两端调方向长度/Del 删除，实心三角头 +
+# 端点方块手柄 + 悬停双向光标）；字体下拉整框可点、松手弹列表、打字子串过滤；
+# 频谱必须开 A-B 才允许计算；刻度间距下限 80→48px；标注/峰谷值/箭头随子图等比。
+APP_VERSION = "1.2.19"
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME
