@@ -760,8 +760,10 @@ class PlotCanvas(pg.PlotWidget):
                 else:
                     self._update_ab_cursor(ev.position())
                     # 悬停读数与十字光标：鼠标一动就更新（原来只在 viewport 里
-                    # 单独处理按下/松开，移动根本没进来）
-                    self._on_mouse_moved(ev.position())
+                    # 单独处理按下/松开，移动根本没进来）。注意这里传的是
+                    # 场景坐标：_on_mouse_moved 要拿它跟绘图区矩形比、再换算成
+                    # 数据坐标，viewport 坐标遇到滚动/边距会整体偏掉。
+                    self._on_mouse_moved(self.mapToScene(ev.position().toPoint()))
             elif t == QEvent.MouseButtonRelease:
                 if self._legend_dragging:
                     self._legend_dragging = False
@@ -1915,6 +1917,16 @@ class PlotCanvas(pg.PlotWidget):
             self._drawn.pop(k, None)
             self._xsorted.pop(k, None)
         self._highlight = None if self._highlight in targets else self._highlight
+        # 悬停读数框是按曲线 key 复用的：曲线删了要一起删，否则这些 TextItem
+        # 成了"挂在字典里、不在场景里"的孤儿，同名 key 再出现时不会重建，
+        # 表现为"鼠标划过去没有读数"。
+        for k in targets:
+            lab = self._hover_labels.pop(k, None)
+            if lab is not None:
+                try:
+                    self.removeItem(lab)
+                except RuntimeError:
+                    pass
         self._hide_cursor()
 
     def clear_data(self) -> None:
@@ -2577,6 +2589,9 @@ class PlotCanvas(pg.PlotWidget):
                 t = None
             if t is not None and not np.isfinite(t):
                 t = None
+            # 每一格按自己的横轴落位：时刻能对齐行就用时刻反查本格的 x，
+            # 否则（老工程没有 t）仍用存着的 x
+            x = self._x_for_event(x, t)
             # 读数开关独立生效：简化形态也能关（关掉后只剩交点圆点）
             show_readings = bool(d.get("readings", True))
             lw = self._vline_lw()
@@ -2618,7 +2633,7 @@ class PlotCanvas(pg.PlotWidget):
             # 曲线读数：与 A-B 的 A 同一套取点逻辑，每条可见曲线一个小方框
             readings: list[pg.TextItem] = []
             if show_readings:
-                readings = [self._event_reading_item(key, simple)
+                readings = [self._event_reading_item(key, simple, color)
                             for key, _px, _py, _r in self.ab_points_at(x, t)]
             # 时刻块只挂在轴刻度行；简化形态的时刻写在读数框里
             ax = None if simple else self._event_axis_text(self._ab_fmt_x(x))
@@ -2631,15 +2646,20 @@ class PlotCanvas(pg.PlotWidget):
             self._place_event_axis(entry)
         self._place_event_columns()
 
-    def _event_reading_item(self, key: str, simple: bool = False) -> pg.TextItem:
-        """时间点处的读数小框（底色/边框与 A-B 的 A 读数框一样，字用曲线自己的颜色）。"""
-        color = self._color.get(key, PALETTE[0])
+    def _event_reading_item(self, key: str, simple: bool = False,
+                            color: str = "") -> pg.TextItem:
+        """时间点处的读数小框：底色/边框/字都用时间点自己的颜色。
+
+        原先字跟着曲线颜色走，一条紫线旁边冒出绿字，看着像另一个标记；
+        现在整块跟竖线、名字块同色，一眼能认出"这是同一个时间点"。
+        """
+        ink = color or self._color.get(key, PALETTE[0])
         size = max(7, self.eff_font_pt() - 1)
         t = pg.TextItem(
-            html=f"<span style='font-size:{size}pt; color:{color}'></span>",
+            html=f"<span style='font-size:{size}pt; color:{ink}'></span>",
             anchor=(0, 0.5) if simple else (1, 0.5),
             fill=_label_brush(235),
-            border=pg.mkPen(color, width=1.0))
+            border=pg.mkPen(ink, width=1.0))
         t.setZValue(27)
         self.addItem(t, ignoreBounds=True)
         return t
@@ -2675,8 +2695,8 @@ class PlotCanvas(pg.PlotWidget):
         name = str(entry.get("name", ""))
         x_txt = self._ab_fmt_x(x)
         pair = self._pair_readout()
+        ink = str(entry.get("color") or EVENT_COLOR)
         for item, (key, px, py, row) in zip(items, pairs):
-            color = self._color.get(key, PALETTE[0])
             dy = self.disp_y(key, px, py, row)
             fy = (dy - y0) / vspan
             fx = (px - x0) / span
@@ -2690,7 +2710,7 @@ class PlotCanvas(pg.PlotWidget):
             # 文本没变就不重设 HTML：平移/缩放时每帧重建 QTextDocument 太费
             if item.toPlainText() != "\n".join(lines):
                 item.setHtml("<br>".join(
-                    f"<span style='font-size:{size}pt; color:{color}'>"
+                    f"<span style='font-size:{size}pt; color:{ink}'>"
                     f"{_html_escape(t)}</span>" for t in lines))
             if simple:
                 # 贴点右侧；靠右边缘翻到左边，靠上下边缘时让框挂在点另一侧
@@ -2748,24 +2768,32 @@ class PlotCanvas(pg.PlotWidget):
             self._place_event_column(entry)
             self._place_event_axis(entry)
 
-    def _move_event_line(self, index: int, x: float) -> None:
+    def _move_event_line(self, index: int, x: float, t: float | None = None) -> None:
         """就地移动某条时间点竖线（不重建 item）。
 
         拖动时必须走这里：若重建竖线，正在被鼠标 grab 的那条会被
         removeItem，grab 立刻断掉，后续 mouseMove 全部落空——表现为
         "拖一下就卡住"。A/B 竖线也是这个套路（只 setPos，不重建）。
+
+        t 是这条时间点对齐的时刻：给了就按它换算本格的 x（各格横轴不同，
+        同一时刻落在各格的 x 完全不同）；没给才按 x 反查时刻。
         """
         if not (0 <= index < len(self._event_items)) or not np.isfinite(x):
             return
         entry = self._event_items[index]
+        if t is not None and np.isfinite(float(t)):
+            x = self._x_for_event(float(x), float(t))
         self._event_sync = True
         try:
             entry["line"].setPos(float(x))
             entry["x"] = float(x)
             # 时刻跟着走：自定义横轴下只有它能把读数对齐到同一行数据
-            t = self.time_at_x(float(x))
-            if t is not None:
-                entry["t"] = t
+            if t is not None and np.isfinite(float(t)):
+                entry["t"] = float(t)
+            else:
+                got = self.time_at_x(float(x))
+                if got is not None:
+                    entry["t"] = got
         finally:
             self._event_sync = False
         # 时刻块文本随位置变（只有真的变了才重排，省得拖动时每帧闪）
@@ -3180,7 +3208,9 @@ class PlotCanvas(pg.PlotWidget):
         A/B 在非时间横轴上的取点完全一致。时间轴/序号轴仍按 x 取。
         """
         out: list[tuple[str, float, float, int]] = []
-        use_t = (t is not None and np.isfinite(t) and self._pair_readout())
+        # 有时刻就按时刻对齐整行：时间轴下"按时刻"和"按 x"等价，自定义横轴
+        # 下只有按时刻才能挑中用户当初那一行（同一个 x 折返出好几段）
+        use_t = (t is not None and np.isfinite(float(t)))
         for key, item in self._curves.items():
             if not item.isVisible():
                 continue
@@ -3222,6 +3252,45 @@ class PlotCanvas(pg.PlotWidget):
             if np.isfinite(t):
                 return t
         return None
+
+    def x_at_time(self, t: float) -> float | None:
+        """时刻 → 本格横轴上的位置（按行对齐）。
+
+        时间点的位置以"时刻"为准：同一份数据在不同子图里横轴可能选的是空速、
+        经度这类列，同一个时刻落在各格的 x 完全不同。有 t 就按时间列找行，再把
+        这一行的横轴值画出来；找不到（没有时间列、行数对不上）返回 None，调用
+        方退回存着的 x。
+        """
+        if t is None or not np.isfinite(float(t)):
+            return None
+        for key in self.visible_keys():
+            pair = self._data.get(key)
+            ts = self._tseries.get(key)
+            if pair is None or ts is None or pair[0].size == 0:
+                continue
+            if ts.size != pair[0].size:
+                continue
+            i = _nearest_index(ts, float(t), sorted_ok=True)
+            x = float(pair[0][i])
+            if np.isfinite(x):
+                return x
+        return None
+
+    def _x_for_event(self, x: float, t: float | None) -> float:
+        """时间点竖线在本格的横坐标：有时刻就按时刻落位，没有就用存着的 x。
+
+        时间轴上"位置"就是时刻本身，所以直接用 t——这个 t 可能来自另一格的
+        横轴（在经纬度格上拖动时），拿存着的 x 会把竖线甩到画外；自定义
+        横轴/序号轴则要按时刻找行，再把这一行的横轴值画出来。
+        """
+        if t is None or not np.isfinite(float(t)):
+            return float(x)
+        if self._ab_is_time_axis():
+            return float(t)
+        got = self.x_at_time(float(t))
+        if got is None:
+            return float(x)
+        return float(got)
 
     def _ab_text_item(self, text: str, color: str, anchor=(0, 0.5),
                       fill=None, border=None, z: float = 27) -> pg.TextItem:
@@ -3268,8 +3337,12 @@ class PlotCanvas(pg.PlotWidget):
         self._ab_axis_texts = []
         self._ab_axis_pos = []
 
-    def set_ab_points(self, points: list[tuple[float, float, str]]) -> None:
-        """非时间横轴用的"对应数据点"：(x, y, 颜色)。"""
+    def set_ab_points(self, points: list[tuple]) -> None:
+        """非时间横轴用的"对应数据点"：(x, y, 颜色) 或 (x, y, 颜色, "A"/"B")。
+
+        第四个元素是可选的 A/B 标签：给了就在读数框前面写成 "A (x, y)"，
+        和三维页的标法一致；不给就只写 (x, y)。
+        """
         self._ab_points = list(points or [])
         if self._ab_on:
             self._refresh_ab_marks()
@@ -3354,14 +3427,18 @@ class PlotCanvas(pg.PlotWidget):
                 )
             else:
                 self._ab_marks.setData(x=[], y=[])
-            # 点旁边补读数：自定义横轴只看点认不出是哪个值，写成 (x, y)
-            for px, py, color in pts:
+            # 点旁边补读数：自定义横轴只看点认不出是哪个值，写成 (x, y)；
+            # 带 A/B 标签的点照三维页的写法加上前缀（A (x, y)），和游标对得上号
+            for pt in pts:
+                px, py, color = float(pt[0]), float(pt[1]), str(pt[2])
+                tag = str(pt[3]) if len(pt) > 3 and pt[3] else ""
                 fy = (py - y0) / vspan
                 fx = (px - x0) / span
                 ax = 1.0 if fx > 0.9 else 0.0
                 ay = 0.0 if fy > 0.9 else (1.0 if fy < 0.1 else 0.5)
+                text = f"{tag} {self._fmt_xy(px, py)}" if tag else self._fmt_xy(px, py)
                 r = self._ab_text_item(
-                    self._fmt_xy(px, py), color, anchor=(ax, ay),
+                    text, color, anchor=(ax, ay),
                     fill=_label_brush(235),
                     border=pg.mkPen(color, width=1.0), z=27)
                 r.setPos(px + (-span * 0.008 if ax else span * 0.008),
@@ -3478,6 +3555,9 @@ class PlotCanvas(pg.PlotWidget):
         for key, (px, raw_py, py) in near.items():
             color = self._color.get(key, PALETTE[0])
             lab = self._hover_labels.get(key)
+            if lab is not None and lab.scene() is None:
+                # 被别处移出场景过（清空/重建）：重挂一次，别让读数永远黑着
+                self.addItem(lab, ignoreBounds=True)
             if lab is None:
                 lab = pg.TextItem("", anchor=(0, 0.5),
                                   fill=_label_brush(235),

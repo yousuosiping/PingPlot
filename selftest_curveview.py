@@ -2026,9 +2026,12 @@ try:
     check("非时间轴不画轴下时间块",
           len(can18._ab_axis_texts) == 0, str(len(can18._ab_axis_texts)))
     # 1.2.22 起：自定义横轴的 A/B 点旁边补 (x, y) 读数（原来只有圆点）
+    # 1.2.24 起带 A/B 前缀，和三维页一个写法
     check("非时间轴的 A/B 点带 (x, y) 读数",
           len(can18._ab_texts) == 4
-          and all(t.toPlainText().startswith("(") for t in can18._ab_texts),
+          and all(("(" in t.toPlainText() and "," in t.toPlainText())
+                  for t in can18._ab_texts)
+          and all(t.toPlainText()[:1] in ("A", "B") for t in can18._ab_texts),
           str([t.toPlainText() for t in can18._ab_texts]))
     rows_nt = a18._ab_rows()
     r_nt = next((r for r in rows_nt if r["name"] == "Alt"), None)
@@ -4888,6 +4891,7 @@ try:
     # 复位：A/B 与时间点位置都要回到后面断言依赖的值
     a62.set_ab(30.0, 50.0)
     a62.event_marks[1]["x"] = 80.0
+    a62.event_marks[1]["t"] = 80.0      # t 是位置的唯一依据，得一起改
     a62._sync_events_all()
     app.processEvents()
     # v90：鼠标靠近事件竖线显示左右双箭头（与 A/B 同一提示）
@@ -7246,7 +7250,8 @@ try:
           str(_lab97b))
     _abtxt97 = [t.toPlainText() for t in _c97._ab_texts]
     check("自定义横轴 A/B 点带 (x, y) 读数",
-          bool(_abtxt97) and all(s.startswith("(") for s in _abtxt97),
+          bool(_abtxt97) and all(("(" in s and "," in s) for s in _abtxt97)
+          and all(s[:1] in ("A", "B") for s in _abtxt97),
           str(_abtxt97))
     _a97.add_event("T1", 20.0)
     app.processEvents()
@@ -7376,6 +7381,80 @@ check("时间轴下按时刻取点（不受鼠标高度影响）",
       str(_hover_at(_c98b, 3.0, _vy0b + (_vy1b - _vy0b) * 0.02)))
 _c98.deleteLater()
 _c98b.deleteLater()
+
+print("\n99. 时间点按时刻落位（自定义横轴）、读数用时间点颜色、3D 图例可拖")
+# 折返的横轴：同一个 Mach 在两个时刻各出现一次
+_t99 = np.arange(0.0, 21.0)
+_m99 = np.concatenate([np.linspace(0.2, 0.9, 11), np.linspace(0.9, 0.2, 10)])
+_y99 = _t99 * 10.0
+_c99 = cvc.PlotCanvas()
+_c99.resize(620, 420)
+_c99.show()
+_c99.set_x_axis("value", "Mach")
+_c99.set_curve("k99", _m99, _y99, "#cc3333", "alt")
+_c99.mark_time_series({"k99": _t99})
+app.processEvents()
+_c99.set_events([{"name": "T", "x": 2.0, "t": 15.0, "color": "#8b5cf6"}])
+app.processEvents()
+_ev99 = _c99._event_items[-1]
+check("时间点按时刻落在本格横轴上（不按存着的 x）",
+      abs(float(_ev99["line"].value()) - float(_m99[15])) < 1e-9,
+      f"{_ev99['line'].value()} want {_m99[15]}")
+check("轴下时刻块写本格横轴值",
+      _ev99["axis"].toPlainText() == _c99._ab_fmt_x(float(_m99[15])),
+      _ev99["axis"].toPlainText())
+check("时间点读数取的是该时刻那一行",
+      _ev99["readings"][0].toPlainText()
+      == _c99._fmt_xy(float(_m99[15]), float(_y99[15])),
+      _ev99["readings"][0].toPlainText())
+check("时间点读数用时间点自己的颜色",
+      _ev99["readings"][0].border.color().name() == "#8b5cf6",
+      _ev99["readings"][0].border.color().name())
+
+# 三维图例：按住图例拖走，按住别处仍然旋转
+_v99 = cvp.Curve3DView()
+_v99.resize(700, 520)
+_v99.show()
+_tp99 = np.linspace(0.0, 10.0, 40)
+_v99.set_data("X", "Y", "Z",
+              [("c1", np.sin(_tp99), np.cos(_tp99), _tp99, "#cc3333", _tp99)])
+app.processEvents()
+check("3D 图例记下可拖区域", _v99._legend_rect is not None, str(_v99._legend_rect))
+_r99 = _v99._legend_rect
+_sp99 = _v99._plot.vb.mapViewToScene(
+    QPointF((_r99[0] + _r99[2]) / 2.0, (_r99[1] + _r99[3]) / 2.0))
+_vp99 = _v99.mapFromScene(_sp99)
+_yaw99 = _v99._yaw
+QApplication.sendEvent(_v99.viewport(), QMouseEvent(
+    QEvent.MouseButtonPress, QPointF(_vp99), QPointF(_sp99),
+    Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+_vp99b = QPointF(_vp99.x() - 30, _vp99.y() + 20)
+QApplication.sendEvent(_v99.viewport(), QMouseEvent(
+    QEvent.MouseMove, _vp99b, QPointF(_sp99),
+    Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+QApplication.sendEvent(_v99.viewport(), QMouseEvent(
+    QEvent.MouseButtonRelease, _vp99b, QPointF(_sp99),
+    Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+app.processEvents()
+check("按住图例拖动：图例移动、视角不动",
+      _v99._legend_off[0] < -1e-9 and _v99._legend_off[1] < -1e-9
+      and abs(_v99._yaw - _yaw99) < 1e-9,
+      f"off={_v99._legend_off} yaw={_v99._yaw}")
+_sp99b = _v99._plot.vb.mapViewToScene(QPointF(0.0, 0.0))
+_vp99c = _v99.mapFromScene(_sp99b)
+QApplication.sendEvent(_v99.viewport(), QMouseEvent(
+    QEvent.MouseButtonPress, QPointF(_vp99c), QPointF(_sp99b),
+    Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+QApplication.sendEvent(_v99.viewport(), QMouseEvent(
+    QEvent.MouseMove, QPointF(_vp99c.x() + 25, _vp99c.y()), QPointF(_sp99b),
+    Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+QApplication.sendEvent(_v99.viewport(), QMouseEvent(
+    QEvent.MouseButtonRelease, QPointF(_vp99c.x() + 25, _vp99c.y()),
+    QPointF(_sp99b), Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+app.processEvents()
+check("图例之外按住仍是旋转", abs(_v99._yaw - _yaw99) > 1e-6, str(_v99._yaw))
+_c99.deleteLater()
+_v99.deleteLater()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

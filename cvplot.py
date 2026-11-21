@@ -210,6 +210,10 @@ class Curve3DView(pg.PlotWidget):
         self._panx = 0.0
         self._pany = 0.0
         self._pan_drag: tuple[float, float] | None = None
+        # 图例可以拖：这里是相对默认位置的偏移（view 坐标）与拖动中的状态
+        self._legend_off: list[float] = [0.0, 0.0]
+        self._legend_drag: tuple[float, float] | None = None
+        self._legend_rect: tuple[float, float, float, float] | None = None
         self._curves: list[tuple[str, str, np.ndarray]] = []   # (名, 颜色, N×3 归一化)
         self._real_ranges: list[tuple[float, float]] = []
         # A/B 对应的三维点：[(x, y, z, 颜色)]，两条线各一组
@@ -496,6 +500,8 @@ class Curve3DView(pg.PlotWidget):
             return
         if self._drag is not None or self._pan_drag is not None:
             return
+        if self._legend_drag is not None:
+            return
         now = time.monotonic()
         if now - self._hover_ms < 0.03:       # 与二维悬停同档的节流
             return
@@ -538,17 +544,26 @@ class Curve3DView(pg.PlotWidget):
         return out
 
     def _draw_legend(self) -> None:
-        """3D 页图例：每条曲线一小段本色线 + 图例名，右上角起排。
+        """3D 页图例：每条曲线一小段本色线 + 图例名，右上角起排（可拖走）。
 
         3D 页的量程固定在 ±2.1，所以这里直接用 view 坐标摆，线/字的像素
         观感不随缩放变化；项都挂在 _items/_labels 上，重绘时统一清掉。
+        `_legend_off` 是用户拖动后的偏移，画完把整块包围盒记在 `_legend_rect`
+        里，供"按住图例拖走"做命中测试（否则按住就变成旋转三维框了）。
         """
         if not self._curves:
+            self._legend_rect = None
             return
         pt = self._font_pt(0.95)
-        x0, x1 = 1.30, 1.46
-        y0, step = 1.82, 0.23
+        # 夹住偏移：拖图例不该把它拖出三维框、彻底找不回来
+        self._legend_off[0] = max(-3.2, min(0.6, self._legend_off[0]))
+        self._legend_off[1] = max(-3.4, min(0.2, self._legend_off[1]))
+        ox, oy = self._legend_off
+        x0, x1 = 1.30 + ox, 1.46 + ox
+        y0, step = 1.82 + oy, 0.23
         shown = self._curves[:11]           # 再多就顶出盒子，留个"…"
+        right = x1
+        bottom = y0
         for i, (label, color, _pts) in enumerate(shown):
             y = y0 - i * step
             self._items.append(self._plot.plot(
@@ -558,9 +573,24 @@ class Curve3DView(pg.PlotWidget):
             if len(text) > 14:              # 长组名别越过右边界
                 text = text[:13] + "…"
             self._text_item(text, (x1 + 0.04, y), (0, 0.5), 0, pt)
+            box = self._text_box(text, (x1 + 0.04, y), (0, 0.5), pt)
+            if box is not None:
+                right = max(right, box[2])
+            bottom = min(bottom, y)
         if len(self._curves) > len(shown):
             self._text_item("…", (x1 + 0.04, y0 - len(shown) * step),
                             (0, 0.5), 0, pt)
+            bottom = min(bottom, y0 - len(shown) * step)
+        pad = step * 0.45
+        self._legend_rect = (x0 - pad, bottom - pad, right + pad, y0 + pad)
+
+    def _legend_hit(self, scene_pos) -> bool:
+        """鼠标是不是落在图例那块上（view 坐标里比，跟拖图例同一套单位）。"""
+        r = self._legend_rect
+        if r is None:
+            return False
+        p = self._plot.vb.mapSceneToView(scene_pos)
+        return r[0] <= p.x() <= r[2] and r[1] <= p.y() <= r[3]
 
     def contextMenuEvent(self, ev) -> None:      # noqa: N802
         """3D 页右键 → 子图菜单（ViewBox 关了自带菜单，事件不会自己往上冒）。"""
@@ -845,8 +875,24 @@ class Curve3DView(pg.PlotWidget):
                 self._pan_drag = (ev.position().x(), ev.position().y())
                 self.setCursor(Qt.SizeAllCursor)
             elif t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                # 按在图例上：拖图例，不要转三维框
+                if self._legend_hit(self.mapToScene(ev.position().toPoint())):
+                    self._legend_drag = self.mapToScene(ev.position().toPoint())
+                    self.setCursor(Qt.OpenHandCursor)
+                    return True
                 self._drag = (ev.position().x(), ev.position().y())
                 self.setCursor(Qt.ClosedHandCursor)
+            elif t == QEvent.MouseMove and self._legend_drag is not None:
+                # 位移一律用"场景 → view"换算：三维视图的 y 轴是反的，
+                # 直接拿像素差加会上下颠倒
+                now = self.mapToScene(ev.position().toPoint())
+                vb = self._plot.vb
+                d = vb.mapSceneToView(now) - vb.mapSceneToView(self._legend_drag)
+                self._legend_drag = now
+                self._legend_off[0] += d.x()
+                self._legend_off[1] += d.y()
+                self._redraw()
+                return True
             elif t == QEvent.MouseMove and self._pan_drag is not None:
                 dx = ev.position().x() - self._pan_drag[0]
                 dy = ev.position().y() - self._pan_drag[1]
@@ -865,6 +911,7 @@ class Curve3DView(pg.PlotWidget):
             elif t in (QEvent.MouseButtonRelease, QEvent.Leave):
                 self._drag = None
                 self._pan_drag = None
+                self._legend_drag = None
                 owner = getattr(self, "owner_sub", None)
                 if t == QEvent.Leave and owner is not None:
                     owner.clear_mark()
@@ -1414,13 +1461,15 @@ class SubPlot(QFrame):
         area = getattr(self, "owner_area", None)
         events = []
         for e in (getattr(area, "event_marks", None) or []):
+            # 以时刻为准：x 可能是某一格的横轴取值（在经纬度格上拖过就是经度），
+            # 直接拿它当时刻会在三维里挑到毫不相干的一行
             try:
-                x = float(e.get("x"))
+                tv = float(e.get("t") if e.get("t") is not None else e.get("x"))
             except (TypeError, ValueError):
                 continue
-            if not np.isfinite(x):
+            if not np.isfinite(tv):
                 continue
-            pts = self._3d_marks_at(x)
+            pts = self._3d_marks_at(tv)
             if pts:
                 events.append((str(e.get("name", "")),
                                str(e.get("color") or EVENT_COLOR), pts))
@@ -2858,12 +2907,13 @@ class PlotArea(QWidget):
             if hasattr(sp, "sync_3d_marks"):
                 sp.sync_3d_marks()
 
-    def _sync_event_pos(self, index: int, x: float) -> None:
+    def _sync_event_pos(self, index: int, x: float,
+                        t: float | None = None) -> None:
         """拖动中只把某条时间点竖线的位置广播到各格，不重建 item。"""
         for sp in self.subplots:
             canvas = sp.canvas
             if hasattr(canvas, "_move_event_line"):
-                canvas._move_event_line(index, x)
+                canvas._move_event_line(index, x, t)
             if hasattr(sp, "move_event_3d"):
                 # 3D 子图没有竖线，但时间点对应的三维点要跟着走
                 try:
@@ -2886,7 +2936,7 @@ class PlotArea(QWidget):
             t = self._event_time_at(x)
         if t is not None and np.isfinite(t):
             self.event_marks[index]["t"] = float(t)
-        self._sync_event_pos(index, x)
+        self._sync_event_pos(index, x, t)
         self.changed.emit()
 
     def _on_event_selected(self, canvas, index: int) -> None:
@@ -2998,37 +3048,87 @@ class PlotArea(QWidget):
         self.changed.emit()
 
     def _event_time_at(self, x: float) -> float | None:
-        """横轴位置 → 时刻：拿活动格（或第一格有曲线的）画布去反查。"""
+        """横轴位置 → 时刻：看活动格（或第一格有曲线的）的横轴。
+
+        只有 x 真的落在那一格的横轴范围里才换算。活动格是经纬度/空速这类
+        自定义列、而 x 是个时刻（比如 1502 秒）时，硬按"最近的行"去查会得到
+        一个毫不相干的时刻——时间点的 x 与 t 就是这么对不上的。
+        """
         sp = self.active if self.active in self.subplots else None
         if sp is None or not getattr(sp.canvas, "visible_keys", None) or \
                 not sp.canvas.visible_keys():
             sp = next((q for q in self.subplots if q.canvas.visible_keys()), None)
         if sp is None:
             return None
-        t = sp.canvas.time_at_x(x)
-        return t if (t is not None and np.isfinite(t)) else None
+        canvas = sp.canvas
+        if canvas._ab_is_time_axis():
+            return float(x)
+        rng = self._custom_x_range(canvas)
+        if rng is not None:
+            lo, hi = rng
+            tol = max(1e-12, (hi - lo) * 0.02)
+            if not (lo - tol <= x <= hi + tol):
+                # 不在这一格的横轴范围里：它本来就是时刻，别硬换算
+                return float(x)
+        t = canvas.time_at_x(x)
+        return t if (t is not None and np.isfinite(t)) else float(x)
+
+    def _custom_x_range(self, canvas) -> tuple[float, float] | None:
+        """某格当前画出来的横轴范围（只算可见曲线），拿不到返回 None。"""
+        rs = [r for k, r in getattr(canvas, "_xrange", {}).items()
+              if (it := canvas._curves.get(k)) is not None and it.isVisible()]
+        if not rs:
+            return None
+        lo, hi = min(r[0] for r in rs), max(r[1] for r in rs)
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            return None
+        return float(lo), float(hi)
+
+    def _time_from_x(self, x: float) -> float | None:
+        """x → 时刻：x 落在哪一格的"自定义横轴"范围里，就用那格反查。
+
+        老工程的时间点只存了 x，而各格横轴可能不同（SysTime / 经度 / 空速）。
+        落在某个自定义横轴格的数据范围里，说明它是在那一格上量的位置，按行
+        反查时刻；落在范围外就当它本来就是时刻（时间轴格上建的）。
+        """
+        for sp in self.subplots:
+            c = sp.canvas
+            if not hasattr(c, "visible_keys") or not c.visible_keys():
+                continue
+            if c._ab_is_time_axis():
+                continue
+            rng = self._custom_x_range(c)
+            if rng is None:
+                continue
+            lo, hi = rng
+            tol = max(1e-12, (hi - lo) * 0.02)
+            if lo - tol <= x <= hi + tol:
+                t = c.time_at_x(x)
+                if t is not None and np.isfinite(t):
+                    return float(t)
+        return None
 
     def _fill_event_times(self) -> None:
-        """老工程的时间点只有 x：自定义横轴下按 x 反查一次，补上时刻。
+        """老工程的时间点只有 x：补上时刻（每格按时刻落位就靠它）。
 
-        只在"整区都画自定义横轴"时补。混着时间轴格时，x 本身可能就是时刻，
-        反查会把单位搞混——那种情况宁可退回旧的按 x 取点，也不乱猜。
+        补法见 _time_from_x：落在自定义横轴格的范围里就按行反查，否则认为
+        x 本身就是时刻。补不出来的保持原样，读数退回按 x 取点。
         """
         missing = [m for m in self.event_marks if "t" not in m]
         if not missing:
-            return
-        canv = [q.canvas for q in self.subplots
-                if hasattr(q.canvas, "visible_keys") and q.canvas.visible_keys()]
-        if not canv or any(c._ab_is_time_axis() for c in canv):
             return
         for m in missing:
             try:
                 x = float(m.get("x", 0.0))
             except (TypeError, ValueError):
                 continue
-            t = self._event_time_at(x)
-            if t is not None:
-                m["t"] = t
+            if not np.isfinite(x):
+                continue
+            t = self._time_from_x(x)
+            if t is None:
+                t = x        # 时间轴/序号轴上建的：x 就是时刻
+            if np.isfinite(t):
+                m["t"] = float(t)
 
     def delete_event(self, index: int) -> None:
         if 0 <= index < len(self.event_marks):
@@ -3108,25 +3208,37 @@ class PlotArea(QWidget):
         """把各格视野移到该时刻（保持当前横轴跨度）。"""
         if not (0 <= index < len(self.event_marks)):
             return
-        x = float(self.event_marks[index].get("x", 0.0))
+        mark = self.event_marks[index]
+        x = float(mark.get("x", 0.0))
         if not np.isfinite(x):
             return
+        try:
+            t = float(mark.get("t"))
+        except (TypeError, ValueError):
+            t = None
         for sp in self.subplots:
-            vb = sp.canvas.getPlotItem().vb
+            canvas = sp.canvas
+            xe = canvas._x_for_event(x, t) if hasattr(canvas, "_x_for_event") else x
+            vb = canvas.getPlotItem().vb
             (x0, x1), _yr = vb.viewRange()
             span = abs(x1 - x0) if np.isfinite(x0) and np.isfinite(x1) else 0.0
             if span < 1e-12:
-                span = max(abs(x), 1.0) * 0.2
+                span = max(abs(xe), 1.0) * 0.2
             pad = span * 0.06
-            vb.setXRange(x - span / 2 - pad, x + span / 2 + pad, padding=0)
-            sp.canvas._arm_yfit()
+            vb.setXRange(xe - span / 2 - pad, xe + span / 2 + pad, padding=0)
+            canvas._arm_yfit()
 
     def _add_event_here(self) -> None:
         """在当前 A 游标处打点；没开游标就用活动格的视野中心。"""
+        sp = self.active
         if self.ab_on and np.isfinite(self.ab_a):
             x = float(self.ab_a)
-        elif self.active is not None:
-            (x0, x1), _yr = self.active.canvas.getPlotItem().vb.viewRange()
+            # A/B 存的是时刻；活动格横轴是自定义列时要换成这一格的位置，
+            # 否则对话框里会填进一个"时刻"当成经度/空速
+            if sp is not None and hasattr(sp.canvas, "_x_for_event"):
+                x = sp.canvas._x_for_event(x, float(self.ab_a))
+        elif sp is not None:
+            (x0, x1), _yr = sp.canvas.getPlotItem().vb.viewRange()
             x = (float(x0) + float(x1)) / 2.0
         else:
             x = 0.0
@@ -3255,10 +3367,24 @@ class PlotArea(QWidget):
             btn.setChecked(key == self.ab_mode)
 
     def _default_ab(self, sp=None) -> tuple[float, float]:
-        """按某格当前显示范围定 A/B（20% / 80%）；没视野就退到数据范围。"""
+        """按某格当前显示范围定 A/B（20% / 80%）；没视野就退到数据范围。
+
+        A/B 存的是"时刻"：活动格横轴若是经度/空速这类自定义列，不能直接把
+        视野两端当事刻，否则 A/B 会变成 110.3 这种秒数，整区都对不上。
+        """
         sp = sp or self.active or (self.subplots[0] if self.subplots else None)
         lo = hi = None
         if sp is not None:
+            canvas = sp.canvas
+            if hasattr(canvas, "_ab_is_time_axis") and not canvas._ab_is_time_axis():
+                # 自定义横轴：用这一格可见曲线的时刻范围
+                ts = [a for k, a in getattr(canvas, "_tseries", {}).items()
+                      if k in canvas.visible_keys()]
+                ts = [a[np.isfinite(a)] for a in ts]
+                ts = [a for a in ts if a.size]
+                if ts:
+                    lo, hi = min(float(a.min()) for a in ts), max(float(a.max()) for a in ts)
+        if sp is not None and lo is None:
             (x0, x1), _ = sp.canvas.getPlotItem().vb.viewRange()
             if np.isfinite(x0) and np.isfinite(x1) and x1 > x0:
                 lo, hi = float(x0), float(x1)
@@ -3289,9 +3415,13 @@ class PlotArea(QWidget):
         finally:
             self._ab_sync = False
 
-    def _ab_point_marks(self, sp) -> list[tuple[float, float, str]]:
-        """A/B 时刻对应的数据点在每一格里的坐标（只在非时间横轴用）。"""
-        out: list[tuple[float, float, str]] = []
+    def _ab_point_marks(self, sp) -> list[tuple]:
+        """A/B 时刻对应的数据点在每一格里的坐标（只在非时间横轴用）。
+
+        第四项是 "A" / "B" 标签：二维读数写成 "A (x, y)"，和三维页同一种写法，
+        免得两个红蓝点旁边只挂数字、分不清谁是谁。
+        """
+        out: list[tuple] = []
         for key in sp.canvas.visible_keys():
             g = self._group_of_key(key)
             if g is None:
@@ -3311,8 +3441,8 @@ class PlotArea(QWidget):
             if not idx.size:
                 continue
             tvalid = tarr[idx]
-            for val, color in ((self.ab_a, AB_A),
-                               (self.ab_b, AB_B)):
+            for val, color, tag in ((self.ab_a, AB_A, "A"),
+                                    (self.ab_b, AB_B, "B")):
                 if not np.isfinite(val):
                     continue
                 j = int(np.searchsorted(tvalid, val))
@@ -3320,7 +3450,7 @@ class PlotArea(QWidget):
                 if j > 0 and abs(tvalid[j - 1] - val) < abs(tvalid[j] - val):
                     j -= 1
                 row = int(idx[j])
-                out.append((float(xarr[row]), float(s.y[row]), color))
+                out.append((float(xarr[row]), float(s.y[row]), color, tag))
         return out
 
     def _ab_snap_candidates(self) -> np.ndarray:
