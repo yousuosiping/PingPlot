@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QColor, QFontDatabase, QIcon, QPainter, QPen,
                            QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
@@ -1874,41 +1874,49 @@ class CurveConfigDialog(QDialog):
     这样取消就是真的什么都没改。
     """
 
-    def __init__(self, sp: "SubPlot", parent: QWidget | None = None) -> None:
+    def __init__(self, sp: "SubPlot", parent: QWidget | None = None,
+                 tab: int = 0, rows_3d: list | None = None) -> None:
         super().__init__(parent)
         self.sp = sp
         i18n.set_text(self, "dlg.cc.window", slot="window_title",
                       name=sp.display_name())
-        self.resize(1100, 560)
-        self.setMinimumSize(780, 420)
+        self.resize(1140, 600)
+        self.setMinimumSize(820, 460)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(8)
 
-        # 本子图的基准横轴：各行的 X 选"跟随子图"时就用它
-        head = QHBoxLayout()
-        head.setSpacing(8)
-        lbl = QLabel(self)
-        i18n.set_text(lbl, "lbl.cc.xbase")
-        i18n.set_text(lbl, "tip.cc.xbase_lbl", slot="tooltip")
-        head.addWidget(lbl)
-        self.x_base = _SearchCombo(self)
-        for text, val in sp.x_candidates():
-            self.x_base.addItem(text, val)
-        self.x_base.setCurrentIndex(max(0, self.x_base.findData(sp.x_sel)))
-        # 列可能上百：可输入子串过滤（第15条）。selected_x() 对 currentData
-        # 为 None（输入了无效文本）已回退原 x_sel，故可安全开启 editable。
-        self.x_base.setMinimumWidth(220)
-        i18n.set_text(self.x_base, "tip.cc.xbase", slot="tooltip")
-        head.addWidget(self.x_base)
-        head.addStretch(1)
-        self.count = QLabel("", self)
-        self.count.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
-        head.addWidget(self.count)
-        root.addLayout(head)
+        # 两张表放同一个窗口的两个标签页：2D 曲线 / 3D 曲线。
+        # "本子图横轴"那一行去掉了——每行自己的 X 列就能指定横轴，
+        # 顶栏再放一个基准横轴只会让人以为它优先。
+        self.tabs = QTabWidget(self)
+        self.tabs.addTab(self._build_2d_tab(), i18n.tr("tab.cc.2d"))
+        groups = list(getattr(sp, "_groups", []) or [])
+        seed3d = (list(rows_3d) if rows_3d is not None
+                  else list(getattr(sp, "_3d_rows", []) or []))
+        self.d3 = Curve3DTableWidget(groups, seed3d, self)
+        self.tabs.addTab(self.d3, i18n.tr("tab.cc.3d"))
+        self.tabs.setCurrentIndex(1 if tab else 0)
+        root.addWidget(self.tabs, 1)
 
-        self.table = QTableWidget(0, len(CC_COLUMNS), self)
+        box = _ok_cancel(self, "btn.apply")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        root.addWidget(box)
+
+        self.entries: list[dict] = []
+        self._seed()
+        self._sync_count()
+
+    # -- 2D 那一页 ------------------------------------------------------
+    def _build_2d_tab(self) -> QWidget:
+        page = QWidget(self)
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(8)
+
+        self.table = QTableWidget(0, len(CC_COLUMNS), page)
         self.table.setHorizontalHeaderLabels([""] * len(CC_COLUMNS))
         for _i, _k in enumerate(CC_COLUMNS):
             i18n.set_text(self.table, _k, slot=f"header:{_i}")
@@ -1928,37 +1936,39 @@ class CurveConfigDialog(QDialog):
                            (CC_DEL, 78)):
             hh.setSectionResizeMode(col, QHeaderView.Interactive)
             hh.resizeSection(col, width)
-        root.addWidget(self.table, 1)
+        lay.addWidget(self.table, 1)
 
         bar = QHBoxLayout()
-        add = QPushButton(self)
+        add = QPushButton(page)
         i18n.set_text(add, "btn.cc.add")
         i18n.set_text(add, "tip.cc.add", slot="tooltip")
         add.clicked.connect(self._add_curve)
         bar.addWidget(add)
         bar.addStretch(1)
-        root.addLayout(bar)
+        self.count = QLabel("", page)
+        self.count.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        bar.addWidget(self.count)
+        lay.addLayout(bar)
 
-        tip = QLabel(self)
+        tip = QLabel(page)
         i18n.set_text(tip, "dlg.cc.tip")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
-        root.addWidget(tip)
+        lay.addWidget(tip)
+        return page
 
-        box = _ok_cancel(self, "btn.apply")
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        root.addWidget(box)
-
-        self.entries: list[dict] = []
-        self._seed()
-        self._sync_count()
+    def rows_3d_changed(self) -> bool:
+        """3D 那一页有没有被用户动过（决定点确定时要不要连带下发）。"""
+        return bool(getattr(self.d3, "is_dirty", lambda: False)())
 
     # -- 表格 ----------------------------------------------------------
     def selected_x(self) -> str:
-        """本子图的基准横轴（各行"跟随子图"时用它）。"""
-        data = self.x_base.currentData()
-        return self.sp.x_sel if data is None else str(data)
+        """本子图的基准横轴（各行选"跟随子图"时就用它）。
+
+        顶栏的输入框已经去掉：基准横轴就是子图自己的横轴，要改它请用子图
+        右键菜单里的「设置横轴」；只想改某一条曲线就改那一行的 X 列。
+        """
+        return self.sp.x_sel
 
     def _seed(self) -> None:
         """列出"属于本子图"的曲线 = 现有可见 + 已隐藏的。"""
@@ -2275,34 +2285,36 @@ class CurveConfigDialog(QDialog):
         return out
 
 # "3D 曲线"表格的列：一行 = 一个数据组 + 组内三列 = 一条三维折线。
-# 沿用「更改曲线」的 show/group/legend/color/del 表头，三轴单独三列。
+# 沿用「更改曲线」的 show/group/legend/color/del 表头，三轴单独三列，
+# 标记形状也单独一列（和 2D 那张表同一个下拉）。
 P3_COLUMNS = ("cc.show", "cc.group", "p3.x", "p3.y", "p3.z",
-              "cc.legend", "cc.color", "cc.del")
-(P3_SHOW, P3_GROUP, P3_X, P3_Y, P3_Z, P3_LEGEND, P3_COLOR,
+              "cc.legend", "cc.mark", "cc.color", "cc.del")
+(P3_SHOW, P3_GROUP, P3_X, P3_Y, P3_Z, P3_LEGEND, P3_MARK, P3_COLOR,
  P3_DEL) = range(len(P3_COLUMNS))
 
 
-class Plot3DDialog(QDialog):
-    """3D 曲线配置：一张表，一行一条，和「更改曲线」同一套操作手感。
+class Curve3DTableWidget(QWidget):
+    """3D 逐行配置表：一行 = 一个数据组 + X/Y/Z 三列 + 图例名/标记/颜色。
 
-    本窗口只收集意图，点确定后由 SubPlot._apply_3d_config 一次性落地：
-    取消就是真的什么都没改。
+    单独抽成控件是因为它有两个宿主：「更改曲线」的第 2 个标签页，以及
+    3D 页右键「编辑 3D 曲线」包出来的 Plot3DDialog。两边读的是同一份
+    result_rows()，不会出现"两套 3D 配置"。
     """
 
-    def __init__(self, groups: list[Group], rows: list[Curve3DRow],
-                 parent=None) -> None:
+    changed = Signal()
+
+    def __init__(self, groups: list, rows: list, parent=None) -> None:
         super().__init__(parent)
-        i18n.set_text(self, "dlg.p3.window", slot="window_title")
-        self.resize(940, 430)
-        self.setMinimumSize(760, 340)
         self.groups = list(groups or [])
         # 和 3D 页同一份默认配色：色块和实际曲线必须是一个颜色
         self._auto_colors = assign_3d_colors(list(rows or []))
+        self._dirty = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(8)
-        tip = QLabel()
+
+        tip = QLabel(self)
         i18n.set_text(tip, "dlg.p3.tip")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
@@ -2317,9 +2329,9 @@ class Plot3DDialog(QDialog):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         hh = self.table.horizontalHeader()
         hh.setStretchLastSection(False)
-        for col, width in ((P3_SHOW, 46), (P3_GROUP, 150), (P3_X, 128),
-                           (P3_Y, 128), (P3_Z, 128), (P3_LEGEND, 132),
-                           (P3_COLOR, 46), (P3_DEL, 70)):
+        for col, width in ((P3_SHOW, 46), (P3_GROUP, 150), (P3_X, 118),
+                           (P3_Y, 118), (P3_Z, 118), (P3_LEGEND, 122),
+                           (P3_MARK, 96), (P3_COLOR, 46), (P3_DEL, 70)):
             hh.setSectionResizeMode(col, QHeaderView.Interactive)
             hh.resizeSection(col, width)
         root.addWidget(self.table, 1)
@@ -2335,20 +2347,27 @@ class Plot3DDialog(QDialog):
         bar.addWidget(self.count)
         root.addLayout(bar)
 
-        box = _ok_cancel(self)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        root.addWidget(box)
-
         self.entries: list[dict] = []
         for r in rows or []:
             self._add_row(r)
         if not self.entries and self.groups:
             self._add_curve()
         self._sync_count()
+        # 构造时自动补的那一行不算"用户改过"：否则随手打开一次「更改曲线」
+        # 就会把一份空配置下发成真正的 3D 配置
+        self._dirty = False
+
+    # -- 变更标记 ------------------------------------------------------
+    def is_dirty(self) -> bool:
+        """用户动过这张表没有（决定"更改曲线"要不要连带下发 3D 配置）。"""
+        return self._dirty
+
+    def _touch(self) -> None:
+        self._dirty = True
+        self.changed.emit()
 
     # -- 行 ------------------------------------------------------------
-    def _group_of(self, path: str) -> Group | None:
+    def _group_of(self, path: str) -> "Group | None":
         try:
             ap = os.path.abspath(str(path))
         except (TypeError, ValueError):
@@ -2356,7 +2375,7 @@ class Plot3DDialog(QDialog):
         return next((g for g in self.groups if os.path.abspath(g.path) == ap),
                     None)
 
-    def _add_row(self, row: Curve3DRow) -> None:
+    def _add_row(self, row: "Curve3DRow") -> None:
         r = self.table.rowCount()
         self.table.insertRow(r)
         g = self._group_of(row.group) or (self.groups[0] if self.groups else None)
@@ -2367,6 +2386,7 @@ class Plot3DDialog(QDialog):
         chk = QCheckBox(self.table)
         chk.setChecked(bool(row.show))
         chk.setStyleSheet("margin-left:12px;")
+        chk.stateChanged.connect(lambda _s: self._touch())
         self.table.setCellWidget(r, P3_SHOW, chk)
         entry["chk"] = chk
 
@@ -2385,6 +2405,7 @@ class Plot3DDialog(QDialog):
         for key in ("xcombo", "ycombo", "zcombo"):
             combo = QComboBox()
             i18n.set_text(combo, "p3.tip.col", slot="tooltip")
+            combo.currentIndexChanged.connect(lambda _i: self._touch())
             self.table.setCellWidget(
                 r, {"xcombo": P3_X, "ycombo": P3_Y, "zcombo": P3_Z}[key], combo)
             entry[key] = combo
@@ -2394,8 +2415,22 @@ class Plot3DDialog(QDialog):
         i18n.set_text(nameedit, "tip.cc.row_legend", slot="tooltip")
         if g is not None:
             nameedit.setPlaceholderText(g.tag or g.short)
+        nameedit.textEdited.connect(lambda _s: self._touch())
         self.table.setCellWidget(r, P3_LEGEND, nameedit)
         entry["nameedit"] = nameedit
+
+        # 标记形状：和「更改曲线」同一个下拉（第一项"自动"= 3D 里不画点）
+        mcombo = QComboBox()
+        mcombo.addItem("", "")
+        i18n.set_text(mcombo, MARK_UNSET, slot="item:0")
+        for _i, (_k, mkey) in enumerate(MARKER_STYLES, start=1):
+            mcombo.addItem(_mark_icon(mkey), "", mkey)
+            i18n.set_text(mcombo, _k, slot=f"item:{_i}")
+        mcombo.setCurrentIndex(max(0, mcombo.findData(row.mark or "")))
+        i18n.set_text(mcombo, "tip.p3.row_mark", slot="tooltip")
+        mcombo.currentIndexChanged.connect(lambda _i: self._touch())
+        self.table.setCellWidget(r, P3_MARK, mcombo)
+        entry["mcombo"] = mcombo
 
         btn = QPushButton()
         btn.setFixedSize(26, 22)
@@ -2418,7 +2453,7 @@ class Plot3DDialog(QDialog):
         self.table.setCellWidget(r, P3_DEL, dele)
         self.entries.append(entry)
 
-    def _fill_cols(self, entry: dict, g: Group | None,
+    def _fill_cols(self, entry: dict, g: "Group | None",
                    prefer: tuple[str, str, str]) -> None:
         """灌三列下拉；这里是摆控件，不是用户选，全程屏蔽信号。"""
         names = [n for n in (g.header if g is not None else []) if n]
@@ -2450,6 +2485,7 @@ class Plot3DDialog(QDialog):
                 None) or _color_for(g.tag or g.short)
             entry["color"] = color
             self._paint_swatch(entry["btn"], color)
+        self._touch()
 
     def _add_curve(self) -> None:
         """从还没上榜的数据组里挑一个，默认取该组前三列。"""
@@ -2468,12 +2504,14 @@ class Plot3DDialog(QDialog):
 
         self._add_row(Curve3DRow(group=os.path.abspath(g.path),
                                  x=pick(0), y=pick(1), z=pick(2)))
+        self._touch()
         self._sync_count()
 
     def _delete_row(self, entry: dict) -> None:
         entry["deleted"] = True
         self.table.hideRow(entry["row"])
         self._sync_count()
+        self._touch()
 
     def _sync_count(self) -> None:
         n = sum(1 for e in self.entries if not e["deleted"])
@@ -2512,6 +2550,7 @@ class Plot3DDialog(QDialog):
         entry["color_manual"] = True
         self._paint_swatch(entry["btn"], hex_color)
         menu.hide()
+        self._touch()
 
     def result_rows(self) -> list[dict]:
         """读回每行的最终意图（读控件现场值，不依赖信号是否触发过）。"""
@@ -2524,10 +2563,51 @@ class Plot3DDialog(QDialog):
                 "y": str(e["ycombo"].currentData() or ""),
                 "z": str(e["zcombo"].currentData() or ""),
                 "legend": str(e["nameedit"].text()).strip(),
+                "mark": str(e["mcombo"].currentData() or ""),
                 "color": str(e["color"]),
                 "deleted": bool(e["deleted"]),
             })
         return out
+
+
+class Plot3DDialog(QDialog):
+    """3D 曲线配置对话框（老入口）：把 Curve3DTableWidget 包一层。
+
+    主入口已合并进「更改曲线」的第 2 个标签页；这里保留给 3D 页右键
+    「编辑 3D 曲线」和脚本调用，读回的数据结构与合并前完全一致。
+    """
+
+    def __init__(self, groups: list, rows: list, parent=None) -> None:
+        super().__init__(parent)
+        i18n.set_text(self, "dlg.p3.window", slot="window_title")
+        self.resize(1000, 440)
+        self.setMinimumSize(800, 340)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+        self.widget = Curve3DTableWidget(groups, rows, self)
+        root.addWidget(self.widget, 1)
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        root.addWidget(box)
+
+    # 老脚本/自测直接读 dlg.table、dlg.entries，这里转一手保持兼容
+    @property
+    def table(self) -> QTableWidget:
+        return self.widget.table
+
+    @property
+    def entries(self) -> list[dict]:
+        return self.widget.entries
+
+    def _delete_row(self, entry: dict) -> None:
+        self.widget._delete_row(entry)
+
+    def result_rows(self) -> list[dict]:
+        return self.widget.result_rows()
 
 # ------------------------------------------------------------------ 样式对话框
 

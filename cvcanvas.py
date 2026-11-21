@@ -642,6 +642,8 @@ class PlotCanvas(pg.PlotWidget):
         self._busy_timer.timeout.connect(self._end_busy)
         # 缩放（滚轮/框选）之后按新窗口重算 Y：手一停就对齐一次，
         # 拖动过程中不跟着算，免得每一帧都多一趟全量扫描。
+        # auto_yfit 关掉后就不跟进（菜单「显示方式 → 取消自动缩放纵轴范围」）。
+        self.auto_yfit = True
         self._yfit_timer = QTimer(self)
         self._yfit_timer.setSingleShot(True)
         self._yfit_timer.setInterval(60)
@@ -2027,7 +2029,9 @@ class PlotCanvas(pg.PlotWidget):
         self._set_y_span(min(r[0] for r in rs), max(r[1] for r in rs), 0.04)
 
     def _arm_yfit(self) -> None:
-        """缩放手一停，按新窗口重算纵轴。"""
+        """缩放手一停，按新窗口重算纵轴（用户关掉自动跟随后不再重算）。"""
+        if not getattr(self, "auto_yfit", True):
+            return
         if self._visible_items():
             self._yfit_timer.start()
 

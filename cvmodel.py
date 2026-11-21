@@ -507,6 +507,8 @@ class Curve3DRow:
     show: bool = True
     legend: str = ""
     color: str = ""
+    # 三维折线上的标记形状：空 = 不画点（只画线），其余与 2D 的 mark 同一套键
+    mark: str = ""
 
 
 def assign_3d_colors(rows: list[Curve3DRow]) -> dict[str, str]:

@@ -29,12 +29,12 @@ import cvstats
 import cvtheme
 from cvcanvas import PlotCanvas, _OneStepSpinBox
 from cvdialogs import (AddEventDialog, BookmarkDialog, CurveConfigDialog,
-                       EventDialog, FilterDialog, FilterRule, Plot3DDialog,
+                       EventDialog, FilterDialog, FilterRule,
                        SpectrumDialog, SpectrumOptions, TitleDialog,
                        _dedupe_rules)
 from cvformat import _fmt_label, _nearest_index, _timeish
 from cvmodel import (Curve3DRow, Group, PlotStyle, Series, X_AUTO, X_INDEX,
-                     _color_for, _is_bj_time_col, _next_free_mark,
+                     _color_for, _is_bj_time_col, _mark_parts, _next_free_mark,
                      assign_3d_colors, group_time_arr, resolve_x, x_date_only)
 from cvui import (HAVE_SVG, LINK_MODE_X, MAX_COLS, MAX_ROWS, _glyph_icon,
                   _label_brush, _restyle_glyph_buttons)
@@ -214,7 +214,8 @@ class Curve3DView(pg.PlotWidget):
         self._legend_off: list[float] = [0.0, 0.0]
         self._legend_drag: tuple[float, float] | None = None
         self._legend_rect: tuple[float, float, float, float] | None = None
-        self._curves: list[tuple[str, str, np.ndarray]] = []   # (名, 颜色, N×3 归一化)
+        # (名, 颜色, N×3 归一化, 标记形状)：标记空串 = 只画线
+        self._curves: list[tuple[str, str, np.ndarray, str]] = []
         self._real_ranges: list[tuple[float, float]] = []
         # A/B 对应的三维点：[(x, y, z, 颜色)]，两条线各一组
         self._ab_pts: tuple[list, list] = ([], [])
@@ -302,7 +303,8 @@ class Curve3DView(pg.PlotWidget):
             for i, a in enumerate((x, y, z)):
                 lo, hi = xy[i]
                 P[:, i] = (np.asarray(a, dtype=float) - lo) / (hi - lo) * 2.0 - 1.0
-            self._curves.append((label, color, P))
+            mark = str(rec[7]) if len(rec) > 7 else ""
+            self._curves.append((label, color, P, mark))
             # 时间列：3D 页自己的游标、A/B 与时间点都靠它找"同一行"
             tarr = rec[5] if len(rec) > 5 else None
             self._times.append(None if tarr is None else np.asarray(tarr, dtype=float))
@@ -398,10 +400,18 @@ class Curve3DView(pg.PlotWidget):
         # 曲线：按平均深度从远到近画（近的压在上面）
         ordered = sorted(self._curves,
                          key=lambda c: float(np.mean(self._project(c[2])[2])))
-        for _label, color, P in ordered:
+        for _label, color, P, mark in ordered:
             sx, sy2, _d = self._project(P)
+            kw: dict = {}
+            if mark:
+                # 标记与 2D 同一套键（空心/实心由 _mark_parts 决定）
+                symbol, filled = _mark_parts(mark)
+                kw.update(symbol=symbol, symbolSize=max(5.0, self.eff_line_width() * 2.6),
+                          symbolBrush=pg.mkBrush(color if filled else None),
+                          symbolPen=pg.mkPen(color, width=1.1))
             self._items.append(self._plot.plot(
-                sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width()))))
+                sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width())),
+                **kw))
         self._draw_marks()
         # 刻度数字（水平；MATLAB 三维视图里刻度不跟轴转）与三轴名字。
         # 先放轴名（"这图讲什么"的锚点），再把会压到别人身上的刻度数字丢掉：
@@ -532,7 +542,7 @@ class Curve3DView(pg.PlotWidget):
     def _marks_at_index(self, j: int) -> list:
         """没有时间列时的兜底：按行号取各曲线的原始 (x, y, z)。"""
         out = []
-        for _label, color, P in self._curves:
+        for _label, color, P, _mark in self._curves:
             if len(P) == 0:
                 continue
             i = min(max(int(j), 0), len(P) - 1)
@@ -564,11 +574,18 @@ class Curve3DView(pg.PlotWidget):
         shown = self._curves[:11]           # 再多就顶出盒子，留个"…"
         right = x1
         bottom = y0
-        for i, (label, color, _pts) in enumerate(shown):
+        for i, (label, color, _pts, mark) in enumerate(shown):
             y = y0 - i * step
             self._items.append(self._plot.plot(
                 [x0, x1], [y, y], pen=pg.mkPen(color, width=3.0),
                 ignoreBounds=True))
+            if mark:
+                # 图例样例也带上标记形状：只画线的话，用户看不出这条设了什么点
+                symbol, filled = _mark_parts(mark)
+                self._items.append(self._plot.plot(
+                    [x1], [y], pen=None, symbol=symbol, symbolSize=7.0,
+                    symbolBrush=pg.mkBrush(color if filled else None),
+                    symbolPen=pg.mkPen(color, width=1.1), ignoreBounds=True))
             text = str(label)
             if len(text) > 14:              # 长组名别越过右边界
                 text = text[:13] + "…"
@@ -1196,11 +1213,19 @@ class SubPlot(QFrame):
             act.setCheckable(True)
             act.setChecked(self.view_mode == mode)
             act.triggered.connect(lambda _c=False, m=mode: self.set_view_mode(m))
-        disp.addSeparator()
         act_st = disp.addAction(i18n.tr("sub.stack"))
         act_st.setCheckable(True)
         act_st.setChecked(self.stack)
         act_st.triggered.connect(lambda c=False: self.set_stack(c))
+        # 纵轴自动跟随：默认开（横向缩放后纵轴对到可见数据）。取消勾选后
+        # 纵轴就完全听用户自己的缩放，不再被"手一停就重设"打断。
+        if not self._in_3d:
+            act_y = disp.addAction(i18n.tr("sub.noautoy"))
+            act_y.setCheckable(True)
+            act_y.setChecked(not self.canvas.auto_yfit)
+            i18n.set_text(act_y, "tip.sub.noautoy", slot="tooltip")
+            act_y.triggered.connect(
+                lambda c=False: self.set_auto_yfit(not c))
         # 测量简化为「峰谷值」单一开关，直接放主菜单、不再套子菜单：
         # 点一次标出峰谷值、再点一次清除。两点差值/定位最大最小等底层
         # 方法保留作编程入口，但不再挂菜单。
@@ -1333,7 +1358,7 @@ class SubPlot(QFrame):
             col = r.color or auto_color.get(key, _color_for(g.tag or g.short))
             label = r.legend or (g.tag or g.short)
             out.append((label, xv[m], yv[m], zv[m], col, tarr,
-                        (r.x, r.y, r.z)))
+                        (r.x, r.y, r.z), str(r.mark or "")))
         return out
 
     @staticmethod
@@ -1348,7 +1373,12 @@ class SubPlot(QFrame):
 
     def _apply_3d_config(self, rows: list[Curve3DRow],
                          switch: bool = True) -> bool:
-        """一次性落地逐行配置；rows 空或列号全失效才算失败。"""
+        """一次性落地逐行配置；rows 空或列号全失效才算失败。
+
+        switch=False 只备好数据、不切页（也不置 `_in_3d`）：从「更改曲线」
+        的 3D 标签页确定时走这条路——配置存下来了，但用户仍停在 2D，
+        右键菜单/悬停联动不该以为自己在三维页里。
+        """
         rows = [r for r in rows if r.group]
         curves = self._build_3d_curves_from_rows(rows)
         if not curves and not rows:
@@ -1365,8 +1395,9 @@ class SubPlot(QFrame):
             self.view3d.set_data(names[0], names[1], names[2], curves)
         else:
             self.view3d.clear_data()
-        if switch:
-            self._stack.setCurrentWidget(self.view3d)
+        if not switch:
+            return True
+        self._stack.setCurrentWidget(self.view3d)
         self._in_3d = True
         area = getattr(self, "owner_area", None)
         if area is not None and area.ab_on:
@@ -1384,13 +1415,17 @@ class SubPlot(QFrame):
                 if not rec.get("deleted") and rec.get("group")]
 
     def _ask_3d(self) -> None:
+        """3D 曲线配置：直接打开合并后对话框的第 2 个标签页。
+
+        只下发 3D 那一页——这里不是"更改曲线"的入口，不该顺手把 2D 的
+        显示/形状也重算一遍（空标记会被重新分配）。
+        """
         if not self._3d_columns():
             return
-        rows = self._3d_rows or self._seed_3d_rows()
-        dlg = Plot3DDialog(list(self._groups), rows, self)
+        dlg = CurveConfigDialog(self, self, tab=1, rows_3d=self._pick_3d_rows())
         if dlg.exec() != QDialog.Accepted:
             return
-        picked = self._rows_from_dialog(dlg.result_rows())
+        picked = self._rows_from_dialog(dlg.d3.result_rows())
         if not self._apply_3d_config(picked):
             win = self.window()
             if hasattr(win, "_flash"):
@@ -1505,11 +1540,23 @@ class SubPlot(QFrame):
         self._back_to_2d()
 
     def _edit_curves(self) -> None:
-        """打开"更改曲线"：一张表里管显示/X/Y/线型/标记/独立轴/删除。"""
+        """打开"更改曲线"：2D 一张表、3D 一张表，同一个窗口两个标签页。
+
+        3D 那一页没被动过就不下发——否则随手打开一次"更改曲线"，
+        空白的 3D 表会变成一份"3D 配置"，右键菜单里就莫名多出可进的 3D。
+        """
         dlg = CurveConfigDialog(self, self)
         if dlg.exec() != QDialog.Accepted:
             return
         self.apply_curve_config(dlg.result_rows(), dlg.selected_x())
+        if dlg.rows_3d_changed():
+            picked = self._rows_from_dialog(dlg.d3.result_rows())
+            if picked:
+                self._apply_3d_config(picked, switch=False)
+
+    def _pick_3d_rows(self) -> list[Curve3DRow]:
+        """开 3D 对话框时的种子：已有逐行配置优先，否则按当前列自动播一份。"""
+        return self._3d_rows or self._seed_3d_rows()
 
     def apply_curve_config(self, y_rows: list[dict],
                            x_sel: str | None = None) -> None:
@@ -1859,6 +1906,25 @@ class SubPlot(QFrame):
         self.refresh()
         self.changed.emit()
         self.axes_dirty.emit()
+
+    def set_auto_yfit(self, on: bool) -> None:
+        """纵轴是否跟着横向缩放自动对到可见数据（菜单里的那个开关）。
+
+        关掉后只影响"自动重设"这一件事：用户自己滚轮/框选纵轴照旧有效，
+        也不会被手一停的自动对齐冲掉。
+        """
+        on = bool(on)
+        if bool(getattr(self.canvas, "auto_yfit", True)) == on:
+            return
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
+        self.canvas.auto_yfit = on
+        if not on:
+            self.canvas._yfit_timer.stop()
+        else:
+            self.canvas._arm_yfit()      # 重新打开：立刻对一次，不用再缩一下
+        self.changed.emit()
 
     def _time_arrays_for(self, keys: set[str]) -> dict[str, np.ndarray]:
         """可见曲线的"时间列"数组（和画布里的 _data 逐行对齐）。"""

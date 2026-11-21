@@ -371,6 +371,12 @@ _RAW: dict[str, tuple[str, str]] = {
     "p3.y": ("Y 轴", "Y axis"),
     "p3.z": ("Z 轴", "Z axis"),
     "p3.tip.col": ("这一轴取组内哪一列", "Which column of the group this axis uses"),
+    "tip.p3.row_mark": (
+        "三维折线上的标记形状；选「自动」只画线、不画点",
+        "Marker shape drawn on the 3D line; 'Auto' draws the line only"),
+    # ---- 「更改曲线」的两个标签页（2D 表 + 3D 表合并成一个窗口）
+    "tab.cc.2d": ("2D 曲线", "2D curves"),
+    "tab.cc.3d": ("3D 曲线", "3D curves"),
     "btn.p3.add": ("＋ 添加曲线…", "+ Add curve…"),
     "hint.p3.count": ("共 {n} 条曲线", "Curve count: {n}"),
     "dlg.p3.full_title": ("没有更多数据组", "No more data groups"),
@@ -655,6 +661,11 @@ _RAW: dict[str, tuple[str, str]] = {
     "sub.raw": ("原始值", "Raw values"),
     "sub.norm": ("归一化 0-1", "Normalize 0-1"),
     "sub.stack": ("堆叠显示（各曲线错开）", "Stacked (offset curves)"),
+    "sub.noautoy": ("取消自动缩放纵轴范围", "Don't auto-fit Y range"),
+    "tip.sub.noautoy": ("勾上后，横向缩放/框选不再自动把纵轴对到可见数据；"
+                        "手动缩放的纵轴保持不动",
+                        "When checked, zooming the x axis no longer refits the y "
+                        "axis to the visible data; your manual y zoom is kept"),
     "sub.extremes": ("峰谷值", "Peak / valley"),
     "sub.annotation": ("添加文字标注…", "Add text annotation…"),
     "sub.arrow": ("添加箭头（拖动画布绘制）", "Add arrow (drag on canvas)"),

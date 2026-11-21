@@ -5310,9 +5310,13 @@ try:
     dlg65 = cv.CurveConfigDialog(sp65, w65)
     _hdr65 = [dlg65.table.horizontalHeaderItem(i).text()
               for i in range(dlg65.table.columnCount())]
-    check("更改曲线不再分页（X/Y 合成一张表）",
-          not hasattr(dlg65, "tabs") and dlg65.table.columnCount() == 10,
-          f"{dlg65.table.columnCount()} 列")
+    check("更改曲线分 2D / 3D 两个标签页、2D 表仍是 10 列",
+          dlg65.tabs.count() == 2 and dlg65.table.columnCount() == 10,
+          f"{dlg65.tabs.count()} 页 / {dlg65.table.columnCount()} 列")
+    check("两个标签页标题是 2D 曲线 / 3D 曲线",
+          [dlg65.tabs.tabText(i) for i in range(2)]
+          == [i18n.tr("tab.cc.2d"), i18n.tr("tab.cc.3d")],
+          str([dlg65.tabs.tabText(i) for i in range(2)]))
     check("列顺序：显示/数据组/X 轴/Y 轴/图例名/颜色/线型/标记/独立Y/删除",
           _hdr65 == [i18n.tr(k) for k in cv.CC_COLUMNS], str(_hdr65))
     _gc65 = dlg65.table.cellWidget(0, cv.CC_GROUP)
@@ -5343,11 +5347,10 @@ try:
     check("Y 轴列给足初始宽度（下拉框不再被挤成窄条）",
           dlg65.table.columnWidth(cv.CC_Y) >= 150,
           f"Y 列宽={dlg65.table.columnWidth(cv.CC_Y)}")
-    # 基准横轴：仍是"设置横轴"那套候选
-    _xroll = dlg65.x_base.findData("Roll")
-    check("基准横轴候选含数据列名 Roll", _xroll >= 0, str(_xroll))
-    dlg65.x_base.setCurrentIndex(_xroll)
-    check("selected_x 读回基准横轴", dlg65.selected_x() == "Roll",
+    # 顶栏的"本子图横轴"输入框已删除：基准横轴就是子图自己的横轴
+    check("更改曲线不再有基准横轴输入框", not hasattr(dlg65, "x_base"), "")
+    sp65.x_sel = "Roll"          # 相当于用户先在子图上设好了横轴
+    check("selected_x 回落到子图自己的横轴", dlg65.selected_x() == "Roll",
           dlg65.selected_x())
     _e_alt = next(e for e in dlg65.entries if e["key"] == _k_alt)
     check("逐行 X 默认「跟随子图」", _e_alt["xcombo"].currentData() is None,
@@ -6681,11 +6684,10 @@ check("字体取值兼容用户输入",
       "_fam_data is None" in _srcresult
       and "currentText()" in _srcresult, "")
 _srccc = inspect.getsource(cvd.CurveConfigDialog.__init__)
-check("更改曲线横轴用可搜索下拉",
-      "self.x_base = _SearchCombo(self)" in _srccc, "")
-# selected_x 已有 data=None 兜底，editable 才安全
-check("横轴取值对无效输入有兜底",
-      "data is None" in inspect.getsource(cvd.CurveConfigDialog.selected_x), "")
+check("更改曲线已去掉顶栏基准横轴输入框",
+      "x_base" not in _srccc and "QTabWidget" in _srccc, "")
+check("selected_x 直接用子图自己的横轴",
+      "self.sp.x_sel" in inspect.getsource(cvd.CurveConfigDialog.selected_x), "")
 
 # 功能验证：可编辑 combo 点正文默认不弹列表（"下拉出不来"的根因），
 # _SearchCombo 把它补回来；打字过滤后点开必须恢复完整列表。
@@ -7608,6 +7610,100 @@ check("缩放收尾后折返曲线仍不自动降采样",
       _it101.opts.get("autoDownsample") is False,
       str(_it101.opts.get("autoDownsample")))
 _c101.deleteLater()
+
+print("\n102. 纵轴自动跟随开关 / 「更改曲线」的 3D 标签页与标记列")
+_root102 = tempfile.mkdtemp(prefix="cv102_")
+_p102 = os.path.join(_root102, "pos.csv")
+try:
+    with open(_p102, "w", encoding="utf-8") as _f:
+        _f.write("Time,Lon,Lat,Alt\n")
+        for _i in range(60):
+            _f.write(f"{_i},{110 + 0.01 * (_i % 20)},{41 + 0.001 * _i},"
+                     f"{1000 + 10 * _i}\n")
+    _w102 = cv.MainWindow()
+    _w102.load_paths([_p102])
+    app.processEvents()
+    _a102 = _w102.area()
+    _sp102 = _a102.active
+    _g102 = _w102._groups[0]
+    _sp102.visible = {s.key for s in _g102.series if s.name == "Lat"}
+    _sp102.refresh()
+    app.processEvents()
+
+    _menu102 = _sp102._build_menu()
+    _disp102 = next((a.menu() for a in _menu102.actions()
+                     if a.menu() is not None and a.text() == i18n.tr("sub.display")),
+                    None)
+    _disp_acts = [a.text() for a in _disp102.actions()] if _disp102 else []
+    check("显示方式子菜单里没有横分隔线",
+          _disp102 is not None
+          and not any(a.isSeparator() for a in _disp102.actions()),
+          str(_disp_acts))
+    check("显示方式子菜单有「取消自动缩放纵轴范围」",
+          i18n.tr("sub.noautoy") in _disp_acts, str(_disp_acts))
+    _act102 = next(a for a in _disp102.actions()
+                   if a.text() == i18n.tr("sub.noautoy"))
+    check("默认是「自动跟随纵轴」（菜单项未勾选）",
+          not _act102.isChecked() and _sp102.canvas.auto_yfit is True,
+          f"checked={_act102.isChecked()} auto={_sp102.canvas.auto_yfit}")
+    _act102.trigger()
+    app.processEvents()
+    check("勾选后关闭纵轴自动跟随",
+          _sp102.canvas.auto_yfit is False, str(_sp102.canvas.auto_yfit))
+    _sp102.canvas._arm_yfit()
+    check("关掉后缩放不再排队重算纵轴", not _sp102.canvas._yfit_timer.isActive(), "")
+    _act102.trigger()
+    app.processEvents()
+    _sp102.canvas._arm_yfit()
+    check("重新勾掉后恢复自动跟随",
+          _sp102.canvas.auto_yfit is True and _sp102.canvas._yfit_timer.isActive(),
+          f"auto={_sp102.canvas.auto_yfit} timer={_sp102.canvas._yfit_timer.isActive()}")
+    _sp102.canvas._yfit_timer.stop()
+
+    # 「更改曲线」= 2D / 3D 两个标签页；3D 表带标记列
+    _dlg102 = cv.CurveConfigDialog(_sp102, _w102)
+    check("更改曲线有 2D / 3D 两个标签页", _dlg102.tabs.count() == 2,
+          str(_dlg102.tabs.count()))
+    _hdr102 = [_dlg102.d3.table.horizontalHeaderItem(i).text()
+               for i in range(_dlg102.d3.table.columnCount())]
+    check("3D 表列顺序：显示/数据组/X/Y/Z/图例名/标记/颜色/删除",
+          _hdr102 == [i18n.tr(k) for k in cv.P3_COLUMNS], str(_hdr102))
+    check("打开时 3D 页没被算成「改过」", not _dlg102.rows_3d_changed(), "")
+    _mk102 = _dlg102.d3.table.cellWidget(0, cv.P3_MARK)
+    _mk102.setCurrentIndex(max(0, _mk102.findData("s")))
+    check("改 3D 标记后算作已修改", _dlg102.rows_3d_changed(), "")
+    check("3D 行读回标记形状",
+          _dlg102.d3.result_rows()[0]["mark"] == "s",
+          str(_dlg102.d3.result_rows()[0]))
+    _dlg102.reject()
+
+    # 3D 标记落到曲线上（线 + 点，图例样例也带形状）
+    _rows102 = [cv.Curve3DRow(group=os.path.abspath(_g102.path),
+                              x="Lon", y="Lat", z="Alt", mark="s",
+                              legend="轨迹")]
+    check("带标记的 3D 配置可落定", _sp102._apply_3d_config(_rows102), "")
+    check("3D 曲线记住标记形状",
+          len(_sp102.view3d._curves) == 1 and _sp102.view3d._curves[0][3] == "s",
+          str([c[3] for c in _sp102.view3d._curves]))
+    _sym102 = [it.opts.get("symbol") for it in _sp102.view3d._items
+               if getattr(it, "opts", None) and it.opts.get("symbol")]
+    check("3D 折线与图例样例都画上了标记", _sym102.count("s") >= 2, str(_sym102))
+    # 空标记 = 只画线：不能再冒出 symbol
+    _sp102._apply_3d_config([replace(_rows102[0], mark="")])
+    _sym102b = [it.opts.get("symbol") for it in _sp102.view3d._items
+                if getattr(it, "opts", None) and it.opts.get("symbol")]
+    check("标记留空时只画线", not _sym102b, str(_sym102b))
+    # 老入口仍按 9 列读回（脚本/右键「编辑 3D 曲线」不受合并影响）
+    _p3d102 = cv.Plot3DDialog([_g102], _rows102)
+    check("老 3D 对话框仍读回标记列",
+          _p3d102.result_rows()[0]["mark"] == "s"
+          and _p3d102.table.columnCount() == 9,
+          str(_p3d102.result_rows()[0]))
+    _w102.close()
+    _w102.deleteLater()
+finally:
+    shutil.rmtree(_root102, ignore_errors=True)
+    app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
