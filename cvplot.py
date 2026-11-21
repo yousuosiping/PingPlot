@@ -2844,6 +2844,7 @@ class PlotArea(QWidget):
         用于增/删/改名/改色/工程加载等需要重建 item 的场合。
         拖动定位走 _sync_event_pos（只 setPos，不重建），否则 grab 会断。
         """
+        self._fill_event_times()
         for sp in self.subplots:
             if hasattr(sp.canvas, "set_events"):
                 sp.canvas._event_sync = True
@@ -2878,6 +2879,13 @@ class PlotArea(QWidget):
             return
         x = float(self._snap_event_x(x))
         self.event_marks[index]["x"] = x
+        # 拖到新的横轴位置后，时刻也要跟着重算：自定义横轴下它就是读数
+        # 对齐整行的唯一依据，不更新的话拖完读数还停在拖之前那一行。
+        t = canvas.time_at_x(x) if hasattr(canvas, "time_at_x") else None
+        if t is None:
+            t = self._event_time_at(x)
+        if t is not None and np.isfinite(t):
+            self.event_marks[index]["t"] = float(t)
         self._sync_event_pos(index, x)
         self.changed.emit()
 
@@ -2887,9 +2895,35 @@ class PlotArea(QWidget):
             if hasattr(sp.canvas, "_selected_event"):
                 sp.canvas._selected_event = index
 
+    def _event_snap_candidates(self) -> np.ndarray:
+        """时间点吸附候选：时间/序号轴用时间列，自定义横轴用横轴取值。
+
+        `_ab_snap_candidates` 给 A/B 用的是"时间"（A/B 本身就是时刻），而
+        时间点的 x 是当前横轴的取值；自定义横轴下两者单位不同，拿时间去
+        吸附会把竖线甩到画外。
+        """
+        sp = self.active if self.active in self.subplots else next(
+            (q for q in self.subplots if q.canvas.visible_keys()), None)
+        if sp is None or not sp.canvas.visible_keys():
+            return np.empty(0)
+        if sp.canvas._ab_is_time_axis():
+            return self._ab_snap_candidates()
+        vals = []
+        for k in sorted(sp.canvas.visible_keys()):
+            pair = sp.canvas._data.get(k)
+            if pair is None or pair[0].size == 0:
+                continue
+            a = np.asarray(pair[0], dtype=float)
+            a = a[np.isfinite(a)]
+            if a.size:
+                vals.append(a)
+        if not vals:
+            return np.empty(0)
+        return np.unique(np.concatenate(vals))
+
     def _snap_event_x(self, x: float) -> float:
         """拖动/微调时吸附到最近的数据点，没有候选就保留原值。"""
-        xs = self._ab_snap_candidates()
+        xs = self._event_snap_candidates()
         if xs.size == 0:
             return float(x)
         return float(xs[_nearest_index(xs, x, sorted_ok=True)])
@@ -2898,7 +2932,7 @@ class PlotArea(QWidget):
         """左右方向键：把时间点移到相邻真实数据点。返回是否移动成功。"""
         if not (0 <= index < len(self.event_marks)):
             return False
-        xs = self._ab_snap_candidates()
+        xs = self._event_snap_candidates()
         if xs.size == 0:
             return False
         cur = float(self.event_marks[index].get("x", 0.0))
@@ -2907,16 +2941,24 @@ class PlotArea(QWidget):
         if ni == i:
             return False
         self.event_marks[index]["x"] = float(xs[ni])
+        t = self._event_time_at(float(xs[ni]))
+        if t is not None:
+            self.event_marks[index]["t"] = t
         self._sync_events_all()
         self.changed.emit()
         return True
 
     def add_event(self, name: str, x: float, color: str = "",
-                  readings: bool = True, simple: bool = False) -> None:
+                  readings: bool = True, simple: bool = False,
+                  t: float | None = None) -> None:
         """加一个时间点。名字可以留空（竖线旁就不写名字）。
 
         `readings` 控制是否在竖线旁列各曲线读数；`simple` 控制是否不画竖线、
         顶部名字块与轴下时刻块，只在交点旁留一个读数框。
+
+        `t` 是这条竖线对应的时刻（时间列值）。自定义横轴下同一个 x 会对应
+        好几行，只有时刻能把读数对回用户选中的那一行；没有（手输 x、旧工程）
+        就按 x 取最近点。
         """
         name = (name or "").strip()
         try:
@@ -2925,11 +2967,19 @@ class PlotArea(QWidget):
             return
         if not np.isfinite(x):
             return
+        try:
+            t = float(t) if t is not None else None
+        except (TypeError, ValueError):
+            t = None
+        if t is None or not np.isfinite(t):
+            t = self._event_time_at(x)
         # 同名（且非空）原地更新（保留位置）：重新打点不该让时间点在下拉里跳到末尾
         if name:
             for e in self.event_marks:
                 if e.get("name") == name:
                     e["x"] = x
+                    if t is not None:
+                        e["t"] = t
                     if color:
                         e["color"] = str(color)
                     e["readings"] = bool(readings)
@@ -2937,12 +2987,48 @@ class PlotArea(QWidget):
                     self._sync_events_all()
                     self.changed.emit()
                     return
-        self.event_marks.append({"name": name, "x": x,
-                                 "color": str(color) or EVENT_COLOR,
-                                 "readings": bool(readings),
-                                 "simple": bool(simple)})
+        mark = {"name": name, "x": x,
+                "color": str(color) or EVENT_COLOR,
+                "readings": bool(readings),
+                "simple": bool(simple)}
+        if t is not None:
+            mark["t"] = t
+        self.event_marks.append(mark)
         self._sync_events_all()
         self.changed.emit()
+
+    def _event_time_at(self, x: float) -> float | None:
+        """横轴位置 → 时刻：拿活动格（或第一格有曲线的）画布去反查。"""
+        sp = self.active if self.active in self.subplots else None
+        if sp is None or not getattr(sp.canvas, "visible_keys", None) or \
+                not sp.canvas.visible_keys():
+            sp = next((q for q in self.subplots if q.canvas.visible_keys()), None)
+        if sp is None:
+            return None
+        t = sp.canvas.time_at_x(x)
+        return t if (t is not None and np.isfinite(t)) else None
+
+    def _fill_event_times(self) -> None:
+        """老工程的时间点只有 x：自定义横轴下按 x 反查一次，补上时刻。
+
+        只在"整区都画自定义横轴"时补。混着时间轴格时，x 本身可能就是时刻，
+        反查会把单位搞混——那种情况宁可退回旧的按 x 取点，也不乱猜。
+        """
+        missing = [m for m in self.event_marks if "t" not in m]
+        if not missing:
+            return
+        canv = [q.canvas for q in self.subplots
+                if hasattr(q.canvas, "visible_keys") and q.canvas.visible_keys()]
+        if not canv or any(c._ab_is_time_axis() for c in canv):
+            return
+        for m in missing:
+            try:
+                x = float(m.get("x", 0.0))
+            except (TypeError, ValueError):
+                continue
+            t = self._event_time_at(x)
+            if t is not None:
+                m["t"] = t
 
     def delete_event(self, index: int) -> None:
         if 0 <= index < len(self.event_marks):
@@ -2987,7 +3073,12 @@ class PlotArea(QWidget):
 
         条件语义与「筛选数据」完全一致：同一套运算符（等于/大于/介于…），
         NaN 行一律不算命中。
+
+        顺带把命中行的"时刻"记在 `_last_where_t`：自定义横轴下同一个 x 可能
+        对应好几行（爬升/盘旋/下降都有这个空速），光有 x 认不出是哪一行，
+        建时间点时要靠时刻才能把读数对回这一行。
         """
+        self._last_where_t = None
         if g is None:
             _cols, g = self.event_source()
         if g is None or col not in g.header:
@@ -3003,10 +3094,13 @@ class PlotArea(QWidget):
             self.subplots[0] if self.subplots else None)
         xi = resolve_x(g, sp.x_sel if sp is not None else X_AUTO)
         xs, _kind, _label = g.x_arr(xi)
+        tarr = group_time_arr(g)[0]
         for r in rows:
             if int(r) < xs.size:
                 x = float(xs[int(r)])
                 if np.isfinite(x):
+                    if int(r) < tarr.size and np.isfinite(tarr[int(r)]):
+                        self._last_where_t = float(tarr[int(r)])
                     return x
         return None
 
@@ -3039,7 +3133,8 @@ class PlotArea(QWidget):
         dlg = AddEventDialog(self, x, self.window())
         if dlg.exec() == QDialog.Accepted:
             self.add_event(dlg.event_name(), dlg.x_value,
-                           readings=dlg.readings_on(), simple=dlg.simple_on())
+                           readings=dlg.readings_on(), simple=dlg.simple_on(),
+                           t=getattr(dlg, "t_value", None))
 
     def _fill_event_menu(self, menu: QMenu) -> None:
         """时间点下拉：保留前 4 项（添加/管理/清空/分隔），其后填各时间点。"""

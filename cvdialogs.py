@@ -819,6 +819,9 @@ class AddEventDialog(QDialog):
         super().__init__(parent)
         self.area = area
         self.x_value = float(x0)
+        # 按条件定位时顺带记下命中行的"时刻"：自定义横轴下同一个 x 会对应
+        # 好几行，只有时刻能把读数对回用户选中的那一行。
+        self.t_value: float | None = None
         self._col = ""
         i18n.set_text(self, "dlg.addevent.window", slot="window_title")
         self.resize(470, 260)
@@ -968,7 +971,9 @@ class AddEventDialog(QDialog):
                 self._hint("err.addevent.no_match")
                 return
             self.x_value = float(x)
+            self.t_value = getattr(self.area, "_last_where_t", None)
         else:
+            self.t_value = None
             try:
                 x = float(self.x_edit.text().strip())
             except ValueError:

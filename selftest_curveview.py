@@ -5012,7 +5012,7 @@ try:
     _s_rd = sp62.canvas._event_items[_ev_si]["readings"][0]
     _s_lines = _s_rd.toPlainText().split("\n")
     (_vx0, _vx1), (_vy0, _vy1) = sp62.canvas.getPlotItem().vb.viewRange()
-    _px, _py = sp62.canvas.ab_points_at(80.0)[0][1:]
+    _px, _py = sp62.canvas.ab_points_at(80.0)[0][1:3]
     _dy = sp62.canvas.disp_y(sp62.canvas.visible_keys()[0], _px, _py)
     check("简化读数框三行：事件名 / X: / Y:",
           len(_s_lines) == 3 and _s_lines[0] == "简化点"
@@ -7307,6 +7307,75 @@ try:
 finally:
     _w97.deleteLater()
     shutil.rmtree(_root97, ignore_errors=True)
+
+# ------------------------------------------ 98. 折返横轴：按鼠标取点 / 时间点对行
+print("\n=== 98. 折返横轴下取最近点、时间点按时刻对齐整行 ===")
+
+
+def _hover_at(canvas, xv, yv):
+    """把鼠标放到视野坐标 (xv, yv) 处，返回各曲线的悬停读数。"""
+    scene_pt = canvas._plot.vb.mapViewToScene(QPointF(float(xv), float(yv)))
+    vp = canvas.mapFromScene(scene_pt)
+    QApplication.sendEvent(canvas.viewport(), QMouseEvent(
+        QEvent.MouseMove, QPointF(vp), QPointF(scene_pt),
+        Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+    app.processEvents()
+    return {k: lab.toPlainText() for k, lab in canvas._hover_labels.items()
+            if lab.isVisible()}
+
+
+_c98 = cvc.PlotCanvas()
+_c98.resize(760, 480)
+_c98.show()
+_c98.set_x_axis("value", "Mach")
+# 折返曲线：x 从 0 升到 3 再回到 0，同一个 x 对应两行（爬升段/下降段）
+_x98 = np.array([0.0, 1.0, 2.0, 3.0, 2.0, 1.0, 0.0])
+_y98 = np.array([0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0])
+_t98 = np.arange(_x98.size, dtype=float)      # 时刻列：行号
+_c98.set_curve("k98", _x98, _y98, "#cc3333", "alt")
+_c98.mark_time_series({"k98": _t98})
+_c98.set_events([{"name": "T1", "x": 1.0, "t": 5.0, "readings": True},
+                 {"name": "T2", "x": 1.0, "readings": True}])
+app.processEvents()
+check("自定义横轴判定成立（(x, y) 读数模式）", _c98._pair_readout() is True, "")
+# x=1 有两行：y=10 与 y=50，鼠标放在下面那一支上就该读那一支
+check("折返横轴：鼠标在下支读到 (1, 50)",
+      _hover_at(_c98, 1.0, 50.0).get("k98") == "(1.00, 50.00)",
+      str(_hover_at(_c98, 1.0, 50.0)))
+check("折返横轴：鼠标在上支读到 (1, 10)",
+      _hover_at(_c98, 1.0, 10.0).get("k98") == "(1.00, 10.00)",
+      str(_hover_at(_c98, 1.0, 10.0)))
+check("折返横轴：鼠标在右端读到 (3, 30)",
+      _hover_at(_c98, 3.0, 30.0).get("k98") == "(3.00, 30.00)",
+      str(_hover_at(_c98, 3.0, 30.0)))
+_ev_t98 = _c98._event_items[0]
+check("时间点按时刻对齐整行（t=5 → x=1 的第二行）",
+      [it.toPlainText() for it in _ev_t98["readings"]] == ["(1.00, 50.00)"],
+      str([it.toPlainText() for it in _ev_t98["readings"]]))
+_dots98 = _ev_t98["dots"].getData()
+check("时间点圆点也落在那一行上",
+      abs(float(_dots98[1][0]) - 50.0) < 1e-6, str(_dots98[1]))
+# 没有 t 的旧时间点：退回按 x 取最近点（第一处 x=1），行为与旧版一致
+_ev_old98 = _c98._event_items[1]
+check("没有时刻的旧时间点仍按 x 取最近点",
+      [it.toPlainText() for it in _ev_old98["readings"]] == ["(1.00, 10.00)"],
+      str([it.toPlainText() for it in _ev_old98["readings"]]))
+check("横轴位置反查时刻", abs((_c98.time_at_x(3.0) or -1) - 3.0) < 1e-6,
+      str(_c98.time_at_x(3.0)))
+# 时间轴仍然按 x（时刻）取点：鼠标离曲线很远也不能改读数
+_c98b = cvc.PlotCanvas()
+_c98b.resize(600, 400)
+_c98b.show()
+_c98b.set_x_axis("value", "SysTime")
+_c98b.set_curve("k98b", _t98, _y98, "#3366cc", "alt")
+app.processEvents()
+(_vx0b, _vx1b), (_vy0b, _vy1b) = _c98b._plot.vb.viewRange()
+check("时间轴下按时刻取点（不受鼠标高度影响）",
+      _hover_at(_c98b, 3.0, _vy0b + (_vy1b - _vy0b) * 0.02).get("k98b")
+      == "30.00",
+      str(_hover_at(_c98b, 3.0, _vy0b + (_vy1b - _vy0b) * 0.02)))
+_c98.deleteLater()
+_c98b.deleteLater()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

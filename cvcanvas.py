@@ -1722,12 +1722,20 @@ class PlotCanvas(pg.PlotWidget):
         self._xsorted[key] = bool(x.size < 3 or np.all(np.diff(x) >= 0))
         self._drawn[key] = sig
 
-    def disp_y(self, key: str, x: float, raw: float) -> float:
-        """取某条曲线在 x 附近的显示 y（归一化/堆叠后）；查不到就回原始值。"""
+    def disp_y(self, key: str, x: float, raw: float,
+               row: int | None = None) -> float:
+        """取某条曲线在 x 附近的显示 y（归一化/堆叠后）；查不到就回原始值。
+
+        row 给了就直接用那一行：自定义横轴下 x 会折返，按 x 再查一次最近点
+        可能落到另一行上，圆点和读数就错开了。
+        """
         pair = self._data.get(key)
         arr = self._disp.get(key)
         if pair is None or arr is None or pair[0].size == 0 or arr.size != pair[0].size:
             return raw
+        if row is not None and 0 <= int(row) < arr.size:
+            v = float(arr[int(row)])
+            return v if np.isfinite(v) else raw
         xs = pair[0]
         i = _nearest_index(xs, x, sorted_ok=self._xsorted.get(key))
         v = float(arr[i])
@@ -2561,6 +2569,14 @@ class PlotCanvas(pg.PlotWidget):
             name = str(d.get("name", ""))
             color = str(d.get("color") or EVENT_COLOR)
             simple = bool(d.get("simple", False))
+            # 时刻（时间列里的值）：自定义横轴下按它对齐整行，读数才和这条
+            # 时间点是同一行数据；老工程没有这个键就退回按 x 取最近点。
+            try:
+                t = float(d.get("t"))
+            except (TypeError, ValueError):
+                t = None
+            if t is not None and not np.isfinite(t):
+                t = None
             # 读数开关独立生效：简化形态也能关（关掉后只剩交点圆点）
             show_readings = bool(d.get("readings", True))
             lw = self._vline_lw()
@@ -2603,12 +2619,12 @@ class PlotCanvas(pg.PlotWidget):
             readings: list[pg.TextItem] = []
             if show_readings:
                 readings = [self._event_reading_item(key, simple)
-                            for key, _px, _py in self.ab_points_at(x)]
+                            for key, _px, _py, _r in self.ab_points_at(x, t)]
             # 时刻块只挂在轴刻度行；简化形态的时刻写在读数框里
             ax = None if simple else self._event_axis_text(self._ab_fmt_x(x))
             entry = {"line": line, "dots": dots, "label": txt, "axis": ax,
                      "readings": readings, "name": name, "x": x, "color": color,
-                     "simple": simple, "show_readings": show_readings}
+                     "simple": simple, "show_readings": show_readings, "t": t}
             self._event_items.append(entry)
             self._refresh_event_readings(entry)
             self._place_event_column(entry)
@@ -2636,7 +2652,7 @@ class PlotCanvas(pg.PlotWidget):
         单独画轴下的时刻块。
         """
         x = float(entry.get("x", 0.0))
-        pairs = self.ab_points_at(x)
+        pairs = self.ab_points_at(x, entry.get("t"))
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         span = max(1e-12, x1 - x0)
         vspan = max(1e-12, y1 - y0)
@@ -2644,9 +2660,9 @@ class PlotCanvas(pg.PlotWidget):
         dots = entry.get("dots")
         if dots is not None:
             xs, ys, brushes = [], [], []
-            for key, px, py in pairs:
+            for key, px, py, row in pairs:
                 xs.append(px)
-                ys.append(self.disp_y(key, px, py))
+                ys.append(self.disp_y(key, px, py, row))
                 brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
             dots.setData(x=xs, y=ys, brush=brushes,
                          pen=pg.mkPen(MARKER_OUTLINE, width=1.2))
@@ -2659,9 +2675,9 @@ class PlotCanvas(pg.PlotWidget):
         name = str(entry.get("name", ""))
         x_txt = self._ab_fmt_x(x)
         pair = self._pair_readout()
-        for item, (key, px, py) in zip(items, pairs):
+        for item, (key, px, py, row) in zip(items, pairs):
             color = self._color.get(key, PALETTE[0])
-            dy = self.disp_y(key, px, py)
+            dy = self.disp_y(key, px, py, row)
             fy = (dy - y0) / vspan
             fx = (px - x0) / span
             if simple:
@@ -2746,6 +2762,10 @@ class PlotCanvas(pg.PlotWidget):
         try:
             entry["line"].setPos(float(x))
             entry["x"] = float(x)
+            # 时刻跟着走：自定义横轴下只有它能把读数对齐到同一行数据
+            t = self.time_at_x(float(x))
+            if t is not None:
+                entry["t"] = t
         finally:
             self._event_sync = False
         # 时刻块文本随位置变（只有真的变了才重排，省得拖动时每帧闪）
@@ -2779,6 +2799,9 @@ class PlotCanvas(pg.PlotWidget):
         self._selected_event = index
         self._last_touch = "event"
         entry["x"] = x
+        t = self.time_at_x(x)
+        if t is not None:
+            entry["t"] = t
         ax = entry.get("axis")
         if ax is not None:
             new_text = self._ab_fmt_x(x)
@@ -3143,14 +3166,21 @@ class PlotCanvas(pg.PlotWidget):
     def ab_readings_at(self, x: float) -> list[tuple[str, float]]:
         """竖线处的各曲线读数（取最近点，与十字光标同一套逻辑）。"""
         out: list[tuple[str, float]] = []
-        for key, _px, py in self.ab_points_at(x):
+        for key, _px, py, _row in self.ab_points_at(x):
             name, tag = self._meta.get(key, (key, ""))
             out.append((f"{tag}/{name}" if tag else name, py))
         return out
 
-    def ab_points_at(self, x: float) -> list[tuple[str, float, float]]:
-        """竖线附近每条曲线的最近点：(key, 该点的 x, 该点的 y)。"""
-        out: list[tuple[str, float, float]] = []
+    def ab_points_at(self, x: float, t: float | None = None
+                     ) -> list[tuple[str, float, float, int]]:
+        """竖线附近每条曲线的最近点：(key, 该点的 x, 该点的 y, 行号)。
+
+        t 是这条竖线对应的"时刻"（时间列里的值）。自定义横轴下 x 会折返，
+        只按 x 找最近点会取到另一段航程的行；有 t 就按时刻对齐整行，和
+        A/B 在非时间横轴上的取点完全一致。时间轴/序号轴仍按 x 取。
+        """
+        out: list[tuple[str, float, float, int]] = []
+        use_t = (t is not None and np.isfinite(t) and self._pair_readout())
         for key, item in self._curves.items():
             if not item.isVisible():
                 continue
@@ -3158,9 +3188,40 @@ class PlotCanvas(pg.PlotWidget):
             if pair is None or pair[0].size == 0:
                 continue
             xs, ys = pair
-            i = _nearest_index(xs, x, sorted_ok=self._xsorted.get(key))
-            out.append((key, float(xs[i]), float(ys[i])))
+            i = None
+            if use_t:
+                ts = self._tseries.get(key)
+                if ts is not None and ts.size == xs.size:
+                    i = _nearest_index(ts, float(t), sorted_ok=True)
+            if i is None:
+                i = _nearest_index(xs, x, sorted_ok=self._xsorted.get(key))
+            out.append((key, float(xs[i]), float(ys[i]), int(i)))
         return out
+
+    def time_at_x(self, x: float) -> float | None:
+        """把横轴上的位置换算回"时刻"（时间列里的值）。
+
+        时间轴本身就是时刻；自定义横轴用第一条能对齐的曲线反查——同一份
+        数据的行在时间上单调，按 x 找最近行就是那一行的时刻。换算不出来
+        （没有时间列、行数对不上）就返回 None，调用方退回按 x 取点。
+        """
+        if x is None or not np.isfinite(float(x)):
+            return None
+        if self._ab_is_time_axis():
+            return float(x)
+        for key in self.visible_keys():
+            pair = self._data.get(key)
+            ts = self._tseries.get(key)
+            if pair is None or ts is None:
+                continue
+            xs = pair[0]
+            if xs.size == 0 or ts.size != xs.size:
+                continue
+            i = _nearest_index(xs, float(x), sorted_ok=self._xsorted.get(key))
+            t = float(ts[i])
+            if np.isfinite(t):
+                return t
+        return None
 
     def _ab_text_item(self, text: str, color: str, anchor=(0, 0.5),
                       fill=None, border=None, z: float = 27) -> pg.TextItem:
@@ -3251,9 +3312,9 @@ class PlotCanvas(pg.PlotWidget):
             dots: list[tuple[float, float, str]] = []
             # A 的读数在线左侧、B 的在线右侧（按用户要求固定，不再自动翻边）
             for x, side in ((a, 1.0), (b, 0.0)):
-                for key, px, py in self.ab_points_at(x):
+                for key, px, py, row in self.ab_points_at(x):
                     color = self._color.get(key, PALETTE[0])
-                    dy = self.disp_y(key, px, py)
+                    dy = self.disp_y(key, px, py, row)
                     dots.append((px, dy, color))
                     fy = (dy - y0) / vspan
                     ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.16 else 0.5)
@@ -3336,6 +3397,13 @@ class PlotCanvas(pg.PlotWidget):
 
         pt = self._plot.vb.mapSceneToView(pos)
         xd = float(pt.x())
+        # 自定义横轴（马赫数、高度这类）下，同一条曲线的 x 会来回折返：只按 x
+        # 找"最近点"会挑到另一段航程上的点，读数框就飘到曲线别处去了。这种
+        # 情况按"离鼠标最近的点"取（x、y 一起比），读数才和看到的那一段对得上。
+        pair_mode = self._pair_readout()
+        (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
+        xspan = max(1e-12, vx1 - vx0)
+        yspan = max(1e-12, vy1 - vy0)
 
         values: dict[str, float] = {}
         xs, ys, brushes = [], [], []
@@ -3352,9 +3420,15 @@ class PlotCanvas(pg.PlotWidget):
             xd_arr, yd_arr = pair
             if xd_arr.size == 0:
                 continue
-            i = _nearest_index(xd_arr, xd, sorted_ok=self._xsorted.get(key))
+            if pair_mode:
+                i = self._nearest_xy_index(key, xd_arr, float(pt.y()),
+                                           xd, xspan, yspan)
+            else:
+                i = _nearest_index(xd_arr, xd, sorted_ok=self._xsorted.get(key))
             px, yd = float(xd_arr[i]), float(yd_arr[i])   # yd 是原始工程值
-            py = self.disp_y(key, px, yd)
+            # 显示 y 直接按这一行取：disp_y 会再按 x 找一次最近点，自定义横轴
+            # 折返时会落到另一行，圆点就离开鼠标了
+            py = self.disp_y(key, px, yd, i)
             near[key] = (px, yd, py)
             name, tag = self._meta.get(key, (key, ""))
             values[f"{tag}/{name}" if tag else name] = yd
@@ -3368,6 +3442,27 @@ class PlotCanvas(pg.PlotWidget):
         self._dots.setVisible(bool(xs))
         self._sync_hover_labels(xd, near)
         self.hovered.emit(self, xd, values)
+
+    def _nearest_xy_index(self, key: str, xs: np.ndarray, yd: float,
+                          xd: float, xspan: float, yspan: float) -> int:
+        """离鼠标最近的点：x、y 各自按当前量程归一后比距离。
+
+        自定义横轴下同一条曲线的 x 会来回折返（同一个空速对应爬升、盘旋、
+        下降好几段），只按 x 找最近点会挑到另一段航程上的采样，读数框就
+        飘到曲线别处去。归一化相当于按屏幕像素比距离，和肉眼判断一致。
+        """
+        arr = self._disp.get(key)
+        if arr is None or arr.size != xs.size:
+            arr = None
+        dx = (xs - xd) / xspan
+        d = dx * dx
+        if arr is not None:
+            dy = (arr - yd) / yspan
+            d = d + dy * dy
+        d = np.where(np.isfinite(d), d, np.inf)
+        if not np.isfinite(d).any():
+            return _nearest_index(xs, xd, sorted_ok=self._xsorted.get(key))
+        return int(np.argmin(d))
 
     def _sync_hover_labels(self, xd: float,
                            near: dict[str, tuple[float, float, float]]) -> None:
