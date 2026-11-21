@@ -827,12 +827,41 @@ class PlotCanvas(pg.PlotWidget):
         大数据/频谱线有几十万点，peak 下采样每帧要逐段比较取极值；拖动时
         先换 subsample（只按可见范围抽点），帧耗时明显下降。缩放中是临时
         状态，尖峰短暂不显示可接受；手停立即恢复 peak，静止图不变。
+
+        x 不单调的曲线（经纬度、空速这类折返）本来就不开自动降采样：
+        autoDownsample 按"首尾差 / 点数"估步长，折返时步长接近 0，算出的
+        倍数会大到把整条线抽空——那种曲线必须跳过，见 _apply_clip_policy。
         """
         method = "peak" if full else "subsample"
-        for item in self._curves.values():
+        for key, item in self._curves.items():
+            if not self._xsorted.get(key, False):
+                continue
             if item.opts.get("downsampleMethod") == method:
                 continue
             item.setDownsampling(auto=True, method=method)
+
+    def _apply_clip_policy(self, key: str) -> None:
+        """按 x 是否单调决定 clipToView / 自动降采样。
+
+        pyqtgraph 这两个优化都写死了"x 递增"：clipToView 用二分找可视区间
+        （源码注释原话 "clip-to-view always presumes that x-values are in
+        increasing order"），autoDownsample 用首尾差估点距。经纬度、空速、
+        姿态角这类曲线 x 会来回折返，于是：
+
+        - 放大到局部时二分切出一段空/极短的区间 → 整条线凭空消失，缩回去
+          又出现（用户报的就是这个）；
+        - 步长估成接近 0 → 降采样倍数极大 → 抽完只剩几个点。
+
+        单调的曲线照旧走这两条快路；不单调的关掉，老老实实画全量。
+        """
+        item = self._curves.get(key)
+        if item is None:
+            return
+        ordered = bool(self._xsorted.get(key, False))
+        if bool(item.opts.get("clipToView")) != ordered:
+            item.setClipToView(ordered)
+        if bool(item.opts.get("autoDownsample")) != ordered:
+            item.setDownsampling(auto=ordered, method="peak")
 
     # -- 样式 ----------------------------------------------------------
     def _new_axis(self, side: str, kind: str) -> pg.AxisItem:
@@ -1722,6 +1751,8 @@ class PlotCanvas(pg.PlotWidget):
             self._yrange[key] = (0.0, 1.0)
         self._xrange[key] = (float(np.min(x)), float(np.max(x)))
         self._xsorted[key] = bool(x.size < 3 or np.all(np.diff(x) >= 0))
+        # 折返的横轴不能走 pyqtgraph 的"按 x 二分裁剪/自动降采样"（它会切空）
+        self._apply_clip_policy(key)
         self._drawn[key] = sig
 
     def disp_y(self, key: str, x: float, raw: float,

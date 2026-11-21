@@ -1393,8 +1393,13 @@ try:
     check("进入后 ↑ 可用", win.btn_up.isEnabled())
 
     win.set_workdir(_root14)
-    app.processEvents()
     ft = win.file_tree
+    # 文件树刷新走定时器：等它真的有内容再双击，否则偶尔"双击了个寂寞"，
+    # 提示框还是上一次的文本（这条断言以前偶发失败就是这原因）
+    for _ in range(50):
+        app.processEvents()
+        if ft.topLevelItemCount():
+            break
     # 双击非数据文件：不载入，只提示
     n_before = len(win._groups)
     for i in range(ft.topLevelItemCount()):
@@ -7563,6 +7568,46 @@ check("离开绘图区后自定义横轴格的点与读数一起收掉",
       f"dot={_cb100._markdot.isVisible()}")
 _w100.deleteLater()
 shutil.rmtree(_root100, ignore_errors=True)
+
+print("\n101. 折返横轴放大后曲线不消失（关掉按 x 二分的裁剪/自动降采样）")
+# 经度来回折返：两圈，放大到任意一段都必须还有大量点
+_tt101 = np.linspace(0.0, 100.0, 4000)
+_lon101 = 110.0 + 0.5 * (1.0 - np.cos(_tt101 / 8.0))
+_lat101 = 41.0 + 0.2 * np.sin(_tt101 / 13.0)
+_c101 = cvc.PlotCanvas()
+_c101.resize(700, 460)
+_c101.show()
+_c101.set_x_axis("value", "Lon")
+_c101.set_curve("k101", _lon101, _lat101, "#cc3333", "Lat")
+app.processEvents()
+_it101 = _c101._curves["k101"]
+check("折返横轴：不做 clipToView / 自动降采样",
+      _it101.opts.get("clipToView") is False
+      and _it101.opts.get("autoDownsample") is False,
+      f"clip={_it101.opts.get('clipToView')} ds={_it101.opts.get('autoDownsample')}")
+_counts = []
+for _lo, _hi in ((110.05, 110.30), (110.9, 111.0), (110.4, 110.6)):
+    _c101._plot.vb.setXRange(_lo, _hi, padding=0)
+    app.processEvents()
+    _ds = _it101._getDisplayDataset()
+    _counts.append(0 if _ds is None else int(_ds.x.size))
+check("折返横轴：放大到局部仍保留全部点（曲线不会消失）",
+      all(n >= _lon101.size for n in _counts), str(_counts))
+# 单调横轴照旧走快路（性能不能一起退化）
+_c101.set_curve("k101m", np.arange(_lon101.size, dtype=float), _lat101,
+                "#3366cc", "Idx")
+app.processEvents()
+_it101m = _c101._curves["k101m"]
+check("单调横轴仍然开启裁剪与自动降采样",
+      _it101m.opts.get("clipToView") is True
+      and _it101m.opts.get("autoDownsample") is True,
+      f"clip={_it101m.opts.get('clipToView')} ds={_it101m.opts.get('autoDownsample')}")
+# 缩放收尾不能把折返曲线的策略改回自动（_end_busy 会统一恢复 peak）
+_c101._set_curves_downsample(True)
+check("缩放收尾后折返曲线仍不自动降采样",
+      _it101.opts.get("autoDownsample") is False,
+      str(_it101.opts.get("autoDownsample")))
+_c101.deleteLater()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
