@@ -6944,6 +6944,45 @@ try:
     check("箭头头是实心三角形（fillPath）",
           "fillPath" in _src_arrow94 and "closeSubpath" in _src_arrow94
           and "p.drawPolygon" not in _src_arrow94, "")
+
+    # --- 端点手柄与悬停光标 ---
+    _src_handles94 = inspect.getsource(cvc._ArrowItem._paint_handles)
+    check("端点手柄大小按屏幕像素固定",
+          4.0 <= cvc._ArrowItem.HANDLE_PX <= 5.0,
+          str(cvc._ArrowItem.HANDLE_PX))
+    # 非 cosmetic 的 QPen(col, w) 宽度会被当成数据单位，在 ViewBox 缩放下
+    # 放大成几十像素的一坨色块（实测），必须走 mkPen（cosmetic）
+    check("手柄边框用 cosmetic 笔（不会放大成色块）",
+          "pg.mkPen" in _src_handles94 and "QPen(" not in _src_handles94, "")
+    check("只在选中时画手柄",
+          "_paint_handles" in _src_arrow94 and "self.selected" in _src_arrow94, "")
+
+    _pairs94 = ((40, 0), (0, 40), (30, 20), (30, -20), (0, 0))
+    _want94 = [Qt.SizeHorCursor, Qt.SizeVerCursor,
+               Qt.SizeFDiagCursor, Qt.SizeBDiagCursor, Qt.SizeAllCursor]
+    _got94 = [cvc._handle_cursor_shape(sx, sy) for sx, sy in _pairs94]
+    check("光标映射：水平/垂直/右下斜/右上斜/退化",
+          [int(s.value) for s in _got94] == [int(s.value) for s in _want94],
+          str([int(s.value) for s in _got94]))
+
+    # 真实悬停：移到端点换成双向光标，移开恢复
+    _c94.set_annotations(None)
+    _e94 = _c94.add_arrow(2.0, 0.2, 3.0, 0.6, select=True)
+    _hv94 = _c94.mapFromScene(_e94["group"].endpoint_scene("head"))
+    _c94._sync_handle_cursor(_hv94)
+    check("悬停到端点换成拖拽光标",
+          _c94.cursor().shape() != Qt.ArrowCursor,
+          str(_c94.cursor().shape()))
+    _c94._sync_handle_cursor(QPoint(2, 2))
+    check("移开端点恢复默认光标",
+          _c94.cursor().shape() == Qt.ArrowCursor,
+          str(_c94.cursor().shape()))
+    # 悬在箭杆中段：提示整支可拖
+    _mid94 = _c94.mapFromScene(_e94["group"].mapToScene(QPointF(1.5, 0.3)))
+    _c94._sync_handle_cursor(_mid94)
+    check("悬停箭杆显示移动光标",
+          _c94.cursor().shape() == Qt.SizeAllCursor,
+          str(_c94.cursor().shape()))
 finally:
     _w94.deleteLater()
 

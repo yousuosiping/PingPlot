@@ -146,6 +146,24 @@ class _MarkLegendSample(_LegendSample):
                 p.restore()
 
 
+def _handle_cursor_shape(sx: float, sy: float) -> Qt.CursorShape:
+    """按"屏幕上的走向"选双向箭头光标（拖端点时指示可拉伸的方向）。
+
+    (sx, sy) 是视口像素差，y 向下为正。必须用像素差而不是数据差：
+    数据坐标里 x 跨 1000、y 跨 2 时，屏幕上一支 45° 的箭头会被算成接近水平。
+    """
+    if math.hypot(sx, sy) < 2.0:     # 几乎缩成一个点：四向都能拖
+        return Qt.SizeAllCursor
+    deg = math.degrees(math.atan2(sy, sx)) % 180.0
+    if deg < 22.5 or deg >= 157.5:
+        return Qt.SizeHorCursor
+    if deg < 67.5:
+        return Qt.SizeFDiagCursor    # "\"
+    if deg < 112.5:
+        return Qt.SizeVerCursor
+    return Qt.SizeBDiagCursor        # "/"
+
+
 class _ArrowItem(pg.GraphicsObject):
     """画布上的一支箭头：起点 (0,0) → 终点 (dx,dy)，坐标是数据坐标。
 
@@ -154,6 +172,8 @@ class _ArrowItem(pg.GraphicsObject):
     箭头头/线宽按屏幕像素恒定（用 painter 的世界变换反算数据比例），缩放时
     不会跟着数据坐标一起被拉长或缩没。终点命中用加粗的 shape，细线也好点。
     """
+
+    HANDLE_PX = 4.4          # 端点手柄的半边长（屏幕像素，缩放不变）
 
     def __init__(self, x: float, y: float, color: str,
                  width: float = 2.0, head_px: float = 11.0) -> None:
@@ -268,8 +288,31 @@ class _ArrowItem(pg.GraphicsObject):
         tri.lineTo(b1)
         tri.lineTo(b2)
         tri.closeSubpath()
-        p.setPen(QPen(col, 0.9))      # 同色细描边：实心面不留锯齿边
+        # 同色细描边，把实心面的锯齿边压平。
+        # 必须用 mkPen（cosmetic 笔，宽度=像素）；直接 QPen(col, 0.9) 的宽度
+        # 会被当成数据单位，在 ViewBox 缩放下放大成几十像素粗。
+        p.setPen(pg.mkPen(col, width=1.0))
         p.fillPath(tri, pg.mkBrush(col))
+        if self.selected:
+            self._paint_handles(p, col, dpx, dpy)
+
+    def _paint_handles(self, p: QPainter, col: QColor,
+                       dpx: float, dpy: float) -> None:
+        """两端各画一个小方块手柄（屏幕像素恒定大小）。
+
+        选中才画：未选中时箭头保持干净，只靠悬停光标提示"可以拖"。
+        白底 + 同色描边是示意图里锚点的常规画法，深浅两个主题都看得清。
+        """
+        hp = self.HANDLE_PX
+        p.save()
+        p.setBrush(QColor(255, 255, 255, 235))
+        # cosmetic 笔：1.2 是像素宽度。非 cosmetic 的 QPen 在这里会被按
+        # 数据单位放大（实测 2200 倍宽的一坨蓝块），手柄就成色块了。
+        p.setPen(pg.mkPen(col, width=1.2))
+        for cx, cy in ((0.0, 0.0), (self.x, self.y)):
+            p.drawRect(QRectF(cx - hp * dpx, cy - hp * dpy,
+                              2.0 * hp * dpx, 2.0 * hp * dpy))
+        p.restore()
 
 
 class FrameItem(QGraphicsItem):
@@ -2294,8 +2337,72 @@ class PlotCanvas(pg.PlotWidget):
             owner.changed.emit()
         # 拖完端点恢复悬停十字线
         self._on_mouse_moved(self.mapToScene(ev.position().toPoint()))
+        # 方向可能变了：按新走向重设光标（还停在端点上就继续显示双向箭头）
+        self._sync_handle_cursor(ev.position().toPoint())
         ev.accept()
         return True
+
+    def _handle_cursor(self, entry) -> Qt.CursorShape:
+        """箭头的端点光标：走向按视口像素差算（见 _handle_cursor_shape）。"""
+        item = entry["group"]
+        try:
+            t = self.mapFromScene(item.endpoint_scene("tail"))
+            h = self.mapFromScene(item.endpoint_scene("head"))
+        except RuntimeError:               # 图元已被移除
+            return Qt.SizeAllCursor
+        sx, sy = h.x() - t.x(), h.y() - t.y()
+        return _handle_cursor_shape(sx, sy)
+
+    def _arrow_body_at(self, pos, tol: float = 5.0):
+        """视口坐标是否落在某支箭头的杆上（端点之外）→ 条目。
+
+        不用 _ann_at：它靠 item.shape()，而 shape 的笔宽是数据单位，在
+        x 跨上千、y 跨个位数的子图上会厚得离谱（离箭头老远也算命中）。
+        这里按视口像素算点到线段距离，和端点判定同一把尺子。
+        """
+        for entry in reversed(self._ann_items):
+            if entry.get("kind") != "arrow":
+                continue
+            item = entry["group"]
+            try:
+                t = self.mapFromScene(item.endpoint_scene("tail"))
+                h = self.mapFromScene(item.endpoint_scene("head"))
+            except RuntimeError:
+                continue
+            vx, vy = h.x() - t.x(), h.y() - t.y()
+            wx, wy = pos.x() - t.x(), pos.y() - t.y()
+            l2 = vx * vx + vy * vy
+            u = 0.0 if l2 < 1e-9 else max(0.0, min(1.0, (wx * vx + wy * vy) / l2))
+            if math.hypot(wx - u * vx, wy - u * vy) <= max(tol, item.width):
+                return entry
+        return None
+
+    def _sync_handle_cursor(self, pos) -> bool:
+        """无按键移动时按端点位置换光标；返回是否悬在某个手柄上。
+
+        绘制模式（十字光标）和正在拖端点/拖标注时一概不动，免得把用户
+        正在用的光标换掉。
+        """
+        if self._arrow_pending or self._arrow_draw_entry is not None:
+            return False
+        if self._arrow_handle_drag is not None or self._ann_drag is not None:
+            return False
+        handle = self._arrow_handle_at(pos)
+        if handle is not None:
+            self.setCursor(self._handle_cursor(handle[0]))
+            return True
+        entry = self._arrow_body_at(pos)
+        if entry is not None:
+            self.setCursor(Qt.SizeAllCursor)   # 悬在箭杆上：整支可拖
+            return True
+        self.unsetCursor()
+        return False
+
+    def leaveEvent(self, ev) -> None:         # noqa: N802
+        """鼠标移出画布：别把手上的双向箭头带出去。"""
+        if self._arrow_handle_drag is None and not self._arrow_pending:
+            self.unsetCursor()
+        super().leaveEvent(ev)
 
     def _arrow_press(self, ev) -> bool:
         """绘制模式下按下左键=定起点并建预览；返回是否已消费事件。"""
@@ -2342,6 +2449,8 @@ class PlotCanvas(pg.PlotWidget):
                 owner.changed.emit()
             # 收工立刻把悬停十字线接回来（不用等下一次鼠标移动）
             self._on_mouse_moved(self.mapToScene(ev.position().toPoint()))
+            # 鼠标就停在尖端上：直接给双向箭头，提示这时就能拖端点
+            self._sync_handle_cursor(ev.position().toPoint())
         ev.accept()
         return True
 
@@ -2748,6 +2857,7 @@ class PlotCanvas(pg.PlotWidget):
             if handle is not None:
                 self._select_annotation(handle[0])
                 self._arrow_handle_drag = handle
+                self.setCursor(self._handle_cursor(handle[0]))
                 self._hide_cursor()
                 ev.accept()
                 return
@@ -2776,6 +2886,10 @@ class PlotCanvas(pg.PlotWidget):
             group.setPos(parent.mapFromScene(target) if parent is not None else target)
             ev.accept()
             return
+        # 只在"没有按键"的悬停时换光标：拖视野/拖标注/框选时各有各的手型，
+        # 这里去 unset 会把 ViewBox 的抓手光标清掉。
+        if ev.buttons() == Qt.NoButton:
+            self._sync_handle_cursor(ev.position().toPoint())
         super().mouseMoveEvent(ev)
 
     def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
