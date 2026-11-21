@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from dataclasses import fields, replace
 
 import numpy as np
@@ -31,12 +32,12 @@ from cvdialogs import (AddEventDialog, BookmarkDialog, CurveConfigDialog,
                        EventDialog, FilterDialog, FilterRule, Plot3DDialog,
                        SpectrumDialog, SpectrumOptions, TitleDialog,
                        _dedupe_rules)
-from cvformat import _nearest_index, _timeish
+from cvformat import _fmt_label, _nearest_index, _timeish
 from cvmodel import (Curve3DRow, Group, PlotStyle, Series, X_AUTO, X_INDEX,
                      _color_for, _is_bj_time_col, _next_free_mark,
                      assign_3d_colors, group_time_arr, resolve_x, x_date_only)
 from cvui import (HAVE_SVG, LINK_MODE_X, MAX_COLS, MAX_ROWS, _glyph_icon,
-                  _restyle_glyph_buttons)
+                  _label_brush, _restyle_glyph_buttons)
 
 # ---------------------------------------------------------------- 主题色（会刷新）
 _TOK = cvtheme.current_tokens()
@@ -215,6 +216,12 @@ class Curve3DView(pg.PlotWidget):
         self._ab_pts: tuple[list, list] = ([], [])
         # 鼠标移动点（同区别的格子移动时带过来）：[(x, y, z, 颜色)]
         self._hover_pts: list = []
+        # 时间点对应的三维点：[(名字, 颜色, [(x, y, z, 颜色)])]
+        self._event_pts: list[tuple[str, str, list]] = []
+        # 每条曲线的"时间列"（按时间点/游标找行用）与最近一次投影结果
+        self._times: list[np.ndarray | None] = []
+        self._proj_cache: list[tuple[np.ndarray, np.ndarray]] = []
+        self._hover_ms = 0.0
         self._ranges: list[str] = []
         self._axis_names: tuple[str, str, str] = ("X", "Y", "Z")
         self._items: list = []
@@ -223,6 +230,8 @@ class Curve3DView(pg.PlotWidget):
         self._resize_pending = False
 
         self.viewport().installEventFilter(self)
+        # 不按键也要收 MouseMove：三维页自己的游标靠它找"最近的点"
+        self.viewport().setMouseTracking(True)
         # 3D 页也要能弹子图菜单（清空/切回 2D/设置横轴都在里面）
         self.viewport().setContextMenuPolicy(Qt.CustomContextMenu)
         self.viewport().customContextMenuRequested.connect(self._on_context_menu)
@@ -268,6 +277,7 @@ class Curve3DView(pg.PlotWidget):
         """curves: [(显示名, x, y, z, 颜色[, 时间列])]，共用一套归一化尺度。"""
         self._curves = []
         self._ranges = []
+        self._times = []
         if not curves:
             self._redraw()
             return
@@ -289,6 +299,9 @@ class Curve3DView(pg.PlotWidget):
                 lo, hi = xy[i]
                 P[:, i] = (np.asarray(a, dtype=float) - lo) / (hi - lo) * 2.0 - 1.0
             self._curves.append((label, color, P))
+            # 时间列：3D 页自己的游标、A/B 与时间点都靠它找"同一行"
+            tarr = rec[5] if len(rec) > 5 else None
+            self._times.append(None if tarr is None else np.asarray(tarr, dtype=float))
         self._real_ranges = xy
         self._axis_names = (x_name, y_name, z_name)
         self._redraw()
@@ -307,12 +320,40 @@ class Curve3DView(pg.PlotWidget):
         """清掉曲线与 A/B 点（"清空本子图"时用）。"""
         self._curves = []
         self._ab_pts = ([], [])
+        self._event_pts = []
+        self._hover_pts = []
+        self._times = []
+        self._proj_cache = []
         self._real_ranges = []
         self._redraw()
 
     def set_ab_points(self, pts_a: list, pts_b: list) -> None:
         """A/B 两个时刻在三维里的对应点：[(x, y, z, 颜色)]。"""
         self._ab_pts = (list(pts_a or []), list(pts_b or []))
+        if self._curves:
+            self._redraw()
+
+    def set_event_points(self, events: list) -> None:
+        """时间点在三维里的对应点：[(名字, 颜色, [(x, y, z, 颜色)])]。"""
+        self._event_pts = [(str(n), str(c), list(pts or []))
+                           for n, c, pts in (events or [])]
+        if self._curves:
+            self._redraw()
+
+    def set_marks(self, pts_a: list | None = None, pts_b: list | None = None,
+                  events: list | None = None, hover: list | None = None) -> None:
+        """一次换掉三组标记再重画。
+
+        分开调 set_ab_points / set_event_points / set_hover_point 每次都会整幅
+        重画一张三维图，鼠标一动就是三遍；这里合成一遍。
+        """
+        if pts_a is not None or pts_b is not None:
+            self._ab_pts = (list(pts_a or []), list(pts_b or []))
+        if events is not None:
+            self._event_pts = [(str(n), str(c), list(p or []))
+                               for n, c, p in events]
+        if hover is not None:
+            self._hover_pts = list(hover)
         if self._curves:
             self._redraw()
 
@@ -357,31 +398,7 @@ class Curve3DView(pg.PlotWidget):
             sx, sy2, _d = self._project(P)
             self._items.append(self._plot.plot(
                 sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width()))))
-        # A/B 对应的三维点（和 2D 的"非时间横轴"一个意思：标出这两个时刻）
-        for pts, color in ((self._ab_pts[0], AB_A), (self._ab_pts[1], AB_B)):
-            if not pts:
-                continue
-            P = self._norm_triples([p[:3] for p in pts])
-            sx, sy2, _d = self._project(P)
-            item = pg.ScatterPlotItem(
-                size=10, symbol="o", brush=pg.mkBrush(color),
-                pen=pg.mkPen(MARKER_OUTLINE, width=1.4))
-            item.setData(x=sx, y=sy2)
-            self._plot.addItem(item, ignoreBounds=True)
-            self._items.append(item)
-        # 鼠标移动点：同区别的格子在动时，把对应行画成实心小圆
-        if self._hover_pts:
-            P = self._norm_triples([p[:3] for p in self._hover_pts])
-            sx, sy2, _d = self._project(P)
-            # 先建空点集再 setData：ScatterPlotItem 构造时就带 brush 列表会按
-            # "点数为 0"校验，直接抛 Number of brushes does not match
-            item = pg.ScatterPlotItem(size=9, symbol="o",
-                                      pen=pg.mkPen(MARKER_OUTLINE, width=1.0))
-            item.setData(x=sx, y=sy2,
-                         brush=[pg.mkBrush(p[3]) for p in self._hover_pts])
-            item.setZValue(26)
-            self._plot.addItem(item, ignoreBounds=True)
-            self._items.append(item)
+        self._draw_marks()
         # 刻度数字（水平；MATLAB 三维视图里刻度不跟轴转）与三轴名字。
         # 先放轴名（"这图讲什么"的锚点），再把会压到别人身上的刻度数字丢掉：
         # 小格子或斜视角下刻度会挤在一起，MATLAB 同样会自动少标几个。
@@ -401,6 +418,124 @@ class Curve3DView(pg.PlotWidget):
                 boxes.append(box)
             self._text_item(text, pos, anchor, angle, tick_pt)
         self._draw_legend()
+
+    def _draw_marks(self) -> None:
+        """三维曲线上的 A/B、时间点、鼠标游标对应点，以及 (x, y, z) 读数。
+
+        点的颜色：A 红、B 蓝（与二维 A-B 游标同色），时间点用各自的颜色，
+        游标点用曲线自己的颜色——和二维读数框的规矩一致。
+        读数框画的顺序就是抢占顺序：游标最常用，先占地；A/B 次之；时间点
+        最后。三维里点一多，文字必然互相压，后来的碰到已有的框就让位——
+        宁可少标一个，也不糊成一团。
+        """
+        # 顺手把投影结果存下来：三维页自己的游标要靠它找"鼠标最近的点"
+        self._proj_cache = [self._project(c[2])[:2] for c in self._curves]
+        boxes: list = []
+        groups: list[tuple] = []
+        if self._hover_pts:
+            groups.append((self._hover_pts, "", 9, "", True))
+        if self._ab_pts[0]:
+            groups.append((self._ab_pts[0], AB_A, 10, "A", False))
+        if self._ab_pts[1]:
+            groups.append((self._ab_pts[1], AB_B, 10, "B", False))
+        for name, color, pts in self._event_pts:
+            if pts:
+                groups.append((pts, color, 10, name, False))
+        for pts, base, size, tag, per_point in groups:
+            P = self._norm_triples([p[:3] for p in pts])
+            sx, sy2, _d = self._project(P)
+            # 先建空点集再 setData：构造时就带 brush 列表会按"点数为 0"校验，
+            # 直接抛 Number of brushes does not match
+            item = pg.ScatterPlotItem(size=size, symbol="o",
+                                      pen=pg.mkPen(MARKER_OUTLINE, width=1.4))
+            if per_point:
+                item.setData(x=sx, y=sy2,
+                             brush=[pg.mkBrush(p[3]) for p in pts])
+                item.setZValue(26)
+            else:
+                item.setData(x=sx, y=sy2, brush=pg.mkBrush(base))
+            self._plot.addItem(item, ignoreBounds=True)
+            self._items.append(item)
+            for p, px, py in zip(pts, sx, sy2):
+                ink = str(p[3]) if per_point else base
+                self._mark_label(p, float(px), float(py), ink, tag, boxes)
+
+    def _mark_label(self, p, sx: float, sy: float, color: str, tag: str,
+                    boxes: list) -> None:
+        """给一个三维点标 (x, y, z)；会和已有读数框重叠就跳过。"""
+        pt = max(6, self._font_pt(0.85))
+        body = "(" + ", ".join(_fmt_label(float(v)) for v in p[:3]) + ")"
+        head = tag.strip()[:8]          # 事件名太长会把读数挤到盒子外面
+        text = f"{head} {body}" if head else body
+        pos = (sx + 0.045, sy)
+        box = self._text_box(text, pos, (0.0, 0.5), pt)
+        if box is not None and any(self._boxes_overlap(box, b) for b in boxes):
+            return
+        if box is not None:
+            boxes.append(box)
+        safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        t = pg.TextItem(
+            html=f"<span style='color:{color}; font-size:{pt}pt'>{safe}</span>",
+            anchor=(0, 0.5), fill=_label_brush(232),
+            border=pg.mkPen(color, width=1.0))
+        t.setPos(*pos)
+        t.setZValue(30)
+        self._plot.addItem(t, ignoreBounds=True)
+        self._labels.append(t)
+
+    # -- 三维页自己的游标 ----------------------------------------------
+    def _hover_at(self, pos) -> None:
+        """鼠标在三维页里移动：找屏幕上最近的数据点，按它的时刻标出整行。
+
+        三维没有"横轴竖线"，游标只能落在最近的采样点上；命中后交给子图按
+        时刻取各曲线的同一行（与二维那边 mark_at_time 一致）。离开所有点
+        超过约 20px 就收掉。
+        """
+        owner = getattr(self, "owner_sub", None)
+        if owner is None or not self._curves or not self._proj_cache:
+            return
+        if self._drag is not None or self._pan_drag is not None:
+            return
+        now = time.monotonic()
+        if now - self._hover_ms < 0.03:       # 与二维悬停同档的节流
+            return
+        self._hover_ms = now
+        p = self._plot.vb.mapSceneToView(self.mapToScene(pos))
+        best = None
+        for ci, (sx, sy2) in enumerate(self._proj_cache):
+            if sx.size == 0:
+                continue
+            d2 = (sx - float(p.x())) ** 2 + (sy2 - float(p.y())) ** 2
+            j = int(np.argmin(d2))
+            if best is None or d2[j] < best[0]:
+                best = (float(d2[j]), ci, j)
+        if best is None:
+            owner.clear_mark()
+            return
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        tol = 0.04 * max(abs(x1 - x0), abs(y1 - y0))
+        if best[0] > tol * tol:
+            owner.clear_mark()
+            return
+        tarr = self._times[best[1]] if best[1] < len(self._times) else None
+        if tarr is not None and best[2] < tarr.size:
+            owner.mark_at_time(float(tarr[best[2]]))
+        else:
+            self.set_hover_point(self._marks_at_index(best[2]))
+
+    def _marks_at_index(self, j: int) -> list:
+        """没有时间列时的兜底：按行号取各曲线的原始 (x, y, z)。"""
+        out = []
+        for _label, color, P in self._curves:
+            if len(P) == 0:
+                continue
+            i = min(max(int(j), 0), len(P) - 1)
+            xyz = []
+            for k in range(3):
+                lo, hi = self._real_ranges[k]
+                xyz.append(lo + (float(P[i, k]) + 1.0) / 2.0 * (hi - lo))
+            out.append((xyz[0], xyz[1], xyz[2], color))
+        return out
 
     def _draw_legend(self) -> None:
         """3D 页图例：每条曲线一小段本色线 + 图例名，右上角起排。
@@ -724,9 +859,15 @@ class Curve3DView(pg.PlotWidget):
                 self._yaw += dx * 0.5
                 self._pitch = max(-89.0, min(89.0, self._pitch + dy * 0.4))
                 self._redraw()
+            elif t == QEvent.MouseMove:
+                # 没按着键：三维页自己的游标（找最近点 + 标出整行读数）
+                self._hover_at(ev.position().toPoint())
             elif t in (QEvent.MouseButtonRelease, QEvent.Leave):
                 self._drag = None
                 self._pan_drag = None
+                owner = getattr(self, "owner_sub", None)
+                if t == QEvent.Leave and owner is not None:
+                    owner.clear_mark()
                 self.unsetCursor()
             elif t == QEvent.ContextMenu:
                 self._on_context_menu(ev.pos())
@@ -841,6 +982,8 @@ class SubPlot(QFrame):
         self._3d_curves: list = []
         self._ab3d: float | None = None
         self._ab3d_b: float | None = None
+        # 3D 页上"鼠标时刻"（别的格子里移动时带过来）
+        self._hover3d: float | None = None
         self._stack = QStackedWidget(self)
         self._stack.addWidget(self.canvas)
         self.canvas.owner_sub = self       # 状态栏读数要写"子图 N"（父级已是 stack）
@@ -1180,9 +1323,9 @@ class SubPlot(QFrame):
         self._in_3d = True
         area = getattr(self, "owner_area", None)
         if area is not None and area.ab_on:
-            self.set_ab3d(area.ab_a, area.ab_b)
-        elif self._ab3d is not None:
-            self.set_ab3d(self._ab3d, self._ab3d_b)
+            self._ab3d, self._ab3d_b = area.ab_a, area.ab_b
+        # A/B、时间点、鼠标时刻一次下发：三维页一出现就该带着这些标记
+        self._sync_3d_marks()
         return True
 
     @staticmethod
@@ -1221,12 +1364,7 @@ class SubPlot(QFrame):
         self._ab3d, self._ab3d_b = a, b
         if not self._in_3d or self.view3d is None:
             return
-        if a is None or not np.isfinite(a):
-            self.view3d.set_ab_points([], [])
-            return
-        self.view3d.set_ab_points(
-            self._3d_marks_at(a),
-            self._3d_marks_at(b) if (b is not None and np.isfinite(b)) else [])
+        self._sync_3d_marks()
 
     def _3d_marks_at(self, tval: float) -> list:
         out = []
@@ -1246,11 +1384,49 @@ class SubPlot(QFrame):
         """别的子图里鼠标移动时：在三维折线的对应行上打一个移动点。"""
         if self.view3d is None or not self._in_3d:
             return
-        self.view3d.set_hover_point(self._3d_marks_at(tval))
+        self._hover3d = float(tval) if np.isfinite(tval) else None
+        self._sync_3d_marks()
 
     def clear_mark(self) -> None:
         if self.view3d is not None and self._in_3d:
+            self._hover3d = None
             self.view3d.clear_marks()
+
+    def sync_3d_marks(self) -> None:
+        """A/B、时间点变了：把三维页的三组标记一起重算下发。"""
+        if self.view3d is not None and self._in_3d:
+            self._sync_3d_marks()
+
+    def _sync_3d_marks(self) -> None:
+        """按当前 A/B、时间点、鼠标时刻，重算三维页要标的所有点。
+
+        二维那套标记各有各的入口（拖 A/B、加时间点、鼠标移动），三维页只有
+        一个出口：谁变了都从这里整份重算，免得某条路径漏更新、页面上留下
+        上一个位置的旧点。
+        """
+        if self.view3d is None:
+            return
+        a, b = self._ab3d, self._ab3d_b
+        pa = (self._3d_marks_at(float(a))
+              if a is not None and np.isfinite(a) else [])
+        pb = (self._3d_marks_at(float(b))
+              if b is not None and np.isfinite(b) else [])
+        area = getattr(self, "owner_area", None)
+        events = []
+        for e in (getattr(area, "event_marks", None) or []):
+            try:
+                x = float(e.get("x"))
+            except (TypeError, ValueError):
+                continue
+            if not np.isfinite(x):
+                continue
+            pts = self._3d_marks_at(x)
+            if pts:
+                events.append((str(e.get("name", "")),
+                               str(e.get("color") or EVENT_COLOR), pts))
+        t = getattr(self, "_hover3d", None)
+        hover = self._3d_marks_at(float(t)) if t is not None else []
+        self.view3d.set_marks(pa, pb, events, hover)
 
     def _copy_to_new_area(self) -> None:
         """把本格复制到一个新的 1×1 绘图区，方便放大看。"""
@@ -2677,6 +2853,9 @@ class PlotArea(QWidget):
                     sp.canvas._selected_event = getattr(sp.canvas, "_selected_event", None)
                 finally:
                     sp.canvas._event_sync = False
+            # 3D 页没有竖线，但有对应点：增删/改名/换色都要跟着重画
+            if hasattr(sp, "sync_3d_marks"):
+                sp.sync_3d_marks()
 
     def _sync_event_pos(self, index: int, x: float) -> None:
         """拖动中只把某条时间点竖线的位置广播到各格，不重建 item。"""
@@ -2685,11 +2864,13 @@ class PlotArea(QWidget):
             if hasattr(canvas, "_move_event_line"):
                 canvas._move_event_line(index, x)
             if hasattr(sp, "move_event_3d"):
-                # 3D 子图没有竖线，但也把时间点时刻同步过去（若实现了的话）
+                # 3D 子图没有竖线，但时间点对应的三维点要跟着走
                 try:
                     sp.move_event_3d(index, x)
                 except Exception:
                     pass
+            elif hasattr(sp, "sync_3d_marks"):
+                sp.sync_3d_marks()
 
     def _on_event_dragged(self, canvas, index: int, x: float) -> None:
         """某一格的时间点竖线被拖动：更新数据并广播位置给所有格。"""

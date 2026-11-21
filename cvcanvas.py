@@ -2395,6 +2395,11 @@ class PlotCanvas(pg.PlotWidget):
         if entry is not None:
             self.setCursor(Qt.SizeAllCursor)   # 悬在箭杆上：整支可拖
             return True
+        # A/B 与时间点竖线由 _update_ab_cursor 给了左右双箭头（它跑在
+        # viewport 事件过滤器里，早于这里）。这里再去 unset 会当场把它清掉，
+        # 表现就是"靠近竖线不再变双箭头"——所以悬在线上一律别动光标。
+        if self._hover_ab is not None or self._hover_event is not None:
+            return False
         self.unsetCursor()
         return False
 
@@ -2653,6 +2658,7 @@ class PlotCanvas(pg.PlotWidget):
         size = max(7, self.eff_font_pt() - 1)
         name = str(entry.get("name", ""))
         x_txt = self._ab_fmt_x(x)
+        pair = self._pair_readout()
         for item, (key, px, py) in zip(items, pairs):
             color = self._color.get(key, PALETTE[0])
             dy = self.disp_y(key, px, py)
@@ -2660,9 +2666,11 @@ class PlotCanvas(pg.PlotWidget):
             fx = (px - x0) / span
             if simple:
                 head = name or self._meta.get(key, (key, ""))[0]
-                lines = [head, f"X: {x_txt}", f"Y: {_fmt_label(py)}"]
+                # 自定义横轴下把 X 换成"这一行的横轴值"，和常规读数 (x, y) 对齐
+                lines = [head, f"X: {_fmt_label(px) if pair else x_txt}",
+                         f"Y: {_fmt_label(py)}"]
             else:
-                lines = [_fmt_label(py)]
+                lines = [self._fmt_xy(px, py) if pair else _fmt_label(py)]
             # 文本没变就不重设 HTML：平移/缩放时每帧重建 QTextDocument 太费
             if item.toPlainText() != "\n".join(lines):
                 item.setHtml("<br>".join(
@@ -3210,6 +3218,19 @@ class PlotCanvas(pg.PlotWidget):
         return self._xkind == "time" or (self._xkind == "value"
                                          and _timeish(self._xlabel))
 
+    def _pair_readout(self) -> bool:
+        """横轴是自定义数值列时，读数写成 (x, y)；时间轴与序号轴只写 y。
+
+        自定义横轴（马赫数、高度这类）下，"这个数对应哪一行"必须靠 x 才认
+        得出来；时间轴的 x 已经写在刻度行上，序号轴的 x 只是行号，都没有
+        重复写一遍的价值。
+        """
+        return self._xkind == "value" and not self._ab_is_time_axis()
+
+    def _fmt_xy(self, x: float, y: float) -> str:
+        """读数框里的 (x, y)：x/y 各自走与底栏一致的口径。"""
+        return f"({_fmt_label(x)}, {_fmt_label(y)})"
+
     def _refresh_ab_marks(self) -> None:
         """按横轴类型重建 A/B 标记。"""
         if not self._ab_on or self._ab_a is None:
@@ -3272,6 +3293,18 @@ class PlotCanvas(pg.PlotWidget):
                 )
             else:
                 self._ab_marks.setData(x=[], y=[])
+            # 点旁边补读数：自定义横轴只看点认不出是哪个值，写成 (x, y)
+            for px, py, color in pts:
+                fy = (py - y0) / vspan
+                fx = (px - x0) / span
+                ax = 1.0 if fx > 0.9 else 0.0
+                ay = 0.0 if fy > 0.9 else (1.0 if fy < 0.1 else 0.5)
+                r = self._ab_text_item(
+                    self._fmt_xy(px, py), color, anchor=(ax, ay),
+                    fill=_label_brush(235),
+                    border=pg.mkPen(color, width=1.0), z=27)
+                r.setPos(px + (-span * 0.008 if ax else span * 0.008),
+                         py + (vspan * 0.03 if fy < 0.1 else 0.0))
 
     def _on_ab_view_change(self, *_a) -> None:
         """纵轴范围变了：轴下的时间标签要跟着贴到新的轴线上。"""
@@ -3345,6 +3378,7 @@ class PlotCanvas(pg.PlotWidget):
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         span = max(1e-12, x1 - x0)
         vspan = max(1e-12, y1 - y0)
+        pair = self._pair_readout()
         seen: set[str] = set()
         for key, (px, raw_py, py) in near.items():
             color = self._color.get(key, PALETTE[0])
@@ -3357,8 +3391,9 @@ class PlotCanvas(pg.PlotWidget):
                 self.addItem(lab, ignoreBounds=True)
                 self._hover_labels[key] = lab
             size = max(7, self.eff_font_pt() - 1)
+            ink = self._fmt_xy(px, raw_py) if pair else _fmt_label(raw_py)
             lab.setHtml(f"<span style='font-size:{size}pt; color:{color}'>"
-                        f"{_fmt_label(raw_py)}</span>")
+                        f"{ink}</span>")
             fy = (py - y0) / vspan
             fx = (px - x0) / span
             ax_x = 1.0 if fx > 0.9 else 0.0

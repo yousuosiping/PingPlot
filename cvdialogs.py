@@ -851,8 +851,11 @@ class AddEventDialog(QDialog):
         self.col_btn = QPushButton(i18n.tr("btn.addevent.pick"))
         self.col_btn.clicked.connect(self._pick_col)
         self.op_combo = QComboBox()
-        for key, label in FilterRule.OPS.items():
-            self.op_combo.addItem(label, key)
+        # OPS 里存的是 i18n 键（"op.gt"），不是给人看的文本：直接拿它当
+        # addItem 的 text，下拉里就显示成 "op.eq/op.gt"，中英都不是。
+        for _i, (key, s_key) in enumerate(FilterRule.OPS.items()):
+            self.op_combo.addItem("", key)
+            i18n.set_text(self.op_combo, s_key, slot=f"item:{_i}")
         self.op_combo.currentIndexChanged.connect(self._update_preview)
         self.v1 = ValueSpinBox()
         self.v2 = ValueSpinBox()

@@ -2023,8 +2023,13 @@ try:
           (not can18._ab_a.isVisible()) and can18._ab_marks.isVisible()
           and len(can18._ab_marks.data) == 4,
           f"line={can18._ab_a.isVisible()} marks={len(can18._ab_marks.data)}")
-    check("非时间轴不画轴下时间文字", len(can18._ab_texts) == 0,
-          str(len(can18._ab_texts)))
+    check("非时间轴不画轴下时间块",
+          len(can18._ab_axis_texts) == 0, str(len(can18._ab_axis_texts)))
+    # 1.2.22 起：自定义横轴的 A/B 点旁边补 (x, y) 读数（原来只有圆点）
+    check("非时间轴的 A/B 点带 (x, y) 读数",
+          len(can18._ab_texts) == 4
+          and all(t.toPlainText().startswith("(") for t in can18._ab_texts),
+          str([t.toPlainText() for t in can18._ab_texts]))
     rows_nt = a18._ab_rows()
     r_nt = next((r for r in rows_nt if r["name"] == "Alt"), None)
     check("非时间横轴的统计仍按时间窗口（起止时间是时间）",
@@ -7164,6 +7169,144 @@ try:
           str(int(_a96._masks[_g96b.uid].sum())))
 finally:
     _w96.deleteLater()
+
+# ------------------------------------------ 97. 竖线悬停光标 / 读数格式 / 3D 标注
+print("\n=== 97. 竖线悬停光标 / 自定义横轴 (x, y) 读数 / 3D 三轴读数 ===")
+
+
+def _hover_move(canvas, xv, frac=0.5):
+    """在画布上发一次无按键的 MouseMove。
+
+    QTest.mouseMove 在 Windows 上不发事件（见第 93 节的教训），只能自己
+    造 QMouseEvent 塞给 viewport，才会走到 eventFilter → 悬停/光标逻辑。
+    """
+    (_x0, _x1), (_y0, _y1) = canvas._plot.vb.viewRange()
+    scene_pt = canvas._plot.vb.mapViewToScene(
+        QPointF(float(xv), _y0 + (_y1 - _y0) * frac))
+    vp = canvas.mapFromScene(scene_pt)
+    ev = QMouseEvent(QEvent.MouseMove, QPointF(vp), QPointF(scene_pt),
+                     Qt.NoButton, Qt.NoButton, Qt.NoModifier)
+    QApplication.sendEvent(canvas.viewport(), ev)
+    app.processEvents()
+    return ev
+
+
+_root97 = tempfile.mkdtemp(prefix="cv97_")
+try:
+    _p97 = os.path.join(_root97, "readout.csv")
+    with open(_p97, "w", encoding="utf-8") as f:
+        f.write("SysTime,Mach,Alt,Pitch\n")
+        for i in range(1, 41):
+            f.write(f"{i},{0.2 + i * 0.01:.3f},{1000 + i * 10},{-5 + i * 0.2:.2f}\n")
+    _w97 = cv.MainWindow()
+    _w97.resize(1200, 800)
+    _w97.set_workdir(_root97)
+    _w97.load_paths([_p97])
+    app.processEvents()
+    _a97 = _w97.area()
+    _sp97 = _a97.subplots[0]
+    _g97 = _w97._groups[0]
+    _sp97.visible = {s.key for s in _g97.series if s.name in ("Mach", "Alt")}
+    _sp97.x_sel = cv.X_AUTO          # 自动 → SysTime，算时间轴
+    _sp97.refresh()
+    _a97.set_active(_sp97)
+    _a97.set_ab_mode("two")
+    app.processEvents()
+    _c97 = _sp97.canvas
+    _xa97, _xb97 = float(_c97._ab_a.value()), float(_c97._ab_b.value())
+
+    _hover_move(_c97, _xa97)
+    check("悬停 A/B 竖线时是左右双箭头",
+          _c97.cursor().shape() == Qt.SplitHCursor, str(_c97.cursor().shape()))
+    _hover_move(_c97, (_xa97 + _xb97) / 2.0)
+    check("离开竖线恢复普通箭头",
+          _c97.cursor().shape() == Qt.ArrowCursor, str(_c97.cursor().shape()))
+
+    # 时间点竖线同样要变双箭头（同一个 _update_ab_cursor 管）
+    _a97.add_event("TE", 25.0)
+    app.processEvents()
+    _hover_move(_c97, 25.0)
+    check("悬停时间点竖线时也是左右双箭头",
+          _c97.cursor().shape() == Qt.SplitHCursor, str(_c97.cursor().shape()))
+    _a97.delete_event(0)
+    app.processEvents()
+
+    _lab97 = [l.toPlainText() for l in _c97._hover_labels.values() if l.isVisible()]
+    check("时间轴游标读数仍只写 y",
+          bool(_lab97) and all("(" not in s for s in _lab97), str(_lab97))
+
+    # 换自定义横轴（Mach）：游标 / A/B 点 / 时间点都写成 (x, y)
+    _sp97.x_sel = "Mach"
+    _sp97.refresh()
+    app.processEvents()
+    _hover_move(_c97, 0.5)
+    _lab97b = [l.toPlainText() for l in _c97._hover_labels.values() if l.isVisible()]
+    check("自定义横轴游标读数写成 (x, y)",
+          bool(_lab97b) and all(s.startswith("(") and "," in s for s in _lab97b),
+          str(_lab97b))
+    _abtxt97 = [t.toPlainText() for t in _c97._ab_texts]
+    check("自定义横轴 A/B 点带 (x, y) 读数",
+          bool(_abtxt97) and all(s.startswith("(") for s in _abtxt97),
+          str(_abtxt97))
+    _a97.add_event("T1", 20.0)
+    app.processEvents()
+    _evtxt97 = [t.toPlainText() for t in _c97._event_items[0]["readings"]]
+    check("自定义横轴时间点读数写成 (x, y)",
+          bool(_evtxt97) and all(s.startswith("(") for s in _evtxt97),
+          str(_evtxt97))
+
+    _dlg97 = cv.AddEventDialog(_a97, 20.0)
+    _ops97 = [_dlg97.op_combo.itemText(i)
+              for i in range(_dlg97.op_combo.count())]
+    check("时间点条件的运算符是译名（不是 op.xx 键）",
+          _ops97[:2] == [i18n.tr("op.eq"), i18n.tr("op.ne")]
+          and not any(s.startswith("op.") for s in _ops97), str(_ops97))
+    _dlg97.deleteLater()
+
+    # 3D：A/B、时间点、鼠标点的对应点与 (x, y, z) 读数
+    _sp97._apply_3d_config([cv.Curve3DRow(
+        group=os.path.abspath(_p97), x="Mach", y="Alt", z="Pitch")])
+    app.processEvents()
+    _v97 = _sp97.view3d
+    check("3D 页标出 A/B 对应点",
+          bool(_v97._ab_pts[0]) and bool(_v97._ab_pts[1]),
+          f"{len(_v97._ab_pts[0])}/{len(_v97._ab_pts[1])}")
+    check("3D 页标出时间点对应点",
+          len(_v97._event_pts) == 1 and bool(_v97._event_pts[0][2]),
+          str([(n, len(p)) for n, _c, p in _v97._event_pts]))
+    _sp97.mark_at_time(20.0)
+    app.processEvents()
+    check("3D 页标出鼠标时刻对应点", bool(_v97._hover_pts),
+          str(len(_v97._hover_pts)))
+    _txt97 = [str(t.toPlainText()) for t in _v97._labels
+              if hasattr(t, "toPlainText")]
+    _tri97 = [s for s in _txt97 if "(" in s and s.count(",") == 2]
+    check("3D 点旁标出 (x, y, z) 三轴读数",
+          len(_tri97) >= 4, f"{len(_tri97)} {_tri97}")
+    check("3D 的 A/B/时间点读数带标签",
+          any(s.startswith("A (") for s in _txt97)
+          and any(s.startswith("B (") for s in _txt97)
+          and any(s.startswith("T1 (") for s in _txt97),
+          str([s for s in _txt97 if "(" in s][:5]))
+
+    # 3D 页自己的游标：鼠标悬到投影点上 → 取到该点的时刻
+    _sx97, _sy97 = _v97._proj_cache[0]
+    _j97 = len(_sx97) // 2
+    _at97 = _v97._plot.vb.mapViewToScene(
+        QPointF(float(_sx97[_j97]), float(_sy97[_j97])))
+    _vp97 = _v97.mapFromScene(_at97)
+    _sp97._hover3d = None
+    _v97._hover_ms = 0.0
+    QApplication.sendEvent(_v97.viewport(), QMouseEvent(
+        QEvent.MouseMove, QPointF(_vp97), QPointF(_at97),
+        Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+    app.processEvents()
+    check("3D 页自身的游标能取到最近点的时刻",
+          _sp97._hover3d is not None and bool(_v97._hover_pts),
+          str(_sp97._hover3d))
+finally:
+    _w97.deleteLater()
+    shutil.rmtree(_root97, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
