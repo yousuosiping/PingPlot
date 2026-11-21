@@ -328,6 +328,38 @@ class FilterRule:
         return f"{col} {name} {_fmt_value(self.v1)}"
 
 
+VALUE_DECIMALS = 2          # 条件阈值默认显示的小数位
+VALUE_DECIMALS_MAX = 6      # 内部保留的位数：显示 2 位，但仍允许输入更精细的阈值
+
+
+class ValueSpinBox(QDoubleSpinBox):
+    """条件阈值输入框：默认只显示 2 位小数（3 位的 "0.000" 在窄格子里太长）。
+
+    小数位之所以不直接设成 2：老版本默认 3 位，工程里可能存着 12.345 这类
+    阈值，输入框只留 2 位的话，打开对话框点一下「应用」就把它四舍五入成
+    12.35 了。这里内部留到 VALUE_DECIMALS_MAX 位，只把显示时的多余尾巴剪掉：
+    32 显示 "32.00"，12.345 显示 "12.345"，既看着是 2 位，精度也不丢。
+    """
+
+    def __init__(self, value: float = 0.0, parent=None) -> None:
+        super().__init__(parent)
+        self.setRange(-1e12, 1e12)
+        self.setDecimals(VALUE_DECIMALS_MAX)
+        self.setSingleStep(0.1)
+        self.setValue(float(value))
+
+    def textFromValue(self, v: float) -> str:        # noqa: N802（Qt 命名）
+        v = float(v)
+        if v == 0:
+            v = 0.0                                  # 别显示成 "-0.00"
+        text = f"{v:.{self.decimals()}f}"
+        head, _, tail = text.partition(".")
+        if not tail:
+            return text
+        # 剪掉 2 位之后的 0；不够 2 位就补 0，保证看上去始终是两位小数
+        return f"{head}.{tail.rstrip('0').ljust(VALUE_DECIMALS, '0')}"
+
+
 class CurveStyleDialog(QDialog):
     """单条曲线的颜色、线型与数据点形状：预设色板 + 预设线型，点一下就选。"""
 
@@ -822,11 +854,9 @@ class AddEventDialog(QDialog):
         for key, label in FilterRule.OPS.items():
             self.op_combo.addItem(label, key)
         self.op_combo.currentIndexChanged.connect(self._update_preview)
-        self.v1 = QDoubleSpinBox()
-        self.v2 = QDoubleSpinBox()
+        self.v1 = ValueSpinBox()
+        self.v2 = ValueSpinBox()
         for sp in (self.v1, self.v2):
-            sp.setRange(-1e12, 1e12)
-            sp.setDecimals(3)
             sp.setFixedWidth(86)
             sp.setKeyboardTracking(False)   # 别每敲一个字符就扫一遍数据
             sp.valueChanged.connect(self._update_preview)
@@ -1323,19 +1353,11 @@ class FilterDialog(QDialog):
         op_combo.setCurrentIndex(list(FilterRule.OPS).index(rule.op) if rule.op in FilterRule.OPS else list(FilterRule.OPS).index("between"))
         self.table.setCellWidget(r, 2, op_combo)
 
-        # 小数位默认 3：6 位的 "0.000000" 在窄格子里又长又难读
-        v1 = QDoubleSpinBox()
-        v1.setRange(-1e12, 1e12)
-        v1.setDecimals(3)
-        v1.setSingleStep(0.1)
-        v1.setValue(rule.v1)
+        # 显示 2 位小数（见 ValueSpinBox）：默认值 0 也不会写成 "0.000"
+        v1 = ValueSpinBox(rule.v1)
         self.table.setCellWidget(r, 3, v1)
 
-        v2 = QDoubleSpinBox()
-        v2.setRange(-1e12, 1e12)
-        v2.setDecimals(3)
-        v2.setSingleStep(0.1)
-        v2.setValue(rule.v2)
+        v2 = ValueSpinBox(rule.v2)
         self.table.setCellWidget(r, 4, v2)
 
         op_combo.currentIndexChanged.connect(lambda _i, c=v2: self._sync_op(row=op_combo, v2=c))

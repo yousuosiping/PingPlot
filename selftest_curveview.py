@@ -2111,7 +2111,16 @@ try:
           and bool(fd18b.table.item(0, 0).flags() & Qt.ItemIsUserCheckable),
           str(fd18b.table.columnCount()))
     sp1_18 = fd18b.table.cellWidget(0, 3)
-    check("值1/值2 默认 3 位小数", sp1_18.decimals() == 3, str(sp1_18.decimals()))
+    check("值1/值2 默认显示 2 位小数",
+          sp1_18.text().count(".") == 1 and sp1_18.text().endswith("00")
+          and cvd.ValueSpinBox(0.0).text() == "0.00"
+          and cvd.ValueSpinBox(1.0).text() == "1.00",
+          f"{sp1_18.text()!r}/{cvd.ValueSpinBox(1.0).text()!r}")
+    check("阈值本身更精细时不被悄悄四舍五入",
+          cvd.ValueSpinBox(12.345).text() == "12.345"
+          and cv.FilterDialog(["Band"], [cv.FilterRule("Band", "between", 12.345, 13.0)]
+                              ).rules()[0].v1 == 12.345,
+          f"{cvd.ValueSpinBox(12.345).text()!r}")
     fd18b.table.item(0, 0).setCheckState(Qt.Checked)
     fd18b._del_selected()
     check("勾选后「删除所选」能删掉该条件", fd18b.table.rowCount() == 0,
