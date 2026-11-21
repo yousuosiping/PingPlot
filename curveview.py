@@ -116,11 +116,12 @@ from cvmodel import PlotStyle  # noqa: F401  自测按 cv.PlotStyle 建样式
 # cvmodel 第四刀：数据层（Series/Group、横轴解析、时间换算、A/B 列、标记常量）
 # 已下沉，原名 import 回来，cv.Series / cv.X_AUTO / cv.x_values 等引用保持有效。
 from cvmodel import (  # noqa: F401
-    AB_COLUMNS, BJ_TZ, Group, MARK_POINT_MAX, MARK_UNSET, MARKER_STYLES,
+    AB_COLUMNS, BJ_TZ, Curve3DRow, Group, MARK_POINT_MAX, MARK_UNSET, MARKER_STYLES,
     Series, X_AUTO, X_INDEX, _MARK_CYCLE, _MARK_KEYS, _ab_field, _assemble_group,
     _bj_time_array, _color_for, _fmt_ab_span, _fmt_ab_x, _fmt_axis_time,
     _fmt_clock, _is_bj_time_col, _load_group_stream, _mark_parts,
     _next_free_mark, _packed_sod, _pick_default_x, _tod_to_epoch, _x_sel_meta,
+    assign_3d_colors,
     build_series, group_time_arr, group_x_choices, group_x_label, resolve_x,
     set_group_x, x_date_only, x_values,
 )
@@ -1474,7 +1475,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             new_sp.canvas.getPlotItem().vb.setYRange(y0, y1, padding=0)
         except (TypeError, ValueError):
             pass
-        if sp._in_3d and sp._3d_cols:
+        if sp._in_3d and sp._3d_rows:
+            # 逐行配置原样复制：三列一样但组/图例名/颜色不同也不一样
+            new_sp._apply_3d_config(
+                [replace(r) for r in sp._3d_rows], switch=False)
+        elif sp._in_3d and sp._3d_cols:
             new_sp._show_3d(*sp._3d_cols)
         if src is not None and src.ab_on:
             area.set_ab_mode(src.ab_mode)

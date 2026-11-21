@@ -28,7 +28,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 
 import cvconfig
 from cvdialogs import FilterRule, SpectrumOptions, _dedupe_rules
-from cvmodel import X_AUTO, PlotStyle, _MARK_KEYS
+from cvmodel import X_AUTO, Curve3DRow, PlotStyle, _MARK_KEYS
 from cvui import _LS2QT
 
 if TYPE_CHECKING:      # 只在类型注解里出现，运行时不导入，避免循环依赖
@@ -71,6 +71,8 @@ class ProjectStoreMixin:
             "view": sp.view_mode,
             "stack": bool(sp.stack),
             "3d": list(sp._3d_cols) if (sp._in_3d and sp._3d_cols) else None,
+            # 逐行配置是唯一真源；"3d" 只留给老版本工程读（新工程两边都写）
+            "3d_rows": [asdict(r) for r in getattr(sp, "_3d_rows", [])],
         }
 
     def _area_dict(self, a: "PlotArea") -> dict:
@@ -259,9 +261,18 @@ class ProjectStoreMixin:
         hidden = {self._key_for_ref(r) for r in sd.get("hidden", [])}
         sp.hidden_keys = {k for k in hidden if k} - sp.visible
         sp.refresh()
-        d3 = sd.get("3d")
-        if d3 and len(d3) == 3:
-            sp._show_3d(str(d3[0]), str(d3[1]), str(d3[2]))
+        d3r = sd.get("3d_rows")
+        if d3r:
+            # 逐行配置：按字段名过滤，老工程多出来的键不会把构造打挂
+            names = {f.name for f in fields(Curve3DRow)}
+            rows = [Curve3DRow(**{k: v for k, v in rec.items() if k in names})
+                    for rec in d3r if isinstance(rec, dict)]
+            if rows:
+                sp._apply_3d_config(rows)
+        else:
+            d3 = sd.get("3d")            # 老工程只有三列名，给每组播一行
+            if d3 and len(d3) == 3:
+                sp._show_3d(str(d3[0]), str(d3[1]), str(d3[2]))
         xr = sd.get("xrange")
         yr = sd.get("yrange")
         try:

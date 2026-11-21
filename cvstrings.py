@@ -358,6 +358,25 @@ _RAW: dict[str, tuple[str, str]] = {
     # 英文故意用"Curve count: N"而不是"N curves"：占位符替换没有复数规则，
     # N=1 时会渲染成 "1 curves"。凡是带计数的句子都照这个办法绕开单复数。
     "hint.cc.count": ("共 {n} 条曲线", "Curve count: {n}"),
+
+    # ---- 3D 曲线（逐行配置：一组 + 三列 = 一条折线）
+    "dlg.p3.window": ("3D 曲线", "3D curves"),
+    "dlg.p3.tip": (
+        "一行一条三维折线：选一个数据组和组内的 X / Y / Z 三列。"
+        "图例名留空用数据组名，颜色默认按组分、可逐行改。",
+        "One row per 3D line: pick a data group and its X / Y / Z columns. "
+        "Blank legend uses the group name; colors default per group "
+        "and can be changed per row."),
+    "p3.x": ("X 轴", "X axis"),
+    "p3.y": ("Y 轴", "Y axis"),
+    "p3.z": ("Z 轴", "Z axis"),
+    "p3.tip.col": ("这一轴取组内哪一列", "Which column of the group this axis uses"),
+    "btn.p3.add": ("＋ 添加曲线…", "+ Add curve…"),
+    "hint.p3.count": ("共 {n} 条曲线", "Curve count: {n}"),
+    "dlg.p3.full_title": ("没有更多数据组", "No more data groups"),
+    "dlg.p3.full": ("每个数据组都已有一行；直接改现有行即可。",
+                    "Every data group already has a row; edit an existing one."),
+
     "tip.cc.row_group": (
         "这条曲线来自哪个文件；换了会取该文件里的同名那一列",
         "Which file this curve comes from; "
@@ -629,8 +648,9 @@ _RAW: dict[str, tuple[str, str]] = {
     "sub.yz": ("YZ 平面", "YZ plane"),
     "sub.reset_view": ("复位视角", "Reset view"),
     "sub.to_2d": ("转为二维曲线（保留 X/Y 轴）", "Convert to 2D (keep X/Y axes)"),
-    "sub.to_3d": ("3D 曲线（指定 X / Y / Z 列）…",
-                  "3D curve (specify X / Y / Z columns)…"),
+    "sub.to_3d": ("3D 曲线（逐组指定 X / Y / Z 列）…",
+                  "3D curves (specify X / Y / Z columns per group)…"),
+    "sub.edit_3d": ("编辑 3D 曲线…", "Edit 3D curves…"),
     "sub.display": ("显示方式", "Display mode"),
     "sub.raw": ("原始值", "Raw values"),
     "sub.norm": ("归一化 0-1", "Normalize 0-1"),

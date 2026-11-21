@@ -33,8 +33,9 @@ from cvexpr import _eval_derived
 from cvdata import COLUMN_PICK_THRESHOLD
 from cvformat import _fmt_value
 from cvmodel import (MARK_POINT_MAX, MARK_UNSET, MARKER_STYLES, X_AUTO,
-                     X_INDEX, Group, PlotStyle, Series, _MARK_CYCLE,
-                     _mark_parts, _next_free_mark, group_x_choices)
+                     X_INDEX, Curve3DRow, Group, PlotStyle, Series,
+                     _MARK_CYCLE, _color_for, _mark_parts, _next_free_mark,
+                     assign_3d_colors, group_x_choices)
 from cvui import (GRID_CHOICES, LINE_STYLES, TICK_CHOICES, _LS2QT,
                   _ok_cancel, _preset_colors)
 
@@ -2243,47 +2244,260 @@ class CurveConfigDialog(QDialog):
             })
         return out
 
+# "3D 曲线"表格的列：一行 = 一个数据组 + 组内三列 = 一条三维折线。
+# 沿用「更改曲线」的 show/group/legend/color/del 表头，三轴单独三列。
+P3_COLUMNS = ("cc.show", "cc.group", "p3.x", "p3.y", "p3.z",
+              "cc.legend", "cc.color", "cc.del")
+(P3_SHOW, P3_GROUP, P3_X, P3_Y, P3_Z, P3_LEGEND, P3_COLOR,
+ P3_DEL) = range(len(P3_COLUMNS))
+
+
 class Plot3DDialog(QDialog):
-    """选 3D 曲线用的 X / Y / Z 三列（一条三维折线）。"""
+    """3D 曲线配置：一张表，一行一条，和「更改曲线」同一套操作手感。
 
-    def __init__(self, columns: list[str], cur: tuple[str, str, str], parent=None) -> None:
+    本窗口只收集意图，点确定后由 SubPlot._apply_3d_config 一次性落地：
+    取消就是真的什么都没改。
+    """
+
+    def __init__(self, groups: list[Group], rows: list[Curve3DRow],
+                 parent=None) -> None:
         super().__init__(parent)
-        i18n.set_text(self, "dlg.plot3d.window", slot="window_title")
-        self.setMinimumWidth(380)
-        lay = QVBoxLayout(self)
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        form.setSpacing(8)
+        i18n.set_text(self, "dlg.p3.window", slot="window_title")
+        self.resize(940, 430)
+        self.setMinimumSize(760, 340)
+        self.groups = list(groups or [])
+        # 和 3D 页同一份默认配色：色块和实际曲线必须是一个颜色
+        self._auto_colors = assign_3d_colors(list(rows or []))
 
-        # 三个轴都走"按钮 + 可搜索滚动列表"（和筛选/真值选列同一个窗口），
-        # 列多的时候不用在长下拉里翻
-        self.pickers: list[ColumnPickerButton] = []
-        for i, label_key in enumerate(("lbl.plot3d.x", "lbl.plot3d.y",
-                                       "lbl.plot3d.z")):
-            cur_col = cur[i] if cur[i] in columns else (
-                columns[min(i, len(columns) - 1)] if columns else "")
-            btn = ColumnPickerButton(columns, cur_col, self, "dlg.cols.pick_axis",
-                                     what=i18n.tr(label_key))
-            # 表单标签自建才能绑 key；顺便让按钮的"选择 X 轴列"复用同一份译名
-            lbl = QLabel()
-            i18n.set_text(lbl, label_key)
-            form.addRow(lbl, btn)
-            self.pickers.append(btn)
-        lay.addLayout(form)
-
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
         tip = QLabel()
-        i18n.set_text(tip, "dlg.plot3d.tip")
+        i18n.set_text(tip, "dlg.p3.tip")
         tip.setWordWrap(True)
-        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
-        lay.addWidget(tip)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        root.addWidget(tip)
+
+        self.table = QTableWidget(0, len(P3_COLUMNS), self)
+        self.table.setHorizontalHeaderLabels([""] * len(P3_COLUMNS))
+        for i, k in enumerate(P3_COLUMNS):
+            i18n.set_text(self.table, k, slot=f"header:{i}")
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionMode(QTableWidget.NoSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        hh = self.table.horizontalHeader()
+        hh.setStretchLastSection(False)
+        for col, width in ((P3_SHOW, 46), (P3_GROUP, 150), (P3_X, 128),
+                           (P3_Y, 128), (P3_Z, 128), (P3_LEGEND, 132),
+                           (P3_COLOR, 46), (P3_DEL, 70)):
+            hh.setSectionResizeMode(col, QHeaderView.Interactive)
+            hh.resizeSection(col, width)
+        root.addWidget(self.table, 1)
+
+        bar = QHBoxLayout()
+        add = QPushButton(self)
+        i18n.set_text(add, "btn.p3.add")
+        add.clicked.connect(self._add_curve)
+        bar.addWidget(add)
+        bar.addStretch(1)
+        self.count = QLabel("", self)
+        self.count.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        bar.addWidget(self.count)
+        root.addLayout(bar)
 
         box = _ok_cancel(self)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
-        lay.addWidget(box)
+        root.addWidget(box)
 
-    def result_cols(self) -> tuple[str, str, str]:
-        return tuple(p.currentText() for p in self.pickers)  # type: ignore[return-value]
+        self.entries: list[dict] = []
+        for r in rows or []:
+            self._add_row(r)
+        if not self.entries and self.groups:
+            self._add_curve()
+        self._sync_count()
+
+    # -- 行 ------------------------------------------------------------
+    def _group_of(self, path: str) -> Group | None:
+        try:
+            ap = os.path.abspath(str(path))
+        except (TypeError, ValueError):
+            return None
+        return next((g for g in self.groups if os.path.abspath(g.path) == ap),
+                    None)
+
+    def _add_row(self, row: Curve3DRow) -> None:
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        g = self._group_of(row.group) or (self.groups[0] if self.groups else None)
+        entry: dict = {"row": r, "deleted": False}
+
+        # 用真 QCheckBox 而不是 QTableWidgetItem 的 CheckStateRole：后者在
+        # 空文本格上只对"未勾选"画出空框，勾上了反而整格空白（实测截图）
+        chk = QCheckBox(self.table)
+        chk.setChecked(bool(row.show))
+        chk.setStyleSheet("margin-left:12px;")
+        self.table.setCellWidget(r, P3_SHOW, chk)
+        entry["chk"] = chk
+
+        gcombo = QComboBox()
+        for gr in self.groups:
+            gcombo.addItem(gr.tag or gr.short, os.path.abspath(gr.path))
+        if not self.groups:
+            gcombo.addItem("", "")
+        if g is not None:
+            gcombo.setCurrentIndex(max(0, gcombo.findData(os.path.abspath(g.path))))
+        gcombo.currentIndexChanged.connect(
+            lambda _i, e=entry: self._on_group_pick(e))
+        self.table.setCellWidget(r, P3_GROUP, gcombo)
+        entry["gcombo"] = gcombo
+
+        for key in ("xcombo", "ycombo", "zcombo"):
+            combo = QComboBox()
+            i18n.set_text(combo, "p3.tip.col", slot="tooltip")
+            self.table.setCellWidget(
+                r, {"xcombo": P3_X, "ycombo": P3_Y, "zcombo": P3_Z}[key], combo)
+            entry[key] = combo
+        self._fill_cols(entry, g, (row.x, row.y, row.z))
+
+        nameedit = QLineEdit(row.legend, self.table)
+        i18n.set_text(nameedit, "tip.cc.row_legend", slot="tooltip")
+        if g is not None:
+            nameedit.setPlaceholderText(g.tag or g.short)
+        self.table.setCellWidget(r, P3_LEGEND, nameedit)
+        entry["nameedit"] = nameedit
+
+        btn = QPushButton()
+        btn.setFixedSize(26, 22)
+        btn.setCursor(Qt.PointingHandCursor)
+        i18n.set_text(btn, "tip.cc.row_color", slot="tooltip")
+        color = (row.color
+                 or self._auto_colors.get(os.path.abspath(row.group), "")
+                 or (_color_for(g.tag or g.short) if g else ACCENT))
+        self._paint_swatch(btn, color)
+        btn.clicked.connect(lambda _c=False, e=entry: self._pick_color(e))
+        self.table.setCellWidget(r, P3_COLOR, btn)
+        entry["btn"] = btn
+        entry["color"] = color
+        entry["color_manual"] = bool(row.color)
+
+        dele = QPushButton()
+        i18n.set_text(dele, "cc.del")
+        dele.setFixedSize(58, 24)
+        dele.clicked.connect(lambda _c=False, e=entry: self._delete_row(e))
+        self.table.setCellWidget(r, P3_DEL, dele)
+        self.entries.append(entry)
+
+    def _fill_cols(self, entry: dict, g: Group | None,
+                   prefer: tuple[str, str, str]) -> None:
+        """灌三列下拉；这里是摆控件，不是用户选，全程屏蔽信号。"""
+        names = [n for n in (g.header if g is not None else []) if n]
+        for key, want in zip(("xcombo", "ycombo", "zcombo"), prefer):
+            cb = entry[key]
+            cb.blockSignals(True)
+            cb.clear()
+            for n in names:
+                cb.addItem(n, n)
+            i = cb.findData(want)
+            cb.setCurrentIndex(i if i >= 0 else 0)
+            cb.blockSignals(False)
+
+    def _on_group_pick(self, entry: dict) -> None:
+        """换组：尽量保住原来的列名（新组有同名列就对上），图例名跟新组走。"""
+        g = self._group_of(str(entry["gcombo"].currentData() or ""))
+        if g is None:
+            return
+        prefer = tuple(str(entry[k].currentData() or "")
+                       for k in ("xcombo", "ycombo", "zcombo"))
+        self._fill_cols(entry, g, prefer)
+        entry["nameedit"].setPlaceholderText(g.tag or g.short)
+        if not entry["color_manual"]:
+            path = os.path.abspath(g.path)
+            color = self._auto_colors.get(path) or next(
+                (str(e["color"]) for e in self.entries
+                 if e is not entry and not e["deleted"]
+                 and os.path.abspath(str(e["gcombo"].currentData() or "")) == path),
+                None) or _color_for(g.tag or g.short)
+            entry["color"] = color
+            self._paint_swatch(entry["btn"], color)
+
+    def _add_curve(self) -> None:
+        """从还没上榜的数据组里挑一个，默认取该组前三列。"""
+        used = {str(e["gcombo"].currentData() or "")
+                for e in self.entries if not e["deleted"]}
+        g = next((gr for gr in self.groups
+                  if os.path.abspath(gr.path) not in used), None)
+        if g is None:
+            QMessageBox.information(self, i18n.tr("dlg.p3.full_title"),
+                                    i18n.tr("dlg.p3.full"))
+            return
+        names = [n for n in g.header if n]
+
+        def pick(i: int) -> str:
+            return names[i] if len(names) > i else (names[0] if names else "")
+
+        self._add_row(Curve3DRow(group=os.path.abspath(g.path),
+                                 x=pick(0), y=pick(1), z=pick(2)))
+        self._sync_count()
+
+    def _delete_row(self, entry: dict) -> None:
+        entry["deleted"] = True
+        self.table.hideRow(entry["row"])
+        self._sync_count()
+
+    def _sync_count(self) -> None:
+        n = sum(1 for e in self.entries if not e["deleted"])
+        i18n.set_text(self.count, "hint.p3.count", n=n)
+
+    # -- 颜色（与「更改曲线」同款色板，但不改那边的代码） ----------------
+    @staticmethod
+    def _paint_swatch(btn: QPushButton, hex_color: str) -> None:
+        btn.setStyleSheet(
+            f"QPushButton {{ background:{hex_color};"
+            f" border:1px solid {BORDER}; border-radius:4px; }}")
+
+    def _pick_color(self, entry: dict) -> None:
+        m = QMenu(self)
+        panel = QWidget(m)
+        grid = QGridLayout(panel)
+        grid.setSpacing(5)
+        for i, hex_color in enumerate(_preset_colors()):
+            sw = QPushButton()
+            sw.setFixedSize(26, 26)
+            sw.setCursor(Qt.PointingHandCursor)
+            sw.setToolTip(hex_color)
+            sw.setStyleSheet(
+                f"QPushButton {{ background:{hex_color};"
+                f" border:1px solid {BORDER}; border-radius:6px; }}")
+            sw.clicked.connect(
+                lambda _c=False, h=hex_color, e=entry, w=m: self._set_color(e, h, w))
+            grid.addWidget(sw, i // 8, i % 8)
+        act = QWidgetAction(m)
+        act.setDefaultWidget(panel)
+        m.addAction(act)
+        m.exec(entry["btn"].mapToGlobal(entry["btn"].rect().bottomLeft()))
+
+    def _set_color(self, entry: dict, hex_color: str, menu: QMenu) -> None:
+        entry["color"] = hex_color
+        entry["color_manual"] = True
+        self._paint_swatch(entry["btn"], hex_color)
+        menu.hide()
+
+    def result_rows(self) -> list[dict]:
+        """读回每行的最终意图（读控件现场值，不依赖信号是否触发过）。"""
+        out = []
+        for e in self.entries:
+            out.append({
+                "show": bool(e["chk"].isChecked()),
+                "group": str(e["gcombo"].currentData() or ""),
+                "x": str(e["xcombo"].currentData() or ""),
+                "y": str(e["ycombo"].currentData() or ""),
+                "z": str(e["zcombo"].currentData() or ""),
+                "legend": str(e["nameedit"].text()).strip(),
+                "color": str(e["color"]),
+                "deleted": bool(e["deleted"]),
+            })
+        return out
 
 # ------------------------------------------------------------------ 样式对话框
 

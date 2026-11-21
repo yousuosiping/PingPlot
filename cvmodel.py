@@ -491,6 +491,45 @@ class Group:
         return gaps if gaps.size else None
 
 
+@dataclass
+class Curve3DRow:
+    """3D 页的一行：一个数据组 + 组内三列 = 一条三维折线。
+
+    group 存文件路径而不是 uid：工程重新载入会重建 Group，只有路径是跨会话
+    稳定的引用（和工程里其它曲线引用同一套）。legend / color 留空表示"用默认"：
+    图例默认组名、颜色默认按组分；用户改过的行写死具体值，不再跟着默认变。
+    """
+
+    group: str = ""
+    x: str = ""
+    y: str = ""
+    z: str = ""
+    show: bool = True
+    legend: str = ""
+    color: str = ""
+
+
+def assign_3d_colors(rows: list[Curve3DRow]) -> dict[str, str]:
+    """3D 默认配色：同一组一个色、不同组不同色，避开用户手改的颜色。
+
+    返回 组路径 → 颜色。不能用 _color_for(组名) 的 crc32 取色：两个组名
+    很容易落到调色板里相邻的两个灰上，画出来像同一条线。两条路径单算
+    一遍（对话框色块和 3D 页实际曲线）也必须得到同一份结果。
+    """
+    pal = cvtheme.current_palette()
+    taken = {r.color for r in rows if r.color}
+    out: dict[str, str] = {}
+    for r in rows:
+        key = os.path.abspath(r.group) if r.group else ""
+        if not key or key in out:
+            continue
+        color = next((c for c in pal if c not in taken),
+                     pal[len(out) % len(pal)])
+        out[key] = color
+        taken.add(color)
+    return out
+
+
 def _color_for(name: str) -> str:
     """按列名取色：同一列名在不同文件里颜色一致，方便跨文件对比。
 

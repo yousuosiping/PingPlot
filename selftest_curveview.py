@@ -19,6 +19,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import inspect
+from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
@@ -2959,13 +2960,22 @@ try:
           f"hidden={w28.bottom_panel.isHidden()} act={w28.act_bottom.isChecked()} "
           f"rows={w28.ab_table.rowCount()}")
 
-    dlg3d = cv.Plot3DDialog(["Alt", "Mach", "SysTime"], ("SysTime", "Alt", "Mach"))
-    check("3D 轴选择也是按钮+搜索窗口（不是下拉）",
-          len(dlg3d.pickers) == 3
-          and all(isinstance(p, cv.ColumnPickerButton) for p in dlg3d.pickers),
-          str([type(p).__name__ for p in dlg3d.pickers]))
-    check("3D 选列读回当前值", dlg3d.result_cols() == ("SysTime", "Alt", "Mach"),
-          str(dlg3d.result_cols()))
+    _g3d = cv.Group(uid="g3d", path="demo.csv", short="demo",
+                    tag="demo", header=["SysTime", "Alt", "Mach"])
+    _r3d = cv.Curve3DRow(group=os.path.abspath("demo.csv"),
+                         x="SysTime", y="Alt", z="Mach")
+    dlg3d = cv.Plot3DDialog([_g3d], [_r3d])
+    check("3D 配置是一行一组的表格（不是三个选列按钮）",
+          dlg3d.table.rowCount() == 1 and len(dlg3d.entries) == 1,
+          str(dlg3d.table.rowCount()))
+    _got3d = dlg3d.result_rows()
+    check("3D 逐行读回组/三列/图例/颜色",
+          len(_got3d) == 1
+          and _got3d[0]["group"] == os.path.abspath("demo.csv")
+          and (_got3d[0]["x"], _got3d[0]["y"], _got3d[0]["z"])
+          == ("SysTime", "Alt", "Mach")
+          and _got3d[0]["legend"] == "" and bool(_got3d[0]["color"]),
+          str(_got3d))
 
     sd30 = cv.StyleDialog(cv.PlotStyle())
     check("绘图样式有「刻度线」三选项",
@@ -6985,6 +6995,115 @@ try:
           str(_c94.cursor().shape()))
 finally:
     _w94.deleteLater()
+
+# ---------------------------------------------------------------- 95. 3D 逐行配置
+print("\n=== 95. 3D 曲线逐行配置：组/三轴/图例名/颜色/工程往返 ===")
+
+
+def _g3d95(tag, seed):
+    t = np.arange(90, dtype=float) * 0.1
+    path = os.path.abspath(f"curve3d_{tag}.csv")
+    return cv.Group(uid=f"u3d{tag}", path=path, short=tag, tag=tag, rows=90,
+                    header=["t", "a", "b", "c"],
+                    num=[t, np.sin(t + seed), np.cos(t * 1.2 + seed),
+                         0.5 * t + seed],
+                    x_any=[(0, "t")], x_idx=0, x_kind="value", x_col="t")
+
+
+_g1_95, _g2_95 = _g3d95("甲", 0.0), _g3d95("乙", 1.1)
+_rows95 = [
+    cv.Curve3DRow(group=_g1_95.path, x="t", y="a", z="c", legend="甲-正弦"),
+    cv.Curve3DRow(group=_g1_95.path, x="t", y="b", z="c", legend="甲-余弦",
+                  color="#e6194b"),
+    cv.Curve3DRow(group=_g2_95.path, x="t", y="a", z="c", legend="乙-正弦"),
+    cv.Curve3DRow(group=_g2_95.path, x="t", y="b", z="c", show=False),
+]
+_sp95 = cv.SubPlot()
+try:
+    # 默认色：同组同色、不同组不同色，手改的那一行不参与分配
+    _auto95 = cv.assign_3d_colors(_rows95)
+    check("3D 默认色按组分、避开手改色",
+          _auto95[_g1_95.path] != _auto95[_g2_95.path]
+          and _auto95[_g1_95.path] != "#e6194b"
+          and _rows95[0].color == "", str(_auto95))
+
+    _dlg95 = cv.Plot3DDialog([_g1_95, _g2_95], _rows95)
+    check("3D 表格一行一条曲线",
+          _dlg95.table.rowCount() == 4 and len(_dlg95.entries) == 4,
+          str(_dlg95.table.rowCount()))
+    _got95 = _dlg95.result_rows()
+    check("3D 表格逐行读回组/三轴/图例/颜色/显示",
+          len(_got95) == 4
+          and _got95[1]["group"] == _g1_95.path
+          and (_got95[1]["x"], _got95[1]["y"], _got95[1]["z"])
+          == ("t", "b", "c")
+          and _got95[1]["legend"] == "甲-余弦"
+          and _got95[1]["color"] == "#e6194b"
+          and _got95[3]["show"] is False,
+          str(_got95[1]))
+    _picked95 = cv.SubPlot._rows_from_dialog(_got95)
+    check("3D 对话框读回转成行配置（deleted 不进构造函数）",
+          len(_picked95) == 4 and _picked95[1].legend == "甲-余弦"
+          and _picked95[3].show is False,
+          str([r.legend for r in _picked95]))
+    check("3D 表格色块与曲线默认色一致",
+          _got95[0]["color"] == _auto95[_g1_95.path]
+          and _got95[2]["color"] == _auto95[_g2_95.path],
+          f"{_got95[0]['color']}/{_got95[2]['color']} vs {_auto95}")
+    _dlg95._delete_row(_dlg95.entries[3])
+    check("3D 删除行后读回少一条",
+          len([r for r in _dlg95.result_rows() if not r["deleted"]]) == 3, "")
+
+    # 端到端：按行落定到 SubPlot（隐藏行不画，图例名/颜色逐行生效）
+    _sp95._groups = [_g1_95, _g2_95]
+    _sp95._fmask = {}
+    check("3D 按行配置可落定", _sp95._apply_3d_config(_rows95), "")
+    _curves95 = _sp95.view3d._curves
+    check("3D 隐藏行不画、显示行全画", len(_curves95) == 3,
+          str([c[0] for c in _curves95]))
+    check("3D 图例名与颜色逐行生效",
+          [c[0] for c in _curves95] == ["甲-正弦", "甲-余弦", "乙-正弦"]
+          and [c[1] for c in _curves95]
+          == [_auto95[_g1_95.path], "#e6194b", _auto95[_g2_95.path]],
+          str([(c[0], c[1]) for c in _curves95]))
+    # pg.TextItem 的 html= 走文档，text 属性是空的，要读 toPlainText
+    _texts95 = " ".join(str(t.toPlainText()) for t in _sp95.view3d._labels
+                        if hasattr(t, "toPlainText"))
+    check("3D 页画出图例（图例名出现在图上）",
+          "甲-正弦" in _texts95 and "乙-正弦" in _texts95,
+          f"labels={len(_sp95.view3d._labels)} texts={_texts95[:200]}")
+
+    # 工程往返：保存的逐行配置要能原样恢复（含隐藏行和手改色）
+    _store95 = cv.MainWindow()
+    try:
+        _sd95 = _store95._subplot_dict(_sp95)
+        check("工程保存 3D 逐行配置",
+              len(_sd95.get("3d_rows") or []) == 4
+              and _sd95["3d_rows"][1]["color"] == "#e6194b"
+              and _sd95["3d_rows"][3]["show"] is False,
+              str(_sd95.get("3d_rows")))
+        _sp95b = cv.SubPlot()
+        try:
+            _sp95b._groups = [_g1_95, _g2_95]
+            _sp95b._fmask = {}
+            _store95._apply_subplot_state(_sp95b, _sd95)
+            check("工程恢复 3D 逐行配置",
+                  len(_sp95b._3d_rows) == 4
+                  and _sp95b._3d_rows[1].legend == "甲-余弦"
+                  and _sp95b._3d_rows[3].show is False
+                  and len(_sp95b.view3d._curves) == 3,
+                  str([(r.legend, r.show) for r in _sp95b._3d_rows]))
+        finally:
+            _sp95b.deleteLater()
+    finally:
+        _store95.deleteLater()
+
+    # 全部取消勾选：留空 3D 页，不当成选数据失败
+    _off95 = [replace(r, show=False) for r in _rows95]
+    check("3D 全部取消勾选仍落定为空页",
+          _sp95._apply_3d_config(_off95) and not _sp95.view3d._curves, "")
+finally:
+    _sp95.deleteLater()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

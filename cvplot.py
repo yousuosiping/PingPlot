@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import numpy as np
 import pyqtgraph as pg
@@ -32,9 +32,9 @@ from cvdialogs import (AddEventDialog, BookmarkDialog, CurveConfigDialog,
                        SpectrumDialog, SpectrumOptions, TitleDialog,
                        _dedupe_rules)
 from cvformat import _nearest_index, _timeish
-from cvmodel import (Group, PlotStyle, Series, X_AUTO, X_INDEX, _color_for,
-                     _is_bj_time_col, _next_free_mark, group_time_arr,
-                     resolve_x, x_date_only)
+from cvmodel import (Curve3DRow, Group, PlotStyle, Series, X_AUTO, X_INDEX,
+                     _color_for, _is_bj_time_col, _next_free_mark,
+                     assign_3d_colors, group_time_arr, resolve_x, x_date_only)
 from cvui import (HAVE_SVG, LINK_MODE_X, MAX_COLS, MAX_ROWS, _glyph_icon,
                   _restyle_glyph_buttons)
 
@@ -400,6 +400,32 @@ class Curve3DView(pg.PlotWidget):
             if box is not None:
                 boxes.append(box)
             self._text_item(text, pos, anchor, angle, tick_pt)
+        self._draw_legend()
+
+    def _draw_legend(self) -> None:
+        """3D 页图例：每条曲线一小段本色线 + 图例名，右上角起排。
+
+        3D 页的量程固定在 ±2.1，所以这里直接用 view 坐标摆，线/字的像素
+        观感不随缩放变化；项都挂在 _items/_labels 上，重绘时统一清掉。
+        """
+        if not self._curves:
+            return
+        pt = self._font_pt(0.95)
+        x0, x1 = 1.30, 1.46
+        y0, step = 1.82, 0.23
+        shown = self._curves[:11]           # 再多就顶出盒子，留个"…"
+        for i, (label, color, _pts) in enumerate(shown):
+            y = y0 - i * step
+            self._items.append(self._plot.plot(
+                [x0, x1], [y, y], pen=pg.mkPen(color, width=3.0),
+                ignoreBounds=True))
+            text = str(label)
+            if len(text) > 14:              # 长组名别越过右边界
+                text = text[:13] + "…"
+            self._text_item(text, (x1 + 0.04, y), (0, 0.5), 0, pt)
+        if len(self._curves) > len(shown):
+            self._text_item("…", (x1 + 0.04, y0 - len(shown) * step),
+                            (0, 0.5), 0, pt)
 
     def contextMenuEvent(self, ev) -> None:      # noqa: N802
         """3D 页右键 → 子图菜单（ViewBox 关了自带菜单，事件不会自己往上冒）。"""
@@ -809,6 +835,9 @@ class SubPlot(QFrame):
         self.view3d: Curve3DView | None = None
         self._in_3d = False
         self._3d_cols: tuple[str, str, str] | None = None
+        # 3D 页逐行配置：一行 = 一个数据组 + 组内三列（见 cvmodel.Curve3DRow）。
+        # _3d_cols 只留作旧工程兼容和"轴名"的回退，不再是唯一数据源。
+        self._3d_rows: list[Curve3DRow] = []
         self._3d_curves: list = []
         self._ab3d: float | None = None
         self._ab3d_b: float | None = None
@@ -956,6 +985,8 @@ class SubPlot(QFrame):
         m = QMenu(self)
         m.addAction(i18n.tr("sub.edit_curves"), self._edit_curves)
         if self._in_3d:
+            # 配置要能反复改：进 3D 后得有入口回到那张表
+            m.addAction(i18n.tr("sub.edit_3d"), self._ask_3d)
             view = m.addMenu(i18n.tr("sub.view3d"))
             view.addAction(i18n.tr("sub.iso"),
                            lambda: self.view3d.set_view("iso"))
@@ -1044,18 +1075,61 @@ class SubPlot(QFrame):
                     cols.append(n)
         return cols
 
-    def _build_3d_curves(self, x_name: str, y_name: str, z_name: str) -> list:
-        """一条三维折线：X/Y/Z 各取一列（含这三列的每个文件画一条）。"""
+    def _group_by_path(self, path: str) -> Group | None:
+        """工程里的组引用是绝对路径；重开工程后 Group 对象已重建。"""
+        try:
+            ap = os.path.abspath(str(path))
+        except (TypeError, ValueError):
+            return None
+        return next((g for g in self._groups
+                     if os.path.abspath(g.path) == ap), None)
+
+    def _seed_3d_rows(self) -> list[Curve3DRow]:
+        """首次打开 3D：按现有三列给每个数据组播一行。
+
+        同一行里 X/Y/Z 尽量取不同列；组里没有原来的列就退到该组自己的列，
+        免得换了一批数据后三轴全空。
+        """
+        groups = [g for g in self._groups if g.header]
+        if not groups:
+            return []
+        cols = [c for c in self._3d_columns() if c]
+        if not cols:
+            return []
+        old = list(self._3d_cols or ())
+        rows: list[Curve3DRow] = []
+        for g in groups:
+            picked: list[str] = []
+            for i in range(3):
+                want = old[i] if i < len(old) else ""
+                choices = [want] + cols + [n for n in g.header if n]
+                hit = next((c for c in choices
+                            if c and c not in picked
+                            and self._col_index(g, c) is not None), "")
+                picked.append(hit)
+            rows.append(Curve3DRow(group=os.path.abspath(g.path),
+                                   x=picked[0], y=picked[1], z=picked[2]))
+        return rows
+
+    def _build_3d_curves_from_rows(self, rows: list[Curve3DRow]) -> list:
+        """逐行取数：一行一条折线，显示开关/图例名/颜色都按行来。"""
+        # 默认色按组分：同组同色、不同组不同色（和对话框色块同一份算法）
+        auto_color = assign_3d_colors(rows)
         out = []
-        for g in self._groups:
-            xi = self._col_index(g, x_name)
-            yi = self._col_index(g, y_name)
-            zi = self._col_index(g, z_name)
+        for r in rows:
+            if not r.show:
+                continue
+            g = self._group_by_path(r.group)
+            if g is None:
+                continue
+            xi, yi, zi = (self._col_index(g, r.x),
+                          self._col_index(g, r.y),
+                          self._col_index(g, r.z))
             if xi is None or yi is None or zi is None:
                 continue
-            xv = self._col_values(g, xi)
-            yv = self._col_values(g, yi)
-            zv = self._col_values(g, zi)
+            xv, yv, zv = (self._col_values(g, xi),
+                          self._col_values(g, yi),
+                          self._col_values(g, zi))
             if xv is None or yv is None or zv is None:
                 continue
             mask = self._fmask.get(g.uid)
@@ -1065,44 +1139,44 @@ class SubPlot(QFrame):
             if int(m.sum()) < 2:
                 continue
             tarr = group_time_arr(g)[0][m]
-            out.append((y_name, xv[m], yv[m], zv[m], _color_for(y_name), tarr))
+            key = os.path.abspath(g.path)
+            col = r.color or auto_color.get(key, _color_for(g.tag or g.short))
+            label = r.legend or (g.tag or g.short)
+            out.append((label, xv[m], yv[m], zv[m], col, tarr,
+                        (r.x, r.y, r.z)))
         return out
 
-    def _ask_3d(self) -> None:
-        cols = self._3d_columns()
-        if not cols:
-            return
-        cur = list(self._3d_cols) if self._3d_cols else []
-        if len(cur) == 3:
-            x_cur, y_cur, z_cur = cur
-        else:
-            x_cur = self.canvas._xlabel if self.canvas._xlabel in cols else cols[0]
-            names = [s.name for g in self._groups for s in g.series
-                     if s.key in self.visible]
-            y_cur = names[0] if names and names[0] in cols else (
-                cols[1] if len(cols) > 1 else cols[0])
-            z_cur = next((c for c in cols if c not in (x_cur, y_cur)), cols[0])
-        dlg = Plot3DDialog(cols, (x_cur, y_cur, z_cur), self)
-        if dlg.exec() != QDialog.Accepted:
-            return
-        x, y, z = dlg.result_cols()
-        if not self._show_3d(x, y, z):
-            win = self.window()
-            if hasattr(win, "_flash"):
-                win._flash(i18n.tr("hint.pick3d.none"), 6000)
+    @staticmethod
+    def _3d_axis_names(rows: list[Curve3DRow]) -> tuple[str, str, str]:
+        """轴名：所有行的三列一致就用真名，否则只能写通用 X/Y/Z。"""
+        if not rows:
+            return ("X", "Y", "Z")
+        first = (rows[0].x, rows[0].y, rows[0].z)
+        if all((r.x, r.y, r.z) == first for r in rows):
+            return first
+        return ("X", "Y", "Z")
 
-    def _show_3d(self, x_name: str, y_name: str, z_name: str) -> bool:
-        """按 X/Y/Z 三列切到 3D 页；没有可用数据返回 False。"""
-        curves = self._build_3d_curves(x_name, y_name, z_name)
-        if not curves:
+    def _apply_3d_config(self, rows: list[Curve3DRow],
+                         switch: bool = True) -> bool:
+        """一次性落地逐行配置；rows 空或列号全失效才算失败。"""
+        rows = [r for r in rows if r.group]
+        curves = self._build_3d_curves_from_rows(rows)
+        if not curves and not rows:
             return False
         if self.view3d is None:
             self.view3d = Curve3DView(self)
             self._stack.addWidget(self.view3d)
-        self._3d_cols = (x_name, y_name, z_name)
+        names = self._3d_axis_names(rows)
+        self._3d_rows = rows
+        self._3d_cols = names
         self._3d_curves = curves
-        self.view3d.set_data(x_name, y_name, z_name, curves)
-        self._stack.setCurrentWidget(self.view3d)
+        # 全部取消勾选：留一张空 3D 页，别把"全关"当成选数据失败
+        if curves:
+            self.view3d.set_data(names[0], names[1], names[2], curves)
+        else:
+            self.view3d.clear_data()
+        if switch:
+            self._stack.setCurrentWidget(self.view3d)
         self._in_3d = True
         area = getattr(self, "owner_area", None)
         if area is not None and area.ab_on:
@@ -1110,6 +1184,37 @@ class SubPlot(QFrame):
         elif self._ab3d is not None:
             self.set_ab3d(self._ab3d, self._ab3d_b)
         return True
+
+    @staticmethod
+    def _rows_from_dialog(recs: list[dict]) -> list[Curve3DRow]:
+        """表格读回的 dict 带 deleted 等控件字段，构造数据类前必须滤掉。"""
+        names = {f.name for f in fields(Curve3DRow)}
+        return [Curve3DRow(**{k: v for k, v in rec.items() if k in names})
+                for rec in recs
+                if not rec.get("deleted") and rec.get("group")]
+
+    def _ask_3d(self) -> None:
+        if not self._3d_columns():
+            return
+        rows = self._3d_rows or self._seed_3d_rows()
+        dlg = Plot3DDialog(list(self._groups), rows, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        picked = self._rows_from_dialog(dlg.result_rows())
+        if not self._apply_3d_config(picked):
+            win = self.window()
+            if hasattr(win, "_flash"):
+                win._flash(i18n.tr("hint.pick3d.none"), 6000)
+
+    def _show_3d(self, x_name: str, y_name: str, z_name: str) -> bool:
+        """旧工程的三列格式兼容入口：给每组播一行再走逐行流程。"""
+        prev = self._3d_cols
+        self._3d_cols = (x_name, y_name, z_name)
+        try:
+            rows = self._seed_3d_rows()
+        finally:
+            self._3d_cols = prev
+        return self._apply_3d_config(rows)
 
     def set_ab3d(self, a: float | None, b: float | None) -> None:
         """游标在 3D 里标成点：A 红、B 蓝。"""
@@ -1158,9 +1263,14 @@ class SubPlot(QFrame):
         self._stack.setCurrentWidget(self.canvas)
 
     def _back_to_2d_keep_xy(self) -> None:
-        """3D 转回二维时，把 3D 的 X / Y 列直接当成二维图的横轴与曲线。"""
-        if self._3d_cols:
+        """3D 转回二维时，把第一行的 X / Y 列当成二维图的横轴与曲线。"""
+        if self._3d_rows:
+            x_name, y_name = self._3d_rows[0].x, self._3d_rows[0].y
+        elif self._3d_cols:
             x_name, y_name, _z = self._3d_cols
+        else:
+            x_name = y_name = ""
+        if x_name and y_name:
             keys = {s.key for g in self._groups for s in g.series if s.name == y_name}
             if keys:
                 self.visible = keys
@@ -1441,12 +1551,13 @@ class SubPlot(QFrame):
         if self.canvas._ab_on:
             # 换轴/换筛选后横轴单位变了，竖线标签（时间/序号）要重新格式化
             self.canvas._refresh_ab_marks()
-        if self._in_3d and self._3d_cols and self.view3d is not None:
-            # 3D 页也跟着勾选/筛选更新：数据换一批就重画
-            cur = self._build_3d_curves(*self._3d_cols)
+        if self._in_3d and self.view3d is not None:
+            # 3D 页也跟着勾选/筛选更新：数据换一批就重画（不动逐行配置）
+            cur = self._build_3d_curves_from_rows(self._3d_rows)
             if cur:
                 self._3d_curves = cur
-                self.view3d.set_data(*self._3d_cols, cur)
+                names = self._3d_axis_names(self._3d_rows)
+                self.view3d.set_data(*names, cur)
                 self.set_ab3d(self._ab3d, self._ab3d_b)
         self._sync_events_here()
         self.axes_dirty.emit()      # 刻度位数变了，同列子图要重新取齐
@@ -1553,6 +1664,7 @@ class SubPlot(QFrame):
         # 否则右键点了清空，画面上那根 3D 线还杵着，看着像没生效
         self._3d_curves = []
         self._3d_cols = None
+        self._3d_rows = []
         if self.view3d is not None:
             self.view3d.clear_data()
         self.refresh()          # 里面会重算量程
