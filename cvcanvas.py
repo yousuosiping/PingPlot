@@ -193,6 +193,24 @@ class _ArrowItem(pg.GraphicsObject):
         pad = max(6.0, self.head_px)
         return QRectF(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad)
 
+    def endpoint_scene(self, which: str) -> QPointF:
+        """端点（'tail' 起点 / 'head' 尖）的场景坐标，给拖动手柄做命中。"""
+        local = QPointF(0.0, 0.0) if which == "tail" else QPointF(self.x, self.y)
+        return self.mapToScene(local)
+
+    def set_head_scene(self, scene_pt: QPointF) -> None:
+        """拖尖端：起点不动，只改方向与长度。"""
+        local = self.mapFromScene(scene_pt)
+        self.set_end(local.x(), local.y())
+
+    def set_tail_scene(self, scene_pt: QPointF) -> None:
+        """拖尾端：尖不动，整支反向伸缩（等于平移起点后重算终点）。"""
+        tip = self.mapToScene(QPointF(self.x, self.y))
+        parent = self.parentItem()
+        self.setPos(parent.mapFromScene(scene_pt) if parent is not None else scene_pt)
+        local = self.mapFromScene(tip)
+        self.set_end(local.x(), local.y())
+
     def shape(self):                       # noqa: N802
         """命中轮廓：沿线加粗的笔迹，避免只有几像素的细线点不中。"""
         path = QPainterPath()
@@ -216,10 +234,11 @@ class _ArrowItem(pg.GraphicsObject):
         dpx, dpy = self._data_per_px(p)
         col = QColor(ACCENT) if self.selected else QColor(self.color)
         lw = (self.width + (1.2 if self.selected else 0.0))
-        p.setPen(pg.mkPen(col, width=max(1, int(round(lw)))))
-        # 线
-        p.drawLine(QPointF(0.0, 0.0), QPointF(self.x, self.y))
+        pen = pg.mkPen(col, width=max(1, int(round(lw))))
+        pen.setCapStyle(Qt.FlatCap)
         if (self.x ** 2 + self.y ** 2) <= 1e-24:
+            p.setPen(pen)
+            p.drawLine(QPointF(0.0, 0.0), QPointF(0.0, 0.0))
             return
         # 箭头头：整支在屏幕像素空间里算好，再换回数据坐标。
         # 早先沿数据坐标单位向量退缩、再用 x/y 各自的 dpx/dpy 张开：
@@ -228,13 +247,29 @@ class _ArrowItem(pg.GraphicsObject):
         tip_sx, tip_sy = self.x / dpx, self.y / dpy
         slen = math.hypot(tip_sx, tip_sy)
         ux, uy = tip_sx / slen, tip_sy / slen
-        bx = tip_sx - self.head_px * ux
-        by = tip_sy - self.head_px * uy
-        hw = self.head_px * 0.42
-        for sign in (1, -1):
-            wx, wy = bx - sign * hw * uy, by + sign * hw * ux
-            p.drawLine(QPointF(self.x, self.y),
-                       QPointF(wx * dpx, wy * dpy))
+        # 极短的箭头不给它一个比自身还长的头，否则底边会翻到起点外面
+        head = min(self.head_px, slen * 0.92)
+        bx = tip_sx - head * ux
+        by = tip_sy - head * uy
+        hw = head * 0.42
+        # 杆：画到三角底边为止，尖头由实心三角封口（不会从尖上戳出来）
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(0.0, 0.0), QPointF(bx * dpx, by * dpy))
+        # 实心三角：底边两端在屏幕空间按垂向量张开，再换回数据坐标。
+        # 必须用 QPainterPath 填充——同一组点在 painter 有非平凡世界变换时
+        # 交给 drawPolygon(QPolygonF) 会画出巨大的错位色块（实测），
+        # fillPath 才稳定。
+        tip_pt = QPointF(self.x, self.y)
+        b1 = QPointF((bx - hw * uy) * dpx, (by + hw * ux) * dpy)
+        b2 = QPointF((bx + hw * uy) * dpx, (by - hw * ux) * dpy)
+        tri = QPainterPath()
+        tri.moveTo(tip_pt)
+        tri.lineTo(b1)
+        tri.lineTo(b2)
+        tri.closeSubpath()
+        p.setPen(QPen(col, 0.9))      # 同色细描边：实心面不留锯齿边
+        p.fillPath(tri, pg.mkBrush(col))
 
 
 class FrameItem(QGraphicsItem):
@@ -459,6 +494,8 @@ class PlotCanvas(pg.PlotWidget):
         self._arrow_pending = False
         self._arrow_draw_entry: dict | None = None
         self._arrow_start: tuple[float, float] | None = None
+        # 拖箭头端点：(条目, "head"/"tail")；按下时优先于整支平移
+        self._arrow_handle_drag: tuple[dict, str] | None = None
         self._measure_items: list[object] = []
         self._extreme_items: list[object] = []
         self._extremes_on = False   # 峰谷值开关：开着时随缩放自动重标
@@ -925,12 +962,13 @@ class PlotCanvas(pg.PlotWidget):
     def _arrow_metrics(self) -> tuple[float, float]:
         """箭头线宽/头长（屏幕像素）：与叠加层字号同比例，避免一个大一个小。
 
-        锚点取 520px 短边 ≈ 原默认 2.0px 线宽 / 11px 头长：常见单图手感不变，
-        3×3 变小、大图变大，和文字标注始终成比例。
+        改成实心三角后头长要占位：原来 1.05×字号时头只有 10px 出头，实心
+        三角小得看不出形状，像"细线带个小尖"。现在按 1.5×字号给头、0.24×
+        字号给杆，520px 短边约 15px 头 / 2.4px 杆，和正文标注是同一视觉量级。
         """
         ov = self._overlay_pt()
-        return (max(1.2, min(6.0, ov * 0.19)),
-                max(6.0, min(34.0, ov * 1.05)))
+        return (max(1.4, min(7.0, ov * 0.24)),
+                max(7.0, min(42.0, ov * 1.55)))
 
     def _base_lw(self) -> float:
         """相对线宽的基准（px）：随子图尺寸走，粗细观感一致。"""
@@ -2158,6 +2196,7 @@ class PlotCanvas(pg.PlotWidget):
 
     def clear_annotations(self) -> None:
         self.cancel_arrow_draw()
+        self._arrow_handle_drag = None
         for entry in self._ann_items:
             try:
                 self._plot.vb.removeItem(entry["group"])
@@ -2172,6 +2211,9 @@ class PlotCanvas(pg.PlotWidget):
         self._arrow_pending = True
         self._arrow_start = None
         self._arrow_draw_entry = None
+        self._arrow_handle_drag = None
+        # 绘制期间先收起悬停十字线：它跟着鼠标跑，会盖在箭头预览上
+        self._hide_cursor()
         self.setCursor(Qt.CrossCursor)
         self.setFocus()
 
@@ -2197,6 +2239,63 @@ class PlotCanvas(pg.PlotWidget):
         scene = self.mapToScene(screen_pos)
         pt = self._plot.vb.mapSceneToView(scene)
         return float(pt.x()), float(pt.y())
+
+    def _arrow_handle_at(self, pos):
+        """视口坐标是否落在箭头的端点手柄上 → (条目, "head"/"tail")。
+
+        容差按屏幕像素给（9px），和缩放无关；两个端点都按"离哪个近"算，
+        所以整支平移与端点拉伸不会抢同一个点击。
+        """
+        tol = 9
+        for entry in reversed(self._ann_items):
+            if entry.get("kind") != "arrow":
+                continue
+            item = entry["group"]
+            try:
+                head = self.mapFromScene(item.endpoint_scene("head"))
+                tail = self.mapFromScene(item.endpoint_scene("tail"))
+            except RuntimeError:       # 图元已被移除（重建/切页）
+                continue
+            if (pos - head).manhattanLength() <= tol:
+                return entry, "head"
+            if (pos - tail).manhattanLength() <= tol:
+                return entry, "tail"
+        return None
+
+    def _arrow_handle_move(self, ev) -> bool:
+        """拖端点：head 改方向长度，tail 让尖不动、反向伸缩。"""
+        handle = self._arrow_handle_drag
+        if handle is None:
+            return False
+        entry, which = handle
+        x, y = self._view_pos(ev.position().toPoint())
+        scene_pt = self._plot.vb.mapViewToScene(QPointF(x, y))
+        item = entry["group"]
+        if which == "head":
+            item.set_head_scene(scene_pt)
+        else:
+            item.set_tail_scene(scene_pt)
+        ev.accept()
+        return True
+
+    def _arrow_handle_release(self, ev) -> bool:
+        handle = self._arrow_handle_drag
+        if handle is None:
+            return False
+        entry, _which = handle
+        self._arrow_handle_drag = None
+        item = entry["group"]
+        # 端点拖完把状态同步回 Annotation：起点从位置反算，偏移取图元现值
+        pt = self._plot.vb.mapSceneToView(item.scenePos())
+        entry["ann"].x, entry["ann"].y = float(pt.x()), float(pt.y())
+        entry["ann"].dx, entry["ann"].dy = float(item.x), float(item.y)
+        owner = getattr(self, "owner_sub", None)
+        if owner is not None:
+            owner.changed.emit()
+        # 拖完端点恢复悬停十字线
+        self._on_mouse_moved(self.mapToScene(ev.position().toPoint()))
+        ev.accept()
+        return True
 
     def _arrow_press(self, ev) -> bool:
         """绘制模式下按下左键=定起点并建预览；返回是否已消费事件。"""
@@ -2241,6 +2340,8 @@ class PlotCanvas(pg.PlotWidget):
             owner = getattr(self, "owner_sub", None)
             if owner is not None:
                 owner.changed.emit()
+            # 收工立刻把悬停十字线接回来（不用等下一次鼠标移动）
+            self._on_mouse_moved(self.mapToScene(ev.position().toPoint()))
         ev.accept()
         return True
 
@@ -2595,6 +2696,8 @@ class PlotCanvas(pg.PlotWidget):
         win = self.window()
         if hasattr(win, "_record_undo"):
             win._record_undo()
+        if self._arrow_handle_drag is not None and self._arrow_handle_drag[0] is entry:
+            self._arrow_handle_drag = None
         try:
             self._plot.vb.removeItem(entry["group"])
         except RuntimeError:
@@ -2639,6 +2742,15 @@ class PlotCanvas(pg.PlotWidget):
         if self._arrow_press(ev):
             return
         pos = ev.position().toPoint()
+        if ev.button() == Qt.LeftButton:
+            # 端点优先：先看有没有点中某支箭头的尖/尾
+            handle = self._arrow_handle_at(pos)
+            if handle is not None:
+                self._select_annotation(handle[0])
+                self._arrow_handle_drag = handle
+                self._hide_cursor()
+                ev.accept()
+                return
         entry = self._ann_at(pos)
         if entry is not None and ev.button() == Qt.LeftButton:
             self._select_annotation(entry)
@@ -2653,6 +2765,8 @@ class PlotCanvas(pg.PlotWidget):
     def mouseMoveEvent(self, ev) -> None:     # noqa: N802
         if self._arrow_move(ev):
             return
+        if self._arrow_handle_move(ev):
+            return
         if self._ann_drag is not None and self._ann_drag_off is not None:
             group = self._ann_drag["group"]
             target = self.mapToScene(ev.position().toPoint()) - self._ann_drag_off
@@ -2666,6 +2780,8 @@ class PlotCanvas(pg.PlotWidget):
 
     def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
         if self._arrow_release(ev):
+            return
+        if self._arrow_handle_release(ev):
             return
         if self._ann_drag is not None:
             entry = self._ann_drag
@@ -3057,6 +3173,11 @@ class PlotCanvas(pg.PlotWidget):
         if len(self._curves) > 30 and now - self._hover_last < 0.012:
             return
         self._hover_last = now
+        # 画箭头（含拖端点）时收起悬停十字线：竖线追着鼠标，正好压在预览线上
+        if (self._arrow_pending or self._arrow_draw_entry is not None
+                or self._arrow_handle_drag is not None):
+            self._hide_cursor()
+            return
         if getattr(self, "_ab_dragging", False) or getattr(
                 self, "_event_dragging", False):
             self._hide_cursor()

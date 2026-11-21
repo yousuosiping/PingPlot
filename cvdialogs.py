@@ -1720,10 +1720,20 @@ class _SearchCombo(QComboBox):
     * 箭头/代码调 showPopup 一律先恢复全部行，弹的永远是完整列表；
     * currentData() 为 None（用户直接敲了新字体名）由调用处回退 currentText
       或原值，这部分行为不变。
+
+    弹列表的时机定在**松手**而不是按下：在 Windows 上按下时 showPopup 会立刻
+    建立鼠标 grab，紧接着那次松手被下拉窗口收走，位置又落在列表之外，于是它
+    自己调 hidePopup——用户看到的就是"列表闪一下就没了"。松手之后再弹就没有
+    后续鼠标事件了。按下只记位置，顺带让输入框正常定位光标/拖选；位移小于
+    6px 才算点击，拖选文字不会误弹。
     """
+
+    # 按下到松开允许的位移（px）：超过就算拖选，不弹列表
+    _CLICK_SLOP = 6
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._press_global = None             # 左键按下时的全局坐标
         self.setEditable(True)
         self.setInsertPolicy(QComboBox.NoInsert)
         self.setMaxVisibleItems(16)
@@ -1762,41 +1772,63 @@ class _SearchCombo(QComboBox):
         self._show_all_rows()                 # 点开永远给完整列表
         super().showPopup()
 
+    def _open_list(self) -> None:
+        """弹列表并把焦点/全选交给输入框：点完直接打字就是"搜"。"""
+        self.showPopup()
+        le = self.lineEdit()
+        if le is not None:
+            le.setFocus(Qt.MouseFocusReason)
+            le.selectAll()                    # 旧字体名不必先删
+
+    def _is_click(self, ev) -> bool:
+        """按下→松开的位移是否还在"单击"范围内。"""
+        if self._press_global is None:
+            return True
+        delta = ev.globalPosition().toPoint() - self._press_global
+        return delta.manhattanLength() <= self._CLICK_SLOP
+
     def mousePressEvent(self, ev) -> None:    # noqa: N802
         if ev.button() != Qt.LeftButton:
             super().mousePressEvent(ev)
             return
-        self.showPopup()
-        le = self.lineEdit()
-        if le is not None and self.view().isVisible():
-            # 列表起来了：焦点给输入框并全选原文本，点完直接打字就是"搜"，
-            # 不用先把旧字体名删掉。
-            le.setFocus(Qt.MouseFocusReason)
-            le.selectAll()
-            ev.accept()
-            return
-        super().mousePressEvent(ev)           # 没弹出来就退回默认：定位光标
+        # 只记位置：这里 showPopup 会被随后的松手关掉（见类注释）
+        self._press_global = ev.globalPosition().toPoint()
+        ev.accept()
+
+    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        if ev.button() == Qt.LeftButton and self._press_global is not None:
+            if self._is_click(ev):
+                self._press_global = None
+                self._open_list()
+                ev.accept()
+                return
+            self._press_global = None
+        super().mouseReleaseEvent(ev)
 
     def eventFilter(self, obj, ev) -> bool:   # noqa: N802
-        """输入框上的左键按下 = 打开列表。
+        """输入框上的左键 = 松手后打开列表。
 
         可编辑 combo 的 QLineEdit 子控件实测占满中间区域（220×24 的框，输入框
         是 8,4,186,16），点在它上面的事件根本到不了 self.mousePressEvent——只有
         顶部/底部几像素边沿和右端箭头落得进来。用户看到的就是"只有点靠上边沿
-        才弹"。这里在输入框上补一次。
+        才弹"。这里在输入框上补一次，同样等松手再弹。
         """
-        if (obj is self.lineEdit() and ev.type() == QEvent.MouseButtonPress
-                and ev.button() == Qt.LeftButton
-                and not self.view().isVisible()):
-            self.showPopup()
-            le = self.lineEdit()
-            le.setFocus(Qt.MouseFocusReason)
-            if self.view().isVisible():
-                le.selectAll()
-                # 必须消费掉：否则 QLineEdit 自己的按下处理会把选区取消、把光标
-                # 插到点击处，接着打字就成了在旧字体名后面追加，搜不出来。
-                return True
-            return False                      # 没弹出来就交回默认处理
+        if obj is self.lineEdit():
+            et = ev.type()
+            if (et in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease)
+                    and ev.button() == Qt.LeftButton):
+                if et == QEvent.MouseButtonPress:
+                    self._press_global = ev.globalPosition().toPoint()
+                    # 不消费：输入框要正常定位光标、允许拖选文字
+                    return False
+                if self._press_global is not None and self._is_click(ev):
+                    self._press_global = None
+                    if not self.view().isVisible():
+                        self._open_list()
+                        return True
+                    return False
+                self._press_global = None
+                return False
         return super().eventFilter(obj, ev)
 
 

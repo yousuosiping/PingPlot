@@ -6681,9 +6681,18 @@ check("点输入框区域即弹出字体列表", _view93.isVisible(),
 _fc93.hidePopup()
 app.processEvents()
 _p93 = QPoint(20, 1)
+_g93 = _fc93.mapToGlobal(_p93)
+# 弹列表的时机是"松手"：按下就弹会被紧随其后的松手事件关掉（Windows 实测
+# 列表一闪就没），所以边沿也要走完整一次点击。
 _fc93.mousePressEvent(QMouseEvent(
-    QMouseEvent.MouseButtonPress, _p93, _fc93.mapToGlobal(_p93),
+    QMouseEvent.MouseButtonPress, _p93, _g93,
     Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+app.processEvents()
+check("按下时不弹列表（等松手）", not _view93.isVisible(),
+      f"visible={_view93.isVisible()}")
+_fc93.mouseReleaseEvent(QMouseEvent(
+    QMouseEvent.MouseButtonRelease, _p93, _g93,
+    Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
 app.processEvents()
 check("点框体边沿也弹出字体列表", _view93.isVisible(),
       f"visible={_view93.isVisible()}")
@@ -6821,6 +6830,46 @@ try:
           and abs(_moved94["dx"] - _dx_before94) < 1e-9,
           f"y {_y_before94:.2f}→{_moved94['y']:.2f}, dx {_dx_before94:.2f}→{_moved94['dx']:.2f}")
 
+    # 端点手柄：拖尖改方向/长度，拖尾让尖不动（v1.2.19）
+    _c94.set_annotations([{"kind": "arrow", "x": 2.0, "y": 0.2,
+                           "dx": 1.0, "dy": 0.5, "color": cvc.ACCENT}])
+    _e94 = _c94._ann_items[0]
+    _it94 = _e94["group"]
+    _tip_px = _c94.mapFromScene(_it94.endpoint_scene("head"))
+    _hit94 = _c94._arrow_handle_at(_tip_px)
+    check("箭头尖端有拖动手柄", _hit94 is not None and _hit94[1] == "head",
+          str(_hit94 and _hit94[1]))
+    _x0_before94 = _c94.annotation_state()[0]["x"]
+    _c94.mousePressEvent(_mev94(QEvent.MouseButtonPress, _tip_px.x(), _tip_px.y(),
+                                Qt.LeftButton, Qt.LeftButton))
+    check("按下端点进入端点拖动", _c94._arrow_handle_drag is not None, "")
+    _c94.mouseMoveEvent(_mev94(QEvent.MouseMove, _tip_px.x() + 35,
+                               _tip_px.y() + 22, Qt.NoButton, Qt.LeftButton))
+    _c94.mouseReleaseEvent(_mev94(QEvent.MouseButtonRelease, _tip_px.x() + 35,
+                                  _tip_px.y() + 22, Qt.LeftButton, Qt.NoButton))
+    _st_tip94 = _c94.annotation_state()[0]
+    check("拖尖改变方向与长度、起点不动",
+          abs(_st_tip94["dx"] - 1.0) > 1e-3
+          and abs(_st_tip94["x"] - _x0_before94) < 1e-6,
+          f"dx {_st_tip94['dx']:.2f}, x {_x0_before94:.3f}→{_st_tip94['x']:.3f}")
+
+    _tail_px = _c94.mapFromScene(_it94.endpoint_scene("tail"))
+    _tip_scene0 = _it94.endpoint_scene("head")
+    _c94.mousePressEvent(_mev94(QEvent.MouseButtonPress, _tail_px.x(), _tail_px.y(),
+                                Qt.LeftButton, Qt.LeftButton))
+    _c94.mouseMoveEvent(_mev94(QEvent.MouseMove, _tail_px.x() - 18,
+                               _tail_px.y() - 9, Qt.NoButton, Qt.LeftButton))
+    _c94.mouseReleaseEvent(_mev94(QEvent.MouseButtonRelease, _tail_px.x() - 18,
+                                  _tail_px.y() - 9, Qt.LeftButton, Qt.NoButton))
+    _tip_scene1 = _it94.endpoint_scene("head")
+    _st_tail94 = _c94.annotation_state()[0]
+    check("拖尾让尖端保持不动（整支反向伸缩）",
+          abs(_tip_scene1.x() - _tip_scene0.x()) < 0.6
+          and abs(_tip_scene1.y() - _tip_scene0.y()) < 0.6
+          and abs(_st_tail94["x"] - _x0_before94) > 1e-6,
+          f"tip {_tip_scene0.x():.1f},{_tip_scene0.y():.1f}→"
+          f"{_tip_scene1.x():.1f},{_tip_scene1.y():.1f}")
+
     # 撤销靠 set_annotations 还原；Del 删除
     _c94.set_annotations(_st94)
     check("set_annotations 还原箭头",
@@ -6849,6 +6898,23 @@ try:
                                   Qt.LeftButton, Qt.NoButton))
     check("过短拖动不落定箭头", len(_c94._ann_items) == _n94, "")
 
+    # 绘制/拖端点期间收起悬停十字线：竖线追着鼠标会压在箭头预览上
+    # 光标只在有曲线的子图上出现：这个子图是空载的（列选择在自动测试里会被
+    # 跳过），补一条曲线再测。
+    _t94 = np.arange(0.0, 12.0, 0.1)
+    _c94.set_curve("t94", _t94, np.sin(_t94), cvc.PALETTE[0], "v")
+    _scene_mid94 = _c94._plot.vb.sceneBoundingRect().center()
+    _c94._on_mouse_moved(_scene_mid94)
+    _v_before94 = _c94._vline.isVisible()
+    _sp94._start_arrow()
+    _c94._on_mouse_moved(_scene_mid94)
+    check("绘制箭头时隐藏悬停竖线",
+          _v_before94 and not _c94._vline.isVisible(),
+          f"前={_v_before94} curves={len(_c94._curves)}")
+    _c94.cancel_arrow_draw()
+    _c94._on_mouse_moved(_scene_mid94)
+    check("退出绘制后竖线恢复", _c94._vline.isVisible(), "")
+
     # 箭头头几何：paint 必须在屏幕像素空间算，x/y 跨度悬殊时不能把竖箭头
     # 拉成细针。用与 paint 相同的公式，验证四方向退缩/翼宽都恒定。
     def _arrow_head_px(dx, dy, dpx, dpy, head=11.0):
@@ -6873,6 +6939,11 @@ try:
     _src_arrow94 = inspect.getsource(cvc._ArrowItem.paint)
     check("箭头头在屏幕像素空间计算（tip_sx / dpx）",
           "tip_sx" in _src_arrow94 and "self.x / dpx" in _src_arrow94, "")
+    # 实心三角不能退回 drawPolygon(QPolygonF)：在 painter 有世界变换时它会
+    # 画出巨大错位色块（实测），必须走 QPainterPath + fillPath
+    check("箭头头是实心三角形（fillPath）",
+          "fillPath" in _src_arrow94 and "closeSubpath" in _src_arrow94
+          and "p.drawPolygon" not in _src_arrow94, "")
 finally:
     _w94.deleteLater()
 

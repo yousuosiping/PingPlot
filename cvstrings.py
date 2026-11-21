@@ -638,8 +638,9 @@ _RAW: dict[str, tuple[str, str]] = {
     "sub.extremes": ("峰谷值", "Peak / valley"),
     "sub.annotation": ("添加文字标注…", "Add text annotation…"),
     "sub.arrow": ("添加箭头（拖动画布绘制）", "Add arrow (drag on canvas)"),
-    "hint.arrow.draw": ("在画布上按住左键拖动绘制箭头，Esc 取消",
-                        "Hold left mouse and drag on the canvas to draw an arrow; Esc cancels"),
+    "hint.arrow.draw": ("在画布上按住左键拖动绘制箭头；画完可拖两端调整，Esc 取消",
+                        "Drag on the canvas to draw an arrow; drag either end to "
+                        "adjust it later. Esc cancels"),
     "sub.titles": ("更改标题…", "Change titles…"),
     "sub.clear": ("清空本子图", "Clear this subplot"),
     "sub.copy": ("复制子图到剪贴板", "Copy subplot to clipboard"),
