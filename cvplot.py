@@ -2421,10 +2421,37 @@ class PlotArea(QWidget):
                 return i, True
         return None, False
 
-    def _compute_filter_masks(self) -> dict[str, np.ndarray]:
-        """整区筛选：源数据规则 → 横轴区间 → 各源按自己的横轴取值裁剪。
+    @staticmethod
+    def _alignable_x(xs: np.ndarray, kind: str) -> bool:
+        """这条横轴能否用于**跨数据源**对齐。
 
-        没有当前横轴列的数据源跳过（全 True），不参与筛选。
+        只看源数据自身的性质：时间轴直接可信；数值轴要求单调且粒度足够细
+        （至少 8 个不同取值，且不少于行数的 20%）。SysTime 这种相对秒能满足，
+        标志位/状态字只有 0/16/32/64 四个取值——拿它的数值区间去套别的文件
+        只会把无关行拉进来（实测 32 段与 64 段在标志列上同值，9085 行被误纳入）。
+        行号没有跨源含义，直接否。
+        """
+        if kind == "time":
+            return True
+        if kind != "value":
+            return False
+        fin = np.asarray(xs, dtype=float)
+        fin = fin[np.isfinite(fin)]
+        if fin.size < 3:
+            return False
+        d = np.diff(fin)
+        if not (bool(np.all(d >= 0)) or bool(np.all(d <= 0))):
+            return False
+        uniq = int(np.count_nonzero(d != 0)) + 1
+        return uniq >= max(8, int(0.2 * fin.size))
+
+    def _compute_filter_masks(self) -> dict[str, np.ndarray]:
+        """整区筛选：依据源按规则算精确行掩码，其它源按横轴区间对齐。
+
+        依据源自己**不**走区间——横轴若是标志位/常量列，区间会退化（32 段内该
+        列恒为 0 → [0,0]），把 64 段里同值的行整段拉进来。其它源没有行级对应
+        关系，只有横轴足够细且单调（见 _alignable_x）时才按区间对齐，否则跳过
+        （全 True，不参与筛选）。
         """
         masks = {g.uid: np.ones(g.rows, dtype=bool) for g in self._groups}
         if not self.filter_rules or not self._filter_source_path:
@@ -2478,8 +2505,20 @@ class PlotArea(QWidget):
                 merged.append((lo, hi))
         if len(merged) > 2000:          # 极端碎片化：退化成整体范围，避免卡死
             merged = [(min(lo for lo, _ in merged), max(hi for _, hi in merged))]
-        # 3) 每个数据源按自己的横轴裁
+        # 3) 依据源自己用**精确行掩码**，不绕区间。
+        # 区间法只对"按时间对齐别的文件"有意义；套回源数据会出事：横轴若不是
+        # 单调时间，而是标志位/状态字这类粗粒度列，32 段内该列恒为 0 时区间就
+        # 退化成 [0,0]，于是 64 段里同样为 0 的行被整段拉进来（实测 12122 行的
+        # 数据里，FlightPhase==32 只有 197 行，却因区间退化带入了 9085 行 ==64）。
+        # 其它数据源没有行级对应关系，只能按横轴对齐——而且只有这条轴足够细、
+        # 可当"时间/位置"用时才对齐，否则宁可不筛。
+        axis_ok = self._alignable_x(xs, kind)
         for g in self._groups:
+            if g.uid == src.uid:
+                masks[g.uid] = hit.copy()
+                continue
+            if not axis_ok:
+                continue
             gxi, has = self._x_col_for(g, sel)
             if not has:
                 continue                    # 没有当前横轴列：跳过该源

@@ -7105,6 +7105,57 @@ try:
 finally:
     _sp95.deleteLater()
 
+# ---------------------------------------------------------------- 96. 筛选横轴退化
+print("\n=== 96. 筛选横轴退化：常量列不能把同值异段拉进来 ===")
+# 现场数据形态：FlightPhase 0→16→32→64 四段，64 段紧跟在 32 后面且很长。
+# 横轴若选了标志位/状态字（32 段内恒为 0），旧实现的"命中行→x 区间"会退化成
+# [0,0]，把 64 段里同样为 0 的行整段拉进来。
+_root96 = tempfile.mkdtemp(prefix="cv96_")
+try:
+    _p96 = os.path.join(_root96, "phase.csv")
+    with open(_p96, "w", encoding="utf-8") as f:
+        f.write("SysTime,FlightPhase,Flag\n")
+        for _t96, _ph96 in ((1, 0), (2, 0), (3, 32), (4, 32), (5, 64), (6, 64)):
+            f.write(f"{_t96},{_ph96},0\n")
+    _w96 = cv.MainWindow()
+    _w96.resize(1200, 800)
+    _w96.set_workdir(_root96)
+    _w96.load_paths([_p96])
+    app.processEvents()
+    _a96 = _w96.area()
+    _sp96 = _a96.subplots[0]
+    _g96 = _w96._groups[0]
+    _sp96.visible = {s.key for s in _g96.series
+                     if s.name in ("FlightPhase", "Flag")}
+    _sp96.refresh()
+    _sp96.x_sel = "Flag"              # 常量横轴：区间的退化温床
+    _sp96.refresh()
+    _a96.set_active(_sp96)
+    app.processEvents()
+    _a96.apply_filter_rules([cv.FilterRule("FlightPhase", "eq", 32.0)])
+    app.processEvents()
+    _m96 = _a96._masks[_g96.uid]
+    _fp96 = _g96.num[_g96.header.index("FlightPhase")]
+    check("横轴为常量列时源掩码仍是精确行掩码",
+          int(_m96.sum()) == 2 and set(_fp96[_m96].tolist()) == {32.0},
+          f"{int(_m96.sum())} 行 {sorted(set(_fp96[_m96].tolist()))}")
+    _s96 = next(s for s in _g96.series if s.name == "FlightPhase")
+    _y96 = _sp96.canvas._data[_s96.key][1]
+    check("筛选后曲线不再含 64 段",
+          _y96.size == 2 and bool(np.allclose(_y96, 32.0)),
+          f"{_y96.size} 点 {sorted(set(_y96.tolist()))}")
+    # 值轴不跨源瞎猜：另一个源横轴也是常量列时保持全 True
+    _g96b = cv.load_group(_p96, "u96b", None)
+    _g96b.uid = "u96b"
+    _a96._groups.append(_g96b)
+    _a96.apply_filter_rules([cv.FilterRule("FlightPhase", "eq", 32.0)])
+    app.processEvents()
+    check("值轴跨源不按区间硬裁（源外数据保持原样）",
+          bool(_a96._masks[_g96b.uid].all()),
+          str(int(_a96._masks[_g96b.uid].sum())))
+finally:
+    _w96.deleteLater()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
