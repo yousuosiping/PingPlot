@@ -112,7 +112,6 @@ from PySide6.QtWidgets import (  # noqa: F401
 from PySide6.QtWidgets import QCheckBox, QWidgetAction  # noqa: F401
 
 import cvabout
-import cvstrings
 import cvtheme
 from cvmodel import PlotStyle  # noqa: F401  自测按 cv.PlotStyle 建样式
 # cvmodel 第四刀：数据层（Series/Group、横轴解析、时间换算、A/B 列、标记常量）
@@ -1273,16 +1272,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.btn_truth = QPushButton()
         i18n.set_text(self.btn_truth, "btn.truth")
         self.btn_truth.setObjectName("flatBtn")
-        # 高度按字体度量留余量（默认 28px）：字号大时文字上下不被裁
-        _fm0 = self.btn_truth.fontMetrics()
-        self.btn_truth.setFixedHeight(max(24, _fm0.height() + 8))
-        # 头部空间紧时 QPushButton 会被压到画不下文字；Fixed 策略让布局
-        # 始终按 sizeHint 给它宽度，中英文文案都不会被裁掉。
+        # 高度/宽度全部交给 sizeHint：QSS 的 padding 与当前字号都算在里面，
+        # 系统缩放或调大字号时按钮自己会跟着长，不会把文字裁掉。
+        # Fixed 策略让布局始终按 sizeHint 分配：头部空间再紧也不会压缩文字。
         self.btn_truth.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        # 两种语言里取更长的那句做最小宽度：切语言后也不会裁字
-        _fm = self.btn_truth.fontMetrics()
-        self.btn_truth.setMinimumWidth(
-            max(_fm.horizontalAdvance(t) for t in cvstrings.TEXT["btn.truth"]) + 26)
         i18n.set_text(self.btn_truth, "tip.truth.button", slot="tooltip")
         self.btn_truth.clicked.connect(self._open_truth_dialog)
         head.addWidget(self.btn_truth)
@@ -1290,14 +1283,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.btn_export_stats = QPushButton()
         i18n.set_text(self.btn_export_stats, "btn.export_stats")
         self.btn_export_stats.setObjectName("flatBtn")
-        # 高度按字体度量留余量（默认 28px）：字号大时文字上下不被裁
-        _fm0 = self.btn_export_stats.fontMetrics()
-        self.btn_export_stats.setFixedHeight(max(24, _fm0.height() + 8))
+        # 高度/宽度全部交给 sizeHint：QSS 的 padding 与当前字号都算在里面，
+        # 系统缩放或调大字号时按钮自己会跟着长，不会把文字裁掉。
         self.btn_export_stats.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        _fm = self.btn_export_stats.fontMetrics()
-        self.btn_export_stats.setMinimumWidth(
-            max(_fm.horizontalAdvance(t)
-                for t in cvstrings.TEXT["btn.export_stats"]) + 26)
         i18n.set_text(self.btn_export_stats, "tip.export_stats", slot="tooltip")
         self.btn_export_stats.clicked.connect(lambda: self.export_ab_stats())
         head.addWidget(self.btn_export_stats)

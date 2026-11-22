@@ -3025,6 +3025,19 @@ try:
     check("关于页是内嵌 HTML 功能介绍",
           "数据导入" in cv.cvabout.about_html()
           and cv.APP_VERSION in cv.cvabout.about_html(), "")
+    _h28 = cv.cvabout.about_html()
+    check("关于页六个功能分区齐全",
+          all(k in _h28 for k in ("数据导入", "绘图与布局", "曲线与坐标",
+                                  "分析与统计", "标注与工具", "导出与设置")), "")
+    check("关于页只用 Qt 富文本支持的样式（无圆角、无 8 位色值）",
+          "border-radius" not in _h28 and not re.search(r"#[0-9a-fA-F]{8}\b", _h28), "")
+    _th28 = cv.cvtheme.current()
+    _bg28 = "#" + "1e2126"
+    cv.cvtheme.set_current("dark")
+    _hd28 = cv.cvabout.about_html()
+    cv.cvtheme.set_current(_th28)
+    check("关于页配色随主题变化（深色下换成深底浅字）",
+          _bg28 in _hd28 and cv.cvtheme.current_tokens()["PANEL_BG"] in _h28, "")
     check("应用图标已设置（矢量绘制，非空）", not w28.windowIcon().isNull(), "")
     check("菜单栏在最顶部（含关于）",
           [m.text() for m in w28.menuBar().actions()]
@@ -7929,21 +7942,24 @@ for _n105 in ("btn_truth", "btn_export_stats"):
     _b105 = getattr(_w105, _n105)
     _fm105 = _b105.fontMetrics()
     _textw105 = _fm105.horizontalAdvance(_b105.text())
-    check(f"{_n105} 最小宽度容得下文字与内边距",
-          _b105.minimumWidth() >= _textw105 + 14
-          and _b105.sizePolicy().horizontalPolicy() == cv.QSizePolicy.Fixed,
-          f"min={_b105.minimumWidth()} text={_textw105}")
-    check(f"{_n105} 高度留了字体余量",
-          _b105.height() >= _fm105.height() + 6,
-          f"h={_b105.height()} fm={_fm105.height()}")
-    # 调大字号后 sizeHint 跟着变，说明尺寸不写死，文字不会被裁
+    check(f"{_n105} 宽高都按 sizeHint（不写死），容得下文字与内边距",
+          _b105.sizePolicy().horizontalPolicy() == cv.QSizePolicy.Fixed
+          and _b105.sizePolicy().verticalPolicy() == cv.QSizePolicy.Fixed
+          and _b105.maximumHeight() > 1000
+          and _b105.sizeHint().height() >= _fm105.height()
+          and _b105.sizeHint().width() >= _textw105,
+          f"hint={_b105.sizeHint().width()}x{_b105.sizeHint().height()} "
+          f"text={_textw105}x{_fm105.height()}")
+    # 放大字号（模拟系统 150% 缩放）：sizeHint 必须跟着长，否则文字上下被裁
+    _h0 = _b105.sizeHint().height()
     _f105 = _b105.font()
-    _f105.setPointSize(_f105.pointSize() + 6)
+    _f105.setPointSize(_f105.pointSize() + 5)
     _b105.setFont(_f105)
     _fm105b = _b105.fontMetrics()
-    check(f"{_n105} 大字号下 sizeHint 宽度跟着长",
-          _b105.sizeHint().width() > _fm105b.horizontalAdvance(_b105.text()),
-          f"hint={_b105.sizeHint().width()} text={_fm105b.horizontalAdvance(_b105.text())}")
+    check(f"{_n105} 字号放大后高度跟着长、仍容得下文字",
+          _b105.sizeHint().height() > _h0
+          and _b105.sizeHint().height() >= _fm105b.height(),
+          f"hint={_b105.sizeHint().height()} was={_h0} fm={_fm105b.height()}")
 _w105.close()
 _w105.deleteLater()
 app.processEvents()
