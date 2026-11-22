@@ -33,9 +33,10 @@ from cvdialogs import (AddEventDialog, BookmarkDialog, CurveConfigDialog,
                        SpectrumDialog, SpectrumOptions, TitleDialog,
                        _dedupe_rules)
 from cvformat import _fmt_label, _nearest_index, _timeish
-from cvmodel import (Curve3DRow, Group, PlotStyle, Series, X_AUTO, X_INDEX,
-                     _color_for, _is_bj_time_col, _mark_parts, _next_free_mark,
-                     assign_3d_colors, group_time_arr, resolve_x, x_date_only)
+from cvmodel import (Curve3DRow, Group, MARK_POINT_MAX, PlotStyle, Series,
+                     X_AUTO, X_INDEX, _color_for, _is_bj_time_col, _mark_parts,
+                     _next_free_mark, assign_3d_colors, group_time_arr,
+                     resolve_x, x_date_only)
 from cvui import (HAVE_SVG, LINK_MODE_X, MAX_COLS, MAX_ROWS, _LS2QT,
                   _glyph_icon, _label_brush, _restyle_glyph_buttons)
 
@@ -220,6 +221,9 @@ class Curve3DView(pg.PlotWidget):
         # 这里按所属子图当前样式取初值；set_style() 会同步改它并重绘。
         self._mark_enabled = bool(
             getattr(getattr(parent, "pstyle", None), "marks", False))
+        # 与 2D 同一个点数预算：当前三维视野里的点超过上限就先不画点，
+        # 放大到点够少时自动恢复。图例样例不受这条限制。
+        self._mark_budget_ok = True
         self._real_ranges: list[tuple[float, float]] = []
         # A/B 对应的三维点：[(x, y, z, 颜色)]，两条线各一组
         self._ab_pts: tuple[list, list] = ([], [])
@@ -392,6 +396,31 @@ class Curve3DView(pg.PlotWidget):
         return cv3dmath.project(P, self._yaw, self._pitch, self._zoom,
                                 self._panx, self._pany)
 
+    def visible_point_count(self) -> int:
+        """当前三维视野里、各条折线投影后落在框内的采样点数。
+
+        和 2D 那条同名方法一个口径：看的是"眼下这一屏有多少点"，不是
+        数据的总行数。三维没有横轴窗口，视野就是旋转/缩放后的那块框，
+        所以按投影坐标与当前 viewRange 求交；缩放和平移都会改变结果。
+        """
+        (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
+        if vx1 < vx0:
+            vx0, vx1 = vx1, vx0
+        if vy1 < vy0:
+            vy0, vy1 = vy1, vy0
+        if not all(np.isfinite(v) for v in (vx0, vx1, vy0, vy1)):
+            return 0
+        total = 0
+        for _label, _color, P, _mark, _lstyle in self._curves:
+            if len(P) == 0:
+                continue
+            sx, sy, _depth = self._project(P)
+            total += int(np.count_nonzero(
+                np.isfinite(sx) & np.isfinite(sy)
+                & (sx >= vx0) & (sx <= vx1)
+                & (sy >= vy0) & (sy <= vy1)))
+        return total
+
     def _clear_items(self) -> None:
         for it in self._items:
             self._plot.removeItem(it)
@@ -411,15 +440,33 @@ class Curve3DView(pg.PlotWidget):
         marks = [(px, py, px + dx * 0.035, py + dy * 0.035)
                  for _axis, _txt, px, py, dx, dy in self._edge_ticks()]
         self._screen_seg_item(marks, pg.mkPen(self.C_BOX, width=1.0))
-        # 曲线：按平均深度从远到近画（近的压在上面）
-        ordered = sorted(self._curves,
-                         key=lambda c: float(np.mean(self._project(c[2])[2])))
-        for _label, color, P, mark, lstyle in ordered:
-            sx, sy2, _d = self._project(P)
+        # 曲线：按平均深度从远到近画（近的压在上面）。投影只算一次，
+        # 顺便给下面的点数预算用——鼠标移动触发的重绘也不必再扫一遍数据。
+        projected = [(c, self._project(c[2])) for c in self._curves]
+        (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
+        if vx1 < vx0:
+            vx0, vx1 = vx1, vx0
+        if vy1 < vy0:
+            vy0, vy1 = vy1, vy0
+        n_vis = 0
+        for _c, (sx, sy, _depth) in projected:
+            n_vis += int(np.count_nonzero(
+                np.isfinite(sx) & np.isfinite(sy)
+                & (sx >= vx0) & (sx <= vx1) & (sy >= vy0) & (sy <= vy1)))
+        budget_ok = n_vis <= MARK_POINT_MAX
+        if budget_ok != self._mark_budget_ok:
+            self._mark_budget_ok = budget_ok
+            if not budget_ok:
+                win = self.window()
+                if hasattr(win, "_flash"):
+                    win._flash(i18n.tr("hint.marks_budget", n=f"{n_vis:,}",
+                                      max=f"{MARK_POINT_MAX:,}"), 6000)
+        ordered = sorted(projected, key=lambda cp: float(np.mean(cp[1][2])))
+        for (_label, color, P, mark, lstyle), (sx, sy2, _d) in ordered:
             kw: dict = {}
-            if mark and self._mark_enabled:
-                # 标记与 2D 同一套键（空心/实心由 _mark_parts 决定），
-                # 但是否画点由绘图样式的总开关决定，和 2D 完全一致
+            if mark and self._mark_enabled and self._mark_budget_ok:
+                # 和 2D 同样的两层门：样式总开关 + 当前视野的点数预算。
+                # 超限只藏曲线上的点，图例样例仍画形状（见 _draw_legend）。
                 symbol, filled = _mark_parts(mark)
                 kw.update(symbol=symbol, symbolSize=max(5.0, self.eff_line_width() * 2.6),
                           symbolBrush=pg.mkBrush(color if filled else None),

@@ -1730,6 +1730,26 @@ CC_COLUMNS = ("cc.show", "cc.group", "cc.x", "cc.y", "cc.indep",
 (CC_SHOW, CC_GROUP, CC_X, CC_Y, CC_INDEP, CC_LEGEND, CC_COLOR, CC_LINE,
  CC_MARK, CC_DEL) = range(len(CC_COLUMNS))
 
+# 两表共用同一套列宽：取原来两张表各自所需宽度的较大值，X/Y/Z 的列选按钮
+# 和 2D 的可搜索下拉都放得下。切模式时列边界一像素不动，只有第 5 列的
+# 表头文字从「独立Y」变成「Z 轴」，不再有整张表左右跳的感觉。
+CC_COL_WIDTHS = (46, 168, 150, 168, 118, 130, 46, 104, 96, 78)
+
+
+def _setup_cc_table(table: QTableWidget, columns: tuple[str, ...]) -> None:
+    """「更改曲线」两张表共用的表头与列宽设置。"""
+    table.setHorizontalHeaderLabels([""] * len(columns))
+    for i, key in enumerate(columns):
+        i18n.set_text(table, key, slot=f"header:{i}")
+    table.verticalHeader().setVisible(False)
+    table.setSelectionMode(QTableWidget.NoSelection)
+    table.setEditTriggers(QTableWidget.NoEditTriggers)
+    hh = table.horizontalHeader()
+    hh.setStretchLastSection(False)
+    for col, width in enumerate(CC_COL_WIDTHS):
+        hh.setSectionResizeMode(col, QHeaderView.Interactive)
+        hh.resizeSection(col, width)
+
 
 class _SearchCombo(QComboBox):
     """可打字搜索、点框体任意位置都能弹出列表的下拉框。
@@ -1960,25 +1980,8 @@ class CurveConfigDialog(QDialog):
         lay.setSpacing(8)
 
         self.table = QTableWidget(0, len(CC_COLUMNS), page)
-        self.table.setHorizontalHeaderLabels([""] * len(CC_COLUMNS))
-        for _i, _k in enumerate(CC_COLUMNS):
-            i18n.set_text(self.table, _k, slot=f"header:{_i}")
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionMode(QTableWidget.NoSelection)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        hh = self.table.horizontalHeader()
-        # 全部列统一 Interactive：拖哪一列只改那一列，绝不挤窄别的列。
-        # 旧版把 Y 轴设成 Stretch，它只能吸收"剩余宽度"——其余列一占满，
-        # 打开时 Y 轴就只剩 ~60px，且拖动任意列都会把它越挤越窄。现在给
-        # Y 轴固定初始宽度（够放下下拉框），窗口同步加宽以容纳所有列。
-        hh.setStretchLastSection(False)
-        # 删除列要留出按钮 + 单元格内边距：高分屏上少 12px 就开始截字
-        for col, width in ((CC_SHOW, 46), (CC_GROUP, 168), (CC_X, 150),
-                           (CC_Y, 168), (CC_INDEP, 60), (CC_LEGEND, 130),
-                           (CC_COLOR, 46), (CC_LINE, 104), (CC_MARK, 96),
-                           (CC_DEL, 78)):
-            hh.setSectionResizeMode(col, QHeaderView.Interactive)
-            hh.resizeSection(col, width)
+        # 列宽/表头与 3D 表共用一套，切模式时只有第 5 列的名字变
+        _setup_cc_table(self.table, CC_COLUMNS)
         lay.addWidget(self.table, 1)
 
         bar = QHBoxLayout()
@@ -2331,7 +2334,9 @@ class CurveConfigDialog(QDialog):
 # "3D 曲线"表格的列：一行 = 一个数据组 + 组内三列 = 一条三维折线。
 # 沿用「更改曲线」的 show/group/legend/color/del 表头，三轴单独三列，
 # 标记形状也单独一列（和 2D 那张表同一个下拉）。
-P3_COLUMNS = ("cc.show", "cc.group", "p3.x", "p3.y", "p3.z",
+# 前四列与后五列直接复用 2D 的 key，只有第 5 列是「Z 轴」：
+# 这样两张表的表头文字逐列相同，切换时真的只有那一格换名字。
+P3_COLUMNS = ("cc.show", "cc.group", "cc.x", "cc.y", "p3.z",
               "cc.legend", "cc.color", "cc.line", "cc.mark", "cc.del")
 (P3_SHOW, P3_GROUP, P3_X, P3_Y, P3_Z, P3_LEGEND, P3_COLOR, P3_LINE,
  P3_MARK, P3_DEL) = range(len(P3_COLUMNS))
@@ -2355,24 +2360,13 @@ class Curve3DTableWidget(QWidget):
         self._dirty = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
+        # 和 2D 那一页同样的上边距，切模式时表格不会上下跳
+        root.setContentsMargins(0, 6, 0, 0)
         root.setSpacing(8)
 
         self.table = QTableWidget(0, len(P3_COLUMNS), self)
-        self.table.setHorizontalHeaderLabels([""] * len(P3_COLUMNS))
-        for i, k in enumerate(P3_COLUMNS):
-            i18n.set_text(self.table, k, slot=f"header:{i}")
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionMode(QTableWidget.NoSelection)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        hh = self.table.horizontalHeader()
-        hh.setStretchLastSection(False)
-        for col, width in ((P3_SHOW, 46), (P3_GROUP, 150), (P3_X, 118),
-                           (P3_Y, 118), (P3_Z, 118), (P3_LEGEND, 122),
-                           (P3_COLOR, 46), (P3_LINE, 96), (P3_MARK, 96),
-                           (P3_DEL, 70)):
-            hh.setSectionResizeMode(col, QHeaderView.Interactive)
-            hh.resizeSection(col, width)
+        # 列宽/表头与 2D 表共用一套
+        _setup_cc_table(self.table, P3_COLUMNS)
         root.addWidget(self.table, 1)
 
         bar = QHBoxLayout()

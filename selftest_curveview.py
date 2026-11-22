@@ -7678,6 +7678,17 @@ try:
           and _hdr2d102[4] == i18n.tr("cc.indep")
           and _hdr102[4] == i18n.tr("p3.z"),
           f"{_hdr2d102} / {_hdr102}")
+    _w2d102 = [dlg65.table.horizontalHeader().sectionSize(i)
+               for i in range(dlg65.table.columnCount())]
+    _w3d102 = [_dlg102.d3.table.horizontalHeader().sectionSize(i)
+               for i in range(_dlg102.d3.table.columnCount())]
+    check("两表每一列列宽逐列相同（切模式列边界不跳）",
+          _w2d102 == _w3d102, f"{_w2d102} / {_w3d102}")
+    check("两设置面的上边距一致（切模式表格不上下跳）",
+          dlg65.pages.widget(0).layout().contentsMargins()
+          == _dlg102.d3.layout().contentsMargins(),
+          f"{dlg65.pages.widget(0).layout().contentsMargins()} / "
+          f"{_dlg102.d3.layout().contentsMargins()}")
     _tips102 = [_dlg102.pages.widget(i).findChild(QLabel, "cc_page_tip")
                 for i in range(2)]
     check("两个设置面的提示语都在表格下方同一位置",
@@ -7839,6 +7850,77 @@ try:
     _w102.deleteLater()
 finally:
     shutil.rmtree(_root102, ignore_errors=True)
+    app.processEvents()
+
+print("\n104. 3D 标记按可视范围点数限制显示")
+
+_root104 = tempfile.mkdtemp(prefix="cv_budget3d_")
+try:
+    _p104 = os.path.join(_root104, "dense.csv")
+    with open(_p104, "w", encoding="utf-8", newline="") as _f104:
+        _f104.write("Time,Lon,Lat,Alt\n")
+        for _i104 in range(5000):
+            _f104.write(f"{_i104},{110 + 0.001 * _i104},"
+                        f"{41 + 0.0001 * _i104},{1000 + _i104}\n")
+    _w104 = cv.MainWindow()
+    _w104.load_paths([_p104])
+    app.processEvents()
+    _sp104 = _w104.area().active
+    _g104 = _w104._groups[0]
+    _sp104.set_style(cv.PlotStyle(marks=True))
+    _rows104 = [cv.Curve3DRow(group=os.path.abspath(_g104.path),
+                              x="Lon", y="Lat", z="Alt", mark="s",
+                              legend="dense")]
+    check("密集数据 3D 配置可落定", _sp104._apply_3d_config(_rows104), "")
+    _v104 = _sp104.view3d
+    check("3D 可视点数就是这一屏的全部点",
+          _v104.visible_point_count() == 5000,
+          str(_v104.visible_point_count()))
+    check("超过上限后预算关闭",
+          _v104._mark_budget_ok is False
+          and _v104.visible_point_count() > cv.MARK_POINT_MAX,
+          f"{_v104._mark_budget_ok} / {_v104.visible_point_count()}")
+
+    def _sym_items104(view):
+        """带 symbol 的 PlotDataItem：(点数, 形状)；曲线几千点，图例只有 1 点。"""
+        out = []
+        for it in view._items:
+            o = getattr(it, "opts", None)
+            if not o or o.get("symbol") is None:
+                continue
+            try:
+                xs, _ys = it.getData()
+                n = len(xs) if xs is not None else 0
+            except Exception:
+                n = 0
+            out.append((n, o.get("symbol")))
+        return out
+
+    _si104 = _sym_items104(_v104)
+    check("点数超限时 3D 曲线上不画点",
+          not [n for n, _m in _si104 if n > 1], str(_si104))
+    check("超限时 3D 图例样例仍画点（和 2D 一致）",
+          any(n == 1 and m == "s" for n, m in _si104), str(_si104))
+
+    # 平移到视野外：可视点数掉回上限内，标记应自己回来
+    _v104._panx = 10.0
+    _v104._redraw()
+    app.processEvents()
+    check("平移出视野后可视点数归零、预算恢复",
+          _v104.visible_point_count() == 0 and _v104._mark_budget_ok is True,
+          f"{_v104.visible_point_count()} / {_v104._mark_budget_ok}")
+    _si104b = _sym_items104(_v104)
+    check("可视点数回到上限内，3D 标记自动恢复",
+          any(n > 1 and m == "s" for n, m in _si104b), str(_si104b))
+
+    # 样式总开关仍是一层独立的门
+    _sp104.set_style(cv.PlotStyle(marks=False))
+    _si104c = _sym_items104(_v104)
+    check("样式关掉标记后 3D 依然不画点", not _si104c, str(_si104c))
+    _w104.close()
+    _w104.deleteLater()
+finally:
+    shutil.rmtree(_root104, ignore_errors=True)
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
