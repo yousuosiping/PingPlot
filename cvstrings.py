@@ -74,6 +74,8 @@ _RAW: dict[str, tuple[str, str]] = {
     # ---- P2 公共按钮：_ok_cancel 一套覆盖全部对话框，改这里就等于改 17 处。
     "btn.ok": ("确定", "OK"),
     "btn.cancel": ("取消", "Cancel"),
+    "btn.save": ("保存", "Save"),
+    "btn.discard": ("不保存", "Don't Save"),
     "btn.apply": ("应用", "Apply"),
     "btn.load": ("载入", "Load"),
     "btn.analyze": ("分析", "Analyze"),

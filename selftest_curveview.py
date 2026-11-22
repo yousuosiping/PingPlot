@@ -27,7 +27,7 @@ from PySide6.QtGui import (QColor, QDropEvent, QKeyEvent, QMouseEvent, QPainter,
                            QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QLabel,
-                               QListWidget, QPushButton)
+                               QListWidget, QMessageBox, QPushButton)
 
 import curveview as cv
 import cvi18n as i18n
@@ -8155,6 +8155,41 @@ try:
     app.processEvents()
 finally:
     shutil.rmtree(_root107, ignore_errors=True)
+    app.processEvents()
+
+# ---------------------------------------------------------------- 108. 未保存退出提醒按钮文案
+_w108 = cv.MainWindow()
+_w108.resize(900, 620)
+_w108.show()
+app.processEvents()
+_orig_lang108 = i18n.LANG
+try:
+    i18n.LANG = "zh"
+    _box108 = _w108._unsaved_close_box()
+    _btn108 = {k: _box108.button(k) for k in
+               (QMessageBox.Save, QMessageBox.Discard, QMessageBox.Cancel)}
+    check("退出提醒三个按钮都绑了词表 key",
+          all(i18n.text_of(b) == key for b, key in
+              zip(_btn108.values(), ("btn.save", "btn.discard", "btn.cancel"))),
+          str([i18n.text_of(b) for b in _btn108.values()]))
+    check("退出提醒按钮是中文（不再是 Qt 标准按钮的英文）",
+          [b.text() for b in _btn108.values()] == ["保存", "不保存", "取消"],
+          str([b.text() for b in _btn108.values()]))
+    check("退出提醒标题与正文走词表",
+          i18n.tr("main.close.title", name=cv.APP_NAME) in _box108.windowTitle()
+          and i18n.tr("main.close.unsaved") in _box108.text(), "")
+    i18n.LANG = "en"
+    _box108en = _w108._unsaved_close_box()
+    check("切英文后退出提醒按钮跟着变",
+          [_box108en.button(k).text() for k in
+           (QMessageBox.Save, QMessageBox.Discard, QMessageBox.Cancel)]
+          == ["Save", "Don't Save", "Cancel"], "")
+    _box108en.close()
+    _box108.close()
+finally:
+    i18n.LANG = _orig_lang108
+    _w108._dirty = False
+    _w108.hide()
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

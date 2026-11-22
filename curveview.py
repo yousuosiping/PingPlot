@@ -784,13 +784,29 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self._mark_dirty()
         _remove_recovery()
 
+    def _unsaved_close_box(self) -> QMessageBox:
+        """未保存退出提醒。
+
+        以前用 ``QMessageBox.question()`` 便捷方法，三个按钮是 Qt 标准按钮，
+        文字取自 Qt 自带翻译；没装中文翻译包时就显示英文 Save/Discard/Cancel。
+        这里手工建框，逐个把按钮绑到词表 key 上（和 ``_ok_cancel`` 一个路子），
+        切语言时跟着变。
+        """
+        box = QMessageBox(
+            QMessageBox.Question,
+            i18n.tr("main.close.title", name=APP_NAME),
+            i18n.tr("main.close.unsaved"),
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+            self)
+        i18n.set_text(box.button(QMessageBox.Save), "btn.save")
+        i18n.set_text(box.button(QMessageBox.Discard), "btn.discard")
+        i18n.set_text(box.button(QMessageBox.Cancel), "btn.cancel")
+        box.setDefaultButton(QMessageBox.Save)
+        return box
+
     def closeEvent(self, ev) -> None:      # noqa: N802
         if ASK_BEFORE_CLOSE and self._dirty and self._groups:
-            r = QMessageBox.question(
-                self, i18n.tr("main.close.title", name=APP_NAME),
-                i18n.tr("main.close.unsaved"),
-                QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
-                QMessageBox.Save)
+            r = self._unsaved_close_box().exec()
             if r == QMessageBox.Cancel:
                 ev.ignore()
                 return
