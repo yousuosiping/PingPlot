@@ -7966,6 +7966,38 @@ _w105.close()
 _w105.deleteLater()
 app.processEvents()
 
+print("\n106. 导出不扰动视图（1.2.36）")
+_w106 = cv.MainWindow()
+_w106.resize(1100, 760)
+_w106.show()
+app.processEvents()
+_w106.load_paths([NUM])
+app.processEvents()
+_t106 = _w106.tree.topLevelItem(0)
+for _k106 in (1, 2):
+    _t106.child(_k106).setCheckState(0, Qt.Checked)
+app.processEvents()
+_a106 = _w106.area()
+_sp106 = _a106.active
+check("健康窗口不需要重算视图变换", cve._resync_zoom(_a106.body) == 0, "")
+_vr106 = _sp106.canvas.getPlotItem().vb.viewRange()
+_img106a = _w106._render_plot()
+app.processEvents()
+_img106b = _w106._render_plot()
+_vr106b = _sp106.canvas.getPlotItem().vb.viewRange()
+check("连续导出尺寸一致（不随布局漂移）",
+      _img106a.size() == _img106b.size(), f"{_img106a.size()} vs {_img106b.size()}")
+check("导出不改动屏幕上的显示范围",
+      abs(_vr106[0][0] - _vr106b[0][0]) < 1e-6
+      and abs(_vr106[1][1] - _vr106b[1][1]) < 1e-6, f"{_vr106} -> {_vr106b}")
+check("导出图四周留白干净（内容不溢出画布）",
+      cve._edge_is_clean(_img106a), "")
+# 不 close/delete：离屏环境下带数据的主窗口析构时会在退出阶段崩，
+# 这里只隐藏并留着，进程结束时由 Qt 统一回收。
+_w106._dirty = False
+_w106.hide()
+app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

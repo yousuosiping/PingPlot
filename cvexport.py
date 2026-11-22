@@ -21,8 +21,8 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QMarginsF, QMimeData,
-                            QPoint, QRect, QSize, QSizeF, Qt)
+from PySide6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QMarginsF,
+                            QMimeData, QPoint, QRect, QSize, QSizeF, Qt)
 from PySide6.QtGui import (QColor, QImage, QImageWriter, QPainter, QPageSize,
                            QPdfWriter)
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
@@ -77,6 +77,52 @@ _EXT2FMT = {
 # 导出图片时，绘图区小于这个尺寸就没有导出价值（说明窗口/分隔条把画布压没了）
 MIN_EXPORT_W = 120
 MIN_EXPORT_H = 90
+
+
+
+def _resync_zoom(target: QWidget) -> int:
+    """视图的场景变换若还停在旧尺寸，导出会被整幅放大成一块色带。
+
+    判据：ViewBox 自己的 scene 尺寸明显小于所在视图的视口，说明它没按新尺寸
+    重排过。此时把当前显示范围重下发一次，ViewBox 就按新尺寸重算变换，看到的
+    数据范围不变。返回修过的个数（自测用）。
+    """
+    fixed = 0
+    widgets = [target]
+    widgets.extend(target.findChildren(QWidget))
+    for w in widgets:
+        get_plot = getattr(w, "getPlotItem", None)
+        if get_plot is None or hasattr(w, "_project"):
+            continue                      # 3D 视图自绘，不走 ViewBox 变换
+        try:
+            vb = get_plot().vb
+            vp = w.viewport()
+            if vp.width() <= 4 or vp.height() <= 4:
+                continue
+            box = vb.sceneBoundingRect()
+            # 尺寸对得上就別碰：只有明显偏小才当作"还没重排"
+            if box.width() > vp.width() * 0.6 and box.height() > vp.height() * 0.6:
+                continue
+            (x0, x1), (y0, y1) = vb.viewRange()
+            vb.setRange(xRange=(x0, x1), yRange=(y0, y1), padding=0)
+            fixed += 1
+        except Exception:
+            continue
+    return fixed
+
+
+
+def _flush_resize_events(target: QWidget) -> None:
+    """把布局改出来的 resize 事件立刻送达（只投递这一种，不跑事件循环）。
+
+    QGraphicsView 的 scene 变换是在 resizeEvent 里重算的。刚激活完布局就渲染，
+    视图还按旧尺寸缩放，画面会被放大几十倍——曲线变成一大块色带、坐标轴跑到
+    画面外，而文字因为按像素画仍保持原大小。导出前把这些 resize 事件消化掉，
+    视图的变换才和尺寸对得上。
+    """
+    QApplication.sendPostedEvents(target, QEvent.Resize)
+    for child in target.findChildren(QWidget):
+        QApplication.sendPostedEvents(child, QEvent.Resize)
 
 
 def _filter_ext(text: str) -> str | None:
@@ -442,6 +488,8 @@ class ExportMixin:
             if lay is not None:
                 lay.activate()
         _activate_tree(target)
+        _flush_resize_events(target)
+        _resync_zoom(target)
 
         w, h = max(1, target.width()), max(1, target.height())
         if w < MIN_EXPORT_W or h < MIN_EXPORT_H:
@@ -452,13 +500,15 @@ class ExportMixin:
             int(round((h + margin * 2) * scale)),
             QImage.Format_ARGB32,
         )
+        # 放大交给图片自身的 devicePixelRatio，**不要** p.scale()：
+        # 手动 scale 会和控件所在屏幕的 DPR 叠乘（125%/150% 这类非整数缩放尤甚），
+        # 子控件被放大两次，导出的图里子图位置与大小全乱。设了 DPR 之后
+        # 绘制坐标仍是逻辑像素，Qt 自己按 DPR 落到物理像素，父子一致。
+        img.setDevicePixelRatio(scale)
         img.fill(QColor(PLOT_BG))
         p = QPainter(img)
         try:
             p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-            p.scale(scale, scale)
-            # 子图是普通 QWidget（内含 QGraphicsView）：painter + QPoint 重载
-            # 才能吃到 p.scale 的放大倍率；传 QRectF 会直接 TypeError。
             target.render(p, QPoint(margin, margin))
         finally:
             p.end()
