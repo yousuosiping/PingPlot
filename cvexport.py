@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
 import csv as csvmod
 
 import cvi18n as i18n
+import cvsvgfix
 import cvtheme
 import cvxlsx
 from cvapp import APP_NAME
@@ -575,6 +576,9 @@ class ExportMixin:
         if fmt == "svg":
             dev = QSvgGenerator()
             dev.setFileName(path)
+            # 96dpi 才和 viewBox 的像素对得上；默认 90 会让 mm 尺寸比像素大约 25%，
+            # 插进 Word 后整张图被放大、还和页面对不上。
+            dev.setResolution(96)
             dev.setSize(QSize(w + margin * 2, h + margin * 2))
             dev.setViewBox(QRect(0, 0, w + margin * 2, h + margin * 2))
             dev.setTitle("curveview")
@@ -592,6 +596,10 @@ class ExportMixin:
             target.render(p, QPoint(margin, margin))
         finally:
             p.end()
+        if fmt == "svg":
+            # Qt 用 vector-effect 表达"线宽不随变换缩放"，Office 的 SVG 渲染器
+            # 不认，三维视图的大倍率变换会把线放大成色带。写完就地折算一次。
+            cvsvgfix.sanitize_svg_file(path)
         try:
             ok = os.path.getsize(path) > 0
         except OSError:
@@ -665,19 +673,13 @@ class ExportMixin:
             sp.set_active(was_active)
 
     def copy_area_image(self) -> None:
-        """整个绘图区一键进剪贴板：2 倍位图＋SVG（有 QtSvg 时）。"""
-        a = self.area()
-        if a is None:
+        """整个绘图区一键进剪贴板（2 倍位图）。"""
+        if self.area() is None:
             return
         img = self._render_plot()
         if img is None:
             return
-        # SVG 那份也要在导出态下画：光标、活动蓝框不该进图
-        a.set_export_mode(True)
-        try:
-            self._put_clipboard(img, a.body)
-        finally:
-            a.set_export_mode(False)
+        self._put_clipboard(img)
 
     def copy_subplot_image(self, sp: SubPlot) -> None:
         """单格子图进剪贴板（子图右键菜单）。"""
@@ -690,12 +692,20 @@ class ExportMixin:
             img = self._render_widget(sp)
             if img is None:
                 return
-            self._put_clipboard(img, sp)
+            self._put_clipboard(img)
         finally:
             sp.set_active(was_active)
 
-    def _put_clipboard(self, img: QImage, vector_src: QWidget) -> None:
-        """一份内容两种格式进剪贴板：位图（声明 2 倍 DPI）＋SVG 矢量。"""
+    def _put_clipboard(self, img: QImage) -> None:
+        """位图（声明 2 倍 DPI）进剪贴板，位图／PNG 两种格式各挂一份。
+
+        这里**只放位图，不再挂 SVG**。以前两种格式都挂，Office 会优先取矢量，
+        而 Qt 的 SVG 写出器用 ``vector-effect="non-scaling-stroke"`` 表达"线宽
+        不随变换缩放"，Word/PowerPoint 的 SVG 渲染器不认这个属性，三维视图里
+        那张大倍率变换矩阵（约 97 倍）就把 1px 的线连同填充一起放大成整屏色带
+        ——复制进 Word 看到的就是"一块红一块绿"。位图所见即所得，没有这个风险；
+        需要矢量的人走「导出图片 → SVG/PDF」。
+        """
         dpm = round(2 * 96 / 0.0254)
         img.setDotsPerMeterX(dpm)
         img.setDotsPerMeterY(dpm)
@@ -708,29 +718,5 @@ class ExportMixin:
         buf.close()
         if not png.isEmpty():
             md.setData("PNG", png)
-        vec_note = ""
-        if HAVE_SVG:
-            svg = QByteArray()
-            sbuf = QBuffer(svg)
-            sbuf.open(QIODevice.WriteOnly)
-            dev = QSvgGenerator()
-            dev.setOutputDevice(sbuf)
-            w, h = vector_src.width(), vector_src.height()
-            m = 14
-            dev.setSize(QSize(w + m * 2, h + m * 2))
-            dev.setViewBox(QRect(0, 0, w + m * 2, h + m * 2))
-            p = QPainter(dev)
-            try:
-                p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-                vector_src.render(p, QPoint(m, m))
-            finally:
-                p.end()
-            sbuf.close()
-            if not svg.isEmpty():
-                # 格式名两种都挂上：Office 认 image/svg+xml，
-                # 个别老版本只认裸名 "SVG"
-                md.setData("image/svg+xml", svg)
-                md.setData("SVG", svg)
-                vec_note = i18n.tr("exp.vector_note")
         QApplication.clipboard().setMimeData(md)
-        self._flash(i18n.tr("exp.clipboard", note=vec_note), 5000)
+        self._flash(i18n.tr("exp.clipboard"), 5000)

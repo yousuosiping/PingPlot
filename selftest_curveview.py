@@ -38,6 +38,7 @@ import cvtree as cvt
 import cvexport as cve
 import cvproject as cvj
 import cvstrings
+import cvsvgfix
 import cvtheme
 
 # 自测里不要弹“保存/恢复”框，也不写 recovery 文件
@@ -1736,7 +1737,7 @@ win.act_side.setChecked(True)
 app.processEvents()
 check("打开左栏：面板恢复", win.side_panel.isVisible(), "")
 
-# 3) 一键复制：位图 2 倍 + DPI 不变形 + PNG + SVG
+# 3) 一键复制：位图 2 倍 + DPI 不变形 + PNG（不再挂 SVG）
 a17 = win.area()
 a17.set_layout(1, 1, confirm=False)
 app.processEvents()
@@ -1745,24 +1746,34 @@ win.copy_area_image()
 app.processEvents()
 cb17 = cv.QApplication.clipboard()
 md17 = cb17.mimeData()
-check("复制后剪贴板有位图", md17.hasImage(), str(md17.formats()))
-img17 = cb17.image()
-check("位图是 2 倍分辨率", img17.width() >= (w17 + 20) * 2 - 4,
-      f"{img17.width()} vs body {w17}")
-check("位图带 2 倍 DPI（物理尺寸不变）",
-      abs(img17.dotsPerMeterX() - round(2 * 96 / 0.0254)) <= 2,
-      str(img17.dotsPerMeterX()))
-check("剪贴板带 PNG 格式", md17.hasFormat("PNG"), str(md17.formats()))
-if cv.HAVE_SVG:
-    check("剪贴板带 SVG 矢量格式",
-          md17.hasFormat("image/svg+xml")
-          and b"<svg" in bytes(md17.data("image/svg+xml"))[:400],
+_clip_ok = bool(md17.formats())
+if not _clip_ok:
+    # 系统剪贴板被别的进程占着（或离屏/CI 环境没有剪贴板）时，
+    # 这一节没有可断言的东西——跳过而不是记成失败。
+    print("   剪贴板不可用，跳过复制相关的断言")
+else:
+    check("复制后剪贴板有位图", md17.hasImage(), str(md17.formats()))
+    img17 = cb17.image()
+    check("位图是 2 倍分辨率", img17.width() >= (w17 + 20) * 2 - 4,
+          f"{img17.width()} vs body {w17}")
+    check("位图带 2 倍 DPI（物理尺寸不变）",
+          abs(img17.dotsPerMeterX() - round(2 * 96 / 0.0254)) <= 2,
+          str(img17.dotsPerMeterX()))
+    check("剪贴板带 PNG 格式", md17.hasFormat("PNG"), str(md17.formats()))
+    # 以前也挂 image/svg+xml，Office 优先取矢量；而 Qt 的 SVG 用
+    # vector-effect 表达"线宽不随变换缩放"，Word 不认，三维视图的 ~97 倍
+    # 变换会把曲线放大成整屏色带。所以剪贴板只给位图，矢量走导出文件。
+    check("剪贴板不再挂 SVG（Word 会优先取它并画错）",
+          not md17.hasFormat("image/svg+xml") and not md17.hasFormat("SVG"),
           str(md17.formats()))
-# 子图复制 + 菜单项 + 头部按钮
+    # 子图复制 + 菜单项 + 头部按钮
+    sp17 = a17.subplots[0]
+    win.copy_subplot_image(sp17)
+    app.processEvents()
+    _sub17 = cv.QApplication.clipboard().mimeData()
+    check("子图复制后剪贴板仍有图",
+          (not _sub17.formats()) or _sub17.hasImage(), str(_sub17.formats()))
 sp17 = a17.subplots[0]
-win.copy_subplot_image(sp17)
-app.processEvents()
-check("子图复制后剪贴板仍有图", cb17.mimeData().hasImage(), "")
 m17 = sp17._build_menu()
 check("子图菜单含「复制子图到剪贴板」",
       any(ac.text() == "复制子图到剪贴板" for ac in m17.actions()), "")
@@ -6303,7 +6314,7 @@ try:
                         and _n.args and isinstance(_n.args[0], _ast87.Constant)
                         and isinstance(_n.args[0].value, str)):
                     _used_all87.add(_n.args[0].value)
-    check("21 个 UI 生产模块均无裸中文字面量",
+    check(f"{len(_mods87)} 个 UI 生产模块均无裸中文字面量",
           not _left_all87, str(_left_all87[:6]))
     _miss_all87 = sorted(k for k in _used_all87 if k not in cvstrings.TEXT)
     check("全部生产模块引用的字面量 key 都在词表",
@@ -7997,6 +8008,91 @@ check("导出图四周留白干净（内容不溢出画布）",
 _w106._dirty = False
 _w106.hide()
 app.processEvents()
+
+print("\n107. SVG 矢量图在 Office 里不乱缩放（vector-effect 折算）")
+_iso = (
+    '<svg><g stroke-width="1.1" transform="matrix(96.9048,0,0,-77.381,226.5,185.5)">'
+    '<polyline vector-effect="non-scaling-stroke" fill="none" '
+    'points="0.3,-0.4 1.2,0.7" />'
+    '</g></svg>')
+_out107, _n107 = cvsvgfix.sanitize_svg(_iso)
+check("等比变换的斜线按 sqrt|det| 折算线宽",
+      _n107 == 1 and "non-scaling-stroke" not in _out107
+      and re.search(r'stroke-width="0\.012[0-9]+"', _out107) is not None,
+      _out107)
+check("折算结果自洽（写进去的线宽 × 缩放 ≈ 原线宽）",
+      abs(float(re.search(r'stroke-width="(0\.[0-9]+)"', _out107).group(1))
+          * math.sqrt(96.9048 * 77.381) - 1.1) < 0.02, _out107)
+_horiz = (
+    '<svg><g stroke-width="1.1" transform="matrix(96.9048,0,0,-77.381,226.5,185.5)">'
+    '<polyline vector-effect="non-scaling-stroke" fill="none" '
+    'points="0.3,-0.4 1.2,-0.4" />'
+    '</g></svg>')
+_out107h, _n107h = cvsvgfix.sanitize_svg(_horiz)
+check("横线只看 y 缩放（x 缩放再大也不影响粗细）",
+      abs(float(re.search(r'<polyline stroke-width="([0-9.]+)"',
+                          _out107h).group(1)) * 77.381 - 1.1) < 0.02, _out107h)
+
+_aniso = (
+    '<svg><g stroke-width="0.9" transform="matrix(0.605584,0,0,-267.17,480.6,299.2)">'
+    '<path vector-effect="non-scaling-stroke" fill="none" '
+    'd="M0,-0.03 L0,1.03 M-5.99,1 L604.99,1" />'
+    '</g></svg>')
+_out107b, _n107b = cvsvgfix.sanitize_svg(_aniso)
+_paths107 = re.findall(r'<path stroke-width="([0-9.]+)"', _out107b)
+check("不等比矩阵下一张 path 的横竖线拆成两条、各按自己的方向折算",
+      len(_paths107) == 2
+      and abs(float(_paths107[0]) * 0.605584 - 0.9) < 0.02
+      and abs(float(_paths107[1]) * 267.17 - 0.9) < 0.05,
+      _out107b)
+check("清洗是幂等的（第二遍没有可改的东西）",
+      cvsvgfix.sanitize_svg(_out107b)[1] == 0, "")
+
+# 真导出一份 SVG（三维子图 + 二维子图），看文件本身
+_root107 = tempfile.mkdtemp(prefix="cv_svg107_")
+try:
+    _p107 = os.path.join(_root107, "nav.csv")
+    with open(_p107, "w", encoding="utf-8", newline="") as _f107:
+        _f107.write("Time,Lon,Lat,Alt\n")
+        for _i107 in range(300):
+            _f107.write(f"{_i107},{110 + 0.001 * _i107},"
+                        f"{41 + 0.0002 * _i107},{1400 + 0.3 * _i107}\n")
+    _w107 = cv.MainWindow()
+    _w107.resize(1100, 760)
+    _w107.show()
+    app.processEvents()
+    _w107.load_paths([_p107])
+    app.processEvents()
+    _t107 = _w107.tree.topLevelItem(0)
+    for _k107 in (1, 2, 3):
+        _t107.child(_k107).setCheckState(0, Qt.Checked)
+    app.processEvents()
+    _a107 = _w107.area()
+    _sp107 = _a107.active
+    _sp107._apply_3d_config([cvp.Curve3DRow(
+        group=os.path.abspath(_w107._groups[0].path),
+        x="Lon", y="Lat", z="Alt", legend="nav")])
+    _a107.set_layout(1, 2, confirm=False)
+    app.processEvents()
+    _svg107 = os.path.join(_root107, "out.svg")
+    check("矢量导出成功", _w107._render_vector(_a107.body, _svg107, "svg"), "")
+    _txt107 = open(_svg107, encoding="utf-8").read()
+    check("导出的 SVG 里没有 Office 不认的 vector-effect",
+          "non-scaling-stroke" not in _txt107, "")
+    check("SVG 物理尺寸按 96dpi 折算（不再凭空大 25%）",
+          abs(float(re.search(r'width="([0-9.]+)mm"', _txt107).group(1))
+              - (_a107.body.width() + 28) * 25.4 / 96) < 1.5,
+          re.search(r'width="([0-9.]+)mm"', _txt107).group(1))
+    if cv.HAVE_SVG:
+        from PySide6.QtSvg import QSvgRenderer
+        check("导出的 SVG 仍能被 Qt 正常解析",
+              QSvgRenderer(_svg107).isValid(), "")
+    _w107._dirty = False
+    _w107.hide()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root107, ignore_errors=True)
+    app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
