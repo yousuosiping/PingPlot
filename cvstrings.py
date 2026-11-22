@@ -265,7 +265,7 @@ _RAW: dict[str, tuple[str, str]] = {
                           "Only between/not-between needs a second value"),
 
     # ---- P2-5 TruthDialog
-    "dlg.truth.window": ("参考值设置（用于 RMSE）", "Reference values (for RMSE)"),
+    "dlg.truth.window": ("参考值设置", "Reference values"),
     "dlg.truth.tip": (
         "每条曲线单独设参考值；不设的曲线，均方根误差显示「—」。"
         "常量与所选列都按 A-B 区间内的同一批行对齐。",
@@ -764,7 +764,7 @@ _RAW.update({
     "status.lang.en": ("Interface language: English", "Interface language: English"),
     "hint.theme": ("界面主题：{name}", "Theme: {name}"),
     "ab.title": ("A-B 区间统计", "A-B interval statistics"),
-    "btn.truth": ("参考值…", "Reference…"),
+    "btn.truth": ("设置参考值", "Set reference"),
     "tip.truth.button": ("为每条曲线分别设定 RMSE（均方根误差）的参考值：\n"
                          "不设 / 手动输入常量 / 选数据里的某一列",
                          "Set an RMSE reference per curve:\nnone / manual constant / select a data column"),

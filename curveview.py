@@ -1343,7 +1343,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 self._bottom_sync = False
 
     def _sync_truth_ui(self, area) -> None:
-        """底栏「参考值…」按钮的提示：当前有几条曲线设了参考值。"""
+        """底栏「设置参考值」按钮的提示：当前有几条曲线设了参考值。"""
         if not hasattr(self, "truth_info"):
             return
         if area is None:

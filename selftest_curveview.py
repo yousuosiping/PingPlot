@@ -7942,6 +7942,8 @@ for _n105 in ("btn_truth", "btn_export_stats"):
     _b105 = getattr(_w105, _n105)
     _fm105 = _b105.fontMetrics()
     _textw105 = _fm105.horizontalAdvance(_b105.text())
+    check(f"{_n105} 文案不以省略号结尾（否则看着像被截断）",
+          not _b105.text().endswith(("…", "...")), _b105.text())
     check(f"{_n105} 宽高都按 sizeHint（不写死），容得下文字与内边距",
           _b105.sizePolicy().horizontalPolicy() == cv.QSizePolicy.Fixed
           and _b105.sizePolicy().verticalPolicy() == cv.QSizePolicy.Fixed
