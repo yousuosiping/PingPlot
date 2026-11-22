@@ -26,7 +26,8 @@ from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import (QColor, QDropEvent, QKeyEvent, QMouseEvent, QPainter,
                            QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QListWidget, QPushButton
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QLabel,
+                               QListWidget, QPushButton)
 
 import curveview as cv
 import cvi18n as i18n
@@ -7699,6 +7700,99 @@ try:
           _p3d102.result_rows()[0]["mark"] == "s"
           and _p3d102.table.columnCount() == 9,
           str(_p3d102.result_rows()[0]))
+
+    # 3D 入口不再单列菜单项：2D / 3D 状态下的右键菜单里都没有
+    _sp102._back_to_2d()
+    app.processEvents()
+    _acts2d = [a.text() for a in _sp102._build_menu().actions()]
+    check("2D 状态下右键没有单独的 3D 入口",
+          not any("3D 曲线（" in t or "编辑 3D 曲线" in t for t in _acts2d),
+          str(_acts2d))
+    check("2D 状态下右键有「更改曲线…」", "更改曲线…" in _acts2d, str(_acts2d))
+    _sp102._apply_3d_config([_rows102[0]], switch=True)
+    app.processEvents()
+    _acts3d = [a.text() for a in _sp102._build_menu().actions()]
+    check("3D 状态下右键也没有单独的 3D 入口",
+          not any("3D 曲线（" in t or "编辑 3D 曲线" in t for t in _acts3d),
+          str(_acts3d))
+    check("3D 状态下保留「转为二维曲线」与「视图」",
+          any("转为二维曲线" in t for t in _acts3d)
+          and any(t == i18n.tr("sub.view3d") for t in _acts3d), str(_acts3d))
+
+    # 对话框里的 2D/3D 单选：默认跟随当前状态，与标签页双向同步
+    _sp102._back_to_2d()
+    _dlg2d = cv.CurveConfigDialog(_sp102, _w102)
+    check("在 2D 时打开对话框，模式默认 2D",
+          _dlg2d.rb_2d.isChecked() and not _dlg2d.want_3d(), "")
+    _dlg2d.tabs.setCurrentIndex(1)
+    check("切到 3D 标签页，模式跟着变 3D", _dlg2d.want_3d(), "")
+    _dlg2d.rb_2d.setChecked(True)
+    check("选回 2D，标签页也跟着回到第 1 页",
+          _dlg2d.tabs.currentIndex() == 0 and not _dlg2d.want_3d(), "")
+    _dlg2d.reject()
+    _sp102._apply_3d_config([_rows102[0]], switch=True)
+    _dlg3d = cv.CurveConfigDialog(_sp102, _w102)
+    check("在 3D 时打开对话框，模式默认 3D",
+          _dlg3d.want_3d() and _dlg3d.tabs.currentIndex() == 1, "")
+    _dlg3d.reject()
+    _sp102._back_to_2d()
+    app.processEvents()
+
+    # 端到端：点「应用」按所选模式出图（把 exec 换成"选好后直接返回"）
+    _RealCC102 = cvp.CurveConfigDialog
+
+    class _Pick3D102(_RealCC102):
+        def exec(self):
+            self.rb_3d.setChecked(True)
+            return QDialog.Accepted
+
+    cvp.CurveConfigDialog = _Pick3D102
+    try:
+        _sp102._edit_curves()
+    finally:
+        cvp.CurveConfigDialog = _RealCC102
+    app.processEvents()
+    check("选 3D 后应用：切到三维页并画出曲线",
+          _sp102._in_3d and _sp102._stack.currentWidget() is _sp102.view3d
+          and bool(_sp102.view3d._curves),
+          f"in3d={_sp102._in_3d} curves={len(_sp102.view3d._curves)}")
+
+    class _Pick2D102(_RealCC102):
+        def exec(self):
+            self.rb_2d.setChecked(True)
+            return QDialog.Accepted
+
+    cvp.CurveConfigDialog = _Pick2D102
+    try:
+        _sp102._edit_curves()
+    finally:
+        cvp.CurveConfigDialog = _RealCC102
+    app.processEvents()
+    check("选 2D 后应用：切回二维画布、3D 配置仍保留",
+          (not _sp102._in_3d) and _sp102._stack.currentWidget() is _sp102.canvas
+          and bool(_sp102._3d_rows) and bool(_sp102.view3d._curves),
+          f"in3d={_sp102._in_3d} rows={len(_sp102._3d_rows)}")
+
+    # 在三维页里选 2D、又顺手改了 3D 表：配置存下，但画面必须回到二维
+    class _Pick2DEdited102(_RealCC102):
+        def exec(self):
+            self.rb_2d.setChecked(True)
+            self.d3._touch()
+            return QDialog.Accepted
+
+    _sp102._apply_3d_config([_rows102[0]], switch=True)
+    app.processEvents()
+    cvp.CurveConfigDialog = _Pick2DEdited102
+    try:
+        _sp102._edit_curves()
+    finally:
+        cvp.CurveConfigDialog = _RealCC102
+    app.processEvents()
+    check("三维页里选 2D 且改过 3D 表：仍切回二维并保留配置",
+          (not _sp102._in_3d) and _sp102._stack.currentWidget() is _sp102.canvas
+          and bool(_sp102._3d_rows),
+          f"in3d={_sp102._in_3d} rows={len(_sp102._3d_rows)}")
+
     _w102.close()
     _w102.deleteLater()
 finally:

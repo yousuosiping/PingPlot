@@ -343,6 +343,15 @@ _RAW: dict[str, tuple[str, str]] = {
                      "Affects only rows set to 'Follow subplot'; "
                      "rows with an explicit X use their own"),
     "btn.cc.add": ("＋ 添加曲线…", "+ Add curve…"),
+    "lbl.cc.mode": ("显示：", "Show:"),
+    "tip.cc.mode": ("这一格画二维还是三维；切标签页会同步这个选择",
+                    "Whether this subplot draws in 2D or 3D; "
+                    "switching tabs keeps this choice in sync"),
+    "radio.cc.2d": ("2D 曲线", "2D curves"),
+    "radio.cc.3d": ("3D 曲线", "3D curves"),
+    "hint.cc.no3d": ("选了 3D 但一条 3D 曲线都没配：先在第 2 页添加一行",
+                     "3D is selected but no 3D curve is configured; "
+                     "add a row on the 3D tab first"),
     "tip.cc.add": ("从工作区已有数据里挑一条加到本子图",
                    "Pick a curve from the workspace to add to this subplot"),
     "dlg.cc.tip": (

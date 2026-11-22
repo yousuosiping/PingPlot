@@ -22,7 +22,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
                                QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu,
-                               QMessageBox, QPushButton, QSpinBox, QTabWidget,
+                               QMessageBox, QPushButton, QRadioButton, QSpinBox,
+                               QTabWidget,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QWidgetAction)
 
@@ -1897,8 +1898,29 @@ class CurveConfigDialog(QDialog):
                   else list(getattr(sp, "_3d_rows", []) or []))
         self.d3 = Curve3DTableWidget(groups, seed3d, self)
         self.tabs.addTab(self.d3, i18n.tr("tab.cc.3d"))
-        self.tabs.setCurrentIndex(1 if tab else 0)
         root.addWidget(self.tabs, 1)
+
+        # 输出模式：这一格到底画 2D 还是 3D。
+        # 不去猜"你停在哪个标签页"——在 3D 页改完、切回 2D 页看一眼再点应用，
+        # 那种隐式规则会把人坑到；这里明着选，与标签页双向同步。
+        mode = QHBoxLayout()
+        mode.setSpacing(10)
+        lbl = QLabel(self)
+        i18n.set_text(lbl, "lbl.cc.mode")
+        i18n.set_text(lbl, "tip.cc.mode", slot="tooltip")
+        mode.addWidget(lbl)
+        self.rb_2d = QRadioButton(i18n.tr("radio.cc.2d"), self)
+        self.rb_3d = QRadioButton(i18n.tr("radio.cc.3d"), self)
+        mode.addWidget(self.rb_2d)
+        mode.addWidget(self.rb_3d)
+        started_3d = bool(getattr(sp, "_in_3d", False)) or bool(tab)
+        (self.rb_3d if started_3d else self.rb_2d).setChecked(True)
+        self.rb_2d.toggled.connect(lambda on: self._on_mode_pick(on))
+        mode.addStretch(1)
+        root.addLayout(mode)
+        self._mode_sync = False
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.tabs.setCurrentIndex(1 if started_3d else 0)
 
         box = _ok_cancel(self, "btn.apply")
         box.accepted.connect(self.accept)
@@ -1908,6 +1930,31 @@ class CurveConfigDialog(QDialog):
         self.entries: list[dict] = []
         self._seed()
         self._sync_count()
+
+    # -- 2D / 3D 模式 ---------------------------------------------------
+    def want_3d(self) -> bool:
+        """点「应用」后这一格要画三维吗（用户在这个对话框里明确选的）。"""
+        return bool(self.rb_3d.isChecked())
+
+    def _on_mode_pick(self, _on: bool) -> None:
+        """选了 2D/3D：标签页跟到对应那一页（只切页面，不改任何数据）。"""
+        if self._mode_sync:
+            return
+        self._mode_sync = True
+        try:
+            self.tabs.setCurrentIndex(1 if self.rb_3d.isChecked() else 0)
+        finally:
+            self._mode_sync = False
+
+    def _on_tab_changed(self, index: int) -> None:
+        """翻了标签页：把模式单选也拨过去，免得"看着 3D、应用出 2D"。"""
+        if self._mode_sync:
+            return
+        self._mode_sync = True
+        try:
+            (self.rb_3d if index == 1 else self.rb_2d).setChecked(True)
+        finally:
+            self._mode_sync = False
 
     # -- 2D 那一页 ------------------------------------------------------
     def _build_2d_tab(self) -> QWidget:

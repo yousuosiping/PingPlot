@@ -1184,16 +1184,16 @@ class SubPlot(QFrame):
     def _build_menu(self) -> QMenu:
         """子图的全部操作。做成菜单而不是常驻控件：弹出窗口不会进截图/导出图。
 
-        主菜单不画分隔线：去掉"设置横轴/独立 Y 轴"后各组只剩一两项，
-        横线反把菜单切得零碎。"显示方式"子菜单内部那条仍保留。
+        主菜单与「显示方式」子菜单都不画分隔线：每条只剩一两项，横线反把
+        菜单切得零碎。3D 不再单列入口——配置和"画 2D 还是 3D"都在「更改曲线」
+        里定，处在三维页时这里只补一个「视图」子菜单和「转为二维曲线」。
         """
         # 菜单每次右键现建（见 _show_menu），所以直接 tr() 渲染即可，
         # 不必 set_text 绑定：下次弹出自然用新语言。
         m = QMenu(self)
-        m.addAction(i18n.tr("sub.edit_curves"), self._edit_curves)
+        # 2D / 3D 的配置与"这一格画哪种"都在「更改曲线」里定，不再单列 3D 入口
+        m.addAction(i18n.tr("sub.edit_curves"), lambda: self._edit_curves())
         if self._in_3d:
-            # 配置要能反复改：进 3D 后得有入口回到那张表
-            m.addAction(i18n.tr("sub.edit_3d"), self._ask_3d)
             view = m.addMenu(i18n.tr("sub.view3d"))
             view.addAction(i18n.tr("sub.iso"),
                            lambda: self.view3d.set_view("iso"))
@@ -1205,8 +1205,6 @@ class SubPlot(QFrame):
                            lambda: self.view3d.set_view("yz"))
             view.addAction(i18n.tr("sub.reset_view"), self.view3d.reset_view)
             m.addAction(i18n.tr("sub.to_2d"), self._back_to_2d_keep_xy)
-        else:
-            m.addAction(i18n.tr("sub.to_3d"), self._ask_3d)
         disp = m.addMenu(i18n.tr("sub.display"))
         for key, mode in (("sub.raw", "raw"), ("sub.norm", "norm")):
             act = disp.addAction(i18n.tr(key))
@@ -1415,21 +1413,14 @@ class SubPlot(QFrame):
                 if not rec.get("deleted") and rec.get("group")]
 
     def _ask_3d(self) -> None:
-        """3D 曲线配置：直接打开合并后对话框的第 2 个标签页。
+        """程序化入口：打开「更改曲线」并停在 3D 标签页（模式预选 3D）。
 
-        只下发 3D 那一页——这里不是"更改曲线"的入口，不该顺手把 2D 的
-        显示/形状也重算一遍（空标记会被重新分配）。
+        菜单里已不再单列"3D 曲线"入口——3D 的配置与开关都收进「更改曲线」；
+        这个方法留给脚本/旧调用，走的是同一个对话框，行为完全一致。
         """
         if not self._3d_columns():
             return
-        dlg = CurveConfigDialog(self, self, tab=1, rows_3d=self._pick_3d_rows())
-        if dlg.exec() != QDialog.Accepted:
-            return
-        picked = self._rows_from_dialog(dlg.d3.result_rows())
-        if not self._apply_3d_config(picked):
-            win = self.window()
-            if hasattr(win, "_flash"):
-                win._flash(i18n.tr("hint.pick3d.none"), 6000)
+        self._edit_curves(tab=1)
 
     def _show_3d(self, x_name: str, y_name: str, z_name: str) -> bool:
         """旧工程的三列格式兼容入口：给每组播一行再走逐行流程。"""
@@ -1539,20 +1530,32 @@ class SubPlot(QFrame):
             self.canvas.auto_range()
         self._back_to_2d()
 
-    def _edit_curves(self) -> None:
+    def _edit_curves(self, tab: int = 0) -> None:
         """打开"更改曲线"：2D 一张表、3D 一张表，同一个窗口两个标签页。
 
-        3D 那一页没被动过就不下发——否则随手打开一次"更改曲线"，
-        空白的 3D 表会变成一份"3D 配置"，右键菜单里就莫名多出可进的 3D。
+        这一格画 2D 还是 3D 由对话框底部那两个单选决定（点「应用」才生效）：
+
+        - 选 3D：按 3D 表下发并切到三维页；一条都没配就提示，不动画面。
+        - 选 2D：照旧应用 2D 表；本来在三维页的，这时切回二维画布。
+        3D 表没被动过且选的是 2D 时不下发——随手打开一次对话框不该凭空
+        生成一份 3D 配置。
         """
-        dlg = CurveConfigDialog(self, self)
+        dlg = CurveConfigDialog(self, self, tab=tab,
+                                rows_3d=self._pick_3d_rows() if tab else None)
         if dlg.exec() != QDialog.Accepted:
             return
         self.apply_curve_config(dlg.result_rows(), dlg.selected_x())
-        if dlg.rows_3d_changed():
-            picked = self._rows_from_dialog(dlg.d3.result_rows())
-            if picked:
-                self._apply_3d_config(picked, switch=False)
+        want_3d = dlg.want_3d()
+        picked = self._rows_from_dialog(dlg.d3.result_rows())
+        if want_3d and not picked:
+            self._notify(i18n.tr("hint.cc.no3d"))
+            return
+        if picked and (want_3d or dlg.rows_3d_changed()):
+            # 选 3D 就一定切过去；选 2D 但动过 3D 表，则只存配置、不切页
+            self._apply_3d_config(picked, switch=want_3d)
+        # 选了 2D 却正停在三维页（可能刚顺手改了 3D 表）：切回二维画布
+        if not want_3d and self._in_3d:
+            self._back_to_2d()
 
     def _pick_3d_rows(self) -> list[Curve3DRow]:
         """开 3D 对话框时的种子：已有逐行配置优先，否则按当前列自动播一份。"""
