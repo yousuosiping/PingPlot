@@ -980,8 +980,9 @@ _RAW.update({
     "exp.no_svg": ("当前环境没有 QtSvg，无法导出 SVG", "QtSvg unavailable; cannot export SVG"),
     "exp.vector_saved": ("已导出 {name}（{fmt} 矢量，{w}×{h}）",
                          "Exported {name} ({fmt} vector, {w}×{h})"),
-    "exp.clipboard": ("已复制到剪贴板（2 倍位图），可粘贴到 Word/WPS",
-                      "Copied to clipboard (2x bitmap); paste into Word/WPS"),
+    "exp.vector_note": ("＋SVG 矢量", "+ SVG vector"),
+    "exp.clipboard": ("已复制到剪贴板（2 倍位图{note}），可粘贴到 Word/WPS",
+                      "Copied to clipboard (2x bitmap{note}); paste into Word/WPS"),
 })
 _RAW.update({
     "err.xlsx.no_sheets": ("没有可写的工作表", "No sheets to write"),

@@ -58,6 +58,50 @@ def refresh_tokens() -> None:
         g[k] = t[k]
 
 
+def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
+    """把 widget 画成 SVG 字节，并做两处"让 Office 也能看对"的折算。
+
+    导出的 .svg 和剪贴板里的矢量都走这里，保证两条路看到的是同一份东西：
+
+    1. ``cvsvgfix.sanitize_svg``：Qt 用 ``vector-effect="non-scaling-stroke"``
+       表达"线宽不随变换缩放"，Office 的 SVG 渲染器不认，三维视图 97 倍的
+       矩阵会把 1px 线放大成色带。
+    2. ``cvsvgfix.flatten_skewed``：二维视图的矩阵是 ``0.55 × 279`` 这种极端
+       不等比，形状只能有一个标量线宽，Word 取几何平均（12 倍）画网格线，
+       一片灰条。把这类组的坐标乘进矩阵、线宽换成最终像素值，三个渲染器
+       就一致了。
+    """
+    if not HAVE_SVG:
+        return QByteArray()
+    w, h = target.width(), target.height()
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    dev = QSvgGenerator()
+    dev.setOutputDevice(buf)
+    # 96dpi 才和 viewBox 的像素对得上；默认 90 会让 mm 尺寸凭空大约 25%，
+    # 插进 Word 后整张图被放大、还跟页面对不上。
+    dev.setResolution(96)
+    dev.setSize(QSize(w + margin * 2, h + margin * 2))
+    dev.setViewBox(QRect(0, 0, w + margin * 2, h + margin * 2))
+    dev.setTitle("curveview")
+    p = QPainter(dev)
+    try:
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        target.render(p, QPoint(margin, margin))
+    finally:
+        p.end()
+    buf.close()
+    raw = bytes(buf.data())
+    if not raw:
+        return QByteArray()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return QByteArray(raw)
+    text, _n = cvsvgfix.sanitize_svg(text)
+    text, _m = cvsvgfix.flatten_skewed(text)
+    return QByteArray(text.encode("utf-8"))
+
 refresh_tokens()
 cvtheme.add_refresher(refresh_tokens)
 
@@ -570,18 +614,17 @@ class ExportMixin:
                        margin: int = 14) -> bool:
         """矢量导出（SVG/PDF）：widget 经 QPainter 画进矢量设备。"""
         w, h = target.width(), target.height()
-        if fmt == "svg" and not HAVE_SVG:
-            self._flash(i18n.tr("exp.no_svg"), 8000)
-            return False
         if fmt == "svg":
-            dev = QSvgGenerator()
-            dev.setFileName(path)
-            # 96dpi 才和 viewBox 的像素对得上；默认 90 会让 mm 尺寸比像素大约 25%，
-            # 插进 Word 后整张图被放大、还和页面对不上。
-            dev.setResolution(96)
-            dev.setSize(QSize(w + margin * 2, h + margin * 2))
-            dev.setViewBox(QRect(0, 0, w + margin * 2, h + margin * 2))
-            dev.setTitle("curveview")
+            if not HAVE_SVG:
+                self._flash(i18n.tr("exp.no_svg"), 8000)
+                return False
+            data = render_svg(target, margin)
+            try:
+                with open(path, "wb") as f:
+                    f.write(bytes(data))
+            except OSError as exc:
+                self._flash(i18n.tr("exp.failed", exc=exc), 9000)
+                return False
         else:
             dev = QPdfWriter(path)
             dev.setResolution(96)          # 1 设备像素 = 1 逻辑像素
@@ -590,16 +633,12 @@ class ExportMixin:
             dev.setPageSize(QPageSize(
                 QSizeF((w + margin * 2) * 0.75, (h + margin * 2) * 0.75),
                 QPageSize.Point))
-        p = QPainter(dev)
-        try:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-            target.render(p, QPoint(margin, margin))
-        finally:
-            p.end()
-        if fmt == "svg":
-            # Qt 用 vector-effect 表达"线宽不随变换缩放"，Office 的 SVG 渲染器
-            # 不认，三维视图的大倍率变换会把线放大成色带。写完就地折算一次。
-            cvsvgfix.sanitize_svg_file(path)
+            p = QPainter(dev)
+            try:
+                p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+                target.render(p, QPoint(margin, margin))
+            finally:
+                p.end()
         try:
             ok = os.path.getsize(path) > 0
         except OSError:
@@ -673,13 +712,19 @@ class ExportMixin:
             sp.set_active(was_active)
 
     def copy_area_image(self) -> None:
-        """整个绘图区一键进剪贴板（2 倍位图）。"""
-        if self.area() is None:
+        """整个绘图区一键进剪贴板：2 倍位图＋SVG 矢量（有 QtSvg 时）。"""
+        a = self.area()
+        if a is None:
             return
         img = self._render_plot()
         if img is None:
             return
-        self._put_clipboard(img)
+        # 矢量那份也要在导出态下画：光标、活动蓝框不该进图
+        a.set_export_mode(True)
+        try:
+            self._put_clipboard(img, a.body)
+        finally:
+            a.set_export_mode(False)
 
     def copy_subplot_image(self, sp: SubPlot) -> None:
         """单格子图进剪贴板（子图右键菜单）。"""
@@ -692,19 +737,18 @@ class ExportMixin:
             img = self._render_widget(sp)
             if img is None:
                 return
-            self._put_clipboard(img)
+            self._put_clipboard(img, sp)
         finally:
             sp.set_active(was_active)
 
-    def _put_clipboard(self, img: QImage) -> None:
-        """位图（声明 2 倍 DPI）进剪贴板，位图／PNG 两种格式各挂一份。
+    def _put_clipboard(self, img: QImage, vector_src: QWidget) -> None:
+        """一份内容两种格式进剪贴板：2 倍位图 ＋ SVG 矢量。
 
-        这里**只放位图，不再挂 SVG**。以前两种格式都挂，Office 会优先取矢量，
-        而 Qt 的 SVG 写出器用 ``vector-effect="non-scaling-stroke"`` 表达"线宽
-        不随变换缩放"，Word/PowerPoint 的 SVG 渲染器不认这个属性，三维视图里
-        那张大倍率变换矩阵（约 97 倍）就把 1px 的线连同填充一起放大成整屏色带
-        ——复制进 Word 看到的就是"一块红一块绿"。位图所见即所得，没有这个风险；
-        需要矢量的人走「导出图片 → SVG/PDF」。
+        Office 会优先取矢量，所以那份 SVG 必须先过 ``render_svg`` 的折算：
+        Qt 写的 ``vector-effect="non-scaling-stroke"`` 它不认，三维视图那张
+        ~97 倍的变换矩阵会把 1px 的线连同填充放大成整屏色带（复制进 Word 看到
+        的"一块红一块绿"）。折算成绝对 ``stroke-width`` 后两边渲染一致，
+        粘贴过去仍是可取消组合、可改线宽的矢量图。
         """
         dpm = round(2 * 96 / 0.0254)
         img.setDotsPerMeterX(dpm)
@@ -718,5 +762,13 @@ class ExportMixin:
         buf.close()
         if not png.isEmpty():
             md.setData("PNG", png)
+        vec_note = ""
+        svg = render_svg(vector_src)
+        if not svg.isEmpty():
+            # 格式名两种都挂上：Office 认 image/svg+xml，
+            # 个别老版本只认裸名 "SVG"
+            md.setData("image/svg+xml", svg)
+            md.setData("SVG", svg)
+            vec_note = i18n.tr("exp.vector_note")
         QApplication.clipboard().setMimeData(md)
-        self._flash(i18n.tr("exp.clipboard"), 5000)
+        self._flash(i18n.tr("exp.clipboard", note=vec_note), 5000)

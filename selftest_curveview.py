@@ -1760,12 +1760,29 @@ else:
           abs(img17.dotsPerMeterX() - round(2 * 96 / 0.0254)) <= 2,
           str(img17.dotsPerMeterX()))
     check("剪贴板带 PNG 格式", md17.hasFormat("PNG"), str(md17.formats()))
-    # 以前也挂 image/svg+xml，Office 优先取矢量；而 Qt 的 SVG 用
-    # vector-effect 表达"线宽不随变换缩放"，Word 不认，三维视图的 ~97 倍
-    # 变换会把曲线放大成整屏色带。所以剪贴板只给位图，矢量走导出文件。
-    check("剪贴板不再挂 SVG（Word 会优先取它并画错）",
-          not md17.hasFormat("image/svg+xml") and not md17.hasFormat("SVG"),
+    # 剪贴板同时挂位图与 SVG：Office 优先取矢量，所以那份 SVG 必须先过
+    # render_svg 的两道折算（vector-effect、不等比矩阵打平），否则 Word
+    # 会把三维视图放大成色带、把二维网格放粗成灰条。
+    check("剪贴板带 SVG 矢量（两种格式名都挂，Office 认前者）",
+          md17.hasFormat("image/svg+xml") and md17.hasFormat("SVG"),
           str(md17.formats()))
+    if md17.hasFormat("image/svg+xml"):
+        _clip_svg17 = bytes(md17.data("image/svg+xml"))
+        check("剪贴板里的 SVG 已折算过（没有 vector-effect）",
+              b"non-scaling-stroke" not in _clip_svg17, "")
+        _bad17 = 0
+        _txt17 = _clip_svg17.decode("utf-8", "replace")
+        for _m in re.finditer(
+                r'transform="matrix\(([-0-9.eE+]+),0,0,([-0-9.eE+]+),'
+                r'([-0-9.eE+]+),([-0-9.eE+]+)\)"', _txt17):
+            _aa, _dd = abs(float(_m.group(1))), abs(float(_m.group(2)))
+            _lo = min(_aa, _dd)
+            if _lo < 1e-9 or max(_aa, _dd) / _lo < 5:
+                continue
+            _tail = _txt17[_m.end():_m.end() + 300]
+            if "<path" in _tail or "<polyline" in _tail:
+                _bad17 += 1
+        check("剪贴板里的 SVG 也没有带图形的极端不等比组", _bad17 == 0, str(_bad17))
     # 子图复制 + 菜单项 + 头部按钮
     sp17 = a17.subplots[0]
     win.copy_subplot_image(sp17)
@@ -8048,6 +8065,39 @@ check("不等比矩阵下一张 path 的横竖线拆成两条、各按自己的�
 check("清洗是幂等的（第二遍没有可改的东西）",
       cvsvgfix.sanitize_svg(_out107b)[1] == 0, "")
 
+# —— 不等比变换打平：Word 只有一个标量线宽，会按几何平均放大网格线
+_skew107 = (
+    '<svg><g stroke-width="1.6" transform="matrix(0.55,0,0,-279.2,400,300)">'
+    '<path fill="none" d="M0,-0.03 L0,1.03"/>'
+    '<path fill="none" d="M-3.3,0 L335.7,0"/>'
+    '</g></svg>')
+_out107s, _n107s = cvsvgfix.flatten_skewed(_skew107)
+_svg107s = re.findall(r'<path stroke-width="([0-9.]+)" fill="none" d="([^"]*)"', _out107s)
+check("极端不等比的组把坐标乘进矩阵、transform 降成纯平移",
+      _n107s == 1 and 'transform="matrix(1,0,0,1,400,300)"' in _out107s, _out107s)
+check("打平后竖线按 x 缩放（0.55）、横线按 y 缩放（279.2）",
+      len(_svg107s) == 2
+      and abs(float(_svg107s[0][0]) - 1.6 * 0.55) < 0.01
+      and abs(float(_svg107s[1][0]) - 1.6 * 279.2) < 0.5, _out107s)
+_p0_107s = cvsvgfix._path_points(_svg107s[0][1])
+_p1_107s = cvsvgfix._path_points(_svg107s[1][1])
+check("打平后的坐标已是最终像素值（竖线 y=-0.03→8.376，横线 x=-3.3→-1.815）",
+      _p0_107s is not None and _p1_107s is not None
+      and abs(_p0_107s[0][0]) < 1e-9 and abs(_p0_107s[0][1] - 8.376) < 0.01
+      and abs(_p1_107s[0][0] + 1.815) < 0.01, _out107s)
+check("打平是幂等的（第二遍没有可打平的组）",
+      cvsvgfix.flatten_skewed(_out107s)[1] == 0, "")
+_iso107 = (
+    '<svg><g stroke-width="1.6" transform="matrix(2,0,0,-2,10,10)">'
+    '<path fill="none" d="M0,0 L10,10"/></g></svg>')
+check("接近等比的组不动（Word 那边也不会错）",
+      cvsvgfix.flatten_skewed(_iso107)[1] == 0, "")
+_rect107 = (
+    '<svg><g stroke-width="1.6" transform="matrix(0.55,0,0,-279.2,0,0)">'
+    '<rect x="0" y="0" width="10" height="10"/></g></svg>')
+check("组里有 rect/text 就不碰（改坐标的风险比重画大）",
+      cvsvgfix.flatten_skewed(_rect107)[1] == 0, "")
+
 # 真导出一份 SVG（三维子图 + 二维子图），看文件本身
 _root107 = tempfile.mkdtemp(prefix="cv_svg107_")
 try:
@@ -8079,6 +8129,19 @@ try:
     _txt107 = open(_svg107, encoding="utf-8").read()
     check("导出的 SVG 里没有 Office 不认的 vector-effect",
           "non-scaling-stroke" not in _txt107, "")
+    _bad107 = 0
+    for _m in re.finditer(
+            r'transform="matrix\(([-0-9.eE+]+),0,0,([-0-9.eE+]+),'
+            r'([-0-9.eE+]+),([-0-9.eE+]+)\)"', _txt107):
+        _aa, _dd = abs(float(_m.group(1))), abs(float(_m.group(2)))
+        _lo107 = min(_aa, _dd)
+        if _lo107 < 1e-9 or max(_aa, _dd) / _lo107 < 5:
+            continue
+        _tail107 = _txt107[_m.end():_m.end() + 300]
+        if "<path" in _tail107 or "<polyline" in _tail107:
+            _bad107 += 1
+    check("导出里不再有带图形的极端不等比组（Word 会把网格线放粗成灰条）",
+          _bad107 == 0, str(_bad107))
     check("SVG 物理尺寸按 96dpi 折算（不再凭空大 25%）",
           abs(float(re.search(r'width="([0-9.]+)mm"', _txt107).group(1))
               - (_a107.body.width() + 28) * 25.4 / 96) < 1.5,

@@ -158,15 +158,211 @@ def sanitize_svg(text: str) -> tuple[str, int]:
     return "".join(out), fixed
 
 
-def sanitize_svg_file(path: str) -> int:
-    """就地把已写出的 .svg 修一遍；读写失败时保持原文件不动，返回 0。"""
+# ---------------------------------------------------------------- 不等比变换打平
+#
+# 还有第二处坑，和 vector-effect 无关。pyqtgraph 的二维视图把"数据坐标"映到
+# "像素"时用的是极端不等比的矩阵：时间轴 0..500 映射到 0.55 倍，纵轴 0..1
+# 映射到 279 倍。SVG 规范里描边宽度长在用户坐标系里，一条竖线该按 x 缩放
+# 变粗（0.55 倍，还是细线），Qt 和浏览器都这么算。
+#
+# Word 的 SVG 导入会把图形转成 DrawingML 形状，而形状只能有一个标量线宽，
+# 它取的是几何平均 sqrt|ad| —— 0.55×279 开方是 12.4，于是 0.9px 的网格线
+# 画成 11px 宽，一片灰条（三维视图的矩阵 97×78 接近等比，所以那边没事）。
+#
+# 修法：把这类"极端不等比、组内只有折线"的组，坐标直接乘进 a/d、矩阵降成
+# 纯平移，线宽换成缩放后的最终值。换算完 transform 里没有缩放了，谁都不会
+# 再乘第二次，Qt、浏览器、Word 三个渲染器看到的是同一件事。
+
+_SKEW_RATIO = 5.0
+_G_OPEN = re.compile(r"<g\b[^>]*>", re.IGNORECASE)
+_G_CLOSE = re.compile(r"</g\s*>", re.IGNORECASE)
+_TAG = re.compile(r"<[^>]*>")
+_PATH_D = re.compile(r'(\sd=")([^"]*)(")')
+_LINE_PATH = re.compile(r"^[\sMLHVZmlhvz0-9.,\-+eE]*$")
+_ELEM = re.compile(r"<(path|polyline)\b[^>]*>")
+
+
+def _num_pair_list(nums: list[float]) -> list[tuple[float, float]]:
+    return list(zip(nums[0::2], nums[1::2]))
+
+
+def _path_points(d: str) -> list[tuple[float, float]] | None:
+    """只认得 M/L/H/V/Z 组成的折线；带曲线命令就返回 None（不动它）。"""
+    if not _LINE_PATH.match(d):
+        return None
+    pts: list[tuple[float, float]] = []
+    cur = [0.0, 0.0]
+    for cmd, args in re.findall(r"([MLHVZmlhvz])([^MLHVZmlhvz]*)", d):
+        nums = [float(v) for v in _NUM.findall(args)]
+        lo = cmd.lower()
+        if lo == "m" and nums:
+            for i in range(0, len(nums) - 1, 2):
+                cur = [nums[i], nums[i + 1]]
+                pts.append(tuple(cur))  # type: ignore[arg-type]
+        elif lo == "l" and nums:
+            for i in range(0, len(nums) - 1, 2):
+                cur = [nums[i], nums[i + 1]]
+                pts.append(tuple(cur))  # type: ignore[arg-type]
+        elif lo == "h" and nums:
+            for v in nums:
+                cur = [v, cur[1]]
+                pts.append(tuple(cur))  # type: ignore[arg-type]
+        elif lo == "v" and nums:
+            for v in nums:
+                cur = [cur[0], v]
+                pts.append(tuple(cur))  # type: ignore[arg-type]
+        elif lo == "z":
+            continue
+        else:
+            return None
+    return pts or None
+
+
+def _seg_scale(pts: list[tuple[float, float]], a: float, d: float) -> float:
+    """一条折线该按哪个轴缩放线宽：竖线看 x、横线看 y、其余取几何平均。"""
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    if max(xs) - min(xs) < 1e-9 and abs(a) > 1e-9:
+        return abs(a)
+    if max(ys) - min(ys) < 1e-9 and abs(d) > 1e-9:
+        return abs(d)
+    det = abs(a * d)
+    return math.sqrt(det) if det > 1e-12 else 1.0
+
+
+def _fmt(v: float) -> str:
+    return f"{v:.6g}"
+
+
+def _flatten_element(tok: str, a: float, d: float,
+                     sw: float | None) -> str | None:
+    """把一个 path/polyline 的坐标乘进矩阵；改不了就返回 None。"""
+    m = _ELEM.match(tok)
+    if not m:
+        return None
+    kind = m.group(1)
+    own = _own_sw(tok)
+    width = own if own is not None else sw
+
+    if kind == "polyline":
+        pm = _POINTS.search(tok)
+        if not pm:
+            return None
+        nums = [float(v) for v in _NUM.findall(pm.group(1))]
+        pts = _num_pair_list(nums)
+        if not pts:
+            return None
+        scale = _seg_scale(pts, a, d)
+        new_pts = " ".join(f"{_fmt(x * a)},{_fmt(y * d)}" for x, y in pts)
+        body = tok.replace(pm.group(0), f'points="{new_pts}"')
+    else:
+        dm = _PATH_D.search(tok)
+        if not dm:
+            return None
+        pts = _path_points(dm.group(2))
+        if pts is None:
+            return None
+        scale = _seg_scale(pts, a, d)
+        new_d = ("M" + _fmt(pts[0][0] * a) + "," + _fmt(pts[0][1] * d)
+                 + "".join(" L" + _fmt(x * a) + "," + _fmt(y * d) for x, y in pts[1:]))
+        body = _PATH_D.sub(lambda _mm: f' d="{new_d}"', tok, count=1)
+
+    if width is None:
+        width = 1.0
+    return _with_width(body, width * scale)
+
+
+def flatten_skewed(text: str) -> tuple[str, int]:
+    """把"极端不等比 + 组内只有折线"的叶子组打平成纯平移坐标。
+
+    返回 (新文本, 打平的组数)。宁可少动：组里有 rect/text/image 或嵌套组就
+    整组放过（那些组通常是等比矩阵，或者改起来风险比重画更大）。
+    """
+    # 1) 配对出所有组（开标签位置 → 标签文本），闭合位置在下面按深度找
+    events: list[tuple[int, int, str]] = []
+    for m in _G_OPEN.finditer(text):
+        events.append((m.start(), 0, m.group(0)))
+    for m in _G_CLOSE.finditer(text):
+        events.append((m.start(), 1, m.group(0)))
+    events.sort(key=lambda e: e[0])
+    groups: list[tuple[int, int, str, str]] = []
+    stack2: list[tuple[int, int, str]] = []
+    for pos, kind, tok in events:
+        if kind == 0:
+            stack2.append((pos, pos + len(tok), tok))
+        elif stack2:
+            s, o_e, tag = stack2.pop()
+            groups.append((s, o_e, tag, tok))
+
+    edits: list[tuple[int, int, str]] = []
+    done = 0
+    for o_s, o_e, tag, _close_tok in groups:
+        mt = _matrix(tag)
+        a, b, c, d = mt
+        if abs(b) > 1e-9 or abs(c) > 1e-9:          # 带旋转/斜切，别碰
+            continue
+        lo, hi = min(abs(a), abs(d)), max(abs(a), abs(d))
+        if lo < 1e-9 or hi / lo < _SKEW_RATIO:       # 接近等比，Word 也不会错
+            continue
+        # 找本组的闭合位置
+        depth = 0
+        close_at = -1
+        close_len = 0
+        for m in _TAG.finditer(text, o_e):
+            t = m.group(0)
+            if _G_OPEN.match(t):
+                depth += 1
+            elif _G_CLOSE.match(t):
+                if depth == 0:
+                    close_at = m.start()
+                    close_len = len(t)
+                    break
+                depth -= 1
+        if close_at < 0:
+            continue
+        inner = text[o_e:close_at]
+        if _G_OPEN.search(inner) or "<text" in inner or "<rect" in inner \
+                or "<image" in inner or "<circle" in inner or "<ellipse" in inner:
+            continue
+        sw = _own_sw(tag)
+        parts: list[str] = []
+        last = 0
+        changed = 0
+        ok = True
+        for m in _ELEM.finditer(inner):
+            new = _flatten_element(m.group(0), a, d, sw)
+            if new is None:
+                ok = False      # 有一个改不了，整组放弃
+                break
+            parts.append(inner[last:m.start()])
+            parts.append(new)
+            last = m.end()
+            changed += 1
+        if not ok or not changed:
+            continue
+        out = "".join(parts) + inner[last:]
+        e_off = _matrix_offsets(tag)
+        new_tag = re.sub(r'transform="matrix\([^)]*\)"',
+                         f'transform="matrix(1,0,0,1,{_fmt(e_off[0])},{_fmt(e_off[1])})"',
+                         tag, count=1)
+        edits.append((o_s, close_at + close_len,
+                      new_tag + out + text[close_at:close_at + close_len]))
+        done += 1
+
+    if not edits:
+        return text, 0
+    edits.sort(key=lambda x: x[0], reverse=True)
+    for s, e, rep in edits:
+        text = text[:s] + rep + text[e:]
+    return text, done
+
+
+def _matrix_offsets(tag: str) -> tuple[float, float]:
+    m = _MATRIX.search(tag)
+    if not m:
+        return 0.0, 0.0
+    nums = re.findall(r"[-0-9.eE+]+", m.group(0))
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            text = f.read()
-        new, fixed = sanitize_svg(text)
-        if fixed:
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(new)
-        return fixed
-    except (OSError, UnicodeDecodeError):
-        return 0
+        return float(nums[4]), float(nums[5])
+    except (IndexError, ValueError):
+        return 0.0, 0.0
