@@ -133,7 +133,7 @@ from cvui import (  # noqa: F401
 from cvdialogs import (  # noqa: F401
     CC_COLOR, CC_COLUMNS, CC_DEL, CC_GROUP, CC_INDEP, CC_LEGEND, CC_LINE,
     CC_MARK, CC_SHOW, CC_X, CC_Y, P3_COLUMNS, P3_COLOR, P3_DEL, P3_GROUP,
-    P3_LEGEND, P3_MARK, P3_SHOW, P3_X, P3_Y, P3_Z,
+    P3_LEGEND, P3_LINE, P3_MARK, P3_SHOW, P3_X, P3_Y, P3_Z,
     SPECTRUM_DETRENDS, SPECTRUM_OUTPUTS, SPECTRUM_WINDOWS, AddCurveDialog,
     AddEventDialog, AxisDialog, BookmarkDialog, ColumnPickerButton,
     ColumnSelectDialog, Curve3DTableWidget, CurveConfigDialog, CurveStyleDialog,

@@ -344,9 +344,9 @@ _RAW: dict[str, tuple[str, str]] = {
                      "rows with an explicit X use their own"),
     "btn.cc.add": ("＋ 添加曲线…", "+ Add curve…"),
     "lbl.cc.mode": ("显示：", "Show:"),
-    "tip.cc.mode": ("这一格画二维还是三维；切标签页会同步这个选择",
+    "tip.cc.mode": ("这一格画二维还是三维；换模式才会切换下面的设置表",
                     "Whether this subplot draws in 2D or 3D; "
-                    "switching tabs keeps this choice in sync"),
+                    "only changing the mode switches the table below"),
     "radio.cc.2d": ("2D 曲线", "2D curves"),
     "radio.cc.3d": ("3D 曲线", "3D curves"),
     "hint.cc.no3d": ("选了 3D 但一条 3D 曲线都没配：先在第 2 页添加一行",
@@ -383,7 +383,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "tip.p3.row_mark": (
         "三维折线上的标记形状；选「自动」只画线、不画点",
         "Marker shape drawn on the 3D line; 'Auto' draws the line only"),
-    # ---- 「更改曲线」的两个标签页（2D 表 + 3D 表合并成一个窗口）
+    # ---- 「更改曲线」的两张设置面（2D 表 + 3D 表共用一个窗口）
     "tab.cc.2d": ("2D 曲线", "2D curves"),
     "tab.cc.3d": ("3D 曲线", "3D curves"),
     "btn.p3.add": ("＋ 添加曲线…", "+ Add curve…"),

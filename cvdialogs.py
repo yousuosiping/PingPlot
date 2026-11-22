@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QRadioButton, QSpinBox,
-                               QTabWidget,
+                               QStackedWidget, QTabWidget,
                                QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget, QWidgetAction)
 
@@ -1722,14 +1722,13 @@ class TitleDialog(QDialog):
                 self.y_edit.text().strip())
 
 # "更改曲线"表格的列：一个控件里把"画哪几条 + 各自对着什么画"全说清。
-# 颜色这一列用户没点名，但去掉就没地方改单条颜色了（右键那条路太深），
-# 所以留在 Y 轴与线型之间，其余顺序与需求一致。
-# 表头由词表 key 决定：这张表既给表头文字，也当"一共几列"用。
-# 列索引常量跟着它走，所以顺序不能动（自测会断言表头＝按当前语言渲染的这串 key）。
-CC_COLUMNS = ("cc.show", "cc.group", "cc.x", "cc.y", "cc.legend",
-              "cc.color", "cc.line", "cc.mark", "cc.indep", "cc.del")
-(CC_SHOW, CC_GROUP, CC_X, CC_Y, CC_LEGEND, CC_COLOR, CC_LINE,
- CC_MARK, CC_INDEP, CC_DEL) = range(len(CC_COLUMNS))
+# 2D / 3D 用同一套列序：显示/组/X/Y 之后那一格两种模式各占一格——
+# 2D 是「独立 Y 轴」，3D 是「Z 轴」——后面图例/颜色/线型/标记/删除完全相同。
+# 这样切模式时除那一格外整张表不动，看着就是同一个界面。
+CC_COLUMNS = ("cc.show", "cc.group", "cc.x", "cc.y", "cc.indep",
+              "cc.legend", "cc.color", "cc.line", "cc.mark", "cc.del")
+(CC_SHOW, CC_GROUP, CC_X, CC_Y, CC_INDEP, CC_LEGEND, CC_COLOR, CC_LINE,
+ CC_MARK, CC_DEL) = range(len(CC_COLUMNS))
 
 
 class _SearchCombo(QComboBox):
@@ -1888,21 +1887,9 @@ class CurveConfigDialog(QDialog):
         root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(8)
 
-        # 两张表放同一个窗口的两个标签页：2D 曲线 / 3D 曲线。
-        # "本子图横轴"那一行去掉了——每行自己的 X 列就能指定横轴，
-        # 顶栏再放一个基准横轴只会让人以为它优先。
-        self.tabs = QTabWidget(self)
-        self.tabs.addTab(self._build_2d_tab(), i18n.tr("tab.cc.2d"))
-        groups = list(getattr(sp, "_groups", []) or [])
-        seed3d = (list(rows_3d) if rows_3d is not None
-                  else list(getattr(sp, "_3d_rows", []) or []))
-        self.d3 = Curve3DTableWidget(groups, seed3d, self)
-        self.tabs.addTab(self.d3, i18n.tr("tab.cc.3d"))
-        root.addWidget(self.tabs, 1)
-
-        # 输出模式：这一格到底画 2D 还是 3D。
-        # 不去猜"你停在哪个标签页"——在 3D 页改完、切回 2D 页看一眼再点应用，
-        # 那种隐式规则会把人坑到；这里明着选，与标签页双向同步。
+        # 绘制模式是唯一开关：没有标签页可以"偷切"到另一套设置——
+        # 选了 2D 就只看 2D 表，选了 3D 就只看 3D 表；两套行配置各自留着，
+        # 来回切不丢。表里除「独立 Y 轴 / Z 轴」那一格外列序完全相同。
         mode = QHBoxLayout()
         mode.setSpacing(10)
         lbl = QLabel(self)
@@ -1919,8 +1906,17 @@ class CurveConfigDialog(QDialog):
         mode.addStretch(1)
         root.addLayout(mode)
         self._mode_sync = False
-        self.tabs.currentChanged.connect(self._on_tab_changed)
-        self.tabs.setCurrentIndex(1 if started_3d else 0)
+
+        self.pages = QStackedWidget(self)
+        self.pages.addWidget(self._build_2d_page())
+        groups = list(getattr(sp, "_groups", []) or [])
+        seed3d = (list(rows_3d) if rows_3d is not None
+                  else list(getattr(sp, "_3d_rows", []) or []))
+        self.d3 = Curve3DTableWidget(groups, seed3d, self)
+        self.pages.addWidget(self.d3)
+        self.pages.currentChanged.connect(self._on_page_changed)
+        self.pages.setCurrentIndex(1 if started_3d else 0)
+        root.addWidget(self.pages, 1)
 
         box = _ok_cancel(self, "btn.apply")
         box.accepted.connect(self.accept)
@@ -1937,17 +1933,17 @@ class CurveConfigDialog(QDialog):
         return bool(self.rb_3d.isChecked())
 
     def _on_mode_pick(self, _on: bool) -> None:
-        """选了 2D/3D：标签页跟到对应那一页（只切页面，不改任何数据）。"""
+        """选了 2D/3D：设置面跟到对应那一页（只换表，不改任何数据）。"""
         if self._mode_sync:
             return
         self._mode_sync = True
         try:
-            self.tabs.setCurrentIndex(1 if self.rb_3d.isChecked() else 0)
+            self.pages.setCurrentIndex(1 if self.rb_3d.isChecked() else 0)
         finally:
             self._mode_sync = False
 
-    def _on_tab_changed(self, index: int) -> None:
-        """翻了标签页：把模式单选也拨过去，免得"看着 3D、应用出 2D"。"""
+    def _on_page_changed(self, index: int) -> None:
+        """换了设置面：把模式单选也拨过去，免得"看着 3D、应用出 2D"。"""
         if self._mode_sync:
             return
         self._mode_sync = True
@@ -1957,7 +1953,7 @@ class CurveConfigDialog(QDialog):
             self._mode_sync = False
 
     # -- 2D 那一页 ------------------------------------------------------
-    def _build_2d_tab(self) -> QWidget:
+    def _build_2d_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 6, 0, 0)
@@ -1978,8 +1974,8 @@ class CurveConfigDialog(QDialog):
         hh.setStretchLastSection(False)
         # 删除列要留出按钮 + 单元格内边距：高分屏上少 12px 就开始截字
         for col, width in ((CC_SHOW, 46), (CC_GROUP, 168), (CC_X, 150),
-                           (CC_Y, 168), (CC_LEGEND, 130), (CC_COLOR, 46),
-                           (CC_LINE, 104), (CC_MARK, 96), (CC_INDEP, 60),
+                           (CC_Y, 168), (CC_INDEP, 60), (CC_LEGEND, 130),
+                           (CC_COLOR, 46), (CC_LINE, 104), (CC_MARK, 96),
                            (CC_DEL, 78)):
             hh.setSectionResizeMode(col, QHeaderView.Interactive)
             hh.resizeSection(col, width)
@@ -2335,17 +2331,17 @@ class CurveConfigDialog(QDialog):
 # 沿用「更改曲线」的 show/group/legend/color/del 表头，三轴单独三列，
 # 标记形状也单独一列（和 2D 那张表同一个下拉）。
 P3_COLUMNS = ("cc.show", "cc.group", "p3.x", "p3.y", "p3.z",
-              "cc.legend", "cc.mark", "cc.color", "cc.del")
-(P3_SHOW, P3_GROUP, P3_X, P3_Y, P3_Z, P3_LEGEND, P3_MARK, P3_COLOR,
- P3_DEL) = range(len(P3_COLUMNS))
+              "cc.legend", "cc.color", "cc.line", "cc.mark", "cc.del")
+(P3_SHOW, P3_GROUP, P3_X, P3_Y, P3_Z, P3_LEGEND, P3_COLOR, P3_LINE,
+ P3_MARK, P3_DEL) = range(len(P3_COLUMNS))
 
 
 class Curve3DTableWidget(QWidget):
     """3D 逐行配置表：一行 = 一个数据组 + X/Y/Z 三列 + 图例名/标记/颜色。
 
-    单独抽成控件是因为它有两个宿主：「更改曲线」的第 2 个标签页，以及
-    3D 页右键「编辑 3D 曲线」包出来的 Plot3DDialog。两边读的是同一份
-    result_rows()，不会出现"两套 3D 配置"。
+    单独抽成控件是因为它有两个宿主：「更改曲线」的 3D 设置面，以及
+    脚本用的 Plot3DDialog。两边读的是同一份 result_rows()，不会出现
+    "两套 3D 配置"。
     """
 
     changed = Signal()
@@ -2378,7 +2374,8 @@ class Curve3DTableWidget(QWidget):
         hh.setStretchLastSection(False)
         for col, width in ((P3_SHOW, 46), (P3_GROUP, 150), (P3_X, 118),
                            (P3_Y, 118), (P3_Z, 118), (P3_LEGEND, 122),
-                           (P3_MARK, 96), (P3_COLOR, 46), (P3_DEL, 70)):
+                           (P3_COLOR, 46), (P3_LINE, 96), (P3_MARK, 96),
+                           (P3_DEL, 70)):
             hh.setSectionResizeMode(col, QHeaderView.Interactive)
             hh.resizeSection(col, width)
         root.addWidget(self.table, 1)
@@ -2492,6 +2489,16 @@ class Curve3DTableWidget(QWidget):
         entry["btn"] = btn
         entry["color"] = color
         entry["color_manual"] = bool(row.color)
+
+        # 线型和 2D 同一套：两表列序统一后，3D 也要能逐条改实线/虚线。
+        lcombo = QComboBox()
+        for _i, (_k, val) in enumerate(LINE_STYLES):
+            lcombo.addItem("", val)
+            i18n.set_text(lcombo, _k, slot=f"item:{_i}")
+        lcombo.setCurrentIndex(max(0, lcombo.findData(row.lstyle or "solid")))
+        lcombo.currentIndexChanged.connect(lambda _i: self._touch())
+        self.table.setCellWidget(r, P3_LINE, lcombo)
+        entry["lcombo"] = lcombo
 
         dele = QPushButton()
         i18n.set_text(dele, "cc.del")
@@ -2612,6 +2619,7 @@ class Curve3DTableWidget(QWidget):
                 "legend": str(e["nameedit"].text()).strip(),
                 "mark": str(e["mcombo"].currentData() or ""),
                 "color": str(e["color"]),
+                "lstyle": str(e["lcombo"].currentData() or ""),
                 "deleted": bool(e["deleted"]),
             })
         return out
@@ -2620,8 +2628,8 @@ class Curve3DTableWidget(QWidget):
 class Plot3DDialog(QDialog):
     """3D 曲线配置对话框（老入口）：把 Curve3DTableWidget 包一层。
 
-    主入口已合并进「更改曲线」的第 2 个标签页；这里保留给 3D 页右键
-    「编辑 3D 曲线」和脚本调用，读回的数据结构与合并前完全一致。
+    主入口已合并进「更改曲线」的 3D 设置面；这里只留给脚本调用，
+    读回的数据结构与合并前完全一致。
     """
 
     def __init__(self, groups: list, rows: list, parent=None) -> None:

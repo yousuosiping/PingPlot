@@ -36,8 +36,8 @@ from cvformat import _fmt_label, _nearest_index, _timeish
 from cvmodel import (Curve3DRow, Group, PlotStyle, Series, X_AUTO, X_INDEX,
                      _color_for, _is_bj_time_col, _mark_parts, _next_free_mark,
                      assign_3d_colors, group_time_arr, resolve_x, x_date_only)
-from cvui import (HAVE_SVG, LINK_MODE_X, MAX_COLS, MAX_ROWS, _glyph_icon,
-                  _label_brush, _restyle_glyph_buttons)
+from cvui import (HAVE_SVG, LINK_MODE_X, MAX_COLS, MAX_ROWS, _LS2QT,
+                  _glyph_icon, _label_brush, _restyle_glyph_buttons)
 
 # ---------------------------------------------------------------- 主题色（会刷新）
 _TOK = cvtheme.current_tokens()
@@ -214,8 +214,12 @@ class Curve3DView(pg.PlotWidget):
         self._legend_off: list[float] = [0.0, 0.0]
         self._legend_drag: tuple[float, float] | None = None
         self._legend_rect: tuple[float, float, float, float] | None = None
-        # (名, 颜色, N×3 归一化, 标记形状)：标记空串 = 只画线
-        self._curves: list[tuple[str, str, np.ndarray, str]] = []
+        # (名, 颜色, N×3 归一化, 标记形状, 线型)：标记空串 = 只画线
+        self._curves: list[tuple[str, str, np.ndarray, str, str]] = []
+        # 数据点的点标记和 2D 一样受「绘图样式 → 显示数据点标记」总开关管，
+        # 这里按所属子图当前样式取初值；set_style() 会同步改它并重绘。
+        self._mark_enabled = bool(
+            getattr(getattr(parent, "pstyle", None), "marks", False))
         self._real_ranges: list[tuple[float, float]] = []
         # A/B 对应的三维点：[(x, y, z, 颜色)]，两条线各一组
         self._ab_pts: tuple[list, list] = ([], [])
@@ -252,6 +256,15 @@ class Curve3DView(pg.PlotWidget):
         self._apply_theme_colors()
         self.setBackground(PLOT_BG)
         if getattr(self, "_curves", None):
+            self._redraw()
+
+    def set_mark_enabled(self, on: bool) -> None:
+        """「显示数据点标记」总开关：关掉后曲线和图例都不画点。"""
+        on = bool(on)
+        if on == self._mark_enabled:
+            return
+        self._mark_enabled = on
+        if self._curves:
             self._redraw()
 
     def set_view(self, preset: str) -> None:
@@ -304,7 +317,8 @@ class Curve3DView(pg.PlotWidget):
                 lo, hi = xy[i]
                 P[:, i] = (np.asarray(a, dtype=float) - lo) / (hi - lo) * 2.0 - 1.0
             mark = str(rec[7]) if len(rec) > 7 else ""
-            self._curves.append((label, color, P, mark))
+            lstyle = str(rec[8]) if len(rec) > 8 else ""
+            self._curves.append((label, color, P, mark, lstyle))
             # 时间列：3D 页自己的游标、A/B 与时间点都靠它找"同一行"
             tarr = rec[5] if len(rec) > 5 else None
             self._times.append(None if tarr is None else np.asarray(tarr, dtype=float))
@@ -400,18 +414,19 @@ class Curve3DView(pg.PlotWidget):
         # 曲线：按平均深度从远到近画（近的压在上面）
         ordered = sorted(self._curves,
                          key=lambda c: float(np.mean(self._project(c[2])[2])))
-        for _label, color, P, mark in ordered:
+        for _label, color, P, mark, lstyle in ordered:
             sx, sy2, _d = self._project(P)
             kw: dict = {}
-            if mark:
-                # 标记与 2D 同一套键（空心/实心由 _mark_parts 决定）
+            if mark and self._mark_enabled:
+                # 标记与 2D 同一套键（空心/实心由 _mark_parts 决定），
+                # 但是否画点由绘图样式的总开关决定，和 2D 完全一致
                 symbol, filled = _mark_parts(mark)
                 kw.update(symbol=symbol, symbolSize=max(5.0, self.eff_line_width() * 2.6),
                           symbolBrush=pg.mkBrush(color if filled else None),
                           symbolPen=pg.mkPen(color, width=1.1))
-            self._items.append(self._plot.plot(
-                sx, sy2, pen=pg.mkPen(color, width=max(2.0, self.eff_line_width())),
-                **kw))
+            pen = pg.mkPen(color, width=max(2.0, self.eff_line_width()),
+                           style=_LS2QT.get(lstyle, Qt.SolidLine))
+            self._items.append(self._plot.plot(sx, sy2, pen=pen, **kw))
         self._draw_marks()
         # 刻度数字（水平；MATLAB 三维视图里刻度不跟轴转）与三轴名字。
         # 先放轴名（"这图讲什么"的锚点），再把会压到别人身上的刻度数字丢掉：
@@ -542,7 +557,7 @@ class Curve3DView(pg.PlotWidget):
     def _marks_at_index(self, j: int) -> list:
         """没有时间列时的兜底：按行号取各曲线的原始 (x, y, z)。"""
         out = []
-        for _label, color, P, _mark in self._curves:
+        for _label, color, P, _mark, _lstyle in self._curves:
             if len(P) == 0:
                 continue
             i = min(max(int(j), 0), len(P) - 1)
@@ -574,13 +589,13 @@ class Curve3DView(pg.PlotWidget):
         shown = self._curves[:11]           # 再多就顶出盒子，留个"…"
         right = x1
         bottom = y0
-        for i, (label, color, _pts, mark) in enumerate(shown):
+        for i, (label, color, _pts, mark, _lstyle) in enumerate(shown):
             y = y0 - i * step
             self._items.append(self._plot.plot(
                 [x0, x1], [y, y], pen=pg.mkPen(color, width=3.0),
                 ignoreBounds=True))
-            if mark:
-                # 图例样例也带上标记形状：只画线的话，用户看不出这条设了什么点
+            if mark and self._mark_enabled:
+                # 图例样例也带上标记形状：总开关关了就都不画
                 symbol, filled = _mark_parts(mark)
                 self._items.append(self._plot.plot(
                     [x1], [y], pen=None, symbol=symbol, symbolSize=7.0,
@@ -1356,7 +1371,8 @@ class SubPlot(QFrame):
             col = r.color or auto_color.get(key, _color_for(g.tag or g.short))
             label = r.legend or (g.tag or g.short)
             out.append((label, xv[m], yv[m], zv[m], col, tarr,
-                        (r.x, r.y, r.z), str(r.mark or "")))
+                        (r.x, r.y, r.z), str(r.mark or ""),
+                        str(r.lstyle or "")))
         return out
 
     @staticmethod
@@ -1374,7 +1390,7 @@ class SubPlot(QFrame):
         """一次性落地逐行配置；rows 空或列号全失效才算失败。
 
         switch=False 只备好数据、不切页（也不置 `_in_3d`）：从「更改曲线」
-        的 3D 标签页确定时走这条路——配置存下来了，但用户仍停在 2D，
+        的 3D 设置面确定时走这条路——配置存下来了，但用户仍停在 2D，
         右键菜单/悬停联动不该以为自己在三维页里。
         """
         rows = [r for r in rows if r.group]
@@ -1413,7 +1429,7 @@ class SubPlot(QFrame):
                 if not rec.get("deleted") and rec.get("group")]
 
     def _ask_3d(self) -> None:
-        """程序化入口：打开「更改曲线」并停在 3D 标签页（模式预选 3D）。
+        """程序化入口：打开「更改曲线」并切到 3D 设置面（模式预选 3D）。
 
         菜单里已不再单列"3D 曲线"入口——3D 的配置与开关都收进「更改曲线」；
         这个方法留给脚本/旧调用，走的是同一个对话框，行为完全一致。
@@ -1531,7 +1547,7 @@ class SubPlot(QFrame):
         self._back_to_2d()
 
     def _edit_curves(self, tab: int = 0) -> None:
-        """打开"更改曲线"：2D 一张表、3D 一张表，同一个窗口两个标签页。
+        """打开"更改曲线"：同一个窗口两张设置面，只由模式单选切换。
 
         这一格画 2D 还是 3D 由对话框底部那两个单选决定（点「应用」才生效）：
 
@@ -1974,6 +1990,8 @@ class SubPlot(QFrame):
         y_before = self.canvas.y_view()
         self.pstyle = replace(style)
         self.canvas.apply_style(self.pstyle)
+        if self.view3d is not None:
+            self.view3d.set_mark_enabled(bool(style.marks))
         if bool(style.log_y) != log_before:
             # 换对数轴是换了量纲，旧范围没意义，只能按数据重算
             self.canvas._auto_y()

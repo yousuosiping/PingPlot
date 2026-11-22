@@ -5311,14 +5311,14 @@ try:
     dlg65 = cv.CurveConfigDialog(sp65, w65)
     _hdr65 = [dlg65.table.horizontalHeaderItem(i).text()
               for i in range(dlg65.table.columnCount())]
-    check("更改曲线分 2D / 3D 两个标签页、2D 表仍是 10 列",
-          dlg65.tabs.count() == 2 and dlg65.table.columnCount() == 10,
-          f"{dlg65.tabs.count()} 页 / {dlg65.table.columnCount()} 列")
-    check("两个标签页标题是 2D 曲线 / 3D 曲线",
-          [dlg65.tabs.tabText(i) for i in range(2)]
-          == [i18n.tr("tab.cc.2d"), i18n.tr("tab.cc.3d")],
-          str([dlg65.tabs.tabText(i) for i in range(2)]))
-    check("列顺序：显示/数据组/X 轴/Y 轴/图例名/颜色/线型/标记/独立Y/删除",
+    check("更改曲线只有一个模式单选、两张设置面（2D 表 10 列）",
+          not hasattr(dlg65, "tabs") and dlg65.pages.count() == 2
+          and dlg65.table.columnCount() == 10,
+          f"tabs={hasattr(dlg65, 'tabs')} pages={dlg65.pages.count()} "
+          f"cols={dlg65.table.columnCount()}")
+    check("没有标签栏可偷切：3D 设置面只能由模式单选切出来",
+          dlg65.pages.widget(1) is dlg65.d3 and dlg65.rb_2d.isChecked(), "")
+    check("列顺序：显示/数据组/X 轴/Y 轴/独立Y/图例名/颜色/线型/标记/删除",
           _hdr65 == [i18n.tr(k) for k in cv.CC_COLUMNS], str(_hdr65))
     _gc65 = dlg65.table.cellWidget(0, cv.CC_GROUP)
     _yc65 = dlg65.table.cellWidget(0, cv.CC_Y)
@@ -6686,7 +6686,7 @@ check("字体取值兼容用户输入",
       and "currentText()" in _srcresult, "")
 _srccc = inspect.getsource(cvd.CurveConfigDialog.__init__)
 check("更改曲线已去掉顶栏基准横轴输入框",
-      "x_base" not in _srccc and "QTabWidget" in _srccc, "")
+      "x_base" not in _srccc and "QStackedWidget" in _srccc, "")
 check("selected_x 直接用子图自己的横轴",
       "self.sp.x_sel" in inspect.getsource(cvd.CurveConfigDialog.selected_x), "")
 
@@ -7612,7 +7612,7 @@ check("缩放收尾后折返曲线仍不自动降采样",
       str(_it101.opts.get("autoDownsample")))
 _c101.deleteLater()
 
-print("\n102. 纵轴自动跟随开关 / 「更改曲线」的 3D 标签页与标记列")
+print("\n102. 纵轴自动跟随开关 / 「更改曲线」统一设置面与 3D 标记")
 _root102 = tempfile.mkdtemp(prefix="cv102_")
 _p102 = os.path.join(_root102, "pos.csv")
 try:
@@ -7661,28 +7661,46 @@ try:
           f"auto={_sp102.canvas.auto_yfit} timer={_sp102.canvas._yfit_timer.isActive()}")
     _sp102.canvas._yfit_timer.stop()
 
-    # 「更改曲线」= 2D / 3D 两个标签页；3D 表带标记列
+    # 「更改曲线」= 一个模式单选 + 两张设置面；两表列序统一
     _dlg102 = cv.CurveConfigDialog(_sp102, _w102)
-    check("更改曲线有 2D / 3D 两个标签页", _dlg102.tabs.count() == 2,
-          str(_dlg102.tabs.count()))
+    check("更改曲线有 2D / 3D 两张设置面、没有标签栏",
+          not hasattr(_dlg102, "tabs") and _dlg102.pages.count() == 2,
+          str(_dlg102.pages.count()))
     _hdr102 = [_dlg102.d3.table.horizontalHeaderItem(i).text()
                for i in range(_dlg102.d3.table.columnCount())]
-    check("3D 表列顺序：显示/数据组/X/Y/Z/图例名/标记/颜色/删除",
+    check("3D 表列顺序：显示/数据组/X/Y/Z/图例名/颜色/线型/标记/删除",
           _hdr102 == [i18n.tr(k) for k in cv.P3_COLUMNS], str(_hdr102))
-    check("打开时 3D 页没被算成「改过」", not _dlg102.rows_3d_changed(), "")
+    _hdr2d102 = [dlg65.table.horizontalHeaderItem(i).text()
+                 for i in range(dlg65.table.columnCount())]
+    check("两表只差第 5 列（独立Y轴 vs Z轴），其余列序完全相同",
+          _hdr2d102[:4] == _hdr102[:4]
+          and _hdr2d102[5:] == _hdr102[5:]
+          and _hdr2d102[4] == i18n.tr("cc.indep")
+          and _hdr102[4] == i18n.tr("p3.z"),
+          f"{_hdr2d102} / {_hdr102}")
+    check("打开时 3D 设置面没被算成「改过」", not _dlg102.rows_3d_changed(), "")
     _mk102 = _dlg102.d3.table.cellWidget(0, cv.P3_MARK)
     _mk102.setCurrentIndex(max(0, _mk102.findData("s")))
     check("改 3D 标记后算作已修改", _dlg102.rows_3d_changed(), "")
-    check("3D 行读回标记形状",
-          _dlg102.d3.result_rows()[0]["mark"] == "s",
+    _ls102 = _dlg102.d3.table.cellWidget(0, cv.P3_LINE)
+    check("3D 表有线型列，默认实线", _ls102 is not None
+          and _ls102.currentData() == "solid", str(_ls102.currentData() if _ls102 else None))
+    _ls102.setCurrentIndex(max(0, _ls102.findData("dash")))
+    check("3D 行读回标记形状与线型",
+          _dlg102.d3.result_rows()[0]["mark"] == "s"
+          and _dlg102.d3.result_rows()[0]["lstyle"] == "dash",
           str(_dlg102.d3.result_rows()[0]))
     _dlg102.reject()
 
     # 3D 标记落到曲线上（线 + 点，图例样例也带形状）
+    _sp102.set_style(cv.PlotStyle(marks=True))
     _rows102 = [cv.Curve3DRow(group=os.path.abspath(_g102.path),
                               x="Lon", y="Lat", z="Alt", mark="s",
-                              legend="轨迹")]
+                              legend="轨迹", lstyle="dash")]
     check("带标记的 3D 配置可落定", _sp102._apply_3d_config(_rows102), "")
+    _pens102 = [it.opts["pen"].style() for it in _sp102.view3d._items
+                if getattr(it, "opts", None) and it.opts.get("pen") is not None]
+    check("3D 曲线按逐行线型画虚线", Qt.DashLine in _pens102, str(_pens102[:6]))
     check("3D 曲线记住标记形状",
           len(_sp102.view3d._curves) == 1 and _sp102.view3d._curves[0][3] == "s",
           str([c[3] for c in _sp102.view3d._curves]))
@@ -7694,11 +7712,25 @@ try:
     _sym102b = [it.opts.get("symbol") for it in _sp102.view3d._items
                 if getattr(it, "opts", None) and it.opts.get("symbol")]
     check("标记留空时只画线", not _sym102b, str(_sym102b))
-    # 老入口仍按 9 列读回（脚本/右键「编辑 3D 曲线」不受合并影响）
+    # 标记受「绘图样式 → 显示数据点标记」总开关控制（和 2D 一样）
+    _sp102._apply_3d_config(_rows102)   # 上一段把形状清空了，这里恢复带标记的行
+    _sp102.set_style(cv.PlotStyle(marks=False))
+    _sym102off = [it.opts.get("symbol") for it in _sp102.view3d._items
+                  if getattr(it, "opts", None) and it.opts.get("symbol")]
+    check("关掉绘图样式标记开关后，3D 曲线与图例都不画点",
+          not _sym102off, str(_sym102off))
+    _sp102.set_style(cv.PlotStyle(marks=True))
+    _sym102on = [it.opts.get("symbol") for it in _sp102.view3d._items
+                 if getattr(it, "opts", None) and it.opts.get("symbol")]
+    check("重新打开标记开关，3D 点标记恢复", _sym102on.count("s") >= 2,
+          str(_sym102on))
+    _sp102.set_style(cv.PlotStyle(marks=False))
+
+    # 老入口仍按 10 列读回（脚本兼容入口不受影响）
     _p3d102 = cv.Plot3DDialog([_g102], _rows102)
-    check("老 3D 对话框仍读回标记列",
+    check("老 3D 对话框仍读回标记与线型列",
           _p3d102.result_rows()[0]["mark"] == "s"
-          and _p3d102.table.columnCount() == 9,
+          and _p3d102.table.columnCount() == len(cv.P3_COLUMNS),
           str(_p3d102.result_rows()[0]))
 
     # 3D 入口不再单列菜单项：2D / 3D 状态下的右键菜单里都没有
@@ -7719,21 +7751,23 @@ try:
           any("转为二维曲线" in t for t in _acts3d)
           and any(t == i18n.tr("sub.view3d") for t in _acts3d), str(_acts3d))
 
-    # 对话框里的 2D/3D 单选：默认跟随当前状态，与标签页双向同步
+    # 对话框里的 2D/3D 单选：默认跟随当前状态，且是切换设置面的唯一入口
     _sp102._back_to_2d()
     _dlg2d = cv.CurveConfigDialog(_sp102, _w102)
     check("在 2D 时打开对话框，模式默认 2D",
-          _dlg2d.rb_2d.isChecked() and not _dlg2d.want_3d(), "")
-    _dlg2d.tabs.setCurrentIndex(1)
-    check("切到 3D 标签页，模式跟着变 3D", _dlg2d.want_3d(), "")
+          _dlg2d.rb_2d.isChecked() and not _dlg2d.want_3d()
+          and _dlg2d.pages.currentIndex() == 0, "")
+    _dlg2d.rb_3d.setChecked(True)
+    check("选 3D 才会切到 3D 设置面",
+          _dlg2d.want_3d() and _dlg2d.pages.currentIndex() == 1, "")
     _dlg2d.rb_2d.setChecked(True)
-    check("选回 2D，标签页也跟着回到第 1 页",
-          _dlg2d.tabs.currentIndex() == 0 and not _dlg2d.want_3d(), "")
+    check("选回 2D，设置面也回到第 1 张",
+          _dlg2d.pages.currentIndex() == 0 and not _dlg2d.want_3d(), "")
     _dlg2d.reject()
     _sp102._apply_3d_config([_rows102[0]], switch=True)
     _dlg3d = cv.CurveConfigDialog(_sp102, _w102)
     check("在 3D 时打开对话框，模式默认 3D",
-          _dlg3d.want_3d() and _dlg3d.tabs.currentIndex() == 1, "")
+          _dlg3d.want_3d() and _dlg3d.pages.currentIndex() == 1, "")
     _dlg3d.reject()
     _sp102._back_to_2d()
     app.processEvents()
