@@ -185,8 +185,8 @@ check("文件区无「载入所选」按钮", "载入所选" not in texts, str(t
 check("工作区有一键折叠按钮", win.btn_fold.text() in ("全部折叠", "全部展开"), win.btn_fold.text())
 mb = win.menuBar()
 menu_titles = [a.text() for a in mb.actions()]
-check("菜单栏在窗口最顶部：文件 / 绘图样式 / 导出图片 / 视图 / 帮助",
-      menu_titles == ["文件", "绘图样式", "导出图片", "视图", "帮助"], str(menu_titles))
+check("菜单栏在窗口最顶部：文件 / 绘图样式 / 导出图片 / 视图 / 关于",
+      menu_titles == ["文件", "绘图样式", "导出图片", "视图", "关于"], str(menu_titles))
 check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       not any(k in "".join(menu_titles) for k in ("对数", "新建绘图区", "自动缩放")),
       str(menu_titles))
@@ -217,8 +217,8 @@ check("绘图区无 全选/全不选/反选/清空",
       not any(t in ("全选", "全不选", "反选", "清空") for t in area_btns), str(area_btns))
 check("绘图区无「作用于」下拉", not hasattr(win.area(), "scope"))
 check("绘图区无绘图样式按钮", "绘图样式…" not in area_btns, str(area_btns))
-check("布局按钮是有下拉的文字「调整栏数」",
-      win.area().btn_layout.text() == "调整栏数"
+check("布局按钮是有下拉的文字「调整格数」",
+      win.area().btn_layout.text() == "调整格数"
       and win.area().btn_layout.menu() is not None,
       repr(win.area().btn_layout.text()))
 check("绘图区保留自动缩放（图标按钮，说明在 tooltip）",
@@ -1915,19 +1915,19 @@ try:
           f"{r18['integ']} vs {exp_integ}")
     check("AB 平均间隔 = 0.1 s（内部仍算，只是不再上表）",
           abs(r18["dt"] - 0.1) < 1e-6, str(r18["dt"]))
-    check("未设真值时均方根误差为空（表里显示 —）", r18["rmse"] is None,
+    check("未设参考值时均方根误差为空（表里显示 —）", r18["rmse"] is None,
           str(r18["rmse"]))
-    # 真值按曲线分别设定
+    # 参考值按曲线分别设定
     a18.truth_modes = {s_alt.key: ("const", 175.0)}
     r18c = next(r for r in a18._ab_rows() if r["name"] == "Alt")
     exp_rmse = float(np.sqrt(np.mean((exp_y - 175.0) ** 2)))
-    check("手动常量为真值：RMSE 正确",
+    check("手动常量为参考值：RMSE 正确",
           abs(r18c["rmse"] - exp_rmse) < 1e-6,
           f"{r18c['rmse']:.6f} vs {exp_rmse:.6f}")
-    check("只有设了真值的那条曲线有 RMSE，其余为 —",
+    check("只有设了参考值的那条曲线有 RMSE，其余为 —",
           next(r for r in a18._ab_rows() if r["name"] == "Roll")["rmse"] is None, "")
     a18.truth_modes[s_roll.key] = ("col", "Roll")
-    check("另一条曲线可独立设真值（自己对自己 RMSE=0）",
+    check("另一条曲线可独立设参考值（自己对自己 RMSE=0）",
           next(r for r in a18._ab_rows()
                if r["name"] == "Roll")["rmse"] == 0.0, "")
     check("前一条的设定没有被覆盖",
@@ -1937,22 +1937,22 @@ try:
     exp_rmse_e = float(np.sqrt(np.mean((exp_y - band_win) ** 2)))
     a18.truth_modes[s_alt.key] = ("col", "Band")
     r18e = next(r for r in a18._ab_rows() if r["name"] == "Alt")
-    check("选另一列作真值：RMSE = 与那列的均方根差",
+    check("选另一列作参考值：RMSE = 与那列的均方根差",
           abs(r18e["rmse"] - exp_rmse_e) < 1e-6,
           f"{r18e['rmse']:.6f} vs {exp_rmse_e:.6f}")
-    # 真值对话框：逐曲线一行、可过滤、读回各自的设定
+    # 参考值对话框：逐曲线一行、可过滤、读回各自的设定
     tdlg = cv.TruthDialog(a18.ab_curve_list(), a18.filter_columns(), a18.truth_modes)
-    check("真值对话框按曲线一行",
+    check("参考值对话框按曲线一行",
           tdlg.table.rowCount() == len(a18.ab_curve_list()),
           str(tdlg.table.rowCount()))
-    check("真值对话框读回逐曲线设定",
+    check("参考值对话框读回逐曲线设定",
           tdlg.modes().get(s_alt.key) == ("col", "Band")
           and tdlg.modes().get(s_roll.key) == ("col", "Roll"),
           str(tdlg.modes()))
     row_of = {tdlg.table.item(r, 0).data(Qt.UserRole): r
               for r in range(tdlg.table.rowCount())}
     tdlg.edit.setText("alt")
-    check("真值对话框可按曲线过滤",
+    check("参考值对话框可按曲线过滤",
           tdlg.table.isRowHidden(row_of[s_roll.key])
           and not tdlg.table.isRowHidden(row_of[s_alt.key]), "")
     a18.truth_modes = {}
@@ -2893,7 +2893,7 @@ try:
     w27b.close()
     w27b.deleteLater()
 
-    # --- 选列对话框：筛选/真值都改成"关键字 + 滚动列表" ---
+    # --- 选列对话框：筛选/参考值都改成"关键字 + 滚动列表" ---
     fd27 = cv.FilterDialog(["Alt", "Mach"], [cv.FilterRule("Mach", "gt", 0.5)])
     picker = fd27.table.cellWidget(0, 1)
     check("筛选对话框的列是按钮+选列窗口（不是下拉）",
@@ -2908,7 +2908,7 @@ try:
     check("清空关键字恢复全部候选", dlg27.listw.count() == 3, str(dlg27.listw.count()))
     td27 = cv.TruthDialog([("g/1", "Alt")], ["Alt", "Mach"], {})
     combo27 = td27.table.cellWidget(0, 1)
-    check("真值对话框有可搜索的选列入口",
+    check("参考值对话框有可搜索的选列入口",
           any("搜索" in combo27.itemText(i) for i in range(combo27.count())),
           str([combo27.itemText(i) for i in range(combo27.count())]))
     # --- 主频/积分 2 位小数 ---
@@ -3019,16 +3019,16 @@ try:
     check("版本号是语义化的三段式",
           re.fullmatch(r"\d+\.\d+\.\d+", cv.APP_VERSION) is not None,
           cv.APP_VERSION)
-    check("帮助菜单里有「关于 应用名」",
-          "关于 " + cv.APP_NAME in [a.text() for a in
-                                    next(m.menu() for m in w28.menuBar().actions()
-                                         if m.text() == "帮助").actions()],
-          str([a.text() for a in next(m.menu() for m in w28.menuBar().actions()
-                                      if m.text() == "帮助").actions()]))
+    check("菜单栏直接有「关于」入口",
+          any(a.text() == "关于" for a in w28.menuBar().actions()),
+          str([a.text() for a in w28.menuBar().actions()]))
+    check("关于页是内嵌 HTML 功能介绍",
+          "数据导入" in cv.cvabout.about_html()
+          and cv.APP_VERSION in cv.cvabout.about_html(), "")
     check("应用图标已设置（矢量绘制，非空）", not w28.windowIcon().isNull(), "")
-    check("菜单栏在最顶部（含帮助菜单）",
+    check("菜单栏在最顶部（含关于）",
           [m.text() for m in w28.menuBar().actions()]
-          == ["文件", "绘图样式", "导出图片", "视图", "帮助"],
+          == ["文件", "绘图样式", "导出图片", "视图", "关于"],
           str([m.text() for m in w28.menuBar().actions()]))
 
     # ---- 界面主题：预设表、切换、持久化、调色板重映射 ------------------
@@ -6427,7 +6427,7 @@ check("频谱提示列出多种输出",
 check("频谱提示写明A-B区间裁剪",
       "A-B" in _tip89.zh and "A-B" in _tip89.en, "")
 
-# 10：布局(capLabel)/调整栏数·书签·时间点(chipMuted) 用 FG，与下拉菜单同色。
+# 10：布局(capLabel)/调整格数·书签·时间点(chipMuted) 用 FG，与下拉菜单同色。
 # qss() 返回的是已 format 的十六进制，直接比色值：应等于 FG 而非更淡的 FG_MUTED。
 _qss89 = cvtheme.qss()
 _cap89 = re.search(r"QLabel#capLabel \{ color: ([^;]+);", _qss89)
@@ -7923,16 +7923,27 @@ finally:
     shutil.rmtree(_root104, ignore_errors=True)
     app.processEvents()
 
-print("\n105. AB 面板按钮宽度不受头部挤压")
+print("\n105. AB 面板按钮尺寸随文字自适应")
 _w105 = cv.MainWindow()
-_w105.show()
-app.processEvents()
 for _n105 in ("btn_truth", "btn_export_stats"):
     _b105 = getattr(_w105, _n105)
-    check(f"{_n105} 宽度按 sizeHint 分配，文本不被裁",
-          _b105.sizePolicy().horizontalPolicy() == cv.QSizePolicy.Fixed
-          and _b105.width() >= _b105.sizeHint().width(),
-          f"w={_b105.width()} hint={_b105.sizeHint().width()}")
+    _fm105 = _b105.fontMetrics()
+    _textw105 = _fm105.horizontalAdvance(_b105.text())
+    check(f"{_n105} 最小宽度容得下文字与内边距",
+          _b105.minimumWidth() >= _textw105 + 14
+          and _b105.sizePolicy().horizontalPolicy() == cv.QSizePolicy.Fixed,
+          f"min={_b105.minimumWidth()} text={_textw105}")
+    check(f"{_n105} 高度留了字体余量",
+          _b105.height() >= _fm105.height() + 6,
+          f"h={_b105.height()} fm={_fm105.height()}")
+    # 调大字号后 sizeHint 跟着变，说明尺寸不写死，文字不会被裁
+    _f105 = _b105.font()
+    _f105.setPointSize(_f105.pointSize() + 6)
+    _b105.setFont(_f105)
+    _fm105b = _b105.fontMetrics()
+    check(f"{_n105} 大字号下 sizeHint 宽度跟着长",
+          _b105.sizeHint().width() > _fm105b.horizontalAdvance(_b105.text()),
+          f"hint={_b105.sizeHint().width()} text={_fm105b.horizontalAdvance(_b105.text())}")
 _w105.close()
 _w105.deleteLater()
 app.processEvents()

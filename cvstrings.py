@@ -35,12 +35,12 @@ _RAW: dict[str, tuple[str, str]] = {
     # ===== 菜单栏（P1） =====
     "menu.file": ("文件", "File"),
     "menu.file.import": ("导入数据…", "Import data…"),
-    "menu.file.save_proj": ("保存绘图设置…", "Save plot setup…"),
+    "menu.file.save_proj": ("保存绘图…", "Save plot…"),
     "tip.file.save_proj": (
         "把当前的文件列表、子图布局、数据范围、A-B 区间、颜色线型等存成一个工程",
         "Save file list, layout, ranges, A-B interval, colors and line styles "
         "to a project file"),
-    "menu.file.load_proj": ("载入绘图设置…", "Load plot setup…"),
+    "menu.file.load_proj": ("载入绘图…", "Load plot…"),
     "tip.file.load_proj": ("打开工程文件：自动载入数据并还原绘图",
                            "Open a project file: auto-load data and restore the plot"),
     "menu.file.derived": ("自定义数据…", "Custom data…"),
@@ -69,8 +69,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "tip.view.bottom": ("显示/隐藏底部统计面板，快捷键 F10", "Toggle bottom panel (F10)"),
     "menu.view.theme": ("界面主题", "Theme"),
     "menu.view.lang": ("语言", "Language"),
-    "menu.help": ("帮助", "Help"),
-    "menu.help.about": ("关于 {name}", "About {name}"),
+    "menu.about": ("关于", "About"),
 
     # ---- P2 公共按钮：_ok_cancel 一套覆盖全部对话框，改这里就等于改 17 处。
     "btn.ok": ("确定", "OK"),
@@ -233,7 +232,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "err.addevent.bad_time": ("时刻需要是数字。", "Time must be a number."),
     "err.addevent.finite": ("时刻需要是有限数值。", "Time must be a finite number."),
 
-    # ---- P2-5 比较运算符（FilterRule.OPS 的显示名，筛选/真值/派生列共用一个）
+    # ---- P2-5 比较运算符（FilterRule.OPS 的显示名，筛选/参考值/派生列共用一个）
     "op.eq": ("等于", "Equal"),
     "op.ne": ("不等于", "Not equal"),
     "op.gt": ("大于", "Greater than"),
@@ -268,7 +267,7 @@ _RAW: dict[str, tuple[str, str]] = {
     # ---- P2-5 TruthDialog
     "dlg.truth.window": ("参考值设置（用于 RMSE）", "Reference values (for RMSE)"),
     "dlg.truth.tip": (
-        "每条曲线单独设真值；不设的曲线，均方根误差显示「—」。"
+        "每条曲线单独设参考值；不设的曲线，均方根误差显示「—」。"
         "常量与所选列都按 A-B 区间内的同一批行对齐。",
         "Each curve has its own reference; unset curves show '—' for RMSE. "
         "Constants and selected columns align to the same A-B rows."),
@@ -280,7 +279,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "dlg.truth.mode_const": ("手动输入常量", "Enter constant"),
     "dlg.truth.mode_pick": ("选数据列（可搜索）…", "Select data column (searchable)…"),
     "dlg.truth.mode_col": ("列：{val}", "Column: {val}"),
-    "dlg.truth.pick_title": ("选择真值来源列", "Select reference column"),
+    "dlg.truth.pick_title": ("选择参考值来源列", "Select reference column"),
 
     # ---- P2-5 SpectrumDialog
     "dlg.spec.window": ("频谱分析设置", "Spectrum settings"),
@@ -569,7 +568,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "area.times": ("×", "×"),
     "area.rows_tip": ("子图行数", "Subplot rows"),
     "area.cols_tip": ("子图列数", "Subplot columns"),
-    "area.grid": ("调整栏数", "Adjust grid"),
+    "area.grid": ("调整格数", "Adjust grid"),
     "area.grid_tip": (
         "自定义布局：每行/每列的格数可以不同\n拖子图右上角的 ⠿ 还能交换位置",
         "Custom layout: rows and columns can have different cell counts\n"
@@ -621,11 +620,11 @@ _RAW: dict[str, tuple[str, str]] = {
     "sub.xz": ("XZ 平面", "XZ plane"),
     "sub.yz": ("YZ 平面", "YZ plane"),
     "sub.reset_view": ("复位视角", "Reset view"),
-    "sub.to_2d": ("转为二维曲线（保留 X/Y 轴）", "Convert to 2D (keep X/Y axes)"),
+    "sub.to_2d": ("转为二维曲线", "Convert to 2D"),
     "sub.display": ("显示方式", "Display mode"),
     "sub.raw": ("原始值", "Raw values"),
     "sub.norm": ("归一化 0-1", "Normalize 0-1"),
-    "sub.stack": ("堆叠显示（各曲线错开）", "Stacked (offset curves)"),
+    "sub.stack": ("堆叠显示", "Stacked"),
     "sub.noautoy": ("取消自动缩放纵轴范围", "Don't auto-fit Y range"),
     "tip.sub.noautoy": ("勾上后，横向缩放/框选不再自动把纵轴对到可见数据；"
                         "手动缩放的纵轴保持不动",
@@ -633,15 +632,14 @@ _RAW: dict[str, tuple[str, str]] = {
                         "axis to the visible data; your manual y zoom is kept"),
     "sub.extremes": ("峰谷值", "Peak / valley"),
     "sub.annotation": ("添加文字标注…", "Add text annotation…"),
-    "sub.arrow": ("添加箭头（拖动画布绘制）", "Add arrow (drag on canvas)"),
+    "sub.arrow": ("添加箭头", "Add arrow"),
     "hint.arrow.draw": ("在画布上按住左键拖动绘制箭头；画完可拖两端调整，Esc 取消",
                         "Drag on the canvas to draw an arrow; drag either end to "
                         "adjust it later. Esc cancels"),
     "sub.titles": ("更改标题…", "Change titles…"),
     "sub.clear": ("清空本子图", "Clear this subplot"),
     "sub.copy": ("复制子图到剪贴板", "Copy subplot to clipboard"),
-    "sub.copy_new": ("复制到新绘图区（放大观察）",
-                     "Copy to new plot area (zoom in)"),
+    "sub.copy_new": ("复制到新绘图区", "Copy to new plot area"),
     "sub.export": ("导出子图…", "Export subplot…"),
     # ===== 绘图区/子图的提示、对话框与频谱（P3-2b）=====
     "dlg.layout.title": ("自定义布局", "Custom layout"),
@@ -728,11 +726,11 @@ _RAW.update({
     "main.status.redone": ("已重做", "Redone"),
     "main.recover.title": ("恢复上次会话", "Restore last session"),
     "main.recover.text": (
-        "检测到上次没有正常退出，要恢复当时的绘图设置吗？\n（{files} 个数据文件，{areas} 个绘图区）",
-        "The last session did not exit normally. Restore its plot setup?\n({files} data files, {areas} plot areas)"),
+        "检测到上次没有正常退出，要恢复当时的绘图吗？\n（{files} 个数据文件，{areas} 个绘图区）",
+        "The last session did not exit normally. Restore its plot?\n({files} data files, {areas} plot areas)"),
     "main.close.title": ("关闭 {name}", "Close {name}"),
-    "main.close.unsaved": ("当前绘图设置还没保存，要先保存吗？",
-                           "Current plot setup is unsaved. Save it first?"),
+    "main.close.unsaved": ("当前绘图还没保存，要先保存吗？",
+                           "Current plot is unsaved. Save it first?"),
     "main.path.title": ("工作目录", "Working directory"),
     "main.path.enter": ("输入目录后回车", "Type a directory and press Enter"),
     "main.path.parent": ("上一级目录", "Parent directory"),
@@ -764,11 +762,6 @@ _RAW.update({
     "lang.zh": ("中文", "Chinese"), "lang.en": ("English", "English"),
     "status.lang.zh": ("界面语言：中文", "Interface language: Chinese"),
     "status.lang.en": ("Interface language: English", "Interface language: English"),
-    "about.body": ("PySide6 + pyqtgraph 实现；CSV / 文本 / Excel 导入，多子图对比、"
-                   "A-B 游标统计、频谱、3D 正交投影、时间点与书签标记。",
-                   "Built with PySide6 + pyqtgraph; CSV/text/Excel import, multi-subplot "
-                   "comparison, A-B cursor stats, spectra, 3D orthographic projection, "
-                   "time points and bookmark markers."),
     "hint.theme": ("界面主题：{name}", "Theme: {name}"),
     "ab.title": ("A-B 区间统计", "A-B interval statistics"),
     "btn.truth": ("参考值…", "Reference…"),
@@ -782,7 +775,7 @@ _RAW.update({
                 "A = {a}    B = {b}    span {span}    {n} curves"),
     "ab.hint": ("开启绘图区头部的「A-B 分析」后，这里给出区间统计",
                 "Enable 'A-B analysis' in the plot header to see interval stats here"),
-    "ab.truth_count": ("{n}/{total} 条设了真值", "{n}/{total} curves have references"),
+    "ab.truth_count": ("{n}/{total} 条设了参考值", "{n}/{total} curves have references"),
     "ab.plot_first": ("先画曲线、打开 A-B 分析，再设参考值",
                       "Plot curves and enable A-B analysis before setting references"),
     "area.rename": ("重命名本绘图区…", "Rename this plot area…"),
@@ -905,18 +898,18 @@ _RAW.update({
 })
 _RAW.update({
     "proj.no_data": ("还没有数据可存", "No data to save"),
-    "proj.save_title": ("保存绘图设置", "Save plot setup"),
+    "proj.save_title": ("保存绘图", "Save plot"),
     "proj.filter": ("曲线工程 (*.json);;所有文件 (*)", "Curve project (*.json);;All files (*)"),
     "proj.save_failed": ("保存失败：{exc}", "Save failed: {exc}"),
-    "proj.saved": ("绘图设置已保存：{name}", "Plot setup saved: {name}"),
-    "proj.load_title": ("载入绘图设置", "Load plot setup"),
+    "proj.saved": ("绘图已保存：{name}", "Plot saved: {name}"),
+    "proj.load_title": ("载入绘图", "Load plot"),
     "proj.load_failed": ("载入失败：{exc}", "Load failed: {exc}"),
     "proj.relocate_prompt": ("数据文件已移动，请选择新的数据目录",
                              "Data files have moved; choose the new data directory"),
     "proj.relocated_n": ("已重新定位 {n} 个数据文件", "Relocated {n} data files"),
     "proj.data_missing": ("工程文件里记的数据文件都不在了",
                           "Data files recorded in the project are all missing"),
-    "proj.loaded": ("已载入绘图设置：{name}", "Plot setup loaded: {name}"),
+    "proj.loaded": ("已载入绘图：{name}", "Plot loaded: {name}"),
 })
 _RAW.update({
     "tree.cleared": ("工作区已清空", "Workspace cleared"),
@@ -994,6 +987,14 @@ _RAW.update({
 _RAW.update({
     "err.xlsx.no_sheets": ("没有可写的工作表", "No sheets to write"),
 })
+_RAW.update({
+    # 关于窗口的内嵌 HTML 功能介绍：整篇随语言切换，占位符由 cvabout 注入
+    "about.html": (
+        '<h2 style="color:#3a8ee6;margin:2px 0 0 0;">{name} <span style="color:#888;font-size:13px;">v{version}</span></h2>\n<p style="color:#888;margin:2px 0 10px 0;">多通道曲线查看与分析工具</p>\n\n<div style="{card}"><h3 style="{h}">数据导入</h3>\n<p style="{p}">CSV / TXT / TSV / DAT / Excel（xlsx），支持多选与拖拽载入；自动识别时间列，\n也可指定序号或任意列作横轴。文件以「数据组」形式归入工作区，勾选列名即画到当前子图。</p></div>\n\n<div style="{card}"><h3 style="{h}">绘图与布局</h3>\n<p style="{p}">多个绘图区、每区多子图；「调整格数」可自定义每行/每列格数，拖子图右上角把手交换位置。\n曲线支持二维与三维两种画法，三维用自绘正交投影，不依赖 OpenGL。</p></div>\n\n<div style="{card}"><h3 style="{h}">曲线与坐标</h3>\n<p style="{p}">「更改曲线」逐行指定数据组、X/Y/Z 列、图例名、颜色、线型与数据点标记；\n三维页可为每条曲线单独指定 Z 轴。支持独立 Y 轴、原始值 / 归一化 / 堆叠显示、对数 Y 轴，\n网格线、刻度、字体与轴标题均可在「绘图样式」中调整。</p></div>\n\n<div style="{card}"><h3 style="{h}">分析与统计</h3>\n<p style="{p}">「A-B 分析」用双游标框出区间，逐曲线给出峰值、起止、跨度、点数等统计；\n可为每条曲线设置参考值（常量或某一数据列）计算 RMSE。「频谱」按 Welch 分段做谱，\n可选窗函数与幅值 / 功率 / 功率谱密度 / dB 输出。「筛选」按列条件整区跨数据源过滤。</p></div>\n\n<div style="{card}"><h3 style="{h}">标注与工具</h3>\n<p style="{p}">时间点支持按时刻或条件定位，各子图同步竖线；区间书签保存常用 A-B 区间。\n文字标注与箭头可在画布上直接拖动调整；「峰谷值」一键标出每条曲线的极值。</p></div>\n\n<div style="{card}"><h3 style="{h}">导出与设置</h3>\n<p style="{p}">导出 2 倍分辨率 PNG、SVG / PDF 矢量图，或复制绘图区到剪贴板；数据、统计报告可导出为文件。\n「保存绘图 / 载入绘图」把文件列表、布局、范围与曲线设置存成工程。界面支持中英双语与多套主题。</p></div>\n\n<p style="color:#888;margin:10px 0 0 0;">基于 PySide6 + pyqtgraph 构建</p>',
+        '<h2 style="color:#3a8ee6;margin:2px 0 0 0;">{name} <span style="color:#888;font-size:13px;">v{version}</span></h2>\n<p style="color:#888;margin:2px 0 10px 0;">Multi-channel curve viewer and analysis tool</p>\n\n<div style="{card}"><h3 style="{h}">Data import</h3>\n<p style="{p}">CSV / TXT / TSV / DAT / Excel (xlsx), multi-select and drag-and-drop. The time column\nis detected automatically; you can also use the row index or any column as X. Files enter the\nworkspace as data groups — check a column to plot it in the current subplot.</p></div>\n\n<div style="{card}"><h3 style="{h}">Plots and layout</h3>\n<p style="{p}">Multiple plot areas, each with multiple subplots. "Adjust grid" sets a custom number\nof cells per row / column, and the handle at a subplot\'s top-right corner swaps positions.\nCurves can be drawn in 2D or 3D; 3D uses an in-house orthographic projection and needs no OpenGL.</p></div>\n\n<div style="{card}"><h3 style="{h}">Curves and axes</h3>\n<p style="{p}">"Change curves" sets each row\'s data group, X/Y/Z columns, legend, color, line style\nand markers; the 3D page gives every curve its own Z column. Independent Y axes, raw / normalized /\nstacked display and a logarithmic Y axis are supported. Grid, ticks, fonts and axis titles are\nconfigured in "Plot style".</p></div>\n\n<div style="{card}"><h3 style="{h}">Analysis and statistics</h3>\n<p style="{p}">"A-B analysis" marks an interval with two cursors and reports peak, endpoints, span\nand point count per curve. Set a reference value (a constant or a data column) per curve for RMSE.\n"Spectrum" runs Welch-based analysis with selectable windows and amplitude / power / PSD / dB output.\n"Filter" applies column conditions area-wide across data sources.</p></div>\n\n<div style="{card}"><h3 style="{h}">Annotations and tools</h3>\n<p style="{p}">Time points can be located by moment or condition and show synchronized vertical lines\nin every subplot. Bookmarks save frequently used A-B intervals. Text labels and arrows are draggable\non the canvas, and "Peak / valley" marks extrema in one click.</p></div>\n\n<div style="{card}"><h3 style="{h}">Export and settings</h3>\n<p style="{p}">Export 2x PNG, SVG / PDF vector images, or copy the plot area to the clipboard; data and\nstatistics can be saved to files. "Save plot / Load plot" stores the file list, layout, ranges and\ncurve setup in a project. The interface supports Chinese and English with several themes.</p></div>\n\n<p style="color:#888;margin:10px 0 0 0;">Built with PySide6 + pyqtgraph</p>',
+    ),
+})
+
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}
 
 LANGS = ("zh", "en")

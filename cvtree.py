@@ -108,8 +108,8 @@ class TreeControllerMixin:
                 sp.hidden_keys &= alive
                 sp.indep_keys &= alive          # 失效曲线的独立轴标记一并清掉
                 sp.refresh()
-            # 真值模式按 area 存，键是曲线 key；失效 key 不清理会让底栏
-            # 「N 条设了真值」分子 > 分母（与 apply_curve_config 的对照清理一致）
+            # 参考值模式按 area 存，键是曲线 key；失效 key 不清理会让底栏
+            # 「N 条设了参考值」分子 > 分母（与 apply_curve_config 的对照清理一致）
             for key in [k for k in a.truth_modes if k not in alive]:
                 a.truth_modes.pop(key, None)
         self._rebuild_tree()
@@ -129,7 +129,7 @@ class TreeControllerMixin:
         self._hl_key = None
         for a in self.areas():
             a.set_groups([])
-            a.truth_modes.clear()               # 清空工作区时真值/独立轴状态一并归零
+            a.truth_modes.clear()               # 清空工作区时参考值/独立轴状态一并归零
             for sp in a.subplots:
                 sp.visible.clear()
                 sp.hidden_keys.clear()

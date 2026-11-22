@@ -1,7 +1,7 @@
 """PingPlot — 基于 pyqtgraph 的通用曲线查看器（源码文件名沿用 curveview.py）。
 
 单文件应用：读 CSV/文本/Excel → 左栏勾列 → 多子图对比；支持 A/B 游标区间统计、
-频谱、3D 折线（自绘正交投影，不依赖 OpenGL）、筛选/真值、工程保存与图片导出。
+频谱、3D 折线（自绘正交投影，不依赖 OpenGL）、筛选/参考值、工程保存与图片导出。
 
 时间列有三种：日期列、epoch 秒/毫秒、以及"时分秒+毫秒"打包整数（如
 55246050 = 05:52:46.050），统一换算成北京时间显示。
@@ -111,6 +111,8 @@ from PySide6.QtWidgets import (  # noqa: F401
 # （历史写法），保留原名导出。
 from PySide6.QtWidgets import QCheckBox, QWidgetAction  # noqa: F401
 
+import cvabout
+import cvstrings
 import cvtheme
 from cvmodel import PlotStyle  # noqa: F401  自测按 cv.PlotStyle 建样式
 # cvmodel 第四刀：数据层（Series/Group、横轴解析、时间换算、A/B 列、标记常量）
@@ -1172,24 +1174,14 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             m_lang.addAction(act)
             self._lang_acts[key] = act
 
-        m_help = _menu("menu.help")
-        act_about = _act("menu.help.about", name=APP_NAME)
+        act_about = QAction(self)
+        i18n.set_text(act_about, "menu.about")
         act_about.triggered.connect(self._show_about)
-        m_help.addAction(act_about)
+        self.menuBar().addAction(act_about)
 
     def _show_about(self) -> None:
-        """关于框：版本号取自 APP_VERSION，与 exe 属性、安装包同源。"""
-        box = QMessageBox(self)
-        box.setWindowTitle(i18n.tr("menu.help.about", name=APP_NAME))
-        box.setIconPixmap(_app_icon().pixmap(64, 64))
-        box.setTextFormat(Qt.RichText)
-        box.setText(
-            f"<b style='font-size:15px'>{APP_NAME}</b> "
-            f"<span style='color:#888'>v{APP_VERSION}</span><br><br>"
-            f"<span style='color:#888'>{i18n.tr('about.body')}</span>")
-        box.setStandardButtons(QMessageBox.Ok)
-        box.button(QMessageBox.Ok).setText(i18n.tr("btn.close"))
-        box.exec()
+        """打开功能介绍窗口（内嵌 HTML，版本取自 APP_VERSION）。"""
+        cvabout.show_about(self)
 
     def set_theme(self, name: str) -> None:
         """切换界面主题：立即生效、写进偏好文件，下次启动沿用。"""
@@ -1274,17 +1266,23 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.ab_info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         head.addWidget(self.ab_info, 1)
 
-        # 均方根误差需要真值，而且**每条曲线各设各的**：点开一张表逐条选
+        # 均方根误差需要参考值，而且**每条曲线各设各的**：点开一张表逐条选
         self.truth_info = QLabel("")
         self.truth_info.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         head.addWidget(self.truth_info)
         self.btn_truth = QPushButton()
         i18n.set_text(self.btn_truth, "btn.truth")
         self.btn_truth.setObjectName("flatBtn")
-        self.btn_truth.setFixedHeight(24)
+        # 高度按字体度量留余量（默认 28px）：字号大时文字上下不被裁
+        _fm0 = self.btn_truth.fontMetrics()
+        self.btn_truth.setFixedHeight(max(24, _fm0.height() + 8))
         # 头部空间紧时 QPushButton 会被压到画不下文字；Fixed 策略让布局
         # 始终按 sizeHint 给它宽度，中英文文案都不会被裁掉。
         self.btn_truth.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        # 两种语言里取更长的那句做最小宽度：切语言后也不会裁字
+        _fm = self.btn_truth.fontMetrics()
+        self.btn_truth.setMinimumWidth(
+            max(_fm.horizontalAdvance(t) for t in cvstrings.TEXT["btn.truth"]) + 26)
         i18n.set_text(self.btn_truth, "tip.truth.button", slot="tooltip")
         self.btn_truth.clicked.connect(self._open_truth_dialog)
         head.addWidget(self.btn_truth)
@@ -1292,8 +1290,14 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.btn_export_stats = QPushButton()
         i18n.set_text(self.btn_export_stats, "btn.export_stats")
         self.btn_export_stats.setObjectName("flatBtn")
-        self.btn_export_stats.setFixedHeight(24)
+        # 高度按字体度量留余量（默认 28px）：字号大时文字上下不被裁
+        _fm0 = self.btn_export_stats.fontMetrics()
+        self.btn_export_stats.setFixedHeight(max(24, _fm0.height() + 8))
         self.btn_export_stats.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        _fm = self.btn_export_stats.fontMetrics()
+        self.btn_export_stats.setMinimumWidth(
+            max(_fm.horizontalAdvance(t)
+                for t in cvstrings.TEXT["btn.export_stats"]) + 26)
         i18n.set_text(self.btn_export_stats, "tip.export_stats", slot="tooltip")
         self.btn_export_stats.clicked.connect(lambda: self.export_ab_stats())
         head.addWidget(self.btn_export_stats)
@@ -1351,7 +1355,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 self._bottom_sync = False
 
     def _sync_truth_ui(self, area) -> None:
-        """底栏「真值…」按钮的提示：当前有几条曲线设了真值。"""
+        """底栏「参考值…」按钮的提示：当前有几条曲线设了参考值。"""
         if not hasattr(self, "truth_info"):
             return
         if area is None:
@@ -1362,7 +1366,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.truth_info.setText(i18n.tr("ab.truth_count", n=n, total=total) if total else "")
 
     def _open_truth_dialog(self) -> None:
-        """每条曲线各自的真值。"""
+        """每条曲线各自的参考值。"""
         a = self.area()
         if a is None:
             return
@@ -1876,7 +1880,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     sp.hidden_keys &= {s.key for g in self._groups for s in g.series}
             self._rebuild_tree()
             self._refresh_files()
-            self._sync_truth_ui(self.area())         # 新列可以当选真值
+            self._sync_truth_ui(self.area())         # 新列可以当选参考值
             QTimer.singleShot(0, self._autoscale_active)
             n = sum(len(s) for g in self._groups for s in g.series)
             self._mark_dirty()
@@ -1890,7 +1894,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     # -- 工作区树 ------------------------------------------------------
     # -- 每份数据的统一横轴 --------------------------------------------
     # -- 打开 / 导出 ----------------------------------------------------
-    # -- 工程：保存 / 载入绘图设置 --------------------------------------
+    # -- 工程：保存 / 载入绘图 ------------------------------------------
     def reload_group(self, g: Group | None) -> None:
         """重新读同一文件：保留颜色/线型、可见曲线、派生/处理定义。"""
         if g is None or not os.path.exists(g.path):

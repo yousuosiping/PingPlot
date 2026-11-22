@@ -1630,7 +1630,7 @@ class SubPlot(QFrame):
 
         两条关键约定：
         - 取消显示 = 从 visible 移到 hidden_keys（还在这张表里，不是删除）；
-        - 删除 = visible / hidden_keys / indep / 真值引用全清掉。
+        - 删除 = visible / hidden_keys / indep / 参考值引用全清掉。
         颜色/线型/形状/逐条横轴都是 Series 级（全局），所以别的子图引用到
         同一条也要刷新。
         """
@@ -2113,7 +2113,7 @@ class PlotArea(QWidget):
         self.event_marks: list[dict] = []
         self.ab_on = False
         self.ab_a, self.ab_b = 0.0, 1.0
-        # 均方根误差的真值：**每条曲线各一套**（key -> ("const", 数值) /
+        # 均方根误差的参考值：**每条曲线各一套**（key -> ("const", 数值) /
         # ("col", 列名)）；没设的曲线就是 "none"，表里显示"—"
         self.truth_modes: dict[str, tuple[str, object]] = {}
         # 由别的区派生出来的（目前只有频谱）：工程里只存来源参数，载入时重建
@@ -2237,7 +2237,7 @@ class PlotArea(QWidget):
         h.addWidget(self.spin_cols)
 
         # 有下拉菜单的一律写成文字（不带下拉的小按钮才用图标）：
-        # 「调整栏数」点开是三种自定义布局，写成图标没人猜得到是干什么的。
+        # 「调整格数」点开是三种自定义布局，写成图标没人猜得到是干什么的。
         self.btn_layout = QToolButton()
         i18n.set_text(self.btn_layout, "area.grid")
         self.btn_layout.setAutoRaise(True)
@@ -2757,7 +2757,7 @@ class PlotArea(QWidget):
             else (self._groups[0] if self._groups else None)
 
     def filter_columns(self) -> list[str]:
-        """当前子图数据源的列名（筛选/真值对话框的候选）。"""
+        """当前子图数据源的列名（筛选/参考值对话框的候选）。"""
         g = self.filter_source()
         if g is not None:
             return [n for n in g.header if n]
@@ -3787,7 +3787,7 @@ class PlotArea(QWidget):
         return rows
 
     def ab_curve_list(self) -> list[tuple[str, str]]:
-        """当前区"有画出来"的曲线：(key, 显示名)，供真值对话框用。"""
+        """当前区"有画出来"的曲线：(key, 显示名)，供参考值对话框用。"""
         out: list[tuple[str, str]] = []
         seen: set[str] = set()
         for sp in self.subplots:
@@ -3807,7 +3807,7 @@ class PlotArea(QWidget):
 
     def _rmse_for(self, g: Group, key: str, mask: np.ndarray,
                   order: np.ndarray | None, y: np.ndarray) -> float | None:
-        """均方根误差：需要**这条曲线自己的**真值（常量，或同文件某一列）。"""
+        """均方根误差：需要**这条曲线自己的**参考值（常量，或同文件某一列）。"""
         mode, val = self.truth_modes.get(key, ("none", None))
         if mode == "const":
             ref = np.full(y.size, float(val))

@@ -1408,13 +1408,13 @@ class FilterDialog(QDialog):
 
 
 class TruthDialog(QDialog):
-    """每条曲线各自的真值（均方根误差的参考）。"""
+    """每条曲线各自的参考值（均方根误差的参考）。"""
 
     def __init__(self, curves: list[tuple[str, str]], columns: list[str],
                  modes: dict[str, tuple[str, object]], parent=None) -> None:
         super().__init__(parent)
         i18n.set_text(self, "dlg.truth.window", slot="window_title")
-        self.setMinimumSize(620, 420)
+        self.setMinimumSize(700, 420)
         self._columns = list(columns)
         self._rows: list[tuple[str, str, QComboBox, QDoubleSpinBox]] = []
         self._pick_prev = ""
@@ -1443,7 +1443,7 @@ class TruthDialog(QDialog):
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
         hh.setSectionResizeMode(1, QHeaderView.Fixed)
         hh.setSectionResizeMode(2, QHeaderView.Fixed)
-        hh.resizeSection(1, 190)
+        hh.resizeSection(1, 240)
         hh.resizeSection(2, 120)
         lay.addWidget(self.table, 1)
 
@@ -1529,7 +1529,7 @@ class TruthDialog(QDialog):
             self.table.setRowHidden(r, bool(key) and key not in label)
 
     def modes(self) -> dict[str, tuple[str, object]]:
-        """读回设定：没设真值的曲线不写进字典（默认就是 none）。"""
+        """读回设定：没设参考值的曲线不写进字典（默认就是 none）。"""
         out: dict[str, tuple[str, object]] = {}
         for key, _label, combo, spin in self._rows:
             kind, val = combo.currentData()
