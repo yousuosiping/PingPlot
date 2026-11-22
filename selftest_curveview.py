@@ -7678,6 +7678,14 @@ try:
           and _hdr2d102[4] == i18n.tr("cc.indep")
           and _hdr102[4] == i18n.tr("p3.z"),
           f"{_hdr2d102} / {_hdr102}")
+    _tips102 = [_dlg102.pages.widget(i).findChild(QLabel, "cc_page_tip")
+                for i in range(2)]
+    check("两个设置面的提示语都在表格下方同一位置",
+          all(_tips102) and all(
+              page.layout().itemAt(page.layout().count() - 1).widget() is tip
+              for page, tip in zip((_dlg102.pages.widget(0),
+                                    _dlg102.pages.widget(1)), _tips102)),
+          str([t.text()[:12] if t else None for t in _tips102]))
     check("打开时 3D 设置面没被算成「改过」", not _dlg102.rows_3d_changed(), "")
     _mk102 = _dlg102.d3.table.cellWidget(0, cv.P3_MARK)
     _mk102.setCurrentIndex(max(0, _mk102.findData("s")))

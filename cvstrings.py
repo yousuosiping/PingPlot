@@ -349,15 +349,15 @@ _RAW: dict[str, tuple[str, str]] = {
                     "only changing the mode switches the table below"),
     "radio.cc.2d": ("2D 曲线", "2D curves"),
     "radio.cc.3d": ("3D 曲线", "3D curves"),
-    "hint.cc.no3d": ("选了 3D 但一条 3D 曲线都没配：先在第 2 页添加一行",
+    "hint.cc.no3d": ("选了 3D 但一条 3D 曲线都没配：先在 3D 设置面添加一行",
                      "3D is selected but no 3D curve is configured; "
-                     "add a row on the 3D tab first"),
+                     "add a row on the 3D page first"),
     "tip.cc.add": ("从工作区已有数据里挑一条加到本子图",
                    "Pick a curve from the workspace to add to this subplot"),
     "dlg.cc.tip": (
         "“显示”取消勾选＝隐藏（仍在表里，可随时勾回）；“删除”才真正从本子图移除。"
         "「数据组 / 列名 / X 轴」三列点开就能改，改完整行换成那条曲线；"
-        "X 轴选「跟随子图」= 用上排那个基准横轴。"
+        "X 轴选「跟随子图」= 用子图自己的横轴。"
         "颜色/线型/标记是整条曲线的属性，别处引用到同一条也会跟着变。",
         "Unchecking 'Show' hides a curve but keeps the row; only 'Delete' "
         "removes it from this subplot. The Data group / Y / X cells are "
@@ -401,9 +401,9 @@ _RAW: dict[str, tuple[str, str]] = {
                      "Which column this curve plots (Y data)"),
     "tip.cc.row_y_span": ("{name}：{n} 点，范围 {lo} ~ {hi}",
                           "{name}: {n} points, range {lo} ~ {hi}"),
-    "tip.cc.row_x": ("这条曲线的横轴列；“跟随子图”= 用上排的基准横轴",
+    "tip.cc.row_x": ("这条曲线的横轴列；“跟随子图”= 用子图自己的横轴",
                      "This curve's X column; "
-                     "'Follow subplot' uses the base X above"),
+                     "'Follow subplot' uses the subplot's own X axis"),
     "tip.cc.row_legend": (
         "这一条在图例里显示的名字；留空＝用列名。"
         "只改图例文字，不影响导出与数据组归属",

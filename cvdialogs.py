@@ -1994,6 +1994,7 @@ class CurveConfigDialog(QDialog):
         lay.addLayout(bar)
 
         tip = QLabel(page)
+        tip.setObjectName("cc_page_tip")
         i18n.set_text(tip, "dlg.cc.tip")
         tip.setWordWrap(True)
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
@@ -2357,12 +2358,6 @@ class Curve3DTableWidget(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(8)
 
-        tip = QLabel(self)
-        i18n.set_text(tip, "dlg.p3.tip")
-        tip.setWordWrap(True)
-        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
-        root.addWidget(tip)
-
         self.table = QTableWidget(0, len(P3_COLUMNS), self)
         self.table.setHorizontalHeaderLabels([""] * len(P3_COLUMNS))
         for i, k in enumerate(P3_COLUMNS):
@@ -2390,6 +2385,15 @@ class Curve3DTableWidget(QWidget):
         self.count.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
         bar.addWidget(self.count)
         root.addLayout(bar)
+
+        # 提示语和 2D 那一页一样放在表格下方（原来在表格上方，两个模式
+        # 切来切去时文字会上下跳，看着不像同一个界面）
+        tip = QLabel(self)
+        tip.setObjectName("cc_page_tip")
+        i18n.set_text(tip, "dlg.p3.tip")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        root.addWidget(tip)
 
         self.entries: list[dict] = []
         for r in rows or []:
