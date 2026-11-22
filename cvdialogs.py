@@ -2371,7 +2371,7 @@ class Curve3DTableWidget(QWidget):
 
         bar = QHBoxLayout()
         add = QPushButton(self)
-        i18n.set_text(add, "btn.p3.add")
+        i18n.set_text(add, "btn.cc.add")
         add.clicked.connect(self._add_curve)
         bar.addWidget(add)
         bar.addStretch(1)
@@ -2567,7 +2567,7 @@ class Curve3DTableWidget(QWidget):
 
     def _sync_count(self) -> None:
         n = sum(1 for e in self.entries if not e["deleted"])
-        i18n.set_text(self.count, "hint.p3.count", n=n)
+        i18n.set_text(self.count, "hint.cc.count", n=n)
 
     # -- 颜色（与「更改曲线」同款色板，但不改那边的代码） ----------------
     @staticmethod
@@ -3189,7 +3189,7 @@ class StyleDialog(QDialog):
         pts = self._cur_points()
         over = pts > MARK_POINT_MAX
         if over:
-            i18n.set_text(self.mark_hint, "hint.style.mark_over",
+            i18n.set_text(self.mark_hint, "hint.marks_budget",
                           n=f"{pts:,}", max=f"{MARK_POINT_MAX:,}")
             self.mark_hint.setStyleSheet("color:#d9822b; font-size:11px;")
         else:

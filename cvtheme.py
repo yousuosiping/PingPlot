@@ -43,7 +43,7 @@ THEMES: dict[str, dict] = {
         ],
     },
     "dark": {
-        "label": "暗黑",
+        "label": "深色",
         "dark": True,
         "ui_bg": "#16181c",
         "panel_bg": "#1e2126",

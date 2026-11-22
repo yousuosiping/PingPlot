@@ -193,7 +193,7 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 _view_actions = [a.text() for a in _view_menu.actions() if a.text()]
 check("视图菜单是左栏/底栏/界面主题/语言四项（撤销/重做已移出菜单）",
-      _view_actions == ["左栏（文件 / 工作区）", "底栏（AB 区间统计）",
+      _view_actions == ["左栏（文件 / 工作区）", "底栏（A-B 区间统计）",
                         "界面主题", "语言"],
       str(_view_actions))
 check("撤销/重做不在菜单里，但作为窗口动作保留",
@@ -1187,7 +1187,7 @@ c12 = sp12.canvas
 check("子图左下角无自动缩放按钮",
       bool(c12._plot.buttonsHidden) and not c12._plot.autoBtn.isVisible())
 check("绘图区工具条有「清空」（图标按钮）",
-      hasattr(a12, "btn_clear") and "清空本区" in a12.btn_clear.toolTip())
+      hasattr(a12, "btn_clear") and "清空本绘图区" in a12.btn_clear.toolTip())
 
 a12.apply_style(cv.PlotStyle(grid="both"), targets=[sp12])
 check("双向网格：主网格线可见", c12._grid_item.isVisible(), "")
@@ -7922,6 +7922,20 @@ try:
 finally:
     shutil.rmtree(_root104, ignore_errors=True)
     app.processEvents()
+
+print("\n105. AB 面板按钮宽度不受头部挤压")
+_w105 = cv.MainWindow()
+_w105.show()
+app.processEvents()
+for _n105 in ("btn_truth", "btn_export_stats"):
+    _b105 = getattr(_w105, _n105)
+    check(f"{_n105} 宽度按 sizeHint 分配，文本不被裁",
+          _b105.sizePolicy().horizontalPolicy() == cv.QSizePolicy.Fixed
+          and _b105.width() >= _b105.sizeHint().width(),
+          f"w={_b105.width()} hint={_b105.sizeHint().width()}")
+_w105.close()
+_w105.deleteLater()
+app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

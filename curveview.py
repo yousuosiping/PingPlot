@@ -1282,6 +1282,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         i18n.set_text(self.btn_truth, "btn.truth")
         self.btn_truth.setObjectName("flatBtn")
         self.btn_truth.setFixedHeight(24)
+        # 头部空间紧时 QPushButton 会被压到画不下文字；Fixed 策略让布局
+        # 始终按 sizeHint 给它宽度，中英文文案都不会被裁掉。
+        self.btn_truth.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         i18n.set_text(self.btn_truth, "tip.truth.button", slot="tooltip")
         self.btn_truth.clicked.connect(self._open_truth_dialog)
         head.addWidget(self.btn_truth)
@@ -1290,6 +1293,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         i18n.set_text(self.btn_export_stats, "btn.export_stats")
         self.btn_export_stats.setObjectName("flatBtn")
         self.btn_export_stats.setFixedHeight(24)
+        self.btn_export_stats.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         i18n.set_text(self.btn_export_stats, "tip.export_stats", slot="tooltip")
         self.btn_export_stats.clicked.connect(lambda: self.export_ab_stats())
         head.addWidget(self.btn_export_stats)
@@ -1578,7 +1582,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             for ar in self.areas():
                 ar.apply_style(style)
         if dense:
-            self._flash(i18n.tr("hint.style.mark_over_legacy", n=f"{total:,}",
+            self._flash(i18n.tr("hint.marks_budget", n=f"{total:,}",
                                 max=f"{MARK_POINT_MAX:,}"), 9000)
             return
         self._flash(i18n.tr("style.updated", scope=i18n.tr(f"scope.{scope}")), 5000)

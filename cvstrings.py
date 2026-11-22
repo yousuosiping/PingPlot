@@ -37,7 +37,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "menu.file.import": ("导入数据…", "Import data…"),
     "menu.file.save_proj": ("保存绘图设置…", "Save plot setup…"),
     "tip.file.save_proj": (
-        "把当前的文件列表、子图布局、数据范围、AB 区间、颜色线型等存成一个工程文件",
+        "把当前的文件列表、子图布局、数据范围、A-B 区间、颜色线型等存成一个工程",
         "Save file list, layout, ranges, A-B interval, colors and line styles "
         "to a project file"),
     "menu.file.load_proj": ("载入绘图设置…", "Load plot setup…"),
@@ -65,7 +65,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "menu.view.redo": ("重做", "Redo"),
     "menu.view.side": ("左栏（文件 / 工作区）", "Left panel (Files / Workspace)"),
     "tip.view.side": ("显示/隐藏左侧面板，快捷键 F9", "Toggle left panel (F9)"),
-    "menu.view.bottom": ("底栏（AB 区间统计）", "Bottom panel (A-B statistics)"),
+    "menu.view.bottom": ("底栏（A-B 区间统计）", "Bottom panel (A-B statistics)"),
     "tip.view.bottom": ("显示/隐藏底部统计面板，快捷键 F10", "Toggle bottom panel (F10)"),
     "menu.view.theme": ("界面主题", "Theme"),
     "menu.view.lang": ("语言", "Language"),
@@ -90,8 +90,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "dlg.title.ph_auto": ("自动：{val}", "Auto: {val}"),
     "dlg.title.empty": ("（空）", "(empty)"),
     "dlg.title.tip": (
-        "留空即用括号里的自动标题（横轴是所选列名，纵轴按样式）。"
-        "填了以填的为准，导出图片时一起带上。",
+        "留空即用括号里的自动标题（横轴是所选列名，纵轴按样式）；"
+        "填写后以填写内容为准，导出图片时一起带上。",
         "Leave blank to use the automatic title in brackets; otherwise your "
         "text wins and is included in exported images."),
 
@@ -155,20 +155,6 @@ _RAW: dict[str, tuple[str, str]] = {
     "lbl.cstyle.line": ("线型", "Line style"),
     "lbl.cstyle.mark": ("数据点形状", "Marker shape"),
 
-    # ---- P2 Plot3DDialog
-    "dlg.plot3d.window": ("3D 曲线（指定 X / Y / Z 列）",
-                          "3D curve (specify X / Y / Z columns)"),
-    "lbl.plot3d.x": ("X 轴列", "X column"),
-    "lbl.plot3d.y": ("Y 轴列", "Y column"),
-    "lbl.plot3d.z": ("Z 轴列", "Z column"),
-    "dlg.plot3d.tip": (
-        "一条三维折线：X/Y/Z 各取一列，按当前筛选后的行画。"
-        "左键拖动旋转、滚轮缩放，右键可切回 2D。",
-        "A 3D line: pick X/Y/Z columns, drawn from filtered rows. "
-        "Drag to rotate, wheel to zoom, right-click to switch back to 2D."),
-    # 旧写法是 f"选择{title}"，整串查不到译文——英文态下这个按钮标题其实是中文残留。
-    # 拆成骨架 + 占位符后两头都能翻。
-    "dlg.cols.pick_axis": ("选择{what}", "Select {what}"),
 
     # ---- P2 IndepAxisDialog
     "dlg.indep.window": ("独立 Y 轴曲线", "Independent Y-axis curves"),
@@ -179,8 +165,8 @@ _RAW: dict[str, tuple[str, str]] = {
 
     # ---- P2 ExportDataDialog
     "dlg.export.window": ("导出数据", "Export data"),
-    "lbl.export.scope": ("范围", "Range"),
-    "lbl.export.range": ("区间", "Span"),
+    "lbl.export.scope": ("作用域", "Scope"),
+    "lbl.export.range": ("数据区间", "Span"),
     "dlg.export.scope_sub": ("当前子图", "Current subplot"),
     "dlg.export.scope_area": ("当前绘图区", "Current plot area"),
     "dlg.export.scope_all": ("全部绘图区", "All plot areas"),
@@ -258,13 +244,12 @@ _RAW: dict[str, tuple[str, str]] = {
     "op.notbetween": ("不介于", "Not between"),
 
     # ---- P2-5 FilterDialog
-    "dlg.filter.window": ("数据筛选（整区跨数据源，按横轴区间生效）",
-                          "Data filter (area-wide, by X range)"),
+    "dlg.filter.window": ("数据筛选", "Data filter"),
     "dlg.filter.tip": (
-        "规则在所选数据源上计算，转成横轴区间后作用于整个绘图区的所有数据源；"
-        "没有该横轴列的数据源会跳过、不筛选。",
+        "规则在所选数据源上算成横轴区间，作用于整个绘图区；"
+        "缺少该横轴列的数据源跳过。",
         "Rules are evaluated on the selected source, converted to X ranges, then "
-        "applied to all sources; sources without that X column are skipped."),
+        "applied to the whole plot area; sources without that X column are skipped."),
     "lbl.filter.source": ("筛选依据数据源：", "Filter reference source: "),
     "hdr.filter.pick": ("选", "Pick"),
     "hdr.filter.col": ("列", "Column"),
@@ -281,15 +266,15 @@ _RAW: dict[str, tuple[str, str]] = {
                           "Only between/not-between needs a second value"),
 
     # ---- P2-5 TruthDialog
-    "dlg.truth.window": ("真值设置（均方根误差的参考）", "Reference values (for RMSE)"),
+    "dlg.truth.window": ("参考值设置（用于 RMSE）", "Reference values (for RMSE)"),
     "dlg.truth.tip": (
         "每条曲线单独设真值；不设的曲线，均方根误差显示「—」。"
-        "常量与所选列都按 AB 区间内的同一批行对齐。",
+        "常量与所选列都按 A-B 区间内的同一批行对齐。",
         "Each curve has its own reference; unset curves show '—' for RMSE. "
         "Constants and selected columns align to the same A-B rows."),
     "dlg.truth.filter_ph": ("过滤曲线…", "Filter curves…"),
     "hdr.truth.curve": ("曲线", "Curve"),
-    "hdr.truth.src": ("真值来源", "Reference source"),
+    "hdr.truth.src": ("参考值来源", "Reference source"),
     "hdr.truth.const": ("常量值", "Constant"),
     "dlg.truth.mode_none": ("不设（RMSE 显示 —）", "None (RMSE shows —)"),
     "dlg.truth.mode_const": ("手动输入常量", "Enter constant"),
@@ -302,7 +287,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "lbl.spec.win": ("窗函数", "Window function"),
     "lbl.spec.detrend": ("去趋势", "Detrend"),
     "lbl.spec.output": ("输出", "Output"),
-    "lbl.spec.segments": ("分段平均段数", "Welch segments"),
+    "lbl.spec.segments": ("平均段数", "Welch segments"),
     "lbl.spec.overlap": ("分段重叠", "Segment overlap"),
     "tip.spec.segments": ("1 = 整段；>1 用 Welch 分段平均（重叠 50%）",
                           "1 = whole segment; >1 uses Welch averaging (50% overlap)"),
@@ -334,36 +319,28 @@ _RAW: dict[str, tuple[str, str]] = {
     "cc.color": ("颜色", "Color"),
     "cc.line": ("线型", "Line style"),
     "cc.mark": ("标记", "Marker"),
-    "cc.indep": ("独立Y", "Indep Y"),
+    "cc.indep": ("独立 Y", "Indep Y"),
     "cc.del": ("删除", "Delete"),
-    "lbl.cc.xbase": ("本子图横轴", "This subplot's X axis"),
-    "tip.cc.xbase_lbl": ("各行的 X 轴选「跟随子图」时用这一列",
-                         "Used when a row's X axis is set to 'Follow subplot'"),
-    "tip.cc.xbase": ("只影响 X 轴选「跟随子图」的行；逐行选了的各行各用各的",
-                     "Affects only rows set to 'Follow subplot'; "
-                     "rows with an explicit X use their own"),
     "btn.cc.add": ("＋ 添加曲线…", "+ Add curve…"),
     "lbl.cc.mode": ("显示：", "Show:"),
-    "tip.cc.mode": ("这一格画二维还是三维；换模式才会切换下面的设置表",
-                    "Whether this subplot draws in 2D or 3D; "
-                    "only changing the mode switches the table below"),
+    "tip.cc.mode": ("当前子图画 2D 还是 3D",
+                    "Whether this subplot draws in 2D or 3D"),
     "radio.cc.2d": ("2D 曲线", "2D curves"),
     "radio.cc.3d": ("3D 曲线", "3D curves"),
-    "hint.cc.no3d": ("选了 3D 但一条 3D 曲线都没配：先在 3D 设置面添加一行",
+    "hint.cc.no3d": ("已选 3D，但尚未配置任何 3D 曲线：请先在 3D 页添加一行",
                      "3D is selected but no 3D curve is configured; "
                      "add a row on the 3D page first"),
     "tip.cc.add": ("从工作区已有数据里挑一条加到本子图",
                    "Pick a curve from the workspace to add to this subplot"),
     "dlg.cc.tip": (
-        "“显示”取消勾选＝隐藏（仍在表里，可随时勾回）；“删除”才真正从本子图移除。"
-        "「数据组 / 列名 / X 轴」三列点开就能改，改完整行换成那条曲线；"
-        "X 轴选「跟随子图」= 用子图自己的横轴。"
-        "颜色/线型/标记是整条曲线的属性，别处引用到同一条也会跟着变。",
+        "“显示”取消勾选＝隐藏（仍在表里，可随时勾回）；“删除”才是从本子图移除。"
+        "「数据组 / Y 轴 / X 轴」三列点开就能改，改完整行换成那条曲线；"
+        "颜色/线型/标记属于曲线本身，别处引用同一条也会跟着变。",
         "Unchecking 'Show' hides a curve but keeps the row; only 'Delete' "
         "removes it from this subplot. The Data group / Y / X cells are "
-        "editable in place and switching them retargets the whole row; "
-        "'Follow subplot' uses the base X above. Color, line style and marker "
-        "belong to the curve itself, so other references change too."),
+        "editable in place and switching them retargets the whole row. "
+        "Color, line style and marker belong to the curve itself, "
+        "so other references change too."),
     # 英文故意用"Curve count: N"而不是"N curves"：占位符替换没有复数规则，
     # N=1 时会渲染成 "1 curves"。凡是带计数的句子都照这个办法绕开单复数。
     "hint.cc.count": ("共 {n} 条曲线", "Curve count: {n}"),
@@ -376,18 +353,12 @@ _RAW: dict[str, tuple[str, str]] = {
         "One row per 3D line: pick a data group and its X / Y / Z columns. "
         "Blank legend uses the group name; colors default per group "
         "and can be changed per row."),
-    "p3.x": ("X 轴", "X axis"),
-    "p3.y": ("Y 轴", "Y axis"),
     "p3.z": ("Z 轴", "Z axis"),
     "p3.tip.col": ("这一轴取组内哪一列", "Which column of the group this axis uses"),
     "tip.p3.row_mark": (
         "三维折线上的标记形状；选「自动」只画线、不画点",
         "Marker shape drawn on the 3D line; 'Auto' draws the line only"),
     # ---- 「更改曲线」的两张设置面（2D 表 + 3D 表共用一个窗口）
-    "tab.cc.2d": ("2D 曲线", "2D curves"),
-    "tab.cc.3d": ("3D 曲线", "3D curves"),
-    "btn.p3.add": ("＋ 添加曲线…", "+ Add curve…"),
-    "hint.p3.count": ("共 {n} 条曲线", "Curve count: {n}"),
     "dlg.p3.full_title": ("没有更多数据组", "No more data groups"),
     "dlg.p3.full": ("每个数据组都已有一行；直接改现有行即可。",
                     "Every data group already has a row; edit an existing one."),
@@ -438,7 +409,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "lbl.derived.src": ("源曲线", "Source curve"),
     "lbl.derived.method": ("处理", "Process"),
     "lbl.derived.p1": ("参数 1", "Param 1"),
-    "lbl.derived.p2": ("参数 2（带通用）", "Param 2 (generic)"),
+    "lbl.derived.p2": ("参数 2（通用）", "Param 2 (generic)"),
     "lbl.derived.new_name": ("新列名", "New column name"),
     "btn.derived.test": ("验证", "Validate"),
     "hint.derived.cols": ("可用列：{names}{dots}", "Available columns: {names}{dots}"),
@@ -479,7 +450,7 @@ _RAW: dict[str, tuple[str, str]] = {
         "larger for single-cell, smaller for multi-cell layouts"),
     "lbl.style.grid": ("网格线", "Grid lines"),
     "lbl.style.ticks": ("刻度线", "Tick marks"),
-    "lbl.style.alpha": ("网格浓度", "Grid density"),
+    "lbl.style.alpha": ("网格线深浅", "Grid opacity"),
     # 网格与刻度的"不显示"是同一句话，共用一条：改文案时不必改两处
     "choice.none": ("不显示", "Hide"),
     "grid.major": ("显示主网格线", "Show major grid"),
@@ -507,11 +478,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "chk.style.marks": ("显示数据点标记", "Show data-point markers"),
     "tip.style.marks": (
         "在每条曲线的采样点上打标记。\n"
-        "形状逐条不同，在「更改曲线」的「标记」列里改。\n"
         "当前视野超过 {n} 个点时先不画，放大后自动恢复。",
         "Draws markers on each curve's samples.\n"
-        "Shapes are per-curve; change them in the 'Marker' column of "
-        "'Change curves'.\n"
         "Skipped when the current view exceeds {n} points; "
         "zoom in and they come back."),
     "lbl.style.marksize": ("标记大小", "Marker size"),
@@ -525,11 +493,6 @@ _RAW: dict[str, tuple[str, str]] = {
     "hint.style.mark_shape": ("形状逐条在「更改曲线」的「标记」列里改",
                               "Set each shape in the 'Marker' column of "
                               "'Change curves'"),
-    "hint.style.mark_over": (
-        "当前视野约 {n} 个点，超过上限 {max}："
-        "这一屏不画标记，缩放到点数少于该值时自动恢复",
-        "About {n} points in view, over the {max} limit: markers are hidden "
-        "on this screen and return once you zoom below that count"),
 
     # ---- P3-1 基础词表：线型 / 标记形状 / A-B 列 / 横轴
     # 这几张表（LINE_STYLES、MARKER_STYLES、AB_COLUMNS）第二列都是内部值，
@@ -589,7 +552,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "exp.report.area": ("绘图区", "Plot area"),
     "exp.report.subplots": ("子图数", "Subplots"),
     "exp.report.visible": ("可见曲线", "Visible curves"),
-    "exp.report.ab": ("A/B 区间", "A-B range"),
+    "exp.report.ab": ("A-B 区间", "A-B range"),
     "exp.report.bookmarks": ("书签数", "Bookmarks"),
     "exp.report.sheet": ("汇总", "Summary"),
     "exp.report.sheet_bm": ("书签_{n}_{area}", "Bookmarks {n} {area}"),
@@ -611,19 +574,15 @@ _RAW: dict[str, tuple[str, str]] = {
         "自定义布局：每行/每列的格数可以不同\n拖子图右上角的 ⠿ 还能交换位置",
         "Custom layout: rows and columns can have different cell counts\n"
         "Drag the ⠿ handle at a subplot's top-right corner to swap positions"),
-    "area.grid.rows": ("自定义每行列数…", "Custom rows/columns…"),
-    "area.grid.cols": ("自定义每列行数…", "Custom columns/rows…"),
+    "area.grid.rows": ("自定义每行格数…", "Custom cells per row…"),
+    "area.grid.cols": ("自定义每列格数…", "Custom cells per column…"),
     "area.grid.equal": ("恢复等分网格", "Restore equal grid"),
-    "area.filter_tip": ("筛选数据（整区跨数据源，按横轴区间生效）",
-                        "Filter data (area-wide, across sources, by X range)"),
+    "area.filter_tip": ("筛选数据（整区生效）", "Filter data (area-wide)"),
     "area.spec_tip": (
-        "对当前子图的可见曲线做频谱分析，另开一个「频谱」绘图区\n"
-        "可选幅值/功率/功率谱密度/dB，支持窗函数与 Welch 分段\n"
-        "只对当前 A-B 游标区间内的数据做谱",
-        "Analyze the visible curves in a new spectrum plot area\n"
-        "Amplitude / power / PSD / dB output, with window functions and "
-        "Welch segmentation\nOnly data within the current A-B cursor range "
-        "is analyzed"),
+        "对当前子图可见曲线做频谱，另开一个「频谱」绘图区；只取 A-B 区间内的数据\n"
+        "可选幅值/功率/功率谱密度/dB，支持窗函数与 Welch 分段",
+        "Analyze visible curves in a new spectrum plot area using only the "
+        "A-B range\nAmplitude / power / PSD / dB, with windows and Welch segmentation"),
     "area.ab_tip": (
         "双线 A-B：点一下开启，再点一下关闭\n区间统计（拖动竖线，其它子图跟着走）",
         "A-B cursors: click to turn on, click again to turn off\n"
@@ -649,8 +608,8 @@ _RAW: dict[str, tuple[str, str]] = {
         "复制整个绘图区到剪贴板：2 倍分辨率位图＋SVG 矢量，可直接粘贴进 Word/WPS",
         "Copy the whole plot area to the clipboard: 2x bitmap + SVG vector, "
         "ready to paste into Word/WPS"),
-    "area.clear_tip": ("清空本区：清掉本绘图区所有子图的曲线（数据仍留在工作区）",
-                       "Clear this area: remove every curve in this plot area "
+    "area.clear_tip": ("清空本绘图区所有子图的曲线（数据仍留在工作区）",
+                       "Remove every curve in this plot area "
                        "(data stays in the workspace)"),
     "area.scale_tip": ("自动缩放：把本绘图区所有子图缩放到各自数据的范围",
                        "Auto-scale: fit every subplot in this area to its data"),
@@ -663,9 +622,6 @@ _RAW: dict[str, tuple[str, str]] = {
     "sub.yz": ("YZ 平面", "YZ plane"),
     "sub.reset_view": ("复位视角", "Reset view"),
     "sub.to_2d": ("转为二维曲线（保留 X/Y 轴）", "Convert to 2D (keep X/Y axes)"),
-    "sub.to_3d": ("3D 曲线（逐组指定 X / Y / Z 列）…",
-                  "3D curves (specify X / Y / Z columns per group)…"),
-    "sub.edit_3d": ("编辑 3D 曲线…", "Edit 3D curves…"),
     "sub.display": ("显示方式", "Display mode"),
     "sub.raw": ("原始值", "Raw values"),
     "sub.norm": ("归一化 0-1", "Normalize 0-1"),
@@ -705,8 +661,6 @@ _RAW: dict[str, tuple[str, str]] = {
     "name.subplot": ("子图 {n}", "Subplot {n}"),
     "name.area": ("绘图区 {n}", "Plot area {n}"),
     "name.event": ("时间点 {n}", "Time point {n}"),
-    "hint.pick3d.none": ("这三列没有可用数据，换 X/Y/Z 试试",
-                         "No usable data in these columns; try another X/Y/Z"),
     "tip.drop_swap": ("按住拖到另一个子图：交换位置",
                       "Drag onto another subplot to swap positions"),
     "hint.filter.none": ("还没有可筛选的数据列，先载入数据",
@@ -718,11 +672,9 @@ _RAW: dict[str, tuple[str, str]] = {
         "{src} matched {kept}/{rows} rows; other sources trimmed by X range"),
     "hint.filter.cleared": ("已清除筛选", "Filter cleared"),
     "hint.filter.tip": (
-        "整区跨数据源筛选：规则在“筛选依据数据源”上计算，转成横轴区间后"
-        "作用于本区所有数据源；没有该横轴列的数据源跳过。",
-        "Area-wide cross-source filter: rules are evaluated on the filter base "
-        "source, converted to X intervals, then applied to every source in "
-        "this area; sources without that X column are skipped."),
+        "整区跨数据源筛选：规则在依据数据源上算成横轴区间，作用于本区所有数据源。",
+        "Area-wide cross-source filter: rules on the base source become X "
+        "ranges applied to every source in this area."),
     "hint.filter.set": ("已设 {n} 个筛选条件", "Conditions set: {n}"),
     "hint.filter.source": ("依据数据源：{src}", "Base source: {src}"),
     "hint.filter.x": ("横轴：{x}", "X axis: {x}"),
@@ -744,12 +696,10 @@ _RAW: dict[str, tuple[str, str]] = {
                        "No curves in this subplot; cannot compute a spectrum"),
     "spec.already": ("这已经是频谱图，不能再做一次频谱分析",
                      "Already a spectrum — cannot analyze again"),
-    "spec.already_short": ("这已经是频谱图，不能再做频谱分析",
-                           "Already a spectrum; cannot analyze again"),
+    "spec.already_short": ("已是频谱图", "Already a spectrum"),
     "spec.need_ab": ("请先开启 A-B 区间，再对区间内数据做频谱",
                      "Turn on the A-B interval before computing a spectrum"),
-    "spec.need_ab_short": ("需先开启 A-B 区间才能做频谱",
-                           "A-B interval required for spectrum"),
+    "spec.need_ab_short": ("需先开 A-B 区间", "A-B interval required"),
     "spec.too_few": ("没有足够的数据点做频谱（每条至少 8 点）",
                      "Not enough points for a spectrum (at least 8 per curve)"),
     "spec.freq_hz": ("频率 (Hz)", "Frequency (Hz)"),
@@ -757,7 +707,6 @@ _RAW: dict[str, tuple[str, str]] = {
     "spec.freq_sample": ("频率 (1/采样)", "Frequency (1/sample)"),
     "spec.area_name": ("频谱 · {name}", "Spectrum · {name}"),
     "spec.span_ab": ("（取 A-B 区间）", " (A-B range)"),
-    "spec.span_view": ("（取当前视野区间）", " (current view range)"),
     "spec.seg_note": ("，{n} 段平均", ", segments averaged: {n}"),
     "spec.done": ("已生成 {n} 条频谱{span}{seg}，见新绘图区",
                   "Spectra generated: {n}{span}{seg}. See the new plot area."),
@@ -790,11 +739,9 @@ _RAW.update({
     "main.path.browse": ("浏览目录…", "Browse…"),
     "tree.files.title": ("文件", "Files"),
     "tree.files.tip": (
-        "点击折叠/展开文件区\n文件夹：双击进入；数据文件：双击载入（多选后按 Enter 一起载入）\n"
-        "灰色文件不能载入，只是列出来便于对照\n右键可在资源管理器中打开",
-        "Click to collapse/expand the Files section\nFolder: double-click to open; "
-        "Data file: double-click to load (select several, then Enter)\n"
-        "Grayed-out files cannot be loaded; listed for reference only\nRight-click to open in File Explorer"),
+        "点击折叠/展开文件区\n双击文件夹进入、双击数据文件载入",
+        "Click to collapse/expand the Files section\n"
+        "Double-click a folder to open it, a data file to load it"),
     "tree.size": ("大小", "Size"),
     "tree.modified": ("修改时间", "Modified"),
     "tree.files.tree_tip": (
@@ -806,7 +753,7 @@ _RAW.update({
     "tree.workspace.title": ("工作区", "Workspace"),
     "tree.workspace.tip": ("点击折叠/展开工作区", "Click to collapse/expand workspace"),
     "tree.collapse_all": ("全部折叠", "Collapse all"),
-    "tree.collapse_all.tip": ("一键折叠/展开所有文件分组", "Collapse/expand all file groups"),
+    "tree.collapse_all.tip": ("折叠/展开所有文件分组", "Collapse/expand all file groups"),
     "tree.filter.ph": ("过滤列名…", "Filter column names…"),
     "tree.tree.tip": ("勾选 → 画到当前子图；双击列名高亮；右键组名可移除文件",
                       "Check → plot to current subplot; double-click column to highlight; "
@@ -818,26 +765,26 @@ _RAW.update({
     "status.lang.zh": ("界面语言：中文", "Interface language: Chinese"),
     "status.lang.en": ("Interface language: English", "Interface language: English"),
     "about.body": ("PySide6 + pyqtgraph 实现；CSV / 文本 / Excel 导入，多子图对比、"
-                   "AB 游标统计、频谱、3D 正交投影、时间点与书签标记。",
+                   "A-B 游标统计、频谱、3D 正交投影、时间点与书签标记。",
                    "Built with PySide6 + pyqtgraph; CSV/text/Excel import, multi-subplot "
                    "comparison, A-B cursor stats, spectra, 3D orthographic projection, "
                    "time points and bookmark markers."),
     "hint.theme": ("界面主题：{name}", "Theme: {name}"),
-    "ab.title": ("AB 区间统计", "A-B interval statistics"),
-    "btn.truth": ("真值…", "Reference…"),
-    "tip.truth.button": ("为每条曲线分别设定 RMSE（均方根误差）的参考真值：\n"
+    "ab.title": ("A-B 区间统计", "A-B interval statistics"),
+    "btn.truth": ("参考值…", "Reference…"),
+    "tip.truth.button": ("为每条曲线分别设定 RMSE（均方根误差）的参考值：\n"
                          "不设 / 手动输入常量 / 选数据里的某一列",
                          "Set an RMSE reference per curve:\nnone / manual constant / select a data column"),
     "btn.export_stats": ("导出统计", "Export stats"),
-    "tip.export_stats": ("把当前 AB 统计表导出为 CSV（可用 Excel 打开）",
+    "tip.export_stats": ("把当前 A-B 统计表导出为 CSV（可用 Excel 打开）",
                          "Export the A-B stats table to CSV (openable in Excel)"),
     "ab.info": ("A = {a}    B = {b}    间隔 {span}    {n} 条曲线",
                 "A = {a}    B = {b}    span {span}    {n} curves"),
-    "ab.hint": ("开启绘图区头部的「AB 分析」后，这里给出区间统计",
-                "Enable 'AB analysis' in the plot header to see interval stats here"),
+    "ab.hint": ("开启绘图区头部的「A-B 分析」后，这里给出区间统计",
+                "Enable 'A-B analysis' in the plot header to see interval stats here"),
     "ab.truth_count": ("{n}/{total} 条设了真值", "{n}/{total} curves have references"),
-    "ab.plot_first": ("先画曲线、打开 AB 分析，再设真值",
-                      "Plot curves and enable AB analysis before setting references"),
+    "ab.plot_first": ("先画曲线、打开 A-B 分析，再设参考值",
+                      "Plot curves and enable A-B analysis before setting references"),
     "area.rename": ("重命名本绘图区…", "Rename this plot area…"),
     "area.zoom_suffix": (" 放大", " zoomed"),
     "area.copied": ("已复制到新绘图区：{name}", "Copied to new plot area: {name}"),
@@ -845,9 +792,6 @@ _RAW.update({
     "area.rename_title": ("重命名绘图区", "Rename plot area"),
     "area.name_prompt": ("名称：", "Name: "),
     "style.updated": ("样式已更新（{scope}）", "Style updated ({scope})"),
-    "scope.sub": ("当前子图", "Current subplot"),
-    "scope.area": ("整个绘图区", "Entire plot area"),
-    "scope.all": ("所有绘图区", "All plot areas"),
 })
 _RAW.update({
     # ===== P3-3：文件区 / 载入 / 重载 / 自定义数据 / CLI =====
@@ -923,9 +867,6 @@ _RAW.update({
 })
 _RAW.update({
     "area.close_short": ("关闭本绘图区", "Close this plot area"),
-    "hint.style.mark_over_legacy": (
-        "当前视野约 {n} 个点，超过标记上限 {max}，这一屏先不画标记（放大后自动恢复）",
-        "About {n} points in view, over the {max} marker limit; markers are hidden this view (return on zoom-in)"),
 })
 _RAW.update({
     "expr.empty": ("表达式为空", "Expression is empty"),
@@ -953,8 +894,8 @@ _RAW.update({
 })
 _RAW.update({
     "plot.stacked_norm": ("归一化（堆叠）", "Normalized (stacked)"),
-    "hint.marks_budget": ("当前视野约 {n} 个点，超过标记上限 {max}，已暂时隐藏数据点标记（放大后自动恢复）",
-                          "About {n} points in view, over the {max} marker limit; data-point markers are temporarily hidden (return on zoom-in)"),
+    "hint.marks_budget": ("当前视野约 {n} 个点，超过上限 {max}：这一屏不画标记，放大后自动恢复",
+                          "About {n} points in view, over the {max} limit: markers are hidden this screen and return when you zoom in"),
     "dlg.annotation.edit": ("编辑文字标注", "Edit text annotation"),
     "btn.annotation": ("标注", "Annotation"),
 })
@@ -1014,8 +955,8 @@ _RAW.update({
     "exp.report.filter": ("Excel 工作簿 (*.xlsx)", "Excel workbook (*.xlsx)"),
     "exp.report.failed": ("导出报告失败：{exc}", "Export report failed: {exc}"),
     "exp.report.saved": ("统计报告已导出：{name}", "Statistics report exported: {name}"),
-    "exp.ab.none": ("当前没有可导出的 AB 统计（先打开 AB 分析）",
-                    "No A-B stats to export (enable AB analysis first)"),
+    "exp.ab.none": ("当前没有可导出的 A-B 统计（先打开 A-B 分析）",
+                    "No A-B stats to export (enable A-B analysis first)"),
     "exp.ab.dialog": ("导出统计结果", "Export statistics"),
     "exp.ab.saved": ("统计已导出：{name}", "Statistics exported: {name}"),
     "exp.ab.failed": ("导出失败：{exc}", "Export failed: {exc}"),
@@ -1047,8 +988,8 @@ _RAW.update({
     "exp.vector_saved": ("已导出 {name}（{fmt} 矢量，{w}×{h}）",
                          "Exported {name} ({fmt} vector, {w}×{h})"),
     "exp.vector_note": ("＋SVG 矢量", "+ SVG vector"),
-    "exp.clipboard": ("已复制到剪贴板（2 倍位图{note}），可粘贴到 Word",
-                      "Copied to clipboard (2x bitmap{note}); paste into Word"),
+    "exp.clipboard": ("已复制到剪贴板（2 倍位图{note}），可粘贴到 Word/WPS",
+                      "Copied to clipboard (2x bitmap{note}); paste into Word/WPS"),
 })
 _RAW.update({
     "err.xlsx.no_sheets": ("没有可写的工作表", "No sheets to write"),
