@@ -617,6 +617,15 @@ class PlotCanvas(pg.PlotWidget):
             item.setVisible(False)
             self.addItem(item, ignoreBounds=True)
 
+        # 游标自己的时间块：贴在竖线顶端，显示当前横轴值（时间/数值）。
+        # 和 A-B、时间点的"轴下时刻块"是两回事——那两块属于各自的功能，
+        # 不该被游标的「时间块」开关连坐关掉。
+        self._time_chip = pg.TextItem(
+            "", anchor=(0.5, 1.0), fill=_alpha_brush(AXIS_CHIP_BG, 245))
+        self._time_chip.setZValue(30)
+        self._time_chip.setVisible(False)
+        self.addItem(self._time_chip, ignoreBounds=True)
+
         # 图例（画在图内，不进 UI 控件）。一条也显示——名字统一放这里，
         # 纵轴标题就不再随变量名长短变宽（那会让并排的子图宽度参差不齐）。
         # 半透明白底 + 可拖动：图例挡曲线时直接拖走，比去改布局快。
@@ -1203,6 +1212,11 @@ class PlotCanvas(pg.PlotWidget):
         for lab in self._hover_labels.values():
             if hasattr(lab, "_last_html"):
                 delattr(lab, "_last_html")
+        # 游标时间块：底色跟着主题走，缓存也要清（否则字色停在旧主题）
+        if getattr(self, "_time_chip", None) is not None:
+            self._time_chip.fill = _alpha_brush(AXIS_CHIP_BG, 245)
+            if hasattr(self._time_chip, "_last_html"):
+                delattr(self._time_chip, "_last_html")
         # 时间点竖线的名字框、读数框与时刻块
         size = max(7, self.eff_font_pt() - 1)
         for entry in self._event_items:
@@ -2849,19 +2863,30 @@ class PlotCanvas(pg.PlotWidget):
         label.setPos(p.x() + 9, rect.top() + 3)
 
     def apply_cursor_config(self) -> None:
-        """把全局游标显示效果应用到本画布（时间块可见性 + 读数/竖线即时刷新）。"""
-        show_tb = bool(CURSOR_CONFIG.get("timeblock", True))
+        """把全局游标显示效果应用到本画布。
+
+        「时间块」只控制游标自己的时间块（竖线顶端那块）；A-B 与时间点的
+        轴下时刻块属于各自的功能，保持显示——早先把三者绑在同一个开关上，
+        关游标时间块会把 A/B 和时间点的时刻块一起关掉，方向正好反了。
+        """
+        if not bool(CURSOR_CONFIG.get("timeblock", True)):
+            self._time_chip.setVisible(False)
+        # A-B / 时间点的轴下块不受游标开关影响
         for t in getattr(self, "_ab_axis_texts", []):
-            t.setVisible(show_tb)
+            t.setVisible(True)
         for entry in self._event_items:
             ax = entry.get("axis")
             if ax is not None:
-                ax.setVisible(show_tb)
+                ax.setVisible(True)
         if not bool(CURSOR_CONFIG.get("readout", True)):
             for lab in self._hover_labels.values():
                 lab.setVisible(False)
         if not bool(CURSOR_CONFIG.get("vline", True)):
+            # 兄弟子图的联动参考线也是"游标竖线"，一并隐藏；否则只关了
+            # 鼠标所在那格，同区其它格的竖线还竖在那里。
             self._vline.setVisible(False)
+            self._guide.setVisible(False)
+            self._time_chip.setVisible(False)
 
     def _place_event_axis(self, entry: dict) -> None:
         """时刻块贴横轴刻度行（与 A-B 的 A 时刻块同一位置）。"""
@@ -2872,7 +2897,7 @@ class PlotCanvas(pg.PlotWidget):
         p = self._plot.vb.mapViewToScene(
             QPointF(float(entry.get("x", 0.0)), float(y0)))
         ax.setPos(p.x(), p.y() + 2)
-        ax.setVisible(bool(CURSOR_CONFIG.get("timeblock", True)))
+        ax.setVisible(True)      # 时间点功能自己的时刻块，不受游标开关影响
 
     def _place_event_columns(self) -> None:
         for entry in self._event_items:
@@ -3160,6 +3185,7 @@ class PlotCanvas(pg.PlotWidget):
             ys.append(dy)
             brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
         self._vline.setVisible(False)
+        self._time_chip.setVisible(False)
         self._markdot.setData(x=xs, y=ys, brush=brushes,
                               pen=pg.mkPen(PLOT_BG, width=1.2))
         self._markdot.setVisible(bool(xs))
@@ -3181,7 +3207,7 @@ class PlotCanvas(pg.PlotWidget):
 
     # -- 光标 ----------------------------------------------------------
     def _hide_cursor(self) -> None:
-        for item in (self._vline, self._dots):
+        for item in (self._vline, self._dots, self._time_chip):
             item.setVisible(False)
         self.clear_mark()
         for lab in getattr(self, "_hover_labels", {}).values():
@@ -3189,7 +3215,10 @@ class PlotCanvas(pg.PlotWidget):
 
     def show_guide(self, x: float | None) -> None:
         """兄弟子图的参考线；None 表示隐藏。"""
-        if x is None or not np.isfinite(x):
+        # 游标竖线整体关闭时，兄弟格的参考线也不该出现——它本质是同一条
+        # 游标线在别的格里的投影。
+        if (x is None or not np.isfinite(x)
+                or not bool(CURSOR_CONFIG.get("vline", True))):
             self._guide.setVisible(False)
             return
         self._guide.setPos(float(x))
@@ -3479,11 +3508,10 @@ class PlotCanvas(pg.PlotWidget):
         if not getattr(self, "_ab_axis_pos", None):
             return
         (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
-        show_tb = bool(CURSOR_CONFIG.get("timeblock", True))
         for t, xv in self._ab_axis_pos:
             p = self._plot.vb.mapViewToScene(QPointF(float(xv), float(y0)))
             t.setPos(p.x(), p.y() + 2)
-            t.setVisible(show_tb)
+            t.setVisible(True)   # A-B 自己的时刻块，不受游标开关影响
 
     def _clear_ab_texts(self) -> None:
         for t in getattr(self, "_ab_texts", []):
@@ -3691,7 +3719,9 @@ class PlotCanvas(pg.PlotWidget):
         # 折返的自定义横轴只标点、不画竖线（横轴不是单调量，竖线没有含义）；
         # 频谱是单调频率轴，必须画竖线，多个读数框都贴在这条线上。
         show_vline = bool(CURSOR_CONFIG.get("vline", True))
-        self._vline.setVisible((not xy_nearest or is_spectrum) and show_vline)
+        _vl_on = (not xy_nearest or is_spectrum) and show_vline
+        self._vline.setVisible(_vl_on)
+        self._sync_time_chip(xd, _vl_on)
         self._dots.setData(x=xs, y=ys, brush=brushes)
         self._dots.setVisible(bool(xs))
         self._sync_hover_labels(xd, near)
@@ -3769,3 +3799,23 @@ class PlotCanvas(pg.PlotWidget):
         for key, lab in self._hover_labels.items():
             if key not in seen:
                 lab.setVisible(False)
+
+    def _sync_time_chip(self, xd: float, vline_on: bool) -> None:
+        """游标时间块：贴在竖线顶端，显示当前横轴值。
+
+        「时间块」开关管的就是这一块——不是 A-B / 时间点轴下那些时刻块。
+        竖线不显示时它也没有依附对象，一起隐藏。
+        """
+        if not vline_on or not bool(CURSOR_CONFIG.get("timeblock", True)):
+            self._time_chip.setVisible(False)
+            return
+        (_x0, _x1), (_y0, y1) = self._plot.vb.viewRange()
+        size = max(7, self.eff_font_pt() - 1)
+        html = (f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>"
+                f"{self._ab_fmt_x(xd)}</span>")
+        # 和读数框一样缓存：数值没变就不重建 QTextDocument
+        if getattr(self._time_chip, "_last_html", None) != html:
+            self._time_chip.setHtml(html)
+            self._time_chip._last_html = html
+        self._time_chip.setPos(xd, y1)
+        self._time_chip.setVisible(True)

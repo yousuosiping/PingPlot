@@ -193,9 +193,9 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       str(menu_titles))
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 _view_actions = [a.text() for a in _view_menu.actions() if a.text()]
-check("视图菜单含左栏/底栏/游标效果/界面主题/语言（撤销/重做已移出）",
+check("视图菜单含左栏/底栏/界面主题/语言（游标效果已移到绘图区顶部）",
       _view_actions == ["左栏（文件 / 工作区）", "底栏（A-B 区间统计）",
-                        "游标效果", "界面主题", "语言"],
+                        "界面主题", "语言"],
       str(_view_actions))
 check("撤销/重做不在菜单里，但作为窗口动作保留",
       not any(a.text() in ("撤销", "重做") for a in _view_menu.actions())
@@ -8528,32 +8528,70 @@ try:
     _w117.resize(900, 650)
     _w117.show()
     app.processEvents()
-    # 菜单项齐全
-    check("视图菜单有游标效果动作（竖线/读数/时间块/范围）",
-          all(k in getattr(_w117, "_cursor_acts", {})
-              for k in ("vline", "readout", "timeblock"))
-          and "all" in getattr(_w117, "_cursor_scope_acts", {})
-          and "sub" in getattr(_w117, "_cursor_scope_acts", {}), "")
+    _a117 = _w117.area()
+    if _a117 is None or not _a117.subplots:
+        _w117.add_area()
+        app.processEvents()
+        _a117 = _w117.area()
+    _a117.set_layout(2, 1, confirm=False)
+    app.processEvents()
+    # 入口在绘图区顶部工具条（不在主窗口视图菜单）
+    check("绘图区顶部有「游标」菜单（竖线/读数/时间块/范围）",
+          hasattr(_a117, "btn_cursor")
+          and all(k in getattr(_a117, "_cursor_acts", {})
+                  for k in ("vline", "readout", "timeblock"))
+          and "all" in getattr(_a117, "_cursor_scope_acts", {})
+          and "sub" in getattr(_a117, "_cursor_scope_acts", {}), "")
+    check("主窗口视图菜单不再重复放游标项",
+          not hasattr(_w117, "_cursor_acts"), "")
     # 每个选项文本都绑了词表 key（切语言时能同步，不再停在英文）
     _cursor_bind_map = {
         "vline": "cursor.vline", "readout": "cursor.readout",
         "timeblock": "cursor.timeblock",
     }
     check("游标开关文本绑定词表（切语言同步）",
-          all(i18n.text_of(_w117._cursor_acts[k]) == key
+          all(i18n.text_of(_a117._cursor_acts[k]) == key
               for k, key in _cursor_bind_map.items())
-          and i18n.text_of(_w117._cursor_scope_acts["all"]) == "cursor.scope.all"
-          and i18n.text_of(_w117._cursor_scope_acts["sub"]) == "cursor.scope.sub",
-          str([i18n.text_of(a) for a in _w117._cursor_acts.values()]))
-    # 关掉竖线后画布游标线不显示
+          and i18n.text_of(_a117._cursor_scope_acts["all"]) == "cursor.scope.all"
+          and i18n.text_of(_a117._cursor_scope_acts["sub"]) == "cursor.scope.sub",
+          str([i18n.text_of(a) for a in _a117._cursor_acts.values()]))
+    # 关竖线：本格 _vline 与兄弟格联动参考线 _guide 都要隐藏
     _w117.set_cursor_effect("vline", False)
     check("配置写入全局", cvc.cursor_cfg()["vline"] is False, str(cvc.cursor_cfg()))
-    _a117 = _w117.area()
-    if _a117 and _a117.subplots:
-        _can117 = _a117.subplots[0].canvas
-        _can117._vline.setVisible(True)
-        _can117.apply_cursor_config()
-        check("关竖线后画布竖线隐藏", not _can117._vline.isVisible(), "")
+    _c0 = _a117.subplots[0].canvas
+    _c1 = _a117.subplots[1].canvas
+    _c0._vline.setVisible(True)
+    _c1.show_guide(3.0)
+    _c0.apply_cursor_config()
+    _c1.apply_cursor_config()
+    check("关竖线后本格竖线与兄弟格参考线都隐藏",
+          not _c0._vline.isVisible() and not _c1._guide.isVisible(),
+          f"vline={_c0._vline.isVisible()} guide={_c1._guide.isVisible()}")
+    _w117.set_cursor_effect("vline", True)
+    check("勾选状态同步回绘图区菜单", _a117._cursor_acts["vline"].isChecked(), "")
+
+    # 时间块：只控游标自己的块；A-B / 时间点的轴下时刻块不受影响
+    _c0._time_chip.setVisible(False)
+    _c0._sync_time_chip(5.0, True)
+    check("竖线显示时出现游标时间块", _c0._time_chip.isVisible(), "")
+
+    class _FakeChip:                 # 鸭子类型的"轴下时刻块"
+        def __init__(self):
+            self.vis = False
+
+        def setVisible(self, v):
+            self.vis = bool(v)
+
+    _fake_ab = _FakeChip()
+    _c0._ab_axis_texts.append(_fake_ab)
+    _w117.set_cursor_effect("timeblock", False)
+    _c0.apply_cursor_config()
+    check("关时间块：游标块隐藏、A-B 时刻块仍显示",
+          not _c0._time_chip.isVisible() and _fake_ab.vis,
+          f"chip={_c0._time_chip.isVisible()} ab={_fake_ab.vis}")
+    _c0._ab_axis_texts.remove(_fake_ab)
+    _w117.set_cursor_effect("timeblock", True)
+
     # 范围=当前子图
     _w117.set_cursor_effect("scope", "sub")
     check("作用范围可切到当前子图", cvc.cursor_cfg()["scope"] == "sub", "")
@@ -8673,6 +8711,68 @@ try:
 finally:
     _w119._dirty = False
     _w119.hide()
+    app.processEvents()
+
+# ---------------------------------------------------------------- 120. 主题切换：3D 在场与主题名语言
+print("\n=== 120. 切主题：3D 在场不漏刷 / 主题名随语言 ===")
+_w120 = cv.MainWindow()
+_w120.resize(1000, 700)
+_w120.show()
+app.processEvents()
+_orig_theme120 = cv.cvtheme.current()
+try:
+    _t120 = np.arange(30, dtype=float)
+    _g120 = cv.Group(uid="u120", path=os.path.abspath("theme120.csv"),
+                     short="t", tag="t", rows=30, header=["t", "a", "b"],
+                     num=[_t120, np.sin(_t120), np.cos(_t120)],
+                     x_any=[(0, "t")], x_idx=0, x_kind="value", x_col="t")
+    cv.build_series(_g120)
+    _w120._groups = [_g120]
+    _a120 = _w120.area()
+    if _a120 is None or not _a120.subplots:
+        _w120.add_area()
+        app.processEvents()
+        _a120 = _w120.area()
+    _a120.set_groups([_g120])
+    app.processEvents()
+    _sp120 = _a120.subplots[0]
+    _sp120._apply_3d_config(
+        [cv.Curve3DRow(group=_g120.path, x="t", y="a", z="b")])
+    app.processEvents()
+    # 3D 在场时切主题：以前 _remap_palette_colors 按 3 元组解包会抛异常，
+    # 把后面的 refresh_theme 整个跳过——表现就是绘图区背景停在上一套主题。
+    _bad120 = []
+    for _th in ("dark", "light", "dark", "light"):
+        _w120.set_theme(_th)
+        app.processEvents()
+        _want = cv.cvtheme.tokens(_th)["PLOT_BG"]
+        if _sp120.canvas.backgroundBrush().color().name() != _want:
+            _bad120.append((_th, "2d"))
+        if (_sp120.view3d is not None
+                and _sp120.view3d.backgroundBrush().color().name() != _want):
+            _bad120.append((_th, "3d"))
+    check("有 3D 视图时切主题，2D/3D 背景都跟随", not _bad120, str(_bad120))
+
+    # 主题名走词表：英文界面不出现"深色/午夜蓝"
+    _zh120 = [a.text() for a in _w120._theme_acts.values()]
+    i18n.set_lang("en")
+    i18n.retranslate_keys(_w120)
+    _en120 = [a.text() for a in _w120._theme_acts.values()]
+    i18n.set_lang("zh")
+    i18n.retranslate_keys(_w120)
+    check("主题名中文", _zh120[:2] == ["浅色", "深色"], str(_zh120))
+    check("主题名英文", _en120[:2] == ["Light", "Dark"], str(_en120))
+    check("主题名无残留未翻译 key",
+          not any(t.startswith("theme.") for t in _zh120 + _en120),
+          str(_zh120 + _en120))
+finally:
+    try:
+        _w120.set_theme(_orig_theme120
+                        if _orig_theme120 in cv.cvtheme.theme_names() else "light")
+    except Exception:
+        pass
+    _w120._dirty = False
+    _w120.hide()
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

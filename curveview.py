@@ -310,7 +310,12 @@ def _remap_palette_colors(win, old: list[str], new: list[str]) -> None:
                     cmap[key] = conv(val)
             view = sp.view3d
             if view is not None:
-                view._curves = [(n, conv(c), pts) for n, c, pts in view._curves]
+                # 3D 的每条曲线是 (label, color, P, mark, lstyle)：只有第 1 位是
+                # 颜色，其余原样保留。早先按 (n, c, pts) 三元组解包，一旦有 3D 页
+                # 就抛 ValueError，把后面的 refresh_theme() 整个跳过——表现就是
+                # "切主题后绘图区背景改不过来"。
+                view._curves = [(cur[0], conv(cur[1])) + tuple(cur[2:])
+                                for cur in view._curves]
 
 
 def apply_theme(name: str, app: QApplication | None = None,
@@ -348,7 +353,12 @@ def apply_theme(name: str, app: QApplication | None = None,
     pg.setConfigOption("background", PLOT_BG)
     pg.setConfigOption("foreground", PLOT_FG)
     if win is not None:
-        _remap_palette_colors(win, old_palette, PALETTE)
+        try:
+            _remap_palette_colors(win, old_palette, PALETTE)
+        except Exception:
+            # 曲线配色换算失败只影响颜色，不该连累主题本身：背景、坐标轴、
+            # 图例照样要刷新，否则用户会看到"面板变了、绘图区没变"的半截效果。
+            pass
         win.refresh_theme()
     return THEME_NAME
 
@@ -1158,39 +1168,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         m_view.addAction(self.act_bottom)
         self.addAction(self.act_bottom)
 
-        # 游标效果：竖线/读数/时间块开关 + 作用范围（当前子图/所有子图）
-        m_view.addSeparator()
-        m_cursor = QMenu("", self)
-        i18n.set_text(m_cursor, "menu.view.cursor", slot="title")
-        m_view.addMenu(m_cursor)
-        self._cursor_acts: dict[str, QAction] = {}
-        for key, label_key in (("vline", "cursor.vline"),
-                               ("readout", "cursor.readout"),
-                               ("timeblock", "cursor.timeblock")):
-            act = QAction("", self)
-            i18n.set_text(act, label_key)
-            act.setCheckable(True)
-            act.setChecked(bool(cvc.cursor_cfg().get(key, True)))
-            act.triggered.connect(
-                lambda _c=False, k=key, a=act: self.set_cursor_effect(k, a.isChecked()))
-            m_cursor.addAction(act)
-            self._cursor_acts[key] = act
-        m_cursor.addSeparator()
-        _scope_grp = QActionGroup(self)
-        _scope_grp.setExclusive(True)
-        self._cursor_scope_acts: dict[str, QAction] = {}
-        _cur_scope = str(cvc.cursor_cfg().get("scope", "all"))
-        for key, label_key in (("all", "cursor.scope.all"),
-                               ("sub", "cursor.scope.sub")):
-            act = QAction("", self)
-            i18n.set_text(act, label_key)
-            act.setCheckable(True)
-            act.setChecked(key == _cur_scope)
-            act.triggered.connect(
-                lambda _c=False, k=key: self.set_cursor_effect("scope", k))
-            _scope_grp.addAction(act)
-            m_cursor.addAction(act)
-            self._cursor_scope_acts[key] = act
+        # 游标显示效果已移到绘图区顶部工具条（「游标」按钮）——它调的是
+        # 单个绘图区的显示，够不着主窗口这一层。
 
         # 界面主题：互斥勾选，选完立即生效并写进偏好文件（下次启动沿用）
         m_view.addSeparator()
@@ -1201,7 +1180,14 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._theme_group = QActionGroup(self)
         self._theme_group.setExclusive(True)
         for key in cvtheme.theme_names():
-            act = QAction(cvtheme.theme_label(key), self)
+            act = QAction("", self)
+            # 主题名走词表：英文界面下不出现"深色/午夜蓝"这种中文标签。
+            # 新主题若还没加词条，退回 cvtheme 里的 label，不至于显示 key。
+            _lk = f"theme.{key}"
+            if i18n.tr(_lk) == _lk:
+                act.setText(cvtheme.theme_label(key))
+            else:
+                i18n.set_text(act, _lk)
             act.setCheckable(True)
             act.setChecked(key == THEME_NAME)
             act.triggered.connect(lambda _c=False, k=key: self.set_theme(k))
@@ -1241,7 +1227,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         act = self._theme_acts.get(key)
         if act is not None:
             act.setChecked(True)
-        self._hint.setText(i18n.tr("hint.theme", name=cvtheme.theme_label(key)))
+        self._hint.setText(i18n.tr(
+            "hint.theme",
+            name=(i18n.tr(f"theme.{key}")
+                  if i18n.tr(f"theme.{key}") != f"theme.{key}"
+                  else cvtheme.theme_label(key))))
 
     def set_language(self, lang: str) -> None:
         """切换界面语言：即时生效（重译当前窗口），写进偏好下次沿用。
@@ -1313,12 +1303,14 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 canvas = getattr(sp, "canvas", None)
                 if canvas is not None and hasattr(canvas, "apply_cursor_config"):
                     canvas.apply_cursor_config()
+            # 每个绘图区顶部各有一份「游标」菜单，勾选状态要全部跟上
+            acts = getattr(area, "_cursor_acts", {})
+            if key in acts:
+                acts[key].setChecked(bool(value))
+            if key == "scope":
+                for k, act in getattr(area, "_cursor_scope_acts", {}).items():
+                    act.setChecked(k == str(value))
         save_settings(cursor=dict(cvc.cursor_cfg()))
-        if key in getattr(self, "_cursor_acts", {}):
-            self._cursor_acts[key].setChecked(bool(value))
-        if key == "scope":
-            for k, act in getattr(self, "_cursor_scope_acts", {}).items():
-                act.setChecked(k == str(value))
 
     def refresh_theme(self) -> None:
         """把当前主题刷到窗口里所有常驻控件（画布、图标、文件树）。"""

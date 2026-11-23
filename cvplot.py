@@ -17,7 +17,7 @@ from dataclasses import fields, replace
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QSize, QTimer, Qt, Signal
-from PySide6.QtGui import QDrag, QFont, QFontMetrics
+from PySide6.QtGui import QAction, QActionGroup, QDrag, QFont, QFontMetrics
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame,
                                QGridLayout, QHBoxLayout, QInputDialog, QLabel,
                                QMenu, QMessageBox, QPushButton, QSpinBox,
@@ -27,7 +27,8 @@ import cvi18n as i18n
 import cv3dmath
 import cvstats
 import cvtheme
-from cvcanvas import PlotCanvas, _OneStepSpinBox, cursor_cfg
+from cvcanvas import (PlotCanvas, _OneStepSpinBox, cursor_cfg,
+                      set_cursor_config)
 from cvdialogs import (AddEventDialog, BookmarkDialog, CurveConfigDialog,
                        EventDialog, FilterDialog, FilterRule,
                        SpectrumDialog, SpectrumOptions, TitleDialog,
@@ -2292,6 +2293,49 @@ class PlotArea(QWidget):
         self.btn_spec.clicked.connect(self._ask_spectrum)
         h.addWidget(self.btn_spec)
 
+        # 游标显示效果：竖线/读数/时间块开关 + 作用范围（当前/所有子图）。
+        # 放在绘图区顶部就近操作——它调的是这一个区的显示，不该藏在主窗口
+        # 的视图菜单里。勾选状态来自全局配置，多个绘图区各有一份菜单但共用
+        # 同一份设置（主窗口 set_cursor_effect 负责同步所有区的勾选）。
+        self.btn_cursor = QToolButton()
+        i18n.set_text(self.btn_cursor, "area.cursor")
+        self.btn_cursor.setAutoRaise(True)
+        self.btn_cursor.setCursor(Qt.PointingHandCursor)
+        self.btn_cursor.setFixedHeight(24)
+        self.btn_cursor.setObjectName("chipMuted")
+        self.btn_cursor.setPopupMode(QToolButton.InstantPopup)
+        i18n.set_text(self.btn_cursor, "area.cursor_tip", slot="tooltip")
+        _cmenu = QMenu(self.btn_cursor)
+        self._cursor_acts: dict[str, QAction] = {}
+        _cfg0 = cursor_cfg()
+        for _k, _lk in (("vline", "cursor.vline"),
+                        ("readout", "cursor.readout"),
+                        ("timeblock", "cursor.timeblock")):
+            _act = _cmenu.addAction("")
+            i18n.set_text(_act, _lk)
+            _act.setCheckable(True)
+            _act.setChecked(bool(_cfg0.get(_k, True)))
+            _act.triggered.connect(
+                lambda _c=False, k=_k, a=_act:
+                self._set_cursor_effect(k, a.isChecked()))
+            self._cursor_acts[_k] = _act
+        _cmenu.addSeparator()
+        _cgrp = QActionGroup(self)
+        _cgrp.setExclusive(True)
+        self._cursor_scope_acts: dict[str, QAction] = {}
+        _cur_scope0 = str(_cfg0.get("scope", "all"))
+        for _k, _lk in (("all", "cursor.scope.all"), ("sub", "cursor.scope.sub")):
+            _act = _cmenu.addAction("")
+            i18n.set_text(_act, _lk)
+            _act.setCheckable(True)
+            _act.setChecked(_k == _cur_scope0)
+            _act.triggered.connect(
+                lambda _c=False, k=_k: self._set_cursor_effect("scope", k))
+            _cgrp.addAction(_act)
+            self._cursor_scope_acts[_k] = _act
+        self.btn_cursor.setMenu(_cmenu)
+        h.addWidget(self.btn_cursor)
+
         # 游标只有 A-B 一档（单线 A 已取消）：点一下开启，再点一下关闭
         self._ab_btns: dict[str, QToolButton] = {}
         for key, glyph in (("two", "A-B"),):
@@ -2362,6 +2406,19 @@ class PlotArea(QWidget):
         h.addWidget(self.btn_scale)
 
         return bar
+
+    def _set_cursor_effect(self, key: str, value) -> None:
+        """菜单点选：交给主窗口统一生效（写偏好 + 同步所有绘图区的菜单勾选）。"""
+        win = self.window()
+        if hasattr(win, "set_cursor_effect"):
+            win.set_cursor_effect(key, value)
+            return
+        # 单独使用 PlotArea（无主窗口）时的兜底：只改全局配置并就地应用
+        set_cursor_config(**{key: value})
+        for sp in list(self.subplots) + list(getattr(self, "_parked", [])):
+            canvas = getattr(sp, "canvas", None)
+            if canvas is not None and hasattr(canvas, "apply_cursor_config"):
+                canvas.apply_cursor_config()
 
     @staticmethod
     def _icon_btn(kind: str, key: str) -> QPushButton:

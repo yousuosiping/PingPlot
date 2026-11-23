@@ -68,6 +68,11 @@ _RAW: dict[str, tuple[str, str]] = {
     "menu.view.bottom": ("底栏（A-B 区间统计）", "Bottom panel (A-B statistics)"),
     "tip.view.bottom": ("显示/隐藏底部统计面板，快捷键 F10", "Toggle bottom panel (F10)"),
     "menu.view.theme": ("界面主题", "Theme"),
+    "theme.light": ("浅色", "Light"),
+    "theme.dark": ("深色", "Dark"),
+    "theme.midnight": ("午夜蓝", "Midnight blue"),
+    "theme.warm": ("暖砂", "Warm sand"),
+    "theme.contrast": ("高对比", "High contrast"),
     "menu.view.lang": ("语言", "Language"),
     "menu.view.cursor": ("游标效果", "Cursor effects"),
     "cursor.vline": ("显示竖线", "Show vertical line"),
@@ -585,6 +590,10 @@ _RAW: dict[str, tuple[str, str]] = {
     "area.grid.rows": ("自定义每行格数…", "Custom cells per row…"),
     "area.grid.cols": ("自定义每列格数…", "Custom cells per column…"),
     "area.grid.equal": ("恢复等分网格", "Restore equal grid"),
+    "area.cursor": ("游标", "Cursor"),
+    "area.cursor_tip": (
+        "游标显示效果：竖线 / 读数 / 时间块，可选作用于当前或全部子图",
+        "Cursor display: line / readout / time block, for the current or all subplots"),
     "area.filter_tip": ("筛选数据（整区生效）", "Filter data (area-wide)"),
     "area.spec_tip": (
         "对当前子图可见曲线做频谱，另开一个「频谱」绘图区；只取 A-B 区间内的数据\n"
