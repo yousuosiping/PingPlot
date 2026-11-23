@@ -343,6 +343,8 @@ class TreeControllerMixin:
         if data and data[0] == "group":
             g = self._group_by_uid(data[1])
             menu.addAction(i18n.tr("tree.menu.reload"), lambda: self.reload_group(g))
+            menu.addAction(i18n.tr("tree.menu.apply_settings"),
+                           lambda: self.apply_settings_to_group(g))
             menu.addAction(i18n.tr("tree.menu.derived"), lambda: self.open_derived_dialog(g))
             menu.addAction(i18n.tr("tree.menu.set_x"), lambda: self._ask_group_x(data[1]))
             menu.addAction(i18n.tr("tree.menu.remove"), lambda: self.remove_group(data[1]))

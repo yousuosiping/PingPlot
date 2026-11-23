@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import cvi18n as i18n
@@ -28,7 +29,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 
 import cvconfig
 from cvdialogs import FilterRule, SpectrumOptions, _dedupe_rules
-from cvmodel import X_AUTO, Curve3DRow, PlotStyle, _MARK_KEYS
+from cvmodel import X_AUTO, X_INDEX, Curve3DRow, PlotStyle, _MARK_KEYS
 from cvui import _LS2QT
 
 if TYPE_CHECKING:      # 只在类型注解里出现，运行时不导入，避免循环依赖
@@ -500,3 +501,131 @@ class ProjectStoreMixin:
         cvconfig.remove_recovery()
         self._flash(i18n.tr("proj.loaded", name=os.path.basename(path)), 7000)
         return True
+
+    # ---- 跨数据源套用绘图设置 ----------------------------------------
+    # 需求10：当前绘图区已配好的设置，按"列序号对应"搬到另一数据源。
+    # 复用工程存取的快照/落地通道：把源区 _area_dict() 里的曲线引用
+    # ([路径, 列名]) 按列序改写到目标数据源，再交给 _apply_area_dict() 落地。
+    _AREA_SCOPE_FIELDS = {
+        "layout": ("rows", "cols", "row_counts", "col_counts", "active"),
+        "style": ("style",),
+        "analysis": ("ab", "bookmarks", "events", "truth"),
+        "filter": ("filter", "filter_source", "filter_x"),
+    }
+    _SP_STYLE_FIELDS = frozenset(
+        ("style", "title", "x_title", "y_title", "annotations", "auto_yfit"))
+
+    @staticmethod
+    def _map_settings_ref(ref, name_map: dict[str, str],
+                          src_path: str, dst_path: str):
+        """把一条 [路径, 列名] 引用改写为目标数据源的同列引用。
+
+        返回 None 表示"这条引用不属于源数据源"——保留原样（别的数据源仍画着）。
+        """
+        if not isinstance(ref, (list, tuple)) or len(ref) < 2:
+            return None
+        p, name = str(ref[0]), str(ref[1])
+        if os.path.normcase(os.path.abspath(p)) != os.path.normcase(os.path.abspath(src_path)):
+            return None
+        return [dst_path, name_map.get(name, name)]
+
+    @staticmethod
+    def _map_settings_col(name: str, name_map: dict[str, str]) -> str:
+        """横轴/筛选/3D 的列名引用：命中映射表才换，X_AUTO / 行号原样保留。"""
+        if not name:
+            return name
+        return name_map.get(name, name)
+
+    @staticmethod
+    def _merge_settings_subplots(src_list: list[dict], dst_list: list[dict],
+                                 scopes: set[str]) -> list[dict]:
+        """按作用域逐字段合并子图快照：没勾选的字段保留目标区自己的值。"""
+        out: list[dict] = []
+        for i, s in enumerate(src_list):
+            d = dst_list[i] if i < len(dst_list) else {}
+            rec: dict = {}
+            for k, v in s.items():
+                group = "style" if k in ProjectStoreMixin._SP_STYLE_FIELDS else "layout"
+                rec[k] = v if group in scopes else d.get(k, v)
+            out.append(rec)
+        return out
+
+    def apply_area_settings_to_group(self, src, src_group, dst_group,
+                                     target, target_idx: int,
+                                     pairs: list[tuple[int, str, str]],
+                                     scopes: set[str]) -> None:
+        """把 src 的绘图设置按列序号套到 target（target 展示 dst_group）。"""
+        name_map = {str(s): str(d) for _idx, s, d in pairs}
+        src_path, dst_path = os.path.abspath(src_group.path), os.path.abspath(dst_group.path)
+        sd = self._area_dict(src)          # 源区快照（含全部字段，后面按作用域筛）
+        td = self._area_dict(target)       # 目标区快照（未勾选字段从这里取）
+
+        # 先把源快照里所有曲线引用改写到目标数据源
+        refmap = lambda r: self._map_settings_ref(r, name_map, src_path, dst_path)
+        for key in ("subplots", "parked"):
+            for spd in sd.get(key) or []:
+                for f in ("visible", "hidden", "indep"):
+                    new = []
+                    for ref in spd.get(f) or []:
+                        got = refmap(ref)
+                        new.append(got if got is not None else ref)
+                    spd[f] = new
+                spd["x"] = self._map_settings_col(spd.get("x", ""), name_map)
+                spd["3d"] = [self._map_settings_col(c, name_map) for c in spd.get("3d") or []]
+                rows = []
+                for row in spd.get("3d_rows") or []:
+                    r = dict(row)
+                    rp = r.get("group", "")
+                    if os.path.normcase(os.path.abspath(str(rp))) == os.path.normcase(src_path):
+                        r["group"] = dst_path
+                        for axis in ("x", "y", "z"):
+                            col = self._map_settings_col(str(r.get(axis, "")), name_map)
+                            if not col:
+                                r = None
+                                break
+                            r[axis] = col
+                    if r is not None:
+                        rows.append(r)
+                spd["3d_rows"] = rows
+
+        # 参考值：引用 + "取某列"模式里的列名都要换
+        truth = []
+        for ref, mode in sd.get("truth") or []:
+            got = refmap(ref)
+            if got is None:
+                continue
+            m = [mode[0], mode[1]]
+            if m[0] == "col":
+                m[1] = self._map_settings_col(str(m[1]), name_map)
+            truth.append([got, m])
+        sd["truth"] = truth
+
+        # 筛选：列名 + 依据数据源 + 依据横轴
+        rules = []
+        for r in sd.get("filter") or []:
+            rr = dict(r)
+            rr["col"] = self._map_settings_col(str(rr.get("col", "")), name_map)
+            if rr["col"]:
+                rules.append(rr)
+        sd["filter"] = rules
+        fsrc = str(sd.get("filter_source") or "")
+        if fsrc and os.path.normcase(os.path.abspath(fsrc)) == os.path.normcase(src_path):
+            sd["filter_source"] = dst_path
+        sd["filter_x"] = self._map_settings_col(str(sd.get("filter_x") or ""), name_map)
+
+        # 按作用域组装最终字典：未勾选的字段用目标区自己的快照
+        ad: dict = {}
+        for group, keys in self._AREA_SCOPE_FIELDS.items():
+            for k in keys:
+                ad[k] = sd.get(k) if group in scopes else td.get(k)
+        ad["subplots"] = self._merge_settings_subplots(
+            sd.get("subplots") or [], td.get("subplots") or [], scopes)
+        ad["parked"] = self._merge_settings_subplots(
+            sd.get("parked") or [], td.get("parked") or [], scopes)
+        # 名字和派生区（频谱）不跨数据源搬运
+        ad.pop("name", None)
+        ad.pop("derived", None)
+
+        self._record_undo()
+        self._apply_area_dict(target, target_idx, ad)
+        self._mark_dirty()

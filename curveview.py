@@ -113,6 +113,7 @@ from PySide6.QtWidgets import QCheckBox, QWidgetAction  # noqa: F401
 
 import cvabout
 import cvtheme
+import cvcanvas as cvc
 from cvmodel import PlotStyle  # noqa: F401  自测按 cv.PlotStyle 建样式
 # cvmodel 第四刀：数据层（Series/Group、横轴解析、时间换算、A/B 列、标记常量）
 # 已下沉，原名 import 回来，cv.Series / cv.X_AUTO / cv.x_values 等引用保持有效。
@@ -136,7 +137,7 @@ from cvdialogs import (  # noqa: F401
     CC_MARK, CC_SHOW, CC_X, CC_Y, P3_COLUMNS, P3_COLOR, P3_DEL, P3_GROUP,
     P3_LEGEND, P3_LINE, P3_MARK, P3_SHOW, P3_X, P3_Y, P3_Z,
     SPECTRUM_DETRENDS, SPECTRUM_OUTPUTS, SPECTRUM_WINDOWS, AddCurveDialog,
-    AddEventDialog, AxisDialog, BookmarkDialog, ColumnPickerButton,
+    AddEventDialog, ApplySettingsDialog, AxisDialog, BookmarkDialog, ColumnPickerButton,
     ColumnSelectDialog, Curve3DTableWidget, CurveConfigDialog, CurveStyleDialog,
     DerivedDialog, EventDialog, ExportDataDialog, FilterDialog, FilterRule,
     FilterRuleDialog, IndepAxisDialog, Plot3DDialog, SpectrumDialog,
@@ -566,6 +567,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._vsplit.addWidget(split)
         # 底部 AB 统计面板：默认收起，开启 AB 分析时自动展开（视图菜单可关）
         self._bottom_hidden_by_user = False
+        self._last_ab_rows = None       # 底部动态提示缓存（切语言重放用）
         self.bottom_panel = self._build_bottom_panel()
         self.bottom_panel.setVisible(False)
         self._vsplit.addWidget(self.bottom_panel)
@@ -1156,6 +1158,38 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         m_view.addAction(self.act_bottom)
         self.addAction(self.act_bottom)
 
+        # 游标效果：竖线/读数/时间块开关 + 作用范围（当前子图/所有子图）
+        m_view.addSeparator()
+        m_cursor = QMenu("", self)
+        i18n.set_text(m_cursor, "menu.view.cursor", slot="title")
+        m_view.addMenu(m_cursor)
+        self._cursor_acts: dict[str, QAction] = {}
+        for key, label_key in (("vline", "cursor.vline"),
+                               ("readout", "cursor.readout"),
+                               ("timeblock", "cursor.timeblock")):
+            act = QAction(i18n.tr(label_key), self)
+            act.setCheckable(True)
+            act.setChecked(bool(cvc.cursor_cfg().get(key, True)))
+            act.triggered.connect(
+                lambda _c=False, k=key, a=act: self.set_cursor_effect(k, a.isChecked()))
+            m_cursor.addAction(act)
+            self._cursor_acts[key] = act
+        m_cursor.addSeparator()
+        _scope_grp = QActionGroup(self)
+        _scope_grp.setExclusive(True)
+        self._cursor_scope_acts: dict[str, QAction] = {}
+        _cur_scope = str(cvc.cursor_cfg().get("scope", "all"))
+        for key, label_key in (("all", "cursor.scope.all"),
+                               ("sub", "cursor.scope.sub")):
+            act = QAction(i18n.tr(label_key), self)
+            act.setCheckable(True)
+            act.setChecked(key == _cur_scope)
+            act.triggered.connect(
+                lambda _c=False, k=key: self.set_cursor_effect("scope", k))
+            _scope_grp.addAction(act)
+            m_cursor.addAction(act)
+            self._cursor_scope_acts[key] = act
+
         # 界面主题：互斥勾选，选完立即生效并写进偏好文件（下次启动沿用）
         m_view.addSeparator()
         m_theme = QMenu("", self)
@@ -1240,6 +1274,49 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.setWindowTitle(APP_TITLE)
         self._hint.setText(i18n.tr("status.lang.zh" if i18n.LANG == "zh"
                                    else "status.lang.en"))
+        # 底部 A-B 面板的顶部提示是动态 setText（没绑 key），retranslate_keys
+        # 刷不到；用缓存的统计行重算一遍，参考值计数也一起重译。
+        self._retranslate_ab_panel()
+
+    def _retranslate_ab_panel(self) -> None:
+        """切语言后重算底部 A-B 面板的动态提示（ab_info / truth_info）。"""
+        if not hasattr(self, "ab_info"):
+            return
+        rows = getattr(self, "_last_ab_rows", None)
+        a = self.area()
+        if not rows or a is None or not a.ab_on:
+            self.ab_info.setText(i18n.tr("ab.hint") if rows else "")
+            self._sync_truth_ui(a)
+            return
+        try:
+            kind = rows[0]["xkind"]
+            bj = bool(rows[0].get("bj"))
+            donly = bool(rows[0].get("date_only"))
+            self.ab_info.setText(i18n.tr(
+                "ab.info",
+                a=_fmt_ab_x(a.ab_a, kind, bj, donly),
+                b=_fmt_ab_x(a.ab_b, kind, bj, donly),
+                span=_fmt_ab_span(abs(a.ab_b - a.ab_a), kind),
+                n=len(rows)))
+        except (KeyError, IndexError, TypeError):
+            pass
+        self._sync_truth_ui(a)
+
+    def set_cursor_effect(self, key: str, value) -> None:
+        """调整游标显示效果：竖线/读数/时间块/作用范围，立即生效并持久化。"""
+        cvc.set_cursor_config(**{key: value})
+        for area in self.areas():
+            all_sp = list(area.subplots) + list(getattr(area, "_parked", []))
+            for sp in all_sp:
+                canvas = getattr(sp, "canvas", None)
+                if canvas is not None and hasattr(canvas, "apply_cursor_config"):
+                    canvas.apply_cursor_config()
+        save_settings(cursor=dict(cvc.cursor_cfg()))
+        if key in getattr(self, "_cursor_acts", {}):
+            self._cursor_acts[key].setChecked(bool(value))
+        if key == "scope":
+            for k, act in getattr(self, "_cursor_scope_acts", {}).items():
+                act.setChecked(k == str(value))
 
     def refresh_theme(self) -> None:
         """把当前主题刷到窗口里所有常驻控件（画布、图标、文件树）。"""
@@ -1327,9 +1404,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             return
         a = self.area()
         if rows is None:
+            self._last_ab_rows = None
             self._hide_bottom_panel()
             return
         rows = list(rows or [])
+        # 缓存最后一次的统计行：顶部提示是动态 setText（没绑词表 key），
+        # 切语言时 retranslate_keys 刷不到它，靠这份缓存重放一遍。
+        self._last_ab_rows = rows
         self._fill_ab_table(rows)
         if rows and a is not None and a.ab_on:
             kind = rows[0]["xkind"]
@@ -1504,6 +1585,54 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._flash(i18n.tr("area.copied", name=area.area_name), 5000)
         return area
 
+    def apply_settings_to_group(self, dst_group) -> None:
+        """工作区右键入口：把当前绘图区的设置按列序号套到目标数据源。"""
+        src = self.area()
+        if src is None or dst_group is None:
+            return
+        if getattr(src, "derived", None) or src.is_spectrum_area():
+            self._flash(i18n.tr("dlg.apply.no_cols"), 5000)
+            return
+        src_group = src.data_source_of(src.active)
+        if src_group is None:
+            self._flash(i18n.tr("dlg.apply.no_cols"), 5000)
+            return
+
+        # 按列序号生成对应表：源第 i 列 → 目标第 i 列
+        dst_by_idx = {s.idx: s for s in dst_group.series}
+        pairs: list[tuple[int, str, str | None]] = []
+        for s in src_group.series:
+            d = dst_by_idx.get(s.idx)
+            pairs.append((s.idx, s.name, d.name if d is not None else None))
+        if not any(d is not None for _i, _s, d in pairs):
+            self._flash(i18n.tr("dlg.apply.no_cols"), 6000)
+            return
+
+        areas = [(i, a.area_name) for i, a in enumerate(self.areas())]
+        dlg = ApplySettingsDialog(
+            src.area_name, src_group.tag or src_group.short,
+            dst_group.tag or dst_group.short, areas, pairs, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        chosen = [(i, s, d) for i, s, d in dlg.selected_pairs()]
+        if not chosen:
+            return
+        scopes = dlg.selected_scopes()
+
+        target_idx = dlg.selected_target_index()
+        if target_idx < 0:
+            target = self.add_area(
+                (dst_group.tag or dst_group.short) + i18n.tr("area.applied_suffix"))
+            target_idx = self.tabs.indexOf(target)
+        else:
+            target = self.areas()[target_idx]
+        self.apply_area_settings_to_group(
+            src, src_group, dst_group, target, target_idx, chosen, scopes)
+        self.tabs.setCurrentWidget(target)
+        self._flash(i18n.tr("dlg.apply.done",
+                            src=src_group.tag or src_group.short,
+                            dst=dst_group.tag or dst_group.short), 6000)
+
     def _close_area(self, idx: int) -> None:
         self._record_undo()
         if self.tabs.count() <= 1:
@@ -1551,6 +1680,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         if self._tree_dirty:
             # 勾选是自己点出来的：树上的状态本来就是最新的，重建一遍等于
             # 白扔滚动位置、还会把正被回调引用的 QTreeWidgetItem 删掉。
+            return
+        if getattr(self, "_skip_tree_rebuild", 0):
+            # 布局重排（改栏数）不改变工作区树的可见/勾选内容，重建纯属浪费，
+            # 是调栏数卡顿的一大来源。_apply_layout 发 changed 时临时置位。
             return
         self._rebuild_tree()
 
@@ -2233,6 +2366,10 @@ def main(argv: list[str] | None = None) -> int:
 
     pg.setConfigOptions(antialias=True, useOpenGL=False)
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    # 游标显示效果偏好（竖线/读数/时间块/范围）
+    _saved_cursor = load_settings().get("cursor")
+    if isinstance(_saved_cursor, dict):
+        cvc.set_cursor_config(**_saved_cursor)
     # 先定主题再建窗口：图元直接用目标配色（语言已在 argparse 前设好）
     apply_theme(str(load_settings().get("theme") or cvtheme.DEFAULT_THEME), app)
     app.setWindowIcon(_app_icon())

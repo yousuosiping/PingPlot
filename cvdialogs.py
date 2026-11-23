@@ -3226,3 +3226,112 @@ class StyleDialog(QDialog):
 
     def scope_value(self) -> str:
         return self.scope.currentData()
+
+
+# ------------------------------------------------------------------ 跨数据源套用设置
+
+
+class ApplySettingsDialog(QDialog):
+    """把当前绘图区的设置按列序号套用到另一数据源。
+
+    只负责"选目标区 + 选列 + 选范围 + 展示列对应表"；真正的设置搬运在
+    MainWindow._apply_settings_to_group（cvproject）里做，对话框不碰数据。
+    """
+
+    def __init__(self, src_area: str, src_group: str, target_group: str,
+                 areas: list[tuple[int, str]],
+                 pairs: list[tuple[int, str, str | None]],
+                 parent=None) -> None:
+        super().__init__(parent)
+        i18n.set_text(self, "dlg.apply.window", slot="window_title")
+        self.setMinimumSize(520, 420)
+        self._pairs = list(pairs)
+
+        lay = QVBoxLayout(self)
+
+        lbl_src = QLabel()
+        i18n.set_text(lbl_src, "dlg.apply.src", area=src_area, group=src_group)
+        lbl_src.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(lbl_src)
+        lbl_dst = QLabel()
+        i18n.set_text(lbl_dst, "dlg.apply.target", group=target_group)
+        lbl_dst.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(lbl_dst)
+
+        row_where = QHBoxLayout()
+        lbl_where = QLabel()
+        i18n.set_text(lbl_where, "dlg.apply.where")
+        row_where.addWidget(lbl_where)
+        self.target_combo = QComboBox()
+        self.target_combo.addItem(i18n.tr("dlg.apply.new_area"), -1)
+        for idx, name in areas:
+            self.target_combo.addItem(name, idx)
+        row_where.addWidget(self.target_combo, 1)
+        lay.addLayout(row_where)
+
+        tip = QLabel()
+        i18n.set_text(tip, "dlg.apply.hint")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        lay.addWidget(tip)
+
+        self.table = QTableWidget(len(pairs), 4, self)
+        for _i, _k in enumerate(("dlg.apply.hdr_pick", "dlg.apply.hdr_idx",
+                                 "dlg.apply.hdr_src", "dlg.apply.hdr_dst")):
+            i18n.set_text(self.table, _k, slot=f"header:{_i}")
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.Fixed)
+        hh.setSectionResizeMode(1, QHeaderView.Fixed)
+        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        hh.setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.setColumnWidth(0, 56)
+        self.table.setColumnWidth(1, 48)
+        for r, (idx, src_name, dst_name) in enumerate(pairs):
+            chk = QTableWidgetItem()
+            chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            chk.setCheckState(Qt.Checked if dst_name is not None else Qt.Unchecked)
+            self.table.setItem(r, 0, chk)
+            self.table.setItem(r, 1, QTableWidgetItem(str(idx + 1)))
+            self.table.setItem(r, 2, QTableWidgetItem(src_name))
+            self.table.setItem(r, 3, QTableWidgetItem(
+                dst_name if dst_name is not None else i18n.tr("dlg.apply.none")))
+        lay.addWidget(self.table, 1)
+
+        self.scopes: dict[str, QCheckBox] = {}
+        row_scope = QHBoxLayout()
+        for key, label in (("layout", "dlg.apply.scope_layout"),
+                           ("style", "dlg.apply.scope_style"),
+                           ("analysis", "dlg.apply.scope_analysis"),
+                           ("filter", "dlg.apply.scope_filter")):
+            chk = QCheckBox()
+            i18n.set_text(chk, label)
+            chk.setChecked(True)
+            row_scope.addWidget(chk)
+            self.scopes[key] = chk
+        lay.addLayout(row_scope)
+
+        box = _ok_cancel(self, "btn.apply")
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def selected_target_index(self) -> int:
+        """-1 = 新建绘图区；>=0 = 已有绘图区的 tab 序号。"""
+        return int(self.target_combo.currentData() or -1)
+
+    def selected_scopes(self) -> set[str]:
+        return {k for k, c in self.scopes.items() if c.isChecked()}
+
+    def selected_pairs(self) -> list[tuple[int, str, str]]:
+        """用户勾选的列对应：(源列序, 源列名, 目标列名)。"""
+        out: list[tuple[int, str, str]] = []
+        for r, (idx, src_name, dst_name) in enumerate(self._pairs):
+            item = self.table.item(r, 0)
+            if dst_name is None or item is None or item.checkState() != Qt.Checked:
+                continue
+            out.append((idx, src_name, dst_name))
+        return out
+

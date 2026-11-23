@@ -193,9 +193,9 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       str(menu_titles))
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 _view_actions = [a.text() for a in _view_menu.actions() if a.text()]
-check("视图菜单是左栏/底栏/界面主题/语言四项（撤销/重做已移出菜单）",
+check("视图菜单含左栏/底栏/游标效果/界面主题/语言（撤销/重做已移出）",
       _view_actions == ["左栏（文件 / 工作区）", "底栏（A-B 区间统计）",
-                        "界面主题", "语言"],
+                        "游标效果", "界面主题", "语言"],
       str(_view_actions))
 check("撤销/重做不在菜单里，但作为窗口动作保留",
       not any(a.text() in ("撤销", "重做") for a in _view_menu.actions())
@@ -1582,8 +1582,8 @@ check("粗体/斜体落进样式", rs_bi.font_bold and rs_bi.font_italic, "")
 check("字号是相对百分比（100=自动）",
       dlg16.size_spin.suffix() == " %" and dlg16.size_spin.value() == 100,
       f"{dlg16.size_spin.suffix()}/{dlg16.size_spin.value()}")
-check("线宽是相对百分比，默认 100%（基准已含 3 倍粗细）",
-      dlg16.lw_spin.suffix() == " %" and dlg16.lw_spin.value() == 100,
+check("线宽是相对百分比，默认 50%（约为原基准的一半）",
+      dlg16.lw_spin.suffix() == " %" and dlg16.lw_spin.value() == 50,
       f"{dlg16.lw_spin.suffix()}/{dlg16.lw_spin.value()}")
 dlg16.font_combo.setCurrentIndex(min(2, dlg16.font_combo.count() - 1))
 dlg16.size_spin.setValue(150)
@@ -2128,18 +2128,18 @@ try:
     check("频谱区不能再做频谱（不会多开绘图区）",
           len(w18.areas()) == n_spec18, f"{n_spec18}→{len(w18.areas())}")
 
-    # 数字格式：万分隔（4 位一组），不再用千分位逗号
-    check("万分隔：5 位数按 4 位切开",
-          cv._group4("12122") == "1" + cv._NARROW_SP + "2122",
+    # 数字格式：不要任何分组符（万分位窄空格 / 千分位逗号都去掉）
+    check("5 位数不插分隔",
+          cv._group4("12122") == "12122" and cv._NARROW_SP not in cv._group4("12122"),
           repr(cv._group4("12122")))
-    check("万分隔：8 位数切成 1|2122|3344",
-          cv._group4("121223344") ==
-          "1" + cv._NARROW_SP + "2122" + cv._NARROW_SP + "3344",
+    check("8 位数原样、无窄空格",
+          cv._group4("121223344") == "121223344",
           repr(cv._group4("121223344")))
-    check("读数默认 2 位小数、无千分位逗号",
+    check("读数默认 2 位小数、无千分位逗号/窄空格",
           cv._fmt_value(9502.292) == "9502.29"
-          and "," not in cv._fmt_value(1234567.891),
-          f"{cv._fmt_value(9502.292)!r}/{cv._fmt_value(1234567.891)!r}")
+          and "," not in cv._fmt_value(1234567.891)
+          and cv._NARROW_SP not in cv._fmt_value(12345.6),
+          f"{cv._fmt_value(9502.292)!r}/{cv._fmt_value(12345.6)!r}")
     check("太小/太大改科学计数",
           "e" in cv._fmt_value(0.000123) and "e" in cv._fmt_value(1234567.891)
           and "e" not in cv._fmt_value(0.05),
@@ -2233,14 +2233,14 @@ try:
           _availw <= 0 or _sumw >= _availw - 2,
           f"列宽合计 {_sumw} / 可视 {_availw}")
 
-    # 默认样式：图例不带数据名；线宽 100%（基准已含原来的 3 倍粗细）
+    # 默认样式：图例不带数据名；线宽 50%（约原来的一半）
     check("默认图例不带数据名", cv.PlotStyle().legend_tag is False, "")
-    check("默认线宽 100%（基准本身已是原来的 3 倍粗细）",
-          abs(cv.PlotStyle().line_width - 100.0) < 1e-9,
+    check("默认线宽 50%",
+          abs(cv.PlotStyle().line_width - 50.0) < 1e-9,
           str(cv.PlotStyle().line_width))
     can_lw = a18.subplots[0].canvas
-    check("实际线宽 ≈ 基准（默认 100%）",
-          abs(can_lw.eff_line_width() - can_lw._base_lw()) < 0.05,
+    check("实际线宽 ≈ 基准的一半（默认 50%）",
+          abs(can_lw.eff_line_width() - can_lw._base_lw() * 0.5) < 0.05,
           f"{can_lw.eff_line_width()} vs {can_lw._base_lw():.2f}")
 
     # 3D 曲线：右键菜单里的"指定 X / Z"切换
@@ -3034,7 +3034,7 @@ try:
           and [sd30.ticks.itemText(i) for i in range(3)]
           == ["不显示", "显示主刻度线", "显示主次刻度线"],
           str([sd30.ticks.itemText(i) for i in range(3)]))
-    check("绘图样式线宽默认 100%", sd30.lw_spin.value() == 100, str(sd30.lw_spin.value()))
+    check("绘图样式线宽默认 50%", sd30.lw_spin.value() == 50, str(sd30.lw_spin.value()))
     check("绘图样式网格三选项",
           [sd30.grid.itemText(i) for i in range(sd30.grid.count())]
           == ["不显示", "显示主网格线", "显示主次网格线"], "")
@@ -8190,6 +8190,506 @@ finally:
     i18n.LANG = _orig_lang108
     _w108._dirty = False
     _w108.hide()
+    app.processEvents()
+
+# ---------------------------------------------------------------- 109. 底部 A-B 提示随语言切换
+_orig_lang109 = i18n.LANG
+try:
+    i18n.LANG = "zh"
+    _a109 = cv.MainWindow()
+    _a109.resize(1000, 700)
+    _a109.show()
+    app.processEvents()
+    # 直接写入缓存的统计行 + 打开 AB，模拟真实统计后的顶部提示
+    _a109._last_ab_rows = [{
+        "xkind": "value", "sub": "s", "name": "c",
+        "t0": 0.0, "t1": 10.0, "span": 10.0, "n": 1,
+    }]
+    _ar109 = _a109.area()
+    if _ar109 is None:
+        _a109.add_area()
+        app.processEvents()
+        _ar109 = _a109.area()
+    _ar109.ab_on = True
+    _ar109.ab_a, _ar109.ab_b = 0.0, 10.0
+    _a109._on_ab_stats(_a109._last_ab_rows)
+    app.processEvents()
+    _zh_info109 = _a109.ab_info.text()
+    check("中文底部提示含「间隔」", "间隔" in _zh_info109, _zh_info109)
+    i18n.LANG = "en"
+    _a109.set_language("en")
+    app.processEvents()
+    _en_info109 = _a109.ab_info.text()
+    check("切英文后底部提示跟着变（无残留中文）",
+          "span" in _en_info109 and "间隔" not in _en_info109, _en_info109)
+    _a109._dirty = False
+    _a109.hide()
+    app.processEvents()
+finally:
+    i18n.LANG = _orig_lang109
+
+# ---------------------------------------------------------------- 110. 3D 线宽受样式控制
+_w110 = cv.MainWindow()
+_w110.resize(1000, 700)
+_w110.show()
+app.processEvents()
+_root110 = tempfile.mkdtemp()
+_csv110 = os.path.join(_root110, "d.csv")
+with open(_csv110, "w", encoding="utf-8", newline="") as f:
+    f.write("t,x,y,z\n")
+    for i in range(60):
+        f.write(f"{i},{i * 0.01},{i * 0.02},{i * 0.03}\n")
+_w110.load_paths([_csv110])
+app.processEvents()
+try:
+    _it110 = _w110.tree.topLevelItem(0)
+    _g110 = _w110._groups[0]
+    _sp110 = _w110.area().subplots[0]
+    _w110.area().set_active(_sp110)
+    ok3d110 = _sp110._apply_3d_config([
+        cv.Curve3DRow(group=os.path.abspath(_g110.path),
+                      x="x", y="y", z="z", legend="v")])
+    app.processEvents()
+    check("3D 配置成功（线宽测试前置）", ok3d110 and _sp110.view3d is not None, "")
+    if _sp110.view3d is not None:
+        _v110 = _sp110.view3d
+        _lw50 = _v110.eff_line_width()
+        # 把样式线宽改成 200%（4 倍），3D 有效线宽应明显变粗
+        _s110 = replace(_sp110.pstyle, line_width=200.0)
+        _sp110.set_style(_s110)
+        app.processEvents()
+        _lw200 = _v110.eff_line_width()
+        check("3D 线宽受绘图样式控制（200% 比 50% 粗）",
+              _lw200 > _lw50 * 3, f"{_lw50:.3f} -> {_lw200:.3f}")
+        # 调细到 20% 应变细
+        _sp110.set_style(replace(_sp110.pstyle, line_width=20.0))
+        app.processEvents()
+        check("3D 线宽可调细（20% 比 50% 细）",
+              _v110.eff_line_width() < _lw50,
+              f"{_v110.eff_line_width():.3f} vs {_lw50:.3f}")
+finally:
+    _w110._dirty = False
+    _w110.hide()
+    app.processEvents()
+    shutil.rmtree(_root110, ignore_errors=True)
+
+# ---------------------------------------------------------------- 111. 3×3 时间点竖线同宽
+_w111 = cv.MainWindow()
+_w111.resize(1200, 900)
+_w111.show()
+app.processEvents()
+try:
+    _a111 = _w111.area()
+    if _a111 is None:
+        _w111.add_area()
+        app.processEvents()
+        _a111 = _w111.area()
+    _a111.set_layout(3, 3, confirm=False)
+    app.processEvents()
+    _a111.add_event("T", 0.5)
+    app.processEvents()
+    _widths111 = []
+    for _sp111 in _a111.subplots:
+        _items111 = _sp111.canvas._event_items
+        if _items111:
+            _widths111.append(_items111[0]["line"].pen.widthF())
+    check("3×3 各格时间点竖线宽度一致",
+          len(_widths111) >= 6 and max(_widths111) - min(_widths111) < 1e-6,
+          str(_widths111))
+finally:
+    _w111._dirty = False
+    _w111.hide()
+    app.processEvents()
+
+# ---------------------------------------------------------------- 112. 切主题刷新收起的子图
+_w112 = cv.MainWindow()
+_w112.resize(1100, 800)
+_w112.show()
+app.processEvents()
+try:
+    _a112 = _w112.area()
+    if _a112 is None:
+        _w112.add_area()
+        app.processEvents()
+        _a112 = _w112.area()
+    _a112.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    _a112.set_layout(1, 1, confirm=False)   # 多余格子收进 _parked
+    app.processEvents()
+    check("存在收起的子图（前置）", len(getattr(_a112, "_parked", [])) >= 1,
+          str(len(getattr(_a112, "_parked", []))))
+    # spy：记录切主题时哪些子图被 refresh_theme
+    _called112 = []
+    _orig112 = cv.SubPlot.refresh_theme
+    def _spy112(self):
+        _called112.append(id(self))
+        return _orig112(self)
+    cv.SubPlot.refresh_theme = _spy112
+    try:
+        _a112.refresh_theme()
+        app.processEvents()
+    finally:
+        cv.SubPlot.refresh_theme = _orig112
+    _parked_ids112 = {id(sp) for sp in _a112._parked}
+    check("切主题时收起的子图也被刷新（背景跟着换）",
+          bool(_parked_ids112 & set(_called112)),
+          f"parked={_parked_ids112} called={set(_called112)}")
+finally:
+    _w112._dirty = False
+    _w112.hide()
+    app.processEvents()
+
+# ---------------------------------------------------------------- 113. 频谱区禁用 A-B 与时间点
+_w113 = cv.MainWindow()
+_w113.resize(1000, 700)
+_w113.show()
+app.processEvents()
+_root113 = tempfile.mkdtemp()
+_csv113 = os.path.join(_root113, "s.csv")
+with open(_csv113, "w", encoding="utf-8", newline="") as f:
+    f.write("t,a\n")
+    for i in range(400):
+        f.write(f"{i * 0.1},{np.sin(i / 10.0)}\n")
+_w113.load_paths([_csv113])
+app.processEvents()
+try:
+    _a113 = _w113.area()
+    _sp113 = _a113.subplots[0]
+    _g113 = _w113._groups[0]
+    _sp113.visible = {_g113.series[0].key}
+    _sp113.refresh()
+    app.processEvents()
+    _a113.set_active(_sp113)
+    _a113.set_ab_mode("two")
+    app.processEvents()
+    _a113.make_spectrum()
+    app.processEvents()
+    _spec113 = _w113.areas()[-1]
+    check("频谱区识别成功（前置）", _spec113.is_spectrum_area(), "")
+    # 工具条按钮置灰
+    _ab_btns113 = list(getattr(_spec113, "_ab_btns", {}).values())
+    check("频谱区 A-B 模式按钮全置灰",
+          _ab_btns113 and all(not b.isEnabled() for b in _ab_btns113),
+          str([b.isEnabled() for b in _ab_btns113]))
+    check("频谱区时间点按钮置灰",
+          not _spec113.btn_ev.isEnabled(), str(_spec113.btn_ev.isEnabled()))
+    check("频谱区书签按钮置灰",
+          not _spec113.btn_bm.isEnabled(), str(_spec113.btn_bm.isEnabled()))
+    # 函数守卫：即便直接调用也不生效
+    _n_ev113 = len(_spec113.event_marks)
+    _spec113.add_event("不应添加", 1.0)
+    check("频谱区 add_event 被拒绝",
+          len(_spec113.event_marks) == _n_ev113, "")
+    _spec113.set_ab_mode("two")
+    check("频谱区 set_ab_mode 被拒绝",
+          _spec113.ab_mode == "off", _spec113.ab_mode)
+finally:
+    _w113._dirty = False
+    _w113.hide()
+    app.processEvents()
+    shutil.rmtree(_root113, ignore_errors=True)
+
+# ---------------------------------------------------------------- 114. 频谱多曲线游标竖线与读数统一
+_w114 = cv.MainWindow()
+_w114.resize(1000, 700)
+_w114.show()
+app.processEvents()
+_root114 = tempfile.mkdtemp()
+_csv114 = os.path.join(_root114, "m.csv")
+with open(_csv114, "w", encoding="utf-8", newline="") as f:
+    f.write("t,a,b\n")
+    for i in range(400):
+        f.write(f"{i * 0.1},{np.sin(i / 10.0)},{np.cos(i / 7.0)}\n")
+_w114.load_paths([_csv114])
+app.processEvents()
+try:
+    _a114 = _w114.area()
+    _sp114 = _a114.subplots[0]
+    _g114 = _w114._groups[0]
+    _sp114.visible = {s.key for s in _g114.series}
+    _sp114.refresh()
+    app.processEvents()
+    _a114.set_active(_sp114)
+    _a114.set_ab_mode("two")
+    app.processEvents()
+    _a114.make_spectrum()
+    app.processEvents()
+    _spec114 = _w114.areas()[-1]
+    _ssp114 = _spec114.subplots[0]
+    _can114 = _ssp114.canvas
+    check("频谱画布标记为 spectrum（前置）",
+          _can114._is_spectrum and not _can114._xy_nearest_mode(), "")
+    check("频谱有多条谱线（前置）", len(_can114.visible_keys()) >= 2,
+          str(_can114.visible_keys()))
+    # 模拟鼠标移到某频率处
+    _can114.setGeometry(_can114.x(), _can114.y(), _can114.width(), _can114.height())
+    app.processEvents()
+    (vx0, vx1), _ = _can114._plot.vb.viewRange()
+    _xmid = (vx0 + vx1) / 2.0
+    _scene_pos = _can114._plot.vb.mapViewToScene(QPointF(_xmid, 0.0))
+    _can114._on_mouse_moved(_scene_pos)
+    app.processEvents()
+    check("频谱游标显示竖线", _can114._vline.isVisible(),
+          str(_can114._vline.isVisible()))
+    # 每条谱线的读数框都应在同一竖线附近（x 一致）
+    _vis_labs = [(k, lab.pos().x()) for k, lab in _can114._hover_labels.items()
+                 if lab.isVisible()]
+    _xs_lab = [x for _, x in _vis_labs]
+    check("频谱多曲线读数贴近同一 x（位置统一）",
+          len(_xs_lab) >= 2 and max(_xs_lab) - min(_xs_lab) < 20,
+          str(_vis_labs))
+finally:
+    _w114._dirty = False
+    _w114.hide()
+    app.processEvents()
+    shutil.rmtree(_root114, ignore_errors=True)
+
+# ---------------------------------------------------------------- 115. 游标不重复触发 + HTML 缓存
+_c115 = cvc.PlotCanvas()
+_c115.resize(400, 300)
+_c115.show()
+app.processEvents()
+try:
+    _c115.set_curve("k", np.array([0.0, 1.0, 2.0]),
+                    np.array([0.0, 1.0, 2.0]), "#cc3333", "k")
+    app.processEvents()
+    _sp = _c115._plot.vb.mapViewToScene(QPointF(1.0, 1.0))
+    _vp = _c115.mapFromScene(_sp)
+    _ev115 = QMouseEvent(QEvent.MouseMove, QPointF(_vp), QPointF(_sp),
+                         Qt.NoButton, Qt.NoButton, Qt.NoModifier)
+    # spy：一次鼠标事件里 _on_mouse_moved 只该被调用一次（不再双重触发）
+    _calls115 = []
+    _orig115 = _c115._on_mouse_moved
+    def _spy115(pos):
+        _calls115.append(1)
+        return _orig115(pos)
+    _c115._on_mouse_moved = _spy115
+    QApplication.sendEvent(_c115.viewport(), _ev115)
+    app.processEvents()
+    check("一次鼠标移动只算一次游标（无 scene+事件双重触发）",
+          len(_calls115) == 1, str(len(_calls115)))
+    # setHtml 缓存：同一位置再触发一次，读数文本没变就不重建 QTextDocument
+    _lab115 = next(iter(_c115._hover_labels.values()))
+    _html_calls115 = []
+    _orig_sethtml = _lab115.setHtml
+    def _spy_html(html):
+        _html_calls115.append(1)
+        return _orig_sethtml(html)
+    _lab115.setHtml = _spy_html
+    QApplication.sendEvent(_c115.viewport(), _ev115)
+    app.processEvents()
+    check("读数不变时不重复 setHtml（缓存生效）",
+          len(_html_calls115) == 0, str(len(_html_calls115)))
+finally:
+    _c115.hide()
+    app.processEvents()
+
+# ---------------------------------------------------------------- 116. 布局调整不重建树 + 对齐震荡锁
+_w116 = cv.MainWindow()
+_w116.resize(1100, 800)
+_w116.show()
+app.processEvents()
+try:
+    _a116 = _w116.area()
+    if _a116 is None:
+        _w116.add_area()
+        app.processEvents()
+        _a116 = _w116.area()
+    # spy：记录 _rebuild_tree 调用次数
+    _rebuilds116 = []
+    _orig_rebuild116 = _w116._rebuild_tree
+    def _spy_rebuild116():
+        _rebuilds116.append(1)
+        return _orig_rebuild116()
+    _w116._rebuild_tree = _spy_rebuild116
+    _a116.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    check("改布局栏数不触发工作区树整棵重建",
+          len(_rebuilds116) == 0, str(len(_rebuilds116)))
+    _w116._rebuild_tree = _orig_rebuild116
+    # 对齐震荡锁：验证历史记录随对齐累积（真实 align 后 hist 有内容），
+    # 这是"检测 A→B→A 并锁定"机制在跑的证据。
+    _a116._align_need_hist = []
+    for _ in range(3):
+        _a116.align_left_axes()
+        app.processEvents()
+    check("对齐过程记录了 need 历史（震荡检测在跑）",
+          len(_a116._align_need_hist) >= 1,
+          str(_a116._align_need_hist))
+finally:
+    _w116._dirty = False
+    _w116.hide()
+    app.processEvents()
+
+# ---------------------------------------------------------------- 117. 游标效果可配置
+_orig_cfg117 = dict(cvc.cursor_cfg())
+try:
+    _w117 = cv.MainWindow()
+    _w117.resize(900, 650)
+    _w117.show()
+    app.processEvents()
+    # 菜单项齐全
+    check("视图菜单有游标效果动作（竖线/读数/时间块/范围）",
+          all(k in getattr(_w117, "_cursor_acts", {})
+              for k in ("vline", "readout", "timeblock"))
+          and "all" in getattr(_w117, "_cursor_scope_acts", {})
+          and "sub" in getattr(_w117, "_cursor_scope_acts", {}), "")
+    # 关掉竖线后画布游标线不显示
+    _w117.set_cursor_effect("vline", False)
+    check("配置写入全局", cvc.cursor_cfg()["vline"] is False, str(cvc.cursor_cfg()))
+    _a117 = _w117.area()
+    if _a117 and _a117.subplots:
+        _can117 = _a117.subplots[0].canvas
+        _can117._vline.setVisible(True)
+        _can117.apply_cursor_config()
+        check("关竖线后画布竖线隐藏", not _can117._vline.isVisible(), "")
+    # 范围=当前子图
+    _w117.set_cursor_effect("scope", "sub")
+    check("作用范围可切到当前子图", cvc.cursor_cfg()["scope"] == "sub", "")
+    _w117._dirty = False
+    _w117.hide()
+    app.processEvents()
+finally:
+    cvc.set_cursor_config(**_orig_cfg117)
+    cv.save_settings(cursor=dict(_orig_cfg117))   # 别把测试配置写进用户偏好
+
+# ---------------------------------------------------------------- 118. A4 排版一键切换
+_w118 = cv.MainWindow()
+_w118.resize(1100, 800)
+_w118.show()
+app.processEvents()
+try:
+    _a118 = _w118.area()
+    if _a118 is None:
+        _w118.add_area()
+        app.processEvents()
+        _a118 = _w118.area()
+    check("布局菜单有 A4 排版项",
+          hasattr(_a118, "_a4_act") and _a118._a4_act.isCheckable(), "")
+    _a118.toggle_a4_size(True)
+    app.processEvents()
+    check("A4 排版：绘图区固定为 1123×794",
+          _a118.body.width() == 1123 and _a118.body.height() == 794,
+          f"{_a118.body.width()}×{_a118.body.height()}")
+    check("A4 菜单项勾选", _a118._a4_act.isChecked(), "")
+    _a118.toggle_a4_size(False)
+    app.processEvents()
+    check("再点一次恢复自适应",
+          not _a118._a4_on and not _a118._a4_act.isChecked(), "")
+finally:
+    _w118._dirty = False
+    _w118.hide()
+    app.processEvents()
+
+# ---------------------------------------------------------------- 119. 跨数据源按列序号套用设置
+print("\n=== 119. 跨数据源套用：列对应 / 布局 / 样式 / AB / 筛选 ===")
+
+
+def _g119(tag, seed, header=("t", "a", "b", "c")):
+    t = np.arange(60, dtype=float) * 0.2 + seed
+    cols = [t]
+    for i, _ in enumerate(header[1:]):
+        cols.append(np.sin(t * (1.0 + 0.3 * i) + seed))
+    path = os.path.abspath(f"apply_{tag}.csv")
+    g = cv.Group(uid=f"u119{tag}", path=path, short=tag, tag=tag, rows=60,
+                 header=list(header), num=cols,
+                 x_any=[(0, header[0])], x_idx=0, x_kind="value", x_col=header[0])
+    cv.build_series(g)
+    return g
+
+
+_w119 = cv.MainWindow()
+_w119.resize(1100, 800)
+_w119.show()
+app.processEvents()
+try:
+    # 两个数据源：列名故意不同（第 0 列同名，其余换名），验证"按列序"而非按列名
+    _src119 = _g119("甲", 0.0, ("t", "a", "b", "c"))
+    _dst119 = _g119("乙", 1.5, ("t", "x1", "x2", "x3"))
+    _w119._groups = [_src119, _dst119]
+    _a119 = _w119.area()
+    _a119.set_groups(_w119._groups)
+    _a119.set_layout(2, 2, confirm=False)
+    app.processEvents()
+
+    # 模板：按列序号把源第 1、2 列画到两格，设样式 / AB / 时间点 / 筛选
+    _sp0, _sp1 = _a119.subplots[0], _a119.subplots[1]
+    _t119 = np.arange(60, dtype=float)
+    _sp0.canvas.set_curve(_src119.series[1].key, _t119, np.sin(_t119),
+                          "#cc3333", "a")
+    _sp1.canvas.set_curve(_src119.series[2].key, _t119, np.cos(_t119),
+                          "#3366cc", "b")
+    _sp0.visible.add(_src119.series[1].key)
+    _sp1.visible.add(_src119.series[2].key)
+    _style119 = cv.PlotStyle(font_size=118, grid="both", line_width=66.0)
+    _sp0.set_style(_style119)
+    _sp1.set_style(_style119)
+    _a119.set_ab_mode("two")
+    _a119.set_ab(5.0, 15.0)
+    _a119.event_marks = [{"x": 9.0, "name": "关键", "readings": True, "simple": False}]
+    _a119._sync_events_all()
+    _a119.apply_filter_rules([cv.FilterRule("a", "gt", 0.0, 0.0)], source=_src119)
+    app.processEvents()
+
+    # 右键菜单出现新入口
+    check("工作区组右键有套用入口",
+          hasattr(_w119, "apply_settings_to_group")
+          and "tree.menu.apply_settings" in cvstrings._RAW, "")
+
+    # 对话框：列对应表按列序号生成，改名后仍对应
+    _pairs119 = [(s.idx, s.name,
+                  next((d.name for d in _dst119.series if d.idx == s.idx), None))
+                 for s in _src119.series]
+    check("列对应：按列序而非列名",
+          _pairs119[1][1] == "a" and _pairs119[1][2] == "x1", str(_pairs119))
+    _dlg119 = cv.ApplySettingsDialog("绘图区1", "甲", "乙", [(0, "绘图区1")], _pairs119, _w119)
+    check("套用对话框：列数与勾选",
+          _dlg119.table.rowCount() == len(_pairs119)
+          and _dlg119.table.item(1, 0).checkState() == Qt.Checked, "")
+    _dlg119.table.item(0, 0).setCheckState(Qt.Unchecked)   # 不套时间列
+    check("套用对话框：可取消某列",
+          all(i != 0 for i, _s, _d in _dlg119.selected_pairs()), "")
+    check("套用对话框：四类作用域默认全开",
+          _dlg119.selected_scopes() == {"layout", "style", "analysis", "filter"}, "")
+
+    # 真正套到新绘图区
+    _chosen119 = [(i, s, d) for i, s, d in _dlg119.selected_pairs() if d]
+    _target119 = _w119.add_area("乙套用")
+    _ti119 = _w119.tabs.indexOf(_target119)
+    _w119.apply_area_settings_to_group(
+        _a119, _src119, _dst119, _target119, _ti119, _chosen119,
+        {"layout", "style", "analysis", "filter"})
+    app.processEvents()
+
+    _keys119 = set()
+    for _sp in _target119.subplots:
+        _keys119 |= set(_sp.canvas.visible_keys())
+    check("套用后画的是目标数据源的曲线",
+          bool(_keys119) and all(k.startswith(_dst119.uid + "/") for k in _keys119),
+          str(sorted(_keys119)))
+    check("套用后布局一致",
+          (_target119.rows, _target119.cols) == (_a119.rows, _a119.cols),
+          f"{_target119.rows}x{_target119.cols}")
+    _styled119 = [sp for sp in _target119.subplots
+                  if set(sp.canvas.visible_keys())]
+    check("套用后样式一致",
+          len(_styled119) == 2
+          and all(sp.pstyle.font_size == 118 and sp.pstyle.grid == "both"
+                  for sp in _styled119), "")
+    check("套用后 A-B 区间一致",
+          _target119.ab_on and abs(_target119.ab_a - 5.0) < 1e-9
+          and abs(_target119.ab_b - 15.0) < 1e-9, "")
+    check("套用后时间点一致",
+          len(_target119.event_marks) == 1
+          and abs(_target119.event_marks[0]["x"] - 9.0) < 1e-9, "")
+    check("套用后筛选条件按列名改写到目标",
+          len(_target119.filter_rules) == 1
+          and _target119.filter_rules[0].col == "x1"
+          and os.path.abspath(_target119._filter_source_path) == os.path.abspath(_dst119.path),
+          str([(r.col, r.op) for r in _target119.filter_rules]))
+finally:
+    _w119._dirty = False
+    _w119.hide()
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

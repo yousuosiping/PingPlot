@@ -40,6 +40,26 @@ from cvui import (BOX_OUT, INDEP_INSET, _LS2QT, _alpha_brush, _label_brush,
 _DEFAULT_FONT = "Arial"
 _CJK_FALLBACK = "SimSun"
 
+# ---- 游标显示效果（全局，视图菜单可调；存进 settings.json）----------------
+# vline     : 是否画竖直游标线
+# readout   : 是否在交点旁显示读数框
+# timeblock : 是否在刻度行显示时刻块（A/B、时间点的轴下小块）
+# scope     : "all" 所有子图联动 / "sub" 只在当前子图
+CURSOR_CONFIG: dict[str, object] = {
+    "vline": True, "readout": True, "timeblock": True, "scope": "all",
+}
+
+
+def set_cursor_config(**kw) -> None:
+    """更新游标显示配置（只覆盖给的键）。"""
+    for k, v in kw.items():
+        if k in CURSOR_CONFIG:
+            CURSOR_CONFIG[k] = v
+
+
+def cursor_cfg() -> dict[str, object]:
+    return CURSOR_CONFIG
+
 
 def _ui_font(family: str = "", pt: int = 9,
              bold: bool = False, italic: bool = False) -> QFont:
@@ -572,6 +592,9 @@ class PlotCanvas(pg.PlotWidget):
         self._plot.setAxisItems({"bottom": axis})
         self._xkind = "index"
         self._x_date_only = False
+        # 频谱子图：横轴是单调的频率（不像航迹的空速/高度那样来回折返）。
+        # 频谱也要画竖直游标、按统一 x 取点，读数框贴在同一条竖线上。
+        self._is_spectrum = False
 
         # 「A」是 pyqtgraph 的自动缩放小按钮：鼠标一进子图，它就浮在左下角。
         # 这里缩放全靠框选/滚轮/工具条，那个按钮只会挡住曲线和刻度。
@@ -623,7 +646,9 @@ class PlotCanvas(pg.PlotWidget):
         self._legend_dragging = False
         self._legend_last = None
 
-        self.scene().sigMouseMoved.connect(self._on_mouse_moved)
+        # 游标更新只走 viewport 的 eventFilter（见 eventFilter 的 MouseMove 分支），
+        # 不再连 scene().sigMouseMoved——两个入口对同一次移动各算一遍读数、
+        # 各刷一遍跨子图联动，曲线密集时就是肉眼可见的卡顿。
         self.setFocusPolicy(Qt.StrongFocus)
         self._box = FrameItem(self._plot.vb, pg.mkPen(None))
         self._box.setParentItem(self._plot)
@@ -1174,6 +1199,10 @@ class PlotCanvas(pg.PlotWidget):
         self._legend.setPen(pg.mkPen(BORDER, width=1))
         self._dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.5))
         self._refresh_vline_pens()
+        # 清空悬停读数的 HTML 缓存：配色变了，下次悬停要按新色重建。
+        for lab in self._hover_labels.values():
+            if hasattr(lab, "_last_html"):
+                delattr(lab, "_last_html")
         # 时间点竖线的名字框、读数框与时刻块
         size = max(7, self.eff_font_pt() - 1)
         for entry in self._event_items:
@@ -1229,7 +1258,15 @@ class PlotCanvas(pg.PlotWidget):
         return self._lw_val
 
     def _vline_lw(self) -> float:
-        """标记竖线统一线宽（px）：随子图大小相对调整，至少 1.2 保证可见。"""
+        """标记竖线统一线宽（px）。
+
+        同一绘图区的所有格子必须用一个宽度，否则 3×3 下各格短边不同，
+        时间点竖线就会粗细不一。区级 PlotArea 在布局/缩放后算好一个值
+        塞进 ``_shared_vline_lw``；没有（单格子/尚未下发）时才退回按本格算。
+        """
+        shared = getattr(self, "_shared_vline_lw", None)
+        if shared is not None:
+            return max(1.2, float(shared))
         return max(1.2, self._rel_lw())
 
     def _refresh_vline_pens(self) -> None:
@@ -1253,6 +1290,10 @@ class PlotCanvas(pg.PlotWidget):
             if entry.get("simple"):
                 col.setAlpha(0)
             entry["line"].setPen(pg.mkPen(col, width=lw, dash=[9, 6]))
+            # hoverPen 也要跟着刷：以前只在 set_events 建线时按当时的尺寸设过
+            # 一次，布局变化后常态线宽变了、hover 加粗却还是旧值，观感粗细不一。
+            entry["line"].setHoverPen(
+                pg.mkPen(col, width=lw * 1.8, dash=[9, 6]))
             dots = entry.get("dots")
             if dots is not None:
                 dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.2))
@@ -2807,6 +2848,21 @@ class PlotCanvas(pg.PlotWidget):
         p = self._plot.vb.mapViewToScene(QPointF(float(entry.get("x", 0.0)), 0.0))
         label.setPos(p.x() + 9, rect.top() + 3)
 
+    def apply_cursor_config(self) -> None:
+        """把全局游标显示效果应用到本画布（时间块可见性 + 读数/竖线即时刷新）。"""
+        show_tb = bool(CURSOR_CONFIG.get("timeblock", True))
+        for t in getattr(self, "_ab_axis_texts", []):
+            t.setVisible(show_tb)
+        for entry in self._event_items:
+            ax = entry.get("axis")
+            if ax is not None:
+                ax.setVisible(show_tb)
+        if not bool(CURSOR_CONFIG.get("readout", True)):
+            for lab in self._hover_labels.values():
+                lab.setVisible(False)
+        if not bool(CURSOR_CONFIG.get("vline", True)):
+            self._vline.setVisible(False)
+
     def _place_event_axis(self, entry: dict) -> None:
         """时刻块贴横轴刻度行（与 A-B 的 A 时刻块同一位置）。"""
         ax = entry.get("axis")
@@ -2816,6 +2872,7 @@ class PlotCanvas(pg.PlotWidget):
         p = self._plot.vb.mapViewToScene(
             QPointF(float(entry.get("x", 0.0)), float(y0)))
         ax.setPos(p.x(), p.y() + 2)
+        ax.setVisible(bool(CURSOR_CONFIG.get("timeblock", True)))
 
     def _place_event_columns(self) -> None:
         for entry in self._event_items:
@@ -3422,9 +3479,11 @@ class PlotCanvas(pg.PlotWidget):
         if not getattr(self, "_ab_axis_pos", None):
             return
         (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
+        show_tb = bool(CURSOR_CONFIG.get("timeblock", True))
         for t, xv in self._ab_axis_pos:
             p = self._plot.vb.mapViewToScene(QPointF(float(xv), float(y0)))
             t.setPos(p.x(), p.y() + 2)
+            t.setVisible(show_tb)
 
     def _clear_ab_texts(self) -> None:
         for t in getattr(self, "_ab_texts", []):
@@ -3458,9 +3517,18 @@ class PlotCanvas(pg.PlotWidget):
 
         自定义横轴（马赫数、高度这类）下，"这个数对应哪一行"必须靠 x 才认
         得出来；时间轴的 x 已经写在刻度行上，序号轴的 x 只是行号，都没有
-        重复写一遍的价值。
+        重复写一遍的价值。频谱横轴是频率，也算数值轴，显示 (x, y) 有意义。
         """
         return self._xkind == "value" and not self._ab_is_time_axis()
+
+    def _xy_nearest_mode(self) -> bool:
+        """游标取点是否要 x、y 一起比（仅折返的自定义横轴需要）。
+
+        频谱的横轴虽然也是数值，但它是单调的频率——按 x 取点就能让所有曲线
+        落在同一条竖线上，读数位置才统一。只有会来回折返的航迹轴（同一空速
+        对应爬升/下降多段）才需要拿 y 距离消歧。
+        """
+        return self._pair_readout() and not getattr(self, "_is_spectrum", False)
 
     def _fmt_xy(self, x: float, y: float) -> str:
         """读数框里的 (x, y)：x/y 各自走与底栏一致的口径。"""
@@ -3556,6 +3624,9 @@ class PlotCanvas(pg.PlotWidget):
     def _on_mouse_moved(self, pos) -> None:
         """十字光标与读数。鼠标事件本身走 viewport 的事件过滤器。"""
         now = time.monotonic()
+        # 只对曲线很多的情况节流（保留原有口径）：少曲线但密集/重叠时的
+        # 卡顿主要来自双重 event 触发和无条件 setHtml（都已单独修掉），
+        # 这里不再加更激进的节流——它会让连续快速移动的读数跟不上鼠标。
         if len(self._curves) > 30 and now - self._hover_last < 0.012:
             return
         self._hover_last = now
@@ -3579,6 +3650,8 @@ class PlotCanvas(pg.PlotWidget):
         # 找"最近点"会挑到另一段航程上的点，读数框就飘到曲线别处去了。这种
         # 情况按"离鼠标最近的点"取（x、y 一起比），读数才和看到的那一段对得上。
         pair_mode = self._pair_readout()
+        xy_nearest = self._xy_nearest_mode()
+        is_spectrum = getattr(self, "_is_spectrum", False)
         (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
         xspan = max(1e-12, vx1 - vx0)
         yspan = max(1e-12, vy1 - vy0)
@@ -3598,7 +3671,7 @@ class PlotCanvas(pg.PlotWidget):
             xd_arr, yd_arr = pair
             if xd_arr.size == 0:
                 continue
-            if pair_mode:
+            if xy_nearest:
                 i = self._nearest_xy_index(key, xd_arr, float(pt.y()),
                                            xd, xspan, yspan)
             else:
@@ -3615,8 +3688,10 @@ class PlotCanvas(pg.PlotWidget):
             brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
 
         self._vline.setPos(xd)
-        # 自定义横轴格只标点、不画竖直游标线（横轴不是时间，竖线没有含义）
-        self._vline.setVisible(not pair_mode)
+        # 折返的自定义横轴只标点、不画竖线（横轴不是单调量，竖线没有含义）；
+        # 频谱是单调频率轴，必须画竖线，多个读数框都贴在这条线上。
+        show_vline = bool(CURSOR_CONFIG.get("vline", True))
+        self._vline.setVisible((not xy_nearest or is_spectrum) and show_vline)
         self._dots.setData(x=xs, y=ys, brush=brushes)
         self._dots.setVisible(bool(xs))
         self._sync_hover_labels(xd, near)
@@ -3649,6 +3724,11 @@ class PlotCanvas(pg.PlotWidget):
 
         near 由 _on_mouse_moved 传入（key -> px, raw_py, py），避免重复求最近点。
         """
+        if not bool(CURSOR_CONFIG.get("readout", True)):
+            # 关掉读数：still 清掉旧的（seen 为空 → 下面统一隐藏）
+            for lab in self._hover_labels.values():
+                lab.setVisible(False)
+            return
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         span = max(1e-12, x1 - x0)
         vspan = max(1e-12, y1 - y0)
@@ -3669,8 +3749,14 @@ class PlotCanvas(pg.PlotWidget):
                 self._hover_labels[key] = lab
             size = max(7, self.eff_font_pt() - 1)
             ink = self._fmt_xy(px, raw_py) if pair else _fmt_label(raw_py)
-            lab.setHtml(f"<span style='font-size:{size}pt; color:{color}'>"
-                        f"{ink}</span>")
+            html = (f"<span style='font-size:{size}pt; color:{color}'>"
+                    f"{ink}</span>")
+            # 文本/配色没变就不重设 HTML：setHtml 会重建整个 QTextDocument，
+            # 鼠标在密集曲线上移动时这是最贵的一步。refresh_theme 会清空缓存
+            # （见下），所以切主题后读数颜色照样更新。
+            if getattr(lab, "_last_html", None) != html:
+                lab.setHtml(html)
+                lab._last_html = html
             fy = (py - y0) / vspan
             fx = (px - x0) / span
             ax_x = 1.0 if fx > 0.9 else 0.0

@@ -14,8 +14,9 @@ from datetime import datetime
 
 import numpy as np
 
-# 万分隔用的窄空格：中文报表里千分位的逗号容易被误读成小数点，
-# 也和外文数字习惯混着看；按 4 位一组（万位）分开更清楚
+# 读数不再插入任何分组分隔符（万位窄空格 / 千分位逗号都不要）：
+# 连续的数字串最好读，也不该在读数里混进不可见的 U+2009。
+# 保留 _NARROW_SP 常量只为兼容旧引用，_group4 现在原样返回。
 _NARROW_SP = "\u2009"
 
 
@@ -47,19 +48,8 @@ def _full_mtime(ts: float) -> str:
 
 
 def _group4(text: str) -> str:
-    """整数部分每 4 位插一个窄空格（万分隔）；负号与小数部分原样保留。"""
-    neg = text.startswith("-")
-    body = text[1:] if neg else text
-    ip, dot, fp = body.partition(".")
-    groups: list[str] = []
-    while len(ip) > 4:
-        groups.insert(0, ip[-4:])
-        ip = ip[:-4]
-    groups.insert(0, ip)
-    out = _NARROW_SP.join(groups)
-    if dot:
-        out += "." + fp
-    return ("-" + out) if neg else out
+    """原样返回，不插任何分组符（读数要连续数字串， See 需求：去掉万分位间隔）。"""
+    return text
 
 
 def _fmt_value(v: float, digits: int = 2) -> str:

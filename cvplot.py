@@ -27,7 +27,7 @@ import cvi18n as i18n
 import cv3dmath
 import cvstats
 import cvtheme
-from cvcanvas import PlotCanvas, _OneStepSpinBox
+from cvcanvas import PlotCanvas, _OneStepSpinBox, cursor_cfg
 from cvdialogs import (AddEventDialog, BookmarkDialog, CurveConfigDialog,
                        EventDialog, FilterDialog, FilterRule,
                        SpectrumDialog, SpectrumOptions, TitleDialog,
@@ -219,8 +219,11 @@ class Curve3DView(pg.PlotWidget):
         self._curves: list[tuple[str, str, np.ndarray, str, str]] = []
         # 数据点的点标记和 2D 一样受「绘图样式 → 显示数据点标记」总开关管，
         # 这里按所属子图当前样式取初值；set_style() 会同步改它并重绘。
-        self._mark_enabled = bool(
-            getattr(getattr(parent, "pstyle", None), "marks", False))
+        _pstyle0 = getattr(parent, "pstyle", None)
+        self._mark_enabled = bool(getattr(_pstyle0, "marks", False))
+        # 三维曲线线宽也跟「绘图样式 → 线宽」走（以前是写死的尺寸公式，
+        # 用户在样式对话框里调线宽对 3D 无效）。取所属子图当前百分比作初值。
+        self._lw_percent = float(getattr(_pstyle0, "line_width", 100.0))
         # 与 2D 同一个点数预算：当前三维视野里的点超过上限就先不画点，
         # 放大到点够少时自动恢复。图例样例不受这条限制。
         self._mark_budget_ok = True
@@ -260,6 +263,15 @@ class Curve3DView(pg.PlotWidget):
         self._apply_theme_colors()
         self.setBackground(PLOT_BG)
         if getattr(self, "_curves", None):
+            self._redraw()
+
+    def set_line_width(self, percent: float) -> None:
+        """设置相对线宽（%）：与 2D 的 PlotStyle.line_width 同一口径。"""
+        percent = float(percent)
+        if abs(percent - getattr(self, "_lw_percent", 100.0)) < 1e-6:
+            return
+        self._lw_percent = percent
+        if self._curves:
             self._redraw()
 
     def set_mark_enabled(self, on: bool) -> None:
@@ -471,7 +483,7 @@ class Curve3DView(pg.PlotWidget):
                 kw.update(symbol=symbol, symbolSize=max(5.0, self.eff_line_width() * 2.6),
                           symbolBrush=pg.mkBrush(color if filled else None),
                           symbolPen=pg.mkPen(color, width=1.1))
-            pen = pg.mkPen(color, width=max(2.0, self.eff_line_width()),
+            pen = pg.mkPen(color, width=self.eff_line_width(),
                            style=_LS2QT.get(lstyle, Qt.SolidLine))
             self._items.append(self._plot.plot(sx, sy2, pen=pen, **kw))
         self._draw_marks()
@@ -923,8 +935,11 @@ class Curve3DView(pg.PlotWidget):
         return t
 
     def eff_line_width(self) -> float:
+        """三维曲线线宽：尺寸基准 × 样式里的相对百分比（和 2D 同一口径）。"""
         d = max(120, min(self.width(), self.height()))
-        return max(0.8, min(6.0, 3.0 * (d / 500.0) ** 0.34))
+        base = 3.0 * (d / 500.0) ** 0.34
+        # 去掉原来写死的 max(2.0,…) 下限：线宽必须真的能随样式调细。
+        return max(0.3, min(8.0, base * getattr(self, "_lw_percent", 100.0) / 100.0))
 
     # -- 交互 ----------------------------------------------------------
     def resizeEvent(self, ev) -> None:      # noqa: N802
@@ -1446,6 +1461,7 @@ class SubPlot(QFrame):
             return False
         if self.view3d is None:
             self.view3d = Curve3DView(self)
+            self.view3d.set_line_width(float(self.pstyle.line_width))
             self._stack.addWidget(self.view3d)
         names = self._3d_axis_names(rows)
         self._3d_rows = rows
@@ -1842,6 +1858,9 @@ class SubPlot(QFrame):
         old_axis = (self.canvas._xkind, self.canvas._xlabel)
         kind, label = self.x_axis_meta()
         self.canvas.set_x_axis(kind, label, self.x_date_only())
+        # 让游标知道这是频谱：单调频率轴要画竖线、按统一 x 取点。
+        self.canvas._is_spectrum = any(
+            getattr(g, "kind", "") == "spectrum" for g in self._groups)
         axis_changed = (self.canvas._xkind, self.canvas._xlabel) != old_axis
         alive: set[str] = set()
         # 这份数据的统一横轴动过：所有"跟随自动"的曲线必须重切（签名里带上它）
@@ -2039,6 +2058,7 @@ class SubPlot(QFrame):
         self.canvas.apply_style(self.pstyle)
         if self.view3d is not None:
             self.view3d.set_mark_enabled(bool(style.marks))
+            self.view3d.set_line_width(float(style.line_width))
         if bool(style.log_y) != log_before:
             # 换对数轴是换了量纲，旧范围没意义，只能按数据重算
             self.canvas._auto_y()
@@ -2094,6 +2114,8 @@ class PlotArea(QWidget):
         self.row_counts: list[int] | None = None
         self.col_counts: list[int] | None = None
         self._parked: list[SubPlot] = []
+        self._a4_on = False                 # A4 横版排版开关
+        self._body_size_before_a4: tuple[int, int] | None = None
         self.cells: list[tuple[int, int, int, int]] = []
         self._grid_dims = (1, 1)
         self.default_style = PlotStyle()
@@ -2254,6 +2276,12 @@ class PlotArea(QWidget):
                             ("area.grid.equal",
                              lambda: self.set_layout(self.rows, self.cols))):
             i18n.set_text(menu.addAction("", _slot), _key)
+        # A4 排版：把绘图区固定成 A4 横版像素尺寸，屏幕所见即打印所得。
+        self._a4_act = menu.addAction("")
+        i18n.set_text(self._a4_act, "area.grid.a4")
+        self._a4_act.setCheckable(True)
+        self._a4_act.setChecked(False)
+        self._a4_act.triggered.connect(self.toggle_a4_size)
         self.btn_layout.setMenu(menu)
         h.addWidget(self.btn_layout)
 
@@ -2473,6 +2501,8 @@ class PlotArea(QWidget):
         self._apply_layout()
 
     def _apply_layout(self) -> None:
+        # 新布局的轴宽需求可能整体不同，清掉对齐震荡检测的历史。
+        self._align_need_hist = []
         cells, grows, gcols = self._layout_cells()
         n = len(cells)
         restored: list[SubPlot] = []
@@ -2533,7 +2563,18 @@ class PlotArea(QWidget):
             self._push_filter()
         if self.ab_on:          # 新格子也要有线，且位置跟全区一致
             self._sync_ab_all()
-        self.changed.emit()
+        # 行列数变了但 body 总尺寸可能没变（2×2→3×3），resizeEvent 不会来，
+        # 这里显式下发一次全区统一线宽，保证时间点竖线在各格一样粗。
+        self._uniform_vline_lw_and_apply()
+        # 布局重排不改变"哪些曲线可见/勾选"，工作区树没必要整棵重建。
+        # 调栏数时那次重建是肉眼可见卡顿的一大来源，这里临时挡一下。
+        _win = self.window()
+        _old_skip = getattr(_win, "_skip_tree_rebuild", 0)
+        setattr(_win, "_skip_tree_rebuild", _old_skip + 1)
+        try:
+            self.changed.emit()
+        finally:
+            setattr(_win, "_skip_tree_rebuild", _old_skip)
 
     def swap_subplots(self, a: "SubPlot", b: "SubPlot") -> bool:
         """交换两格的位置（数据、横轴、样式、3D 状态全跟着走）。"""
@@ -2572,7 +2613,12 @@ class PlotArea(QWidget):
         self._align_timer.start()
 
     def align_left_axes(self) -> None:
-        """整片绘图区的子图共用一条左边距，纵轴落在同一条竖线上。"""
+        """整片绘图区的子图共用一条左边距，纵轴落在同一条竖线上。
+
+        历史上 2×2 以上时 need 会在两个值间来回（改宽度→刻度位数变→need 又变），
+        反复 setWidth 触发 resize、再排一次，是调布局卡顿的放大器。这里检测
+        来回跳动并锁定到较大值，打破震荡。
+        """
         if not self.subplots or self._align_busy:
             return
         self._align_busy = True
@@ -2581,6 +2627,11 @@ class PlotArea(QWidget):
             if need <= 0:
                 return
             need = max(26, min(200, need))
+            hist = getattr(self, "_align_need_hist", [])
+            hist = (hist + [need])[-3:]
+            self._align_need_hist = hist
+            if (len(hist) == 3 and hist[0] == hist[2] and hist[1] != hist[2]):
+                need = max(hist)              # 检测到 A→B→A 震荡，锁到较大值
             for sp in self.subplots:
                 ax = sp.canvas.left_axis()
                 if ax.fixedWidth != need:
@@ -2597,11 +2648,57 @@ class PlotArea(QWidget):
             self._vline_lw_pending = True
             QTimer.singleShot(0, self._refresh_vlines_after_resize)
 
+    A4_W_PX = 1123                    # 297 mm @ 96 dpi（横版）
+    A4_H_PX = 794                     # 210 mm @ 96 dpi
+
+    def toggle_a4_size(self, on: bool | None = None) -> None:
+        """一键把绘图区排版成 A4 横版像素尺寸（屏幕所见 = 打印所得）。
+
+        再点一次（或传 on=False）恢复成随窗口自适应。只固定 body，不改子图
+        数量与布局；子图按现有 rows×cols 在 A4 画幅内等分。
+        """
+        cur = bool(getattr(self, "_a4_on", False))
+        new = (not cur) if on is None else bool(on)
+        self._a4_on = new
+        if new:
+            self._body_size_before_a4 = (self.body.width(), self.body.height())
+            self.body.setFixedSize(self.A4_W_PX, self.A4_H_PX)
+        else:
+            self.body.setMinimumSize(0, 0)
+            self.body.setMaximumSize(16777215, 16777215)
+            before = getattr(self, "_body_size_before_a4", None)
+            # 不主动 resize 回去：让布局自己按窗口重排即可。
+        act = getattr(self, "_a4_act", None)
+        if act is not None:
+            act.setChecked(new)
+        self._queue_align()
+        self.update()
+
+    def _uniform_vline_lw(self) -> float:
+        """全区统一的标记线宽：按绘图区 body 尺寸算一次，所有格子共用。
+
+        以前每个画布各按自身短边算，3×3 下各格尺寸不同 → 时间点竖线粗细不一。
+        公式与 PlotCanvas._rel_lw 保持一致，只是输入换成区级尺寸。
+        """
+        d = max(120.0, float(min(self.body.width(), self.body.height())))
+        return max(1.0, min(2.6, 1.5 * (d / 500.0) ** 0.34))
+
+    def _uniform_vline_lw_and_apply(self) -> None:
+        """算一次全区统一线宽并下发到每个画布（含收起的格子）。"""
+        lw = self._uniform_vline_lw()
+        all_sp = list(self.subplots) + list(getattr(self, "_parked", []))
+        for sp in all_sp:
+            canvas = getattr(sp, "canvas", None)
+            if canvas is None:
+                continue
+            canvas._shared_vline_lw = lw
+            if hasattr(canvas, "_refresh_vline_pens"):
+                canvas._refresh_vline_pens()
+        # 3D 页没有这些竖线图元，无需处理。
+
     def _refresh_vlines_after_resize(self) -> None:
         self._vline_lw_pending = False
-        for sp in self.subplots:
-            if hasattr(sp.canvas, "_refresh_vline_pens"):
-                sp.canvas._refresh_vline_pens()
+        self._uniform_vline_lw_and_apply()
 
     def _sync_spins(self) -> None:
         for w, v in ((self.spin_rows, self.rows), (self.spin_cols, self.cols)):
@@ -2685,8 +2782,13 @@ class PlotArea(QWidget):
         return any(sp.canvas.is_busy() for sp in self.subplots)
 
     def refresh_theme(self) -> None:
-        """切主题：本区每个子图逐个重刷，工具条图标也按新前景色重画。"""
+        """切主题：本区每个子图逐个重刷，工具条图标也按新前景色重画。
+
+        收起（parked）的格子也要刷——否则恢复布局时露出旧主题的底色。
+        """
         for sp in self.subplots:
+            sp.refresh_theme()
+        for sp in getattr(self, "_parked", []):
             sp.refresh_theme()
         _restyle_glyph_buttons(self, FG)
         self.update()
@@ -2990,6 +3092,9 @@ class PlotArea(QWidget):
         if hasattr(_w, "_record_undo"):
             _w._record_undo()
         mode = "two" if mode in ("one", "two") else "off"
+        # 频谱区不允许开 A-B（横轴是频率）；关掉仍允许。
+        if mode != "off" and self.is_spectrum_area():
+            return
         if mode == self.ab_mode:
             return
         was = self.ab_mode
@@ -3114,6 +3219,8 @@ class PlotArea(QWidget):
 
     def move_event_key(self, direction: int, index: int) -> bool:
         """左右方向键：把时间点移到相邻真实数据点。返回是否移动成功。"""
+        if self.is_spectrum_area():
+            return False
         if not (0 <= index < len(self.event_marks)):
             return False
         xs = self._event_snap_candidates()
@@ -3144,6 +3251,8 @@ class PlotArea(QWidget):
         好几行，只有时刻能把读数对回用户选中的那一行；没有（手输 x、旧工程）
         就按 x 取最近点。
         """
+        if self.is_spectrum_area():     # 频谱横轴是频率，没有时间点
+            return
         name = (name or "").strip()
         try:
             x = float(x)
@@ -3649,7 +3758,7 @@ class PlotArea(QWidget):
 
     def move_ab_key(self, direction: int, which: str = "a") -> None:
         """左右方向键：把 A/B 移到相邻的真实数据点。"""
-        if not self.ab_on:
+        if not self.ab_on or self.is_spectrum_area():
             return
         xs = self._ab_snap_candidates()
         if xs.size == 0:
@@ -4002,10 +4111,23 @@ class PlotArea(QWidget):
             self.sync_link_now()
 
     def _sync_analysis_buttons(self) -> None:
-        """「频谱」按钮置灰：频谱区(谱线不能再做谱)或未开 A-B 区间(不许做谱)。"""
+        """频谱区禁用 A-B 区间与时间点（横轴是频率，这些工具没有意义）。
+
+        「频谱」按钮也置灰：频谱区(谱线不能再做谱)或未开 A-B 区间(不许做谱)。
+        """
         spec = self.is_spectrum_area()
         no_ab = not self.ab_on
         self.btn_spec.setEnabled(not spec and not no_ab)
+        # 频谱区：A-B 三个模式按钮、书签、时间点入口全部置灰。
+        for btn in getattr(self, "_ab_btns", {}).values():
+            btn.setEnabled(not spec)
+        for attr, tip_key in (("btn_bm", "area.bm_tip"), ("btn_ev", "area.ev_tip")):
+            b = getattr(self, attr, None)
+            if b is not None:
+                b.setEnabled(not spec)
+                # 频谱态给一句"不支持"说明；否则恢复默认 tooltip key。
+                i18n.set_text(b, "spec.no_ab_ev" if spec else tip_key,
+                              slot="tooltip")
         # 用 set_text 而不是裸 setToolTip：按钮 tooltip 有多个状态，
         # 都要能跟着语言切换（绑定会覆盖 _build_header 里的默认 key）。
         key = ("spec.already_short" if spec
@@ -4043,6 +4165,12 @@ class PlotArea(QWidget):
         """鼠标在某一格里移动：同区其它子图也标出"移动点"。"""
         if self._interacting():
             # 缩放/拖动中不刷兄弟子图：每一帧多几次整幅重绘，拖起来就一顿一顿
+            win = self.window()
+            if hasattr(win, "_on_cursor"):
+                win._on_cursor(canvas, x, values)
+            return
+        # 范围=当前子图时不做兄弟联动（游标只在鼠标所在格生效）
+        if cursor_cfg().get("scope", "all") == "sub":
             win = self.window()
             if hasattr(win, "_on_cursor"):
                 win._on_cursor(canvas, x, values)
