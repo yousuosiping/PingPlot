@@ -8534,6 +8534,17 @@ try:
               for k in ("vline", "readout", "timeblock"))
           and "all" in getattr(_w117, "_cursor_scope_acts", {})
           and "sub" in getattr(_w117, "_cursor_scope_acts", {}), "")
+    # 每个选项文本都绑了词表 key（切语言时能同步，不再停在英文）
+    _cursor_bind_map = {
+        "vline": "cursor.vline", "readout": "cursor.readout",
+        "timeblock": "cursor.timeblock",
+    }
+    check("游标开关文本绑定词表（切语言同步）",
+          all(i18n.text_of(_w117._cursor_acts[k]) == key
+              for k, key in _cursor_bind_map.items())
+          and i18n.text_of(_w117._cursor_scope_acts["all"]) == "cursor.scope.all"
+          and i18n.text_of(_w117._cursor_scope_acts["sub"]) == "cursor.scope.sub",
+          str([i18n.text_of(a) for a in _w117._cursor_acts.values()]))
     # 关掉竖线后画布游标线不显示
     _w117.set_cursor_effect("vline", False)
     check("配置写入全局", cvc.cursor_cfg()["vline"] is False, str(cvc.cursor_cfg()))
@@ -8552,34 +8563,6 @@ try:
 finally:
     cvc.set_cursor_config(**_orig_cfg117)
     cv.save_settings(cursor=dict(_orig_cfg117))   # 别把测试配置写进用户偏好
-
-# ---------------------------------------------------------------- 118. A4 排版一键切换
-_w118 = cv.MainWindow()
-_w118.resize(1100, 800)
-_w118.show()
-app.processEvents()
-try:
-    _a118 = _w118.area()
-    if _a118 is None:
-        _w118.add_area()
-        app.processEvents()
-        _a118 = _w118.area()
-    check("布局菜单有 A4 排版项",
-          hasattr(_a118, "_a4_act") and _a118._a4_act.isCheckable(), "")
-    _a118.toggle_a4_size(True)
-    app.processEvents()
-    check("A4 排版：绘图区固定为 1123×794",
-          _a118.body.width() == 1123 and _a118.body.height() == 794,
-          f"{_a118.body.width()}×{_a118.body.height()}")
-    check("A4 菜单项勾选", _a118._a4_act.isChecked(), "")
-    _a118.toggle_a4_size(False)
-    app.processEvents()
-    check("再点一次恢复自适应",
-          not _a118._a4_on and not _a118._a4_act.isChecked(), "")
-finally:
-    _w118._dirty = False
-    _w118.hide()
-    app.processEvents()
 
 # ---------------------------------------------------------------- 119. 跨数据源按列序号套用设置
 print("\n=== 119. 跨数据源套用：列对应 / 布局 / 样式 / AB / 筛选 ===")

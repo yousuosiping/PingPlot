@@ -2114,8 +2114,6 @@ class PlotArea(QWidget):
         self.row_counts: list[int] | None = None
         self.col_counts: list[int] | None = None
         self._parked: list[SubPlot] = []
-        self._a4_on = False                 # A4 横版排版开关
-        self._body_size_before_a4: tuple[int, int] | None = None
         self.cells: list[tuple[int, int, int, int]] = []
         self._grid_dims = (1, 1)
         self.default_style = PlotStyle()
@@ -2276,12 +2274,6 @@ class PlotArea(QWidget):
                             ("area.grid.equal",
                              lambda: self.set_layout(self.rows, self.cols))):
             i18n.set_text(menu.addAction("", _slot), _key)
-        # A4 排版：把绘图区固定成 A4 横版像素尺寸，屏幕所见即打印所得。
-        self._a4_act = menu.addAction("")
-        i18n.set_text(self._a4_act, "area.grid.a4")
-        self._a4_act.setCheckable(True)
-        self._a4_act.setChecked(False)
-        self._a4_act.triggered.connect(self.toggle_a4_size)
         self.btn_layout.setMenu(menu)
         h.addWidget(self.btn_layout)
 
@@ -2647,32 +2639,6 @@ class PlotArea(QWidget):
         if not getattr(self, "_vline_lw_pending", False):
             self._vline_lw_pending = True
             QTimer.singleShot(0, self._refresh_vlines_after_resize)
-
-    A4_W_PX = 1123                    # 297 mm @ 96 dpi（横版）
-    A4_H_PX = 794                     # 210 mm @ 96 dpi
-
-    def toggle_a4_size(self, on: bool | None = None) -> None:
-        """一键把绘图区排版成 A4 横版像素尺寸（屏幕所见 = 打印所得）。
-
-        再点一次（或传 on=False）恢复成随窗口自适应。只固定 body，不改子图
-        数量与布局；子图按现有 rows×cols 在 A4 画幅内等分。
-        """
-        cur = bool(getattr(self, "_a4_on", False))
-        new = (not cur) if on is None else bool(on)
-        self._a4_on = new
-        if new:
-            self._body_size_before_a4 = (self.body.width(), self.body.height())
-            self.body.setFixedSize(self.A4_W_PX, self.A4_H_PX)
-        else:
-            self.body.setMinimumSize(0, 0)
-            self.body.setMaximumSize(16777215, 16777215)
-            before = getattr(self, "_body_size_before_a4", None)
-            # 不主动 resize 回去：让布局自己按窗口重排即可。
-        act = getattr(self, "_a4_act", None)
-        if act is not None:
-            act.setChecked(new)
-        self._queue_align()
-        self.update()
 
     def _uniform_vline_lw(self) -> float:
         """全区统一的标记线宽：按绘图区 body 尺寸算一次，所有格子共用。

@@ -585,7 +585,6 @@ _RAW: dict[str, tuple[str, str]] = {
     "area.grid.rows": ("自定义每行格数…", "Custom cells per row…"),
     "area.grid.cols": ("自定义每列格数…", "Custom cells per column…"),
     "area.grid.equal": ("恢复等分网格", "Restore equal grid"),
-    "area.grid.a4": ("按 A4 纸排版（1123×794）", "Fit to A4 paper (1123x794)"),
     "area.filter_tip": ("筛选数据（整区生效）", "Filter data (area-wide)"),
     "area.spec_tip": (
         "对当前子图可见曲线做频谱，另开一个「频谱」绘图区；只取 A-B 区间内的数据\n"

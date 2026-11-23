@@ -1167,7 +1167,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         for key, label_key in (("vline", "cursor.vline"),
                                ("readout", "cursor.readout"),
                                ("timeblock", "cursor.timeblock")):
-            act = QAction(i18n.tr(label_key), self)
+            act = QAction("", self)
+            i18n.set_text(act, label_key)
             act.setCheckable(True)
             act.setChecked(bool(cvc.cursor_cfg().get(key, True)))
             act.triggered.connect(
@@ -1181,7 +1182,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         _cur_scope = str(cvc.cursor_cfg().get("scope", "all"))
         for key, label_key in (("all", "cursor.scope.all"),
                                ("sub", "cursor.scope.sub")):
-            act = QAction(i18n.tr(label_key), self)
+            act = QAction("", self)
+            i18n.set_text(act, label_key)
             act.setCheckable(True)
             act.setChecked(key == _cur_scope)
             act.triggered.connect(
