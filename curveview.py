@@ -113,6 +113,7 @@ from PySide6.QtWidgets import QCheckBox, QWidgetAction  # noqa: F401
 
 import cvabout
 import cvtheme
+import cvmodel
 import cvcanvas as cvc
 from cvmodel import PlotStyle  # noqa: F401  自测按 cv.PlotStyle 建样式
 # cvmodel 第四刀：数据层（Series/Group、横轴解析、时间换算、A/B 列、标记常量）
@@ -427,29 +428,12 @@ def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None) -> Group
             if not keep_idx:
                 continue
             header = [all_header[i] for i in keep_idx]
-            ncol = len(header)
-            sample_cols = [[(r[i] if i < len(r) else "") for r in body[:200]]
-                           for i in keep_idx]
-            num_flags = [_numeric_column(c) is not None for c in sample_cols]
-            time_flags = [False if num_flags[i] else (_time_column(sample_cols[i]) is not None)
-                          for i in range(ncol)]
+            num_flags, time_flags = cvmodel.column_flags(body, keep_idx)
             if not any(num_flags):
                 continue
-            buckets: list[list[float]] = [[] for _ in range(ncol)]
-            nrows = 0
-            for row in itertools.chain(body, it):
-                cells = list(row)
-                if len(cells) < len(all_header):
-                    cells += [""] * (len(all_header) - len(cells))
-                for j, i in enumerate(keep_idx):
-                    cell = cells[i] if i < len(cells) else ""
-                    if num_flags[j]:
-                        v = _as_float(cell)
-                        buckets[j].append(np.nan if v is None else float(v))
-                    elif time_flags[j]:
-                        v = _parse_time(cell)
-                        buckets[j].append(np.nan if v is None else float(v))
-                nrows += 1
+            buckets, nrows = cvmodel.fill_buckets(
+                itertools.chain(body, it), keep_idx, num_flags, time_flags,
+                len(all_header))
             if nrows < 2:
                 continue
             short = os.path.splitext(os.path.basename(path))[0]
@@ -728,16 +712,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                         continue
                     for s in g.series:
                         if s.name == rec.get("name"):
-                            if rec.get("color"):
-                                s.color = str(rec["color"])
-                            if rec.get("lstyle") in _LS2QT:
-                                s.lstyle = str(rec["lstyle"])
-                            if rec.get("mark") in _MARK_KEYS:
-                                s.mark = str(rec["mark"])
-                            if "legend" in rec:
-                                s.legend = str(rec["legend"] or "")
-                            if "xsel" in rec:
-                                s.xsel = rec["xsel"]
+                            cvmodel.apply_series_record(s, rec)
             cur = int(snap.get("current", 0))
             self.tabs.setCurrentIndex(max(0, min(cur, self.tabs.count() - 1)))
             for a in self.areas():
@@ -1292,16 +1267,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 刷不到；用缓存的统计行重算一遍，参考值计数也一起重译。
         self._retranslate_ab_panel()
 
-    def _retranslate_ab_panel(self) -> None:
-        """切语言后重算底部 A-B 面板的动态提示（ab_info / truth_info）。"""
-        if not hasattr(self, "ab_info"):
-            return
-        rows = getattr(self, "_last_ab_rows", None)
-        a = self.area()
-        if not rows or a is None or not a.ab_on:
-            self.ab_info.setText(i18n.tr("ab.hint") if rows else "")
-            self._sync_truth_ui(a)
-            return
+    def _set_ab_info(self, a, rows) -> None:
+        """底栏那行 A-B 提示：区间值 + 跨度 + 参与曲线数。
+
+        "今天 / 只有日期"这类显示规则在 _fmt_ab_x 里，这里只负责拼文本。
+        提示是动态 setText（没绑词表 key），切语言时要靠 _last_ab_rows 重放，
+        所以这段逻辑被两处调用，收成一个方法。
+        """
         try:
             kind = rows[0]["xkind"]
             bj = bool(rows[0].get("bj"))
@@ -1314,6 +1286,18 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 n=len(rows)))
         except (KeyError, IndexError, TypeError):
             pass
+
+    def _retranslate_ab_panel(self) -> None:
+        """切语言后重算底部 A-B 面板的动态提示（ab_info / truth_info）。"""
+        if not hasattr(self, "ab_info"):
+            return
+        rows = getattr(self, "_last_ab_rows", None)
+        a = self.area()
+        if not rows or a is None or not a.ab_on:
+            self.ab_info.setText(i18n.tr("ab.hint") if rows else "")
+            self._sync_truth_ui(a)
+            return
+        self._set_ab_info(a, rows)
         self._sync_truth_ui(a)
 
     def set_cursor_effect(self, key: str, value) -> None:
@@ -1429,15 +1413,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._last_ab_rows = rows
         self._fill_ab_table(rows)
         if rows and a is not None and a.ab_on:
-            kind = rows[0]["xkind"]
-            bj = bool(rows[0].get("bj"))
-            donly = bool(rows[0].get("date_only"))
-            self.ab_info.setText(i18n.tr(
-                "ab.info",
-                a=_fmt_ab_x(a.ab_a, kind, bj, donly),
-                b=_fmt_ab_x(a.ab_b, kind, bj, donly),
-                span=_fmt_ab_span(abs(a.ab_b - a.ab_a), kind),
-                n=len(rows)))
+            self._set_ab_info(a, rows)
             if not self.act_bottom.isChecked() and not self._bottom_hidden_by_user:
                 self.act_bottom.setChecked(True)
             self._sync_truth_ui(a)

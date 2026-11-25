@@ -29,6 +29,7 @@ from cvstream import (guess_encoding as _guess_encoding,
                       split_line as _split_line,
                       split_text_rows_ex as _split_text_rows_ex)
 from cvtheme import ACCENT
+from cvui import _LS2QT
 
 # 子图 X 轴选择器的两个哨兵值（原 curveview 常量，随数据层一起搬来）
 X_AUTO = ""              # 跟随各文件自动识别的时间列
@@ -412,6 +413,24 @@ class Series:
         return int(self.y.size)
 
 
+def apply_series_record(s: "Series", rec: dict) -> None:
+    """把工程文件 / 撤销快照里的一条曲线记录盖到 s 上：缺的字段不动。
+
+    "xsel" 用 in 判断而不是取真值：空串是合法的（表示回到自动横轴），
+    漏掉这一条会把用户的横轴选择在载入时丢掉。
+    """
+    if rec.get("color"):
+        s.color = str(rec["color"])
+    if rec.get("lstyle") in _LS2QT:
+        s.lstyle = str(rec["lstyle"])
+    if rec.get("mark") in _MARK_KEYS:
+        s.mark = str(rec["mark"])
+    if "legend" in rec:
+        s.legend = str(rec["legend"] or "")
+    if "xsel" in rec:
+        s.xsel = rec["xsel"]
+
+
 @dataclass
 class Group:
     """一个数据文件对应的曲线组。"""
@@ -703,6 +722,43 @@ def _assemble_group(uid: str, path: str, short: str, header: list[str],
     g.x_col = X_AUTO
     return g
 
+def column_flags(body: list, keep_idx: list[int]) -> tuple[list[bool], list[bool]]:
+    """判定每列是数值列还是时间列：只看前 200 行，数值列优先。
+
+    返回 (num_flags, time_flags)，长度都等于 keep_idx。整表读取和流式读取
+    原来各写了一遍（连同样的 200 行采样都在两处重复），现在共用这一份。
+    """
+    cols = [[(r[i] if i < len(r) else "") for r in body[:200]] for i in keep_idx]
+    num = [_numeric_column(c) is not None for c in cols]
+    time = [False if num[i] else (_time_column(cols[i]) is not None)
+            for i in range(len(keep_idx))]
+    return num, time
+
+
+def fill_buckets(rows, keep_idx: list[int], num_flags: list[bool],
+                 time_flags: list[bool], width: int) -> tuple[list[list[float]], int]:
+    """把逐行单元格按 keep_idx 抽进各列的桶，返回 (buckets, 行数)。
+
+    width 是该行"应有的列数"（表头宽度）：行短的补空串，避免索引越界。
+    """
+    buckets: list[list[float]] = [[] for _ in keep_idx]
+    nrows = 0
+    for row in rows:
+        cells = list(row)
+        if len(cells) < width:
+            cells += [""] * (width - len(cells))
+        for j, i in enumerate(keep_idx):
+            cell = cells[i] if i < len(cells) else ""
+            if num_flags[j]:
+                v = _as_float(cell)
+                buckets[j].append(np.nan if v is None else float(v))
+            elif time_flags[j]:
+                v = _parse_time(cell)
+                buckets[j].append(np.nan if v is None else float(v))
+        nrows += 1
+    return buckets, nrows
+
+
 # ---------------------------------------------------------------- 建组与流式读取
 def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Group | None:
     """大文本文件的流式读取：样本判表头/分隔符，逐行只落数值/时间列。
@@ -742,17 +798,13 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Gro
     skip = len(rows) - len(body)
     if skip < 0:
         return None
-    sample_cols = [[(r[i] if i < len(r) else "") for r in body[:200]]
-                   for i in keep_idx]
-    num_flags = [_numeric_column(c) is not None for c in sample_cols]
-    time_flags = [False if num_flags[i] else (_time_column(sample_cols[i]) is not None)
-                  for i in range(ncol)]
+    num_flags, time_flags = column_flags(body, keep_idx)
     if not any(num_flags):
         return None
-    buckets: list[list[float]] = [[] for _ in range(ncol)]
-    nrows = 0
     seen = 0
-    try:
+
+    def _rows():
+        nonlocal seen
         with open(path, encoding=enc, errors="replace", newline="") as fh:
             for line in fh:
                 if not line.strip() or line.lstrip().startswith(("#", "//")):
@@ -763,17 +815,11 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Gro
                 cells = _split_line(line.rstrip("\r\n"), delim)
                 if not any(cells):
                     continue
-                if len(cells) < ncol:
-                    cells += [""] * (ncol - len(cells))
-                for j, i in enumerate(keep_idx):
-                    cell = cells[i] if i < len(cells) else ""
-                    if num_flags[j]:
-                        v = _as_float(cell)
-                        buckets[j].append(np.nan if v is None else float(v))
-                    elif time_flags[j]:
-                        v = _parse_time(cell)
-                        buckets[j].append(np.nan if v is None else float(v))
-                nrows += 1
+                yield cells
+
+    try:
+        buckets, nrows = fill_buckets(_rows(), keep_idx, num_flags,
+                                      time_flags, ncol)
     except (OSError, UnicodeError):
         return None
     if nrows < 2:

@@ -54,16 +54,7 @@ PANEL_BG = _TOK["PANEL_BG"]
 _TOKEN_KEYS = ("FG", "FG_MUTED", "PLOT_BG", "ACCENT", "BORDER", "PANEL_BG")
 
 
-def refresh_tokens() -> None:
-    """切主题时由 cvtheme 回调：把本模块的 token 全局名换成新主题的。"""
-    t = cvtheme.current_tokens()
-    g = globals()
-    for k in _TOKEN_KEYS:
-        g[k] = t[k]
-
-
-refresh_tokens()
-cvtheme.add_refresher(refresh_tokens)
+cvtheme.watch_tokens(globals(), _TOKEN_KEYS)
 
 
 # ------------------------------------------------------------------ 选轴对话框
@@ -288,15 +279,6 @@ class FilterRule:
         "between": "op.between", "notbetween": "op.notbetween",
     }
 
-    def col_for(self, g: Group) -> str | None:
-        """这条规则在该组数据里用哪一列；None = 该组没有对应列，规则不生效。"""
-        got = self.by_group.get(g.uid) if self.by_group else None
-        if got:
-            return got
-        if self.col and self.col in g.header:
-            return self.col
-        return None
-
     def apply(self, a: np.ndarray) -> np.ndarray:
         """对一列数值算行掩码（NaN 行一律 False）。"""
         ok = np.isfinite(a)
@@ -349,7 +331,7 @@ class ValueSpinBox(QDoubleSpinBox):
         self.setSingleStep(0.1)
         self.setValue(float(value))
 
-    def textFromValue(self, v: float) -> str:        # noqa: N802（Qt 命名）
+    def textFromValue(self, v: float) -> str:        # noqa: N802  Qt 虚函数命名
         v = float(v)
         if v == 0:
             v = 0.0                                  # 别显示成 "-0.00"
@@ -1304,7 +1286,9 @@ class FilterDialog(QDialog):
         self.btn_del = QPushButton()
         i18n.set_text(self.btn_add, "btn.filter.add")
         i18n.set_text(self.btn_del, "btn.filter.del")
-        self.btn_add.clicked.connect(lambda: self._add_rule(FilterRule(self._columns[0] if self._columns else "", "between")))
+        self.btn_add.clicked.connect(
+            lambda: self._add_rule(FilterRule(self._columns[0] if self._columns else "",
+                                              "between")))
         self.btn_del.clicked.connect(self._del_selected)
         row.addWidget(self.btn_add)
         row.addWidget(self.btn_del)
@@ -1359,7 +1343,9 @@ class FilterDialog(QDialog):
         for i, (key, s_key) in enumerate(FilterRule.OPS.items()):
             op_combo.addItem("", key)
             i18n.set_text(op_combo, s_key, slot=f"item:{i}")
-        op_combo.setCurrentIndex(list(FilterRule.OPS).index(rule.op) if rule.op in FilterRule.OPS else list(FilterRule.OPS).index("between"))
+        ops = list(FilterRule.OPS)
+        op_combo.setCurrentIndex(ops.index(rule.op) if rule.op in ops
+                                 else ops.index("between"))
         self.table.setCellWidget(r, 2, op_combo)
 
         # 显示 2 位小数（见 ValueSpinBox）：默认值 0 也不会写成 "0.000"

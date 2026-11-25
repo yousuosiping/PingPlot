@@ -10,6 +10,7 @@ curveview.py 以原名 import 回来，cv._ok_cancel / cv.LINE_STYLES 等引用�
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import pyqtgraph as pg
 import cvtheme
@@ -44,18 +45,7 @@ _TOKEN_KEYS = ("FG", "FG_MUTED", "FG_FAINT", "PLOT_BG", "PLOT_FG",
                "ACCENT", "BORDER", "PANEL_BG", "SEL_BG")
 
 
-def refresh_tokens() -> None:
-    """切主题时由 cvtheme 回调：把本模块的 token 全局名换成新主题的。"""
-    global PALETTE
-    t = cvtheme.current_tokens()
-    g = globals()
-    for k in _TOKEN_KEYS:
-        g[k] = t[k]
-    PALETTE = t["PALETTE"]
-
-
-refresh_tokens()
-cvtheme.add_refresher(refresh_tokens)
+cvtheme.watch_tokens(globals(), _TOKEN_KEYS, palette=True)
 
 # 曲线线型（显示名, 内部名）与 Qt 画笔的映射
 # (词表 key, 内部值)：内部值是 Qt 线型的分派键，写进工程文件、永不翻译。
@@ -229,8 +219,13 @@ def _app_icon() -> QIcon:
     return icon
 
 
+@lru_cache(maxsize=256)
 def _alpha_brush(color: str, alpha: int) -> QBrush:
-    """把某个主题色做成半透明填充（图内读数框、图例底）。"""
+    """把某个主题色做成半透明填充（图内读数框、图例底）。
+
+    按 (颜色, 透明度) 缓存：游标每移动一次都要用，QBrush 本身不可变，
+    反复新建纯属浪费（pyqtgraph 的符号位图缓存也会因此失效）。
+    """
     col = QColor(color)
     col.setAlpha(int(alpha))
     return pg.mkBrush(col)

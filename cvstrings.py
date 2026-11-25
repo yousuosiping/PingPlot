@@ -1065,9 +1065,6 @@ _RAW.update({
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}
 
-LANGS = ("zh", "en")
-DEFAULT_LANG = "zh"
-
 
 def zh(key: str, **kw: object) -> str:
     """取固定中文，不看当前语言。

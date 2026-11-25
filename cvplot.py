@@ -57,18 +57,7 @@ _TOKEN_KEYS = ("AB_A", "AB_B", "DIM_LINE", "EVENT_COLOR", "FG", "GRID",
                "MARKER_OUTLINE", "PLOT_BG", "PLOT_FG")
 
 
-def refresh_tokens() -> None:
-    """切主题时由 cvtheme 回调：把本模块的 token 全局名换成新主题的。"""
-    global PALETTE
-    t = cvtheme.current_tokens()
-    g = globals()
-    for k in _TOKEN_KEYS:
-        g[k] = t[k]
-    PALETTE = t["PALETTE"]
-
-
-refresh_tokens()
-cvtheme.add_refresher(refresh_tokens)
+cvtheme.watch_tokens(globals(), _TOKEN_KEYS, palette=True)
 
 
 def _spectrum_window(name: str, n: int) -> np.ndarray:
@@ -1090,16 +1079,14 @@ class SubPlot(QFrame):
         self.x_title = ""
         self.y_title = ""
         self._auto_name = i18n.tr("name.subplot", n=1)   # 状态栏/提示用，不画到图上
-        # 上一次布局里位于第几行/第几列：把某一行（列）收窄再放宽时，靠它把
-        # 原来属于这一行（列）、被折叠进 parked 的子图放回来，而不是新建空白格。
-        self._col_home: int | None = None
-        self._row_home: int | None = None
-        # 同一行里从左数第几个 / 同一列里从上数第几个。绝对行号列号在"每行
-        # （每列）格数"布局里是 lcm 单元，跨布局不可比，排序和认领只能用序号。
+        # 上次布局里的位置，把某一行（列）收窄再放宽时靠它把收进 parked 的
+        # 子图放回原处，而不是新建空白格。三对数值各有分工：
+        #   _x_rank  同一行里从左数第几个 / 同一列里从上数第几个——用来认领
+        #            （绝对行号列号在"每行（每列）格数"布局里是 lcm 单元，
+        #            跨布局不可比）；
+        #   _x_frac  归一化位置（0~1）——跨布局比较"谁在上、谁在左"用来排序。
         self._col_rank: int | None = None
         self._row_rank: int | None = None
-        # 归一化后的位置（0~1）。绝对行号列号在 lcm 布局里没有可比性，
-        # 这两个比例才能跨布局比较"谁在上、谁在左"。
         self._row_frac: float | None = None
         self._col_frac: float | None = None
         self._groups: list[Group] = []
@@ -1747,10 +1734,6 @@ class SubPlot(QFrame):
         # 不发 changed：勾选集合没变，重建工作区树只会白丢滚动位置；
         # 更糟的是外部正拿着的 QTreeWidgetItem 会被这次重建删掉。
         self.x_changed.emit(self)
-
-    def _ask_rename(self) -> None:
-        """兼容旧调用：等同于打开"更改标题"。"""
-        self._ask_titles()
 
     def _ask_titles(self) -> None:
         """一扇窗改三样：子图标题、横轴标题、纵轴标题。"""
@@ -2445,14 +2428,6 @@ class PlotArea(QWidget):
         i18n.set_text(b, key, slot="tooltip")
         return b
 
-    @staticmethod
-    def _arrow_style(btn: QToolButton) -> None:
-        """‹/› 循环切换按钮：无底色，悬停浮浅底（配色在 QSS，跟主题走）。"""
-        btn.setObjectName("arrowBtn")
-        font = QFont(btn.font())
-        font.setPixelSize(15)
-        btn.setFont(font)
-
     # -- 布局 ----------------------------------------------------------
     @staticmethod
     def _lcm(a: int, b: int) -> int:
@@ -2613,110 +2588,85 @@ class PlotArea(QWidget):
                            (cell[1] for cell in old)))
         return out
 
-    def _plan_keep_rows(self, vals: list[int]):
-        """每行格数：行内从左到右保留，第 r 行只留前 vals[r] 个子图。
+    def _plan_keep_axis(self, vals: list[int], axis: str):
+        """按"行内/列内保留"重排子图，返回槽位表（None = 这一格要新建）。
 
-        3×3 改成 [2,3,3] → 第 1 行留原来的 1、2（3 号收起），第 2 行仍是
-        4、5、6，第 3 行 7、8、9。跟"按全局顺序重新发牌"是两回事：后者
-        第 2 行会变成 3、4、5，把后面两行的图整体往上提。
+        3×3 改成每行 [2,3,3] → 第 1 行留原来的 1、2（3 号收起），第 2 行仍是
+        4、5、6，第 3 行 7、8、9；改成每列 [1,3,3] 则是第 1 列只留 1 号，另两列
+        不动。跟"按全局顺序重新发牌"是两回事：后者会整片上移/左移。
+
+        两个方向除"按行还是按列分组"之外完全对称，所以共用这一份。
         """
         old = list(self.cells or [])
         if not old or len(old) != len(self.subplots):
             return None
-        # cells 一律是行主序（逐行生成，或按 (行, 列) 排过序），按行走一遍拿到
-        # 的先后就是"行内从左到右"，三种布局都适用。
+        if axis == "row":
+            # rows 给目标行数：源是"每列格数"时把列内序号换算成行号
+            pairs = self._home_rc(rows=len(vals))
+            home_rank, order_by = "_row_rank", "_col_frac"
+        else:
+            pairs = self._home_rc(cols=len(vals))
+            home_rank, order_by = "_col_rank", "_row_frac"
         groups: dict[int, list[SubPlot]] = {}
-        for sp, r, _c in self._home_rc(rows=len(vals)):
-            groups.setdefault(r, []).append(sp)
+        for sp, r, c in pairs:
+            groups.setdefault(r if axis == "row" else c, []).append(sp)
         L = 1
         for n in vals:
             L = self._lcm(L, n)
         slots: dict[tuple[int, int], object] = {}
-        for r, n in enumerate(vals):
+        for g, n in enumerate(vals):
             span = L // n
-            row = list(groups.get(r, []))
-            if len(row) < n:
-                # 这一行上次被折叠过：把原来属于本行、收进 parked 的图按原列号
-                # 插回去（列号记在 _col_home 上），还不够才留 None 去新建。
+            members = list(groups.get(g, []))
+            if len(members) < n:
+                # 这一行（列）上次被折叠过：把原来属于它的图从 parked 里认领回来，
+                # 按另一个方向的位置插到正确次序上——直接追加会一律排到末尾，
+                # 上下（左右）顺序就跟收起前不一样了。
                 extra = [sp for sp in self._parked
-                         if getattr(sp, "_row_rank", None) == r and sp not in row]
+                         if getattr(sp, home_rank, None) == g and sp not in members]
                 if extra:
-                    row = sorted(row + extra,
-                                 key=lambda sp: getattr(sp, "_col_frac", 99.0))
+                    members = sorted(members + extra,
+                                     key=lambda sp: getattr(sp, order_by, 99.0))
             for k in range(n):
-                slots[(r, k * span)] = row[k] if k < len(row) else None
-        pos = sorted(slots)
-        return [slots[p] for p in pos]
+                slot = (g, k * span) if axis == "row" else (k * span, g)
+                slots[slot] = members[k] if k < len(members) else None
+        return [slots[p] for p in sorted(slots)]
+
+    def _set_counts(self, counts: list[int], axis: str) -> None:
+        """每行（列）格数的公共实现：行内等宽、列内等高，内层按位置保留。"""
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
+        hi, cap = (MAX_COLS, MAX_ROWS) if axis == "row" else (MAX_ROWS, MAX_COLS)
+        vals = [max(1, min(hi, int(c))) for c in counts if int(c) > 0][:cap]
+        if not vals:
+            return
+        self._slot_plan = self._plan_keep_axis(vals, axis)   # 要在改格数之前算
+        self._slot_reuse = False      # 缺的格只新建，不去别的行（列）借图
+        if axis == "row":
+            self.row_counts, self.col_counts = vals, None
+            self.rows, self.cols = len(vals), max(vals)
+        else:
+            self.row_counts, self.col_counts = None, vals
+            self.rows, self.cols = max(vals), len(vals)
+        self._apply_layout()
 
     def set_row_counts(self, counts: list[int]) -> None:
         """自定义每行的格数，如 [2, 3, 1]；行内等宽，行内从左到右保留原子图。
 
-        分配语义与"每列格数"对称：某一行设成 2 格，就只留这一行原来最左边
-        的两个，行内其余收起，别的行一律不动。
+        某一行设成 2 格，就只留这一行原来最左边的两个，行内其余收起，
+        别的行一律不动（与"每列格数"对称）。
         """
-        _w = self.window()
-        if hasattr(_w, "_record_undo"):
-            _w._record_undo()
-        vals = [max(1, min(MAX_COLS, int(c))) for c in counts if int(c) > 0][:MAX_ROWS]
-        if not vals:
-            return
-        self._slot_plan = self._plan_keep_rows(vals)   # 要在改 row_counts 之前算
-        self._slot_reuse = False      # 缺的格只新建，不去别的行借图
-        self.row_counts = vals
-        self.col_counts = None
-        self.rows, self.cols = len(vals), max(vals)
-        self._apply_layout()
-
-    def _plan_keep_cols(self, vals: list[int]):
-        """每列格数：列内从上到下保留，第 c 列只留前 vals[c] 个子图。
-
-        3×3 把第 1 列设成 1 格 → 这一列只剩最上面那个，下面两个收起，
-        第 2、3 列原样不动。跟"按全局顺序重新发牌"是两回事：后者会让
-        第 2 列的图跑到第 1 列去。
-        """
-        old = list(self.cells or [])
-        if not old or len(old) != len(self.subplots):
-            return None
-        # 源是"每行格数"时靠 _home_rc 把"行内第几个"等比换算成列号，
-        # 这样从行布局切到列布局也是原地保留，而不是整片按顺序重发。
-        groups: dict[int, list[SubPlot]] = {}
-        for sp, _r, c in self._home_rc(cols=len(vals)):
-            groups.setdefault(c, []).append(sp)
-        L = 1
-        for n in vals:
-            L = self._lcm(L, n)
-        slots: dict[tuple[int, int], object] = {}
-        for c, n in enumerate(vals):
-            span = L // n
-            col = list(groups.get(c, []))
-            if len(col) < n:
-                # 这一列上次被折叠过：原来属于本列的图还在 parked 里（列号记在
-                # _col_home 上），先把它们按原来的行号插回去，还不够才留 None
-                # 去新建——否则放回来的会一律排在下面，上下顺序就跟收起前不一样。
-                extra = [sp for sp in self._parked
-                         if getattr(sp, "_col_rank", None) == c and sp not in col]
-                if extra:
-                    col = sorted(col + extra,
-                                 key=lambda sp: getattr(sp, "_row_frac", 99.0))
-            for k in range(n):
-                slots[(k * span, c)] = col[k] if k < len(col) else None
-        pos = sorted(slots)
-        return [slots[p] for p in pos]
+        self._set_counts(counts, "row")
 
     def set_col_counts(self, counts: list[int]) -> None:
         """自定义每列的格数，如 [1, 3]；列内等高，列内从上到下保留原子图。"""
-        _w = self.window()
-        if hasattr(_w, "_record_undo"):
-            _w._record_undo()
-        vals = [max(1, min(MAX_ROWS, int(c))) for c in counts if int(c) > 0][:MAX_COLS]
-        if not vals:
-            return
-        self._slot_plan = self._plan_keep_cols(vals)   # 要在改 col_counts 之前算
-        self._slot_reuse = False      # 缺的格只新建，不去别的列借图
-        self.col_counts = vals
-        self.row_counts = None
-        self.rows, self.cols = max(vals), len(vals)
-        self._apply_layout()
+        self._set_counts(counts, "col")
+
+    def _park(self, sp: SubPlot) -> None:
+        """把子图从网格上摘下来收进后台：不销毁，记下视窗，下次放宽时原样放回。"""
+        self.grid.removeWidget(sp)
+        sp._parked_view = self._view_of(sp)
+        sp.hide()
 
     def _apply_layout(self) -> None:
         # 新布局的轴宽需求可能整体不同，清掉对齐震荡检测的历史。
@@ -2752,9 +2702,7 @@ class PlotArea(QWidget):
                     restored.append(sp)
                 order.append(sp)
             for sp in spare:            # 放不下的收起，不销毁
-                self.grid.removeWidget(sp)
-                sp._parked_view = self._view_of(sp)
-                sp.hide()
+                self._park(sp)
             self._parked = spare
             self.subplots = order
             for sp in order:
@@ -2763,9 +2711,7 @@ class PlotArea(QWidget):
         elif len(self.subplots) > n:
             extras = self.subplots[n:]
             for sp in extras:
-                self.grid.removeWidget(sp)
-                sp._parked_view = self._view_of(sp)
-                sp.hide()
+                self._park(sp)
             self._parked = extras + self._parked
             self.subplots = self.subplots[:n]
 
@@ -2802,8 +2748,6 @@ class PlotArea(QWidget):
         seen_row: dict[int, int] = {}
         seen_col: dict[int, int] = {}
         for sp, (_r, _c, _rs, _cs) in zip(self.subplots, cells):
-            sp._row_home = _r
-            sp._col_home = _c
             sp._row_frac = (_r + _rs / 2) / max(1, grows)
             sp._col_frac = (_c + _cs / 2) / max(1, gcols)
             sp._col_rank = seen_row.get(_r, 0)

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from functools import lru_cache
 from datetime import datetime, timezone
 import time
 
@@ -48,6 +49,18 @@ _CJK_FALLBACK = "SimSun"
 CURSOR_CONFIG: dict[str, object] = {
     "vline": True, "readout": True, "timeblock": True, "scope": "all",
 }
+
+
+@lru_cache(maxsize=256)
+def _dot_brush(color: str) -> object:
+    """游标/读数圆点的笔刷，按颜色缓存。
+
+    鼠标每移动一次都要给每个可见曲线配一个 brush。每次新建的话，
+    pyqtgraph 的符号位图缓存（键里含 brush 对象）全部落到新建的 brush 上，
+    于是每个点都现画一次 QImage——实测一次 setData 从 0.04ms 涨到 0.18ms，
+    3×3 九个格子加起来就是能感觉到的拖影。
+    """
+    return pg.mkBrush(color)
 
 
 def cursor_effects_on() -> bool:
@@ -133,18 +146,7 @@ _TOKEN_KEYS = ("AB_A", "AB_B", "ACCENT", "ANN_BORDER", "AXIS_CHIP_BG",
                "PLOT_FG")
 
 
-def refresh_tokens() -> None:
-    """切主题时由 cvtheme 回调：把本模块的 token 全局名换成新主题的。"""
-    global PALETTE
-    t = cvtheme.current_tokens()
-    g = globals()
-    for k in _TOKEN_KEYS:
-        g[k] = t[k]
-    PALETTE = t["PALETTE"]
-
-
-refresh_tokens()
-cvtheme.add_refresher(refresh_tokens)
+cvtheme.watch_tokens(globals(), _TOKEN_KEYS, palette=True)
 
 
 class _MarkLegendSample(_LegendSample):
@@ -1253,7 +1255,6 @@ class PlotCanvas(pg.PlotWidget):
                 ax.fill = _alpha_brush(AXIS_CHIP_BG, 245)
                 ax.setHtml(f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>"
                            f"{self._ab_fmt_x(entry['x'])}</span>")
-                ax.fill = _alpha_brush(AXIS_CHIP_BG, 245)
                 ax.update()
         # 文字标注：选中态保留强调色边框；箭头只更新选中外观和颜色
         for entry in self._ann_items:
@@ -2948,7 +2949,7 @@ class PlotCanvas(pg.PlotWidget):
             near[key] = (px, yd, py)
             xs.append(px)
             ys.append(py)
-            brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+            brushes.append(_dot_brush(self._color.get(key, PALETTE[0])))
         if use_guide:
             self._vline.setVisible(False)
             self._guide.setPos(float(x))
@@ -3257,7 +3258,7 @@ class PlotCanvas(pg.PlotWidget):
             near[key] = (px, py, dy)
             xs.append(px)
             ys.append(dy)
-            brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+            brushes.append(_dot_brush(self._color.get(key, PALETTE[0])))
         self._vline.setVisible(False)
         self._time_chip.setVisible(False)
         _effects = cursor_effects_on()
@@ -3759,7 +3760,6 @@ class PlotCanvas(pg.PlotWidget):
         # 自定义横轴（马赫数、高度这类）下，同一条曲线的 x 会来回折返：只按 x
         # 找"最近点"会挑到另一段航程上的点，读数框就飘到曲线别处去了。这种
         # 情况按"离鼠标最近的点"取（x、y 一起比），读数才和看到的那一段对得上。
-        pair_mode = self._pair_readout()
         xy_nearest = self._xy_nearest_mode()
         is_spectrum = getattr(self, "_is_spectrum", False)
         (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
@@ -3795,7 +3795,7 @@ class PlotCanvas(pg.PlotWidget):
             values[f"{tag}/{name}" if tag else name] = yd
             xs.append(px)
             ys.append(py)
-            brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+            brushes.append(_dot_brush(self._color.get(key, PALETTE[0])))
 
         self._vline.setPos(xd)
         # 折返的自定义横轴只标点、不画竖线（横轴不是单调量，竖线没有含义）；
@@ -3876,7 +3876,11 @@ class PlotCanvas(pg.PlotWidget):
             fx = (px - x0) / span
             ax_x = 1.0 if fx > 0.9 else 0.0
             ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.1 else 0.5)
-            lab.setAnchor((ax_x, ax_y))
+            # 锚点只在贴边时才变；setAnchor 会触发一次几何重算，别每次都调
+            anchor = (ax_x, ax_y)
+            if getattr(lab, "_last_anchor", None) != anchor:
+                lab.setAnchor(anchor)
+                lab._last_anchor = anchor
             lab.setPos(px + (-span * 0.006 if ax_x else span * 0.006),
                        py + (vspan * 0.045 if fy < 0.1 else 0.0))
             lab.setVisible(True)

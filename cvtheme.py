@@ -174,6 +174,23 @@ def add_refresher(fn) -> None:
         _REFRESHERS.append(fn)
 
 
+def watch_tokens(g: dict, keys, palette: bool = False) -> None:
+    """把某个模块的 token 全局名绑到当前主题：先写一遍，之后切主题自动重写。
+
+    g 传 ``globals()``。原先 cvcanvas/cvplot/cvui/cvdialogs/cvexport/cvtree
+    各自复制了一份几乎一样的 refresh_tokens()，改一处容易漏，收在这里一份。
+    """
+    def refresh() -> None:
+        t = current_tokens()
+        for k in keys:
+            g[k] = t[k]
+        if palette:
+            g["PALETTE"] = t["PALETTE"]
+
+    refresh()
+    add_refresher(refresh)
+
+
 def set_current(name: str) -> str:
     """记录当前主题名（非法名退回默认），并通知所有已登记的模块刷新。"""
     global _CURRENT

@@ -73,10 +73,6 @@ def missing_keys() -> set[str]:
     return set(_MISSING)
 
 
-def clear_missing() -> None:
-    _MISSING.clear()
-
-
 def tr(key: str, **kw: Any) -> str:
     """按稳定 key 取当前语言文本，并用具名占位符渲染。
 

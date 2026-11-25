@@ -50,12 +50,7 @@ PLOT_BG = _TOK["PLOT_BG"]
 _TOKEN_KEYS = ("PLOT_BG",)
 
 
-def refresh_tokens() -> None:
-    """切主题时由 cvtheme 回调：把本模块的 token 全局名换成新主题的。"""
-    g = globals()
-    t = cvtheme.current_tokens()
-    for k in _TOKEN_KEYS:
-        g[k] = t[k]
+cvtheme.watch_tokens(globals(), _TOKEN_KEYS)
 
 
 def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
@@ -101,9 +96,6 @@ def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
     text, _n = cvsvgfix.sanitize_svg(text)
     text, _m = cvsvgfix.flatten_skewed(text)
     return QByteArray(text.encode("utf-8"))
-
-refresh_tokens()
-cvtheme.add_refresher(refresh_tokens)
 
 # ---------------------------------------------------------------- 导出参数
 # 导出图片可选的格式（栅格部分的实际可用性在运行时按 QImageWriter 探测）
@@ -420,7 +412,7 @@ class ExportMixin:
             w.writerow([base_s["xlabel"] or i18n.tr("x.time")]
                        + [s["label"] for s, _x, _y in data])
             interp: list[np.ndarray] = []
-            for s, x, y in data:
+            for _s, x, y in data:
                 if x.size >= 2 and x.size == y.size:
                     vals = np.interp(base_x, x, y, left=np.nan, right=np.nan)
                 else:

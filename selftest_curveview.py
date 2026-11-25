@@ -4634,16 +4634,18 @@ try:
     _e0_60 = sp60.canvas._ann_items[0]
     _rect0_60 = _e0_60["group"].sceneBoundingRect()
     _leg60 = sp60.canvas._legend.sceneBoundingRect()
-    # 标注可能压在右上角的图例下面（图例优先接管按下＝拖动图例），
-    # 取一个仍在标注内、又不落在图例里的点再点。
-    _pt_scene60 = None
-    for _cand60 in (_rect0_60.center(),
-                    QPointF(_rect0_60.right() - 4, _rect0_60.center().y()),
-                    QPointF(_rect0_60.center().x(), _rect0_60.bottom() - 4),
-                    QPointF(_rect0_60.left() + 4, _rect0_60.center().y())):
-        if _rect0_60.contains(_cand60) and not _leg60.contains(_cand60):
-            _pt_scene60 = _cand60
-            break
+    # 取一个"只属于第一个标注"的点：标注压在右上角图例下面时图例优先接管
+    # 按下（拖动图例）；两条标注挨得近时，重叠区按倒序命中后加的那条，
+    # 点过去选中的是第二个。两种都要避开，否则这条断言会随布局像素抖动。
+    _other60 = [_e["group"].sceneBoundingRect()
+                for _e in sp60.canvas._ann_items if _e is not _e0_60]
+    _cands60 = [QPointF(_rect0_60.left() + _rect0_60.width() * _i / 12.0,
+                        _rect0_60.top() + _rect0_60.height() * _j / 6.0)
+                for _j in range(1, 6) for _i in range(1, 12)]
+    _pt_scene60 = next(
+        (_p for _p in _cands60
+         if not _leg60.contains(_p)
+         and not any(_r.contains(_p) for _r in _other60)), None)
     if _pt_scene60 is None:
         _pt_scene60 = _rect0_60.center()
     _pt60 = sp60.canvas.mapFromScene(_pt_scene60)

@@ -41,11 +41,6 @@ def _det_scale(a: float, b: float, c: float, d: float) -> float:
     return math.sqrt(det) if det > 1e-12 else 1.0
 
 
-def _matrix_scale(tag: str) -> float:
-    """单个 matrix(a,b,c,d,e,f) 的等比缩放量；没有矩阵就是 1。"""
-    return _det_scale(*_matrix(tag))
-
-
 def _ink_scale(tag: str, a: float, b: float, c: float, d: float) -> float:
     """这条线该按哪个缩放折算线宽。
 

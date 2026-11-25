@@ -33,13 +33,7 @@ _TOK = cvtheme.current_tokens()
 PALETTE: list[str] = _TOK["PALETTE"]
 
 
-def refresh_tokens() -> None:
-    """切主题时由 cvtheme 回调：把本模块的 token 全局名换成新主题的。"""
-    global PALETTE
-    PALETTE = cvtheme.current_tokens()["PALETTE"]
-
-
-cvtheme.add_refresher(refresh_tokens)
+cvtheme.watch_tokens(globals(), ("PALETTE",))
 
 
 class TreeControllerMixin:

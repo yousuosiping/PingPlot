@@ -17,7 +17,6 @@
 """
 from __future__ import annotations
 
-import copy
 import json
 import os
 import cvi18n as i18n
@@ -29,8 +28,8 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 
 import cvconfig
 from cvdialogs import FilterRule, SpectrumOptions, _dedupe_rules
-from cvmodel import X_AUTO, X_INDEX, Curve3DRow, PlotStyle, _MARK_KEYS
-from cvui import _LS2QT
+import cvmodel
+from cvmodel import X_AUTO, Curve3DRow, PlotStyle
 
 if TYPE_CHECKING:      # 只在类型注解里出现，运行时不导入，避免循环依赖
     from cvplot import PlotArea
@@ -196,16 +195,7 @@ class ProjectStoreMixin:
                     continue
                 s = next((s for s in g.series if s.name == rec.get("name")), None)
                 if s is not None:
-                    if rec.get("color"):
-                        s.color = str(rec["color"])
-                    if rec.get("lstyle") in _LS2QT:
-                        s.lstyle = str(rec["lstyle"])
-                    if rec.get("mark") in _MARK_KEYS:
-                        s.mark = str(rec["mark"])
-                    if "legend" in rec:
-                        s.legend = str(rec["legend"] or "")
-                    if "xsel" in rec:
-                        s.xsel = rec["xsel"]
+                    cvmodel.apply_series_record(s, rec)
 
     def save_project(self, path: str | None = None) -> str | None:
         """把文件列表 + 布局 + 数据范围 + AB 区间 + 颜色线型存成工程文件。"""
@@ -562,7 +552,9 @@ class ProjectStoreMixin:
         td = self._area_dict(target)       # 目标区快照（未勾选字段从这里取）
 
         # 先把源快照里所有曲线引用改写到目标数据源
-        refmap = lambda r: self._map_settings_ref(r, name_map, src_path, dst_path)
+        def refmap(ref):
+            return self._map_settings_ref(ref, name_map, src_path, dst_path)
+
         for key in ("subplots", "parked"):
             for spd in sd.get(key) or []:
                 for f in ("visible", "hidden", "indep"):

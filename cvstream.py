@@ -88,7 +88,3 @@ def split_text_rows_ex(text: str) -> tuple[list[list[str]], str | None]:
 
 def split_text_rows(text: str) -> list[list[str]]:
     return split_text_rows_ex(text)[0]
-
-
-def detect_delimiter(text: str) -> str | None:
-    return split_text_rows_ex(text)[1]
