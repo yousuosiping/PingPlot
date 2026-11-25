@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import cvi18n as i18n
+import cvlog
 import keyword
 from typing import TYPE_CHECKING
 
@@ -50,8 +51,10 @@ def _eval_derived(g: Group, expr: str) -> np.ndarray:
             arr = np.asarray(g.x_arr(g.x_idx)[0], dtype=float)
             if arr.size == g.rows:
                 return arr
-        except Exception:
-            pass
+        except Exception as exc:            # noqa: BLE001
+            # 横轴取不出来就退回"行号当 x"：这是设计好的兜底（deriv/integ 仍能用），
+            # 所以只记 DEBUG——排查"积分结果不对"时能看到它真的退化了。
+            cvlog.debug_failed("expression x base", exc)
         return np.arange(g.rows, dtype=float)
 
     def deriv(v, x=None):

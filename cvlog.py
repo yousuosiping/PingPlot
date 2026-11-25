@@ -7,6 +7,10 @@ import sys
 import tempfile
 from datetime import datetime
 
+# 已记过的"兜底失败"：(位置, 异常类型, 异常消息)。见 warn_failed()。
+_SEEN: set[str] = set()
+_SEEN_MAX = 200
+
 
 def install(log_dir: str | None = None) -> str:
     """把日志写到 %LOCALAPPDATA%/curveview/logs，并挂上 excepthook。"""
@@ -27,3 +31,38 @@ def install(log_dir: str | None = None) -> str:
     sys.excepthook = hook
     logging.info("start %s", path)
     return path
+
+
+def _note(level: int, tag: str, exc: BaseException | None) -> None:
+    """按 (位置, 异常类型, 消息) 去重写一条日志。"""
+    if exc is None:
+        logging.getLogger("curveview").log(level, "%s failed", tag)
+        return
+    key = f"{tag}|{type(exc).__name__}|{exc}"
+    if key in _SEEN:
+        return
+    if len(_SEEN) < _SEEN_MAX:
+        _SEEN.add(key)
+    logging.getLogger("curveview").log(
+        level, "%s failed: %s", tag, exc, exc_info=exc)
+
+
+def warn_failed(tag: str, exc: BaseException | None = None) -> None:
+    """记一条"被兜住的异常"，同一处同一异常只写一次。
+
+    这些位置（重建树、刷新文件列表、重映射颜色、导出前对齐）都兜着"失败也
+    别弹框"的意图，早先直接 pass，真出问题时日志里一片空白，只能靠猜。
+    拖动/重绘这类每帧都会走到的路径若逐帧写，一次故障能刷满整个文件，所以
+    按 (tag, 异常类型, 消息) 去重；超过 _SEEN_MAX 种就不再记新键，只不写
+    日志，不影响功能。
+    """
+    _note(logging.WARNING, tag, exc)
+
+
+def debug_failed(tag: str, exc: BaseException | None = None) -> None:
+    """同 warn_failed，但写成 DEBUG：用于"本来就这么兜底"的分支。
+
+    正常日志级别是 INFO，所以这类记录平时看不见，排查时把级别调一档才有。
+    """
+    _note(logging.DEBUG, tag, exc)
+

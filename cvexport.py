@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
 import csv as csvmod
 
 import cvi18n as i18n
+import cvlog
 import cvsvgfix
 import cvtheme
 import cvxlsx
@@ -143,7 +144,10 @@ def _resync_zoom(target: QWidget) -> int:
             (x0, x1), (y0, y1) = vb.viewRange()
             vb.setRange(xRange=(x0, x1), yRange=(y0, y1), padding=0)
             fixed += 1
-        except Exception:
+        except Exception as exc:        # noqa: BLE001
+            # 单个 widget 摸不到 ViewBox 就跳过：继续对齐其余的，别整体放弃。
+            # 真出图偏了，日志里得能看出是哪一步没做成。
+            cvlog.warn_failed("resync view transform before export", exc)
             continue
     return fixed
 
@@ -230,8 +234,11 @@ class ExportMixin:
                     a.ab_a, a.ab_b = float(bm["a"]), float(bm["b"])
                     for d in a._ab_rows():
                         bm_rows.append([bm["name"], *self._ab_row_values(d)])
-                except Exception:      # noqa: BLE001
-                    pass
+                except Exception as exc:      # noqa: BLE001
+                    # 一条书签算不出来不该毁掉整份报告：跳过它、继续下一条，
+                    # 但要在日志里点名是哪条，否则用户只会发现"少了几行"。
+                    cvlog.warn_failed(
+                        f"export A-B bookmark {bm.get('name')!r}", exc)
             if len(bm_rows) > 1:
                 bm_name = i18n.tr("exp.report.sheet_bm", n=ai,
                                   area=a.area_name)[:31]

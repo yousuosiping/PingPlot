@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+import cvlog
+
 DEFAULT_THEME = "light"
 
 # 主题表。曲线调色板一律给足 20 色（每 4 条一个色系轮换），且与各自的画布底色
@@ -198,8 +200,11 @@ def set_current(name: str) -> str:
     for fn in tuple(_REFRESHERS):
         try:
             fn()
-        except Exception:
-            pass
+        except Exception as exc:        # noqa: BLE001
+            # 一个模块没刷上不该拦住其余模块，否则整窗停在半新半旧；
+            # 但"某块颜色不变"这类问题只能靠日志定位，所以点名回调。
+            cvlog.warn_failed(
+                f"theme refresher {getattr(fn, '__qualname__', fn)}", exc)
     return _CURRENT
 
 

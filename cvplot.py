@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame,
 
 import cvi18n as i18n
 import cv3dmath
+import cvlog
 import cvstats
 import cvtheme
 from cvcanvas import (PlotCanvas, _OneStepSpinBox, cursor_cfg,
@@ -3370,8 +3371,10 @@ class PlotArea(QWidget):
                 # 3D 子图没有竖线，但时间点对应的三维点要跟着走
                 try:
                     sp.move_event_3d(index, x)
-                except Exception:
-                    pass
+                except Exception as exc:     # noqa: BLE001
+                    # 拖动中每帧都会走到这里；warn_failed 按异常去重，
+                    # 一次故障只记一条，不会把日志刷满。
+                    cvlog.warn_failed("sync 3D mark while dragging event", exc)
             elif hasattr(sp, "sync_3d_marks"):
                 sp.sync_3d_marks()
 

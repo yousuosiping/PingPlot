@@ -3055,6 +3055,20 @@ try:
     check("版本号是语义化的三段式",
           re.fullmatch(r"\d+\.\d+\.\d+", cv.APP_VERSION) is not None,
           cv.APP_VERSION)
+    # 版本号靠手改三处（cvapp / pyproject / version_info）：漏同步不会报错，
+    # 只会在关于页、安装包、元数据里各说各话，所以直接读文件比对。
+    _root28 = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(_root28, "pyproject.toml"), encoding="utf-8") as _fh28:
+        _ver_toml28 = re.search(r'^version\s*=\s*"([^"]+)"', _fh28.read(), re.M)
+    with open(os.path.join(_root28, "version_info.txt"), encoding="utf-8") as _fh28:
+        _ver_vi28 = re.findall(
+            r"StringStruct\('(?:File|Product)Version',\s*'([^']+)'", _fh28.read())
+    check("版本号三处一致（cvapp / pyproject / version_info）",
+          _ver_toml28 is not None
+          and _ver_toml28.group(1) == cv.APP_VERSION
+          and _ver_vi28 == [cv.APP_VERSION, cv.APP_VERSION],
+          f"app={cv.APP_VERSION} "
+          f"toml={_ver_toml28.group(1) if _ver_toml28 else None} vi={_ver_vi28}")
     check("菜单栏直接有「关于」入口",
           any(a.text() == "关于" for a in w28.menuBar().actions()),
           str([a.text() for a in w28.menuBar().actions()]))

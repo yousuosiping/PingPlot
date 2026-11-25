@@ -17,6 +17,7 @@ import argparse
 import itertools
 import cvprocess
 import cvconfig
+import cvlog
 import cvi18n as i18n
 # cvexpr：自定义表达式求值（阶段 D 拆分第三刀）。
 from cvexpr import _EXPR_NODES, _eval_derived  # noqa: F401
@@ -357,10 +358,10 @@ def apply_theme(name: str, app: QApplication | None = None,
     if win is not None:
         try:
             _remap_palette_colors(win, old_palette, PALETTE)
-        except Exception:
+        except Exception as exc:            # noqa: BLE001
             # 曲线配色换算失败只影响颜色，不该连累主题本身：背景、坐标轴、
             # 图例照样要刷新，否则用户会看到"面板变了、绘图区没变"的半截效果。
-            pass
+            cvlog.warn_failed("remap curve colors", exc)
         win.refresh_theme()
     return THEME_NAME
 
@@ -1243,12 +1244,14 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # _ws_folded 保存、文件树无折叠态，重建不会丢用户状态。
         try:
             self._rebuild_tree()
-        except Exception:
-            pass
+        except Exception as exc:            # noqa: BLE001
+            # 切语言不该因为一棵树没重建就断开：剩下的控件照样重渲染，
+            # 但树会停在旧文案上——这条必须留下痕迹，否则只能靠肉眼发现。
+            cvlog.warn_failed("rebuild tree after language switch", exc)
         try:
             self._refresh_files()
-        except Exception:
-            pass
+        except Exception as exc:            # noqa: BLE001
+            cvlog.warn_failed("refresh file list after language switch", exc)
         # 第三类：内容随状态拼出来的提示（筛选条件列表、坐标轴标题…），
         # 既没有固定 key 也不在控件属性里，只能按当前语言重算一遍。
         for _area in self.areas():
@@ -1334,8 +1337,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.btn_browse.setIcon(_glyph_icon("folder", 15, FG))
         try:
             self._refresh_files()      # 文件树的文件夹/文件图标用当前灰阶重画
-        except Exception:
-            pass
+        except Exception as exc:       # noqa: BLE001
+            cvlog.warn_failed("refresh file icons after theme switch", exc)
         self.update()
 
     def _toggle_side_panel(self, on: bool) -> None:
@@ -2337,10 +2340,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        from cvlog import install as _install_log
-        _install_log()
-    except Exception:
-        pass
+        cvlog.install()
+    except Exception as exc:            # noqa: BLE001
+        # 日志装不上（目录只读、磁盘满）不该拦住启动。这里不能借 cvlog 记录
+        # ——它正是刚刚失败的那一环；交给 stderr，绿色版/pythonw 没有 stderr
+        # 时只能静默降级。
+        if sys.stderr is not None:
+            print(f"[curveview] log init failed: {exc}", file=sys.stderr)
     i18n.init_from_settings()          # 早于 argparse：--help 也跟随语言
     ap = argparse.ArgumentParser(
         description=i18n.tr("cli.description", name=APP_NAME, version=APP_VERSION))
