@@ -167,6 +167,41 @@ def _spectrum_compute(x, y, opt: SpectrumOptions):
 # ------------------------------------------------------------------ 3D 视图
 
 
+# 抽点步长小于它就不抽：几千个点本来就画得动，抽了只会在相邻点之间换序、
+# 白改像素（画面上看不出收益，截图对比却会差几个像素）。
+_MIN_DRAW_STRIDE = 4
+
+
+def _thin_line(x: np.ndarray, y: np.ndarray, ds: int) -> tuple[np.ndarray, np.ndarray]:
+    """按步长分桶抽点：每桶留 y 的极小与极大两点，保留尖峰与走向。
+
+    为什么不用 pyqtgraph 的 clipToView / autoDownsample：那两个都写死"x 递增"
+    （autoDownsample 用首尾差估点距，clipToView 用二分找可视区间）。三维投影
+    后的 x 随视角来回折返，首尾差可能接近 0，估出来的倍数会把整条线抽没。
+    这里按**行序**分桶，与 x 是否单调无关；桶内取极值两点，所以曲线不会因为
+    抽点而变平——2D 那边用 peak 也是同一个道理。
+
+    只用于画线；投影、游标找最近点、点数预算仍然按全量算。
+    """
+    n = (x.size // ds) * ds
+    if ds <= 1 or n < ds * 2:
+        return x, y
+    yb = y[:n].reshape(-1, ds)
+    base = np.arange(yb.shape[0], dtype=np.intp) * ds
+    i_lo = np.argmin(yb, axis=1) + base
+    i_hi = np.argmax(yb, axis=1) + base
+    first = np.minimum(i_lo, i_hi)
+    second = np.maximum(i_lo, i_hi)
+    idx = np.empty(first.size * 2, dtype=np.intp)
+    idx[0::2] = first
+    idx[1::2] = second
+    ox, oy = x[idx], y[idx]
+    if n < x.size:      # 尾巴不能丢：最后一个点往往就是终点
+        ox = np.append(ox, x[-1])
+        oy = np.append(oy, y[-1])
+    return ox, oy
+
+
 class Curve3DView(pg.PlotWidget):
     """子图的 3D 曲线视图：正交投影自己算，不依赖 OpenGL。"""
 
@@ -231,8 +266,14 @@ class Curve3DView(pg.PlotWidget):
         self._hover_ms = 0.0
         self._ranges: list[str] = []
         self._axis_names: tuple[str, str, str] = ("X", "Y", "Z")
-        self._items: list = []
-        self._labels: list = []
+        # 图元池：坐标框、网格、刻度、文字、曲线、图例各留一份，重绘时只改
+        # 数据与位置。以前每帧 removeItem 再重建，一次要造 340 个 TextItem +
+        # 440 次 addItem（约 15ms），旋转时每帧都付这笔钱——而且跟点数无关，
+        # 所以哪怕只有一千点，三维页也顶不到 60fps。
+        self._pool: dict[str, list] = {}
+        self._use: dict[str, int] = {}
+        # 每帧新建、画完就扔的（三维标记点与它的读数框）：数量少，不值得池化
+        self._tmp: list = []
         self._drag: tuple[float, float] | None = None
         self._resize_pending = False
 
@@ -352,6 +393,9 @@ class Curve3DView(pg.PlotWidget):
         self._times = []
         self._proj_cache = []
         self._real_ranges = []
+        # 连图元一起放掉：池子里的曲线图元还攥着旧数组，百万点就是几十 MB，
+        # 清空子图之后没有任何理由留着。下一轮重绘会把框和刻度名重建回来。
+        self._clear_items()
         self._redraw()
 
     def set_ab_points(self, pts_a: list, pts_b: list) -> None:
@@ -425,16 +469,52 @@ class Curve3DView(pg.PlotWidget):
         return total
 
     def _clear_items(self) -> None:
-        for it in self._items:
+        """整份丢掉（清空本子图时用）；常规重绘走 _reset_pass 复用池子。"""
+        for items in self._pool.values():
+            for it in items:
+                self._plot.removeItem(it)
+        self._pool.clear()
+        self._use.clear()
+        for it in self._tmp:
             self._plot.removeItem(it)
-        self._items.clear()
-        for t in self._labels:
-            self._plot.removeItem(t)
-        self._labels.clear()
+        self._tmp.clear()
+
+    def _reset_pass(self) -> None:
+        """开始一轮重绘：池索引归零，清掉上一轮遗留的临时图元。"""
+        for k in self._pool:
+            self._use[k] = 0
+        for it in self._tmp:
+            self._plot.removeItem(it)
+        self._tmp.clear()
+
+    def _take(self, key: str, make):
+        """取池里这一轮的第 n 个图元；不够就现造一个。
+
+        顺序由调用顺序决定（框 → 网格 → 刻度 → 刻度字 → 轴名 → 曲线 → 图例），
+        所以只要绘制流程不变，同一位置每轮拿到的就是同一个对象。
+        """
+        i = self._use.get(key, 0)
+        items = self._pool.setdefault(key, [])
+        self._use[key] = i + 1
+        if i < len(items):
+            it = items[i]
+            if not it.isVisible():
+                it.setVisible(True)
+            return it
+        it = make()
+        items.append(it)
+        return it
+
+    def _finish_pass(self) -> None:
+        """这一轮没用上的池内图元藏起来（曲线变少、图例行变少时）。"""
+        for k, items in self._pool.items():
+            for it in items[self._use.get(k, 0):]:
+                if it.isVisible():
+                    it.setVisible(False)
 
     def _redraw(self) -> None:
         """MATLAB 观感的三维框：黑框 + 三面浅灰网格 + 盒外水平刻度 + 轴名。"""
-        self._clear_items()
+        self._reset_pass()
         # 网格（最底层）：地面 + 两块背墙，位置跟着"好看"的刻度值走
         self._seg_item(self._grid_segments(), pg.mkPen(self.C_GRID, width=1.1))
         # 坐标框：12 条棱全部画黑（MATLAB 的 box on），不再分"轴边/淡边"
@@ -443,19 +523,10 @@ class Curve3DView(pg.PlotWidget):
         marks = [(px, py, px + dx * 0.035, py + dy * 0.035)
                  for _axis, _txt, px, py, dx, dy in self._edge_ticks()]
         self._screen_seg_item(marks, pg.mkPen(self.C_BOX, width=1.0))
-        # 曲线：按平均深度从远到近画（近的压在上面）。投影只算一次，
-        # 顺便给下面的点数预算用——鼠标移动触发的重绘也不必再扫一遍数据。
-        projected = [(c, self._project(c[2])) for c in self._curves]
-        (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
-        if vx1 < vx0:
-            vx0, vx1 = vx1, vx0
-        if vy1 < vy0:
-            vy0, vy1 = vy1, vy0
-        n_vis = 0
-        for _c, (sx, sy, _depth) in projected:
-            n_vis += int(np.count_nonzero(
-                np.isfinite(sx) & np.isfinite(sy)
-                & (sx >= vx0) & (sx <= vx1) & (sy >= vy0) & (sy <= vy1)))
+        # 曲线：按平均深度从远到近画（近的压在上面）。投影只算一次：下面的
+        # 点数预算、画线抽点、三维页游标找最近点都用这一份，别再算第二遍。
+        projected, n_vis = self._project_all()
+        self._proj_cache = [(sx, sy) for _c, sx, sy, _d, _f in projected]
         budget_ok = n_vis <= MARK_POINT_MAX
         if budget_ok != self._mark_budget_ok:
             self._mark_budget_ok = budget_ok
@@ -464,8 +535,13 @@ class Curve3DView(pg.PlotWidget):
                 if hasattr(win, "_flash"):
                     win._flash(i18n.tr("hint.marks_budget", n=f"{n_vis:,}",
                                       max=f"{MARK_POINT_MAX:,}"), 6000)
-        ordered = sorted(projected, key=lambda cp: float(np.mean(cp[1][2])))
-        for (_label, color, P, mark, lstyle), (sx, sy2, _d) in ordered:
+        # 画线抽点：一屏横向就几百像素，几万个点画上去看不出差别，成本却全
+        # 落在描线上（10 万点 47ms、100 万点 376ms）。投影仍是全量——游标
+        # 找最近点和点数预算都要完整数据，只把喂给画笔的数组抽稀。
+        ds = self._draw_stride()
+        ordered = sorted(projected, key=lambda cp: float(np.mean(cp[3])))
+        for rank, ((_label, color, P, mark, lstyle), sx, sy2, _d, finite) in enumerate(
+                ordered):
             kw: dict = {}
             if mark and self._mark_enabled and self._mark_budget_ok:
                 # 和 2D 同样的两层门：样式总开关 + 当前视野的点数预算。
@@ -474,9 +550,14 @@ class Curve3DView(pg.PlotWidget):
                 kw.update(symbol=symbol, symbolSize=max(5.0, self.eff_line_width() * 2.6),
                           symbolBrush=pg.mkBrush(color if filled else None),
                           symbolPen=pg.mkPen(color, width=1.1))
+            else:
+                # 池里的图元上一轮可能带着标记，得显式清掉（symbol=None 即无）
+                kw.update(symbol=None)
             pen = pg.mkPen(color, width=self.eff_line_width(),
                            style=_LS2QT.get(lstyle, Qt.SolidLine))
-            self._items.append(self._plot.plot(sx, sy2, pen=pen, **kw))
+            if ds > 1 and finite:
+                sx, sy2 = _thin_line(sx, sy2, ds)
+            self._curve_item(sx, sy2, pen, kw, rank)
         self._draw_marks()
         # 刻度数字（水平；MATLAB 三维视图里刻度不跟轴转）与三轴名字。
         # 先放轴名（"这图讲什么"的锚点），再把会压到别人身上的刻度数字丢掉：
@@ -497,6 +578,53 @@ class Curve3DView(pg.PlotWidget):
                 boxes.append(box)
             self._text_item(text, pos, anchor, angle, tick_pt)
         self._draw_legend()
+        self._finish_pass()
+
+    def _project_all(self) -> tuple[list, int]:
+        """把所有曲线投影一遍：返回 ([(曲线, sx, sy, 深度, 是否全有限)], 视野点数)。
+
+        这份结果同时喂三处——画线（含抽点）、点数预算、三维页游标找最近点。
+        以前 _redraw 与 _draw_marks 各投影一次，十万点白花 2.4ms。
+        """
+        (vx0, vx1), (vy0, vy1) = self._plot.vb.viewRange()
+        if vx1 < vx0:
+            vx0, vx1 = vx1, vx0
+        if vy1 < vy0:
+            vy0, vy1 = vy1, vy0
+        projected = []
+        n_vis = 0
+        for c in self._curves:
+            sx, sy, depth = self._project(c[2])
+            ok = np.isfinite(sx) & np.isfinite(sy)
+            n_vis += int(np.count_nonzero(
+                ok & (sx >= vx0) & (sx <= vx1) & (sy >= vy0) & (sy <= vy1)))
+            projected.append((c, sx, sy, depth, bool(ok.all())))
+        return projected, n_vis
+
+    def _curve_item(self, sx, sy, pen, kw: dict, rank: int) -> None:
+        """曲线图元也走池，按"从远到近"的名次重设 zValue 保遮挡关系。
+
+        池子里的对象是固定的，后加的会一直压在上面；深度每帧都在变（旋转），
+        所以不能靠"添加顺序"决定前后，只能每帧按名次给 z 值。
+        """
+        def make():
+            return self._plot.plot(sx, sy, pen=pen, **kw)
+
+        item = self._take("curve", make)
+        item.setData(x=sx, y=sy, pen=pen, **kw)
+        # rank 由远到近；越近 z 越大，才会压在上面（QGraphicsItem 里 z 大的后画）
+        item.setZValue(1.0 + rank * 0.01)
+
+    def _draw_stride(self) -> int:
+        """画线抽点步长：横向一个像素最多配两个点（局部极小 + 极大各一）。
+
+        用像素宽度而不是 viewRange 宽度算：三维盒子的横向像素就是画布宽度，
+        缩放/平移都不改变"一屏能分辨多少点"。
+        """
+        wid = max(120, int(self._plot.vb.width()))
+        n = max((len(c[2]) for c in self._curves), default=0)
+        ds = int(np.ceil(n / (2.0 * wid)))
+        return ds if ds >= _MIN_DRAW_STRIDE else 1
 
     def _draw_marks(self) -> None:
         """三维曲线上的 A/B、时间点、鼠标游标对应点，以及 (x, y, z) 读数。
@@ -507,8 +635,8 @@ class Curve3DView(pg.PlotWidget):
         最后。三维里点一多，文字必然互相压，后来的碰到已有的框就让位——
         宁可少标一个，也不糊成一团。
         """
-        # 顺手把投影结果存下来：三维页自己的游标要靠它找"鼠标最近的点"
-        self._proj_cache = [self._project(c[2])[:2] for c in self._curves]
+        # 投影结果由 _redraw 算好放在 _proj_cache（三维页自己的游标也读它），
+        # 这里不再重算——以前每帧投影两遍，十万点白花 2.4ms。
         boxes: list = []
         groups: list[tuple] = []
         if self._hover_pts:
@@ -530,11 +658,13 @@ class Curve3DView(pg.PlotWidget):
             if per_point:
                 item.setData(x=sx, y=sy2,
                              brush=[pg.mkBrush(p[3]) for p in pts])
-                item.setZValue(26)
             else:
                 item.setData(x=sx, y=sy2, brush=pg.mkBrush(base))
+            # 曲线现在带 z 值（1~2，按远近排），标记点必须更高才压得住它们；
+            # 以前靠"后添加的在上面"，改池化后添加顺序不再决定层级。
+            item.setZValue(20)
             self._plot.addItem(item, ignoreBounds=True)
-            self._items.append(item)
+            self._tmp.append(item)
             for p, px, py in zip(pts, sx, sy2):
                 ink = str(p[3]) if per_point else base
                 self._mark_label(p, float(px), float(py), ink, tag, boxes)
@@ -560,7 +690,7 @@ class Curve3DView(pg.PlotWidget):
         t.setPos(*pos)
         t.setZValue(30)
         self._plot.addItem(t, ignoreBounds=True)
-        self._labels.append(t)
+        self._tmp.append(t)
 
     # -- 三维页自己的游标 ----------------------------------------------
     def _hover_at(self, pos) -> None:
@@ -622,7 +752,8 @@ class Curve3DView(pg.PlotWidget):
         """3D 页图例：每条曲线一小段本色线 + 图例名，右上角起排（可拖走）。
 
         3D 页的量程固定在 ±2.1，所以这里直接用 view 坐标摆，线/字的像素
-        观感不随缩放变化；项都挂在 _items/_labels 上，重绘时统一清掉。
+        观感不随缩放变化；项都放进池里（"legend"/"legend_mark"），每轮只换
+        坐标与颜色。
         `_legend_off` 是用户拖动后的偏移，画完把整块包围盒记在 `_legend_rect`
         里，供"按住图例拖走"做命中测试（否则按住就变成旋转三维框了）。
         """
@@ -641,16 +772,35 @@ class Curve3DView(pg.PlotWidget):
         bottom = y0
         for i, (label, color, _pts, mark, _lstyle) in enumerate(shown):
             y = y0 - i * step
-            self._items.append(self._plot.plot(
-                [x0, x1], [y, y], pen=pg.mkPen(color, width=3.0),
-                ignoreBounds=True))
+            pen = pg.mkPen(color, width=3.0)
+            line = self._take(
+                "legend",
+                lambda x0=x0, x1=x1, y=y, pen=pen: self._plot.plot(
+                    [x0, x1], [y, y], pen=pen, ignoreBounds=True))
+            line.setData(x=[x0, x1], y=[y, y], pen=pen)
+            # 图例压在曲线之上（以前靠添加顺序，池化后得显式给层级）
+            line.setZValue(18)
+            # 图例样例也带上标记形状：总开关关了就都不画。每条都占一个池位，
+            # 这样"有标记/没标记"的行不会错位（无标记就喂空数组）。
             if mark and self._mark_enabled:
-                # 图例样例也带上标记形状：总开关关了就都不画
                 symbol, filled = _mark_parts(mark)
-                self._items.append(self._plot.plot(
-                    [x1], [y], pen=None, symbol=symbol, symbolSize=7.0,
+                sym_kw = dict(
+                    pen=None, symbol=symbol, symbolSize=7.0,
                     symbolBrush=pg.mkBrush(color if filled else None),
-                    symbolPen=pg.mkPen(color, width=1.1), ignoreBounds=True))
+                    symbolPen=pg.mkPen(color, width=1.1))
+                sym = self._take(
+                    "legend_mark",
+                    lambda x1=x1, y=y, kw=sym_kw: self._plot.plot(
+                        [x1], [y], ignoreBounds=True, **kw))
+                sym.setData(x=[x1], y=[y], **sym_kw)
+            else:
+                sym = self._take("legend_mark", lambda: self._plot.plot(
+                    [], [], pen=None, ignoreBounds=True))
+                # 不画就藏起来：留一个"可见但空数据"的图元，图元还在、形状还
+                # 记着上一轮的，看上去像"关不掉标记"。
+                sym.setData(x=[], y=[], symbol=None)
+                sym.setVisible(False)
+            sym.setZValue(18)
             text = str(label)
             if len(text) > 14:              # 长组名别越过右边界
                 text = text[:13] + "…"
@@ -900,7 +1050,7 @@ class Curve3DView(pg.PlotWidget):
             ys += [float(sy2[0]), float(sy2[1]), np.nan]
         if not xs:
             return
-        self._items.append(self._plot.plot(xs, ys, pen=pen, connect="finite"))
+        self._seg_pool(xs, ys, pen)
 
     def _screen_seg_item(self, segments: list, pen) -> None:
         """屏幕坐标的线段（刻度短线：长度不随盒子的缩放变）。"""
@@ -911,18 +1061,38 @@ class Curve3DView(pg.PlotWidget):
             ys += [y0, y1, np.nan]
         if not xs:
             return
-        self._items.append(self._plot.plot(xs, ys, pen=pen, connect="finite"))
+        self._seg_pool(xs, ys, pen)
+
+    def _seg_pool(self, xs: list, ys: list, pen) -> None:
+        """线段图元池：网格/框/刻度短线每帧都在，重建一次两百多个图元。"""
+        def make():
+            return self._plot.plot(xs, ys, pen=pen, connect="finite")
+
+        self._take("seg", make).setData(x=xs, y=ys, pen=pen, connect="finite")
 
     def _text_item(self, text: str, pos, anchor, angle: float, pt: int):
-        """图上的字。TextItem 走 html= 分支时 color= 会被忽略，颜色要进 span。"""
+        """图上的字。TextItem 走 html= 分支时 color= 会被忽略，颜色要进 span。
+
+        走池：刻度字与轴名每帧都有一模一样的一批，setHtml 会比新建便宜得多，
+        内容没变时连 setHtml 都跳过（旋转时文字基本不变，只有位置在动）。
+        """
         safe = (text.replace("&", "&amp;").replace("<", "&lt;")
                 .replace(">", "&gt;"))
-        t = pg.TextItem(
-            html=f"<span style='color:{self.C_TEXT}; font-size:{pt}pt'>{safe}</span>",
-            anchor=anchor, angle=angle)
+        html = f"<span style='color:{self.C_TEXT}; font-size:{pt}pt'>{safe}</span>"
+
+        def make():
+            t = pg.TextItem(html=html, anchor=anchor, angle=angle)
+            self._plot.addItem(t, ignoreBounds=True)
+            t._cv_html = html
+            return t
+
+        t = self._take("text", make)
+        if getattr(t, "_cv_html", None) != html:
+            t.setHtml(html)
+            t._cv_html = html
+        t.setAnchor(anchor)
+        t.setAngle(angle)
         t.setPos(*pos)
-        self._plot.addItem(t, ignoreBounds=True)
-        self._labels.append(t)
         return t
 
     def eff_line_width(self) -> float:

@@ -75,6 +75,15 @@ def patch(name, obj):
             setattr(_m, name, obj)
 
 
+def v3d_items(view):
+    """三维页当前画着的图元：池子里这一轮用上的（未用上的会被藏起来）。
+
+    3D 页改成图元池之后不再每帧 removeItem/addItem，所以断言不能再看"列表
+    长度有没有变"，要看"池子里有多少个是可见的"。
+    """
+    return [it for items in view._pool.values() for it in items if it.isVisible()]
+
+
 def tree_on(win):
     # 组下只有曲线（X 轴提示行已去掉）：按 UserRole 只数 series 条目
     return sum(
@@ -2257,23 +2266,62 @@ try:
     check("子图可切成 3D 曲线", ok3d and sp3d._in_3d
           and sp3d._stack.currentIndex() == 1,
           f"{ok3d}/{sp3d._stack.currentIndex()}")
+    _v3d18 = sp3d.view3d
+    _pool18 = sum(len(v) for v in _v3d18._pool.values())
     check("3D 视图里有坐标框（12 条棱）与曲线",
-          len(sp3d.view3d._box_segments()) == 12
-          and len(sp3d.view3d._curves) == 1
-          and len(sp3d.view3d._items) >= 4,
-          f"{len(sp3d.view3d._box_segments())}/"
-          f"{len(sp3d.view3d._items)}")
+          len(_v3d18._box_segments()) == 12
+          and len(_v3d18._curves) == 1
+          and _pool18 >= 4,
+          f"{len(_v3d18._box_segments())}/{_pool18}")
     check("3D 轴向名来自所选列",
-          sp3d.view3d._axis_names == ("SysTime", "Alt", "Roll"),
-          str(sp3d.view3d._axis_names))
+          _v3d18._axis_names == ("SysTime", "Alt", "Roll"),
+          str(_v3d18._axis_names))
     check("3D 只画一条 X/Y/Z 折线（每个文件一条）",
-          len(sp3d.view3d._curves) == 1, str(len(sp3d.view3d._curves)))
-    sp3d.view3d._yaw += 40
-    sp3d.view3d._pitch -= 15
-    before3d = len(sp3d.view3d._items)
-    sp3d.view3d._redraw()
-    check("旋转后重绘不叠加旧图元", len(sp3d.view3d._items) == before3d,
-          f"{before3d}->{len(sp3d.view3d._items)}")
+          len(_v3d18._curves) == 1, str(len(_v3d18._curves)))
+    _v3d18._yaw += 40
+    _v3d18._pitch -= 15
+    for _ in range(8):
+        _v3d18._redraw()
+    check("旋转后重绘复用图元、不叠加（池子不随着重绘变长）",
+          sum(len(v) for v in _v3d18._pool.values()) == _pool18,
+          f"{_pool18}->{sum(len(v) for v in _v3d18._pool.values())}")
+    _hid18 = [k for k in ("curve", "legend", "seg", "text")
+              if any(not it.isVisible() for it in _v3d18._pool.get(k, []))]
+    check("有数据时曲线/图例/框线/文字都可见（legend_mark 无标记时本就该藏）",
+          not _hid18, str(_hid18))
+    # 曲线清掉后：曲线与图例的池位必须藏起来（空坐标框仍在，与清空前的行为一致）
+    _v3d18.clear_data()
+    _stale18 = [k for k in ("curve", "legend", "legend_mark")
+                if any(it.isVisible() for it in _v3d18._pool.get(k, []))]
+    check("清空后曲线与图例图元全部隐藏", not _stale18, str(_stale18))
+    # 画线抽点：折线抽稀、投影不抽（游标找最近点、点数预算都要全量）
+    _x18 = np.linspace(0.0, 10.0, 100_000)
+    _y18 = np.sin(_x18) * 10.0
+    _y18[4321] = 99.0                      # 一个孤立尖峰，抽点后必须还在
+    _tx, _ty = cvp._thin_line(_x18, _y18, 81)
+    check("抽点后点数降到 1/40 以下", _tx.size < 100_000 // 40, str(_tx.size))
+    check("抽点保住尖峰（极大值不变）",
+          abs(float(_ty.max()) - 99.0) < 1e-9, f"{float(_ty.max()):.3f}")
+    check("抽点保住谷底（极小值不变）",
+          abs(float(_ty.min()) - float(_y18.min())) < 1e-9,
+          f"{float(_ty.min()):.3f}")
+    check("抽点不丢最后一个点",
+          float(_tx[-1]) == float(_x18[-1]) and float(_ty[-1]) == float(_y18[-1]),
+          f"{float(_tx[-1]):.3f},{float(_ty[-1]):.3f}")
+    _sx2, _sy2 = cvp._thin_line(_x18, _y18, 1)
+    check("步长 1 时原样返回", _sx2 is _x18 and _sy2 is _y18, "")
+    _v3d18.set_data("a", "b", "c",
+                    [("大样本", np.sin(_x18), np.cos(_x18), _x18 / 10.0,
+                      "#c04040", _x18, "", "", "-")])
+    _stride18 = _v3d18._draw_stride()
+    _curve18 = _v3d18._pool["curve"][0]
+    check("十万点时确实按屏幕宽度抽点", _stride18 >= 4, str(_stride18))
+    check("画线数组被抽稀（远少于全量）",
+          100 < len(_curve18.xData) < 50_000, str(len(_curve18.xData)))
+    check("投影缓存仍是全量（游标能落到任意一行）",
+          len(_v3d18._proj_cache[0][0]) == 100_000,
+          str(len(_v3d18._proj_cache[0][0])))
+    sp3d._show_3d("SysTime", "Alt", "Roll")
     menu3d = sp3d._build_menu()
     check("3D 状态下右键有「转为二维曲线（保留 X/Y 轴）」",
           any("转为二维曲线" in a.text() for a in menu3d.actions()), "")
@@ -7157,12 +7205,14 @@ try:
           and [c[1] for c in _curves95]
           == [_auto95[_g1_95.path], "#e6194b", _auto95[_g2_95.path]],
           str([(c[0], c[1]) for c in _curves95]))
-    # pg.TextItem 的 html= 走文档，text 属性是空的，要读 toPlainText
-    _texts95 = " ".join(str(t.toPlainText()) for t in _sp95.view3d._labels
-                        if hasattr(t, "toPlainText"))
+    # pg.TextItem 的 html= 走文档，text 属性是空的，要读 toPlainText。
+    # 文字图元现在放在池子里（_pool["text"]），只取这一轮用上的那些。
+    _texts95_items = [t for t in _sp95.view3d._pool.get("text", [])
+                      if t.isVisible() and hasattr(t, "toPlainText")]
+    _texts95 = " ".join(str(t.toPlainText()) for t in _texts95_items)
     check("3D 页画出图例（图例名出现在图上）",
           "甲-正弦" in _texts95 and "乙-正弦" in _texts95,
-          f"labels={len(_sp95.view3d._labels)} texts={_texts95[:200]}")
+          f"labels={len(_texts95_items)} texts={_texts95[:200]}")
 
     # 工程往返：保存的逐行配置要能原样恢复（含隐藏行和手改色）
     _store95 = cv.MainWindow()
@@ -7357,7 +7407,7 @@ try:
     app.processEvents()
     check("3D 页标出鼠标时刻对应点", bool(_v97._hover_pts),
           str(len(_v97._hover_pts)))
-    _txt97 = [str(t.toPlainText()) for t in _v97._labels
+    _txt97 = [str(t.toPlainText()) for t in (v3d_items(_v97) + _v97._tmp)
               if hasattr(t, "toPlainText")]
     _tri97 = [s for s in _txt97 if "(" in s and s.count(",") == 2]
     check("3D 点旁标出 (x, y, z) 三轴读数",
@@ -7782,29 +7832,29 @@ try:
                               x="Lon", y="Lat", z="Alt", mark="s",
                               legend="轨迹", lstyle="dash")]
     check("带标记的 3D 配置可落定", _sp102._apply_3d_config(_rows102), "")
-    _pens102 = [it.opts["pen"].style() for it in _sp102.view3d._items
+    _pens102 = [it.opts["pen"].style() for it in v3d_items(_sp102.view3d)
                 if getattr(it, "opts", None) and it.opts.get("pen") is not None]
     check("3D 曲线按逐行线型画虚线", Qt.DashLine in _pens102, str(_pens102[:6]))
     check("3D 曲线记住标记形状",
           len(_sp102.view3d._curves) == 1 and _sp102.view3d._curves[0][3] == "s",
           str([c[3] for c in _sp102.view3d._curves]))
-    _sym102 = [it.opts.get("symbol") for it in _sp102.view3d._items
+    _sym102 = [it.opts.get("symbol") for it in v3d_items(_sp102.view3d)
                if getattr(it, "opts", None) and it.opts.get("symbol")]
     check("3D 折线与图例样例都画上了标记", _sym102.count("s") >= 2, str(_sym102))
     # 空标记 = 只画线：不能再冒出 symbol
     _sp102._apply_3d_config([replace(_rows102[0], mark="")])
-    _sym102b = [it.opts.get("symbol") for it in _sp102.view3d._items
+    _sym102b = [it.opts.get("symbol") for it in v3d_items(_sp102.view3d)
                 if getattr(it, "opts", None) and it.opts.get("symbol")]
     check("标记留空时只画线", not _sym102b, str(_sym102b))
     # 标记受「绘图样式 → 显示数据点标记」总开关控制（和 2D 一样）
     _sp102._apply_3d_config(_rows102)   # 上一段把形状清空了，这里恢复带标记的行
     _sp102.set_style(cv.PlotStyle(marks=False))
-    _sym102off = [it.opts.get("symbol") for it in _sp102.view3d._items
+    _sym102off = [it.opts.get("symbol") for it in v3d_items(_sp102.view3d)
                   if getattr(it, "opts", None) and it.opts.get("symbol")]
     check("关掉绘图样式标记开关后，3D 曲线与图例都不画点",
           not _sym102off, str(_sym102off))
     _sp102.set_style(cv.PlotStyle(marks=True))
-    _sym102on = [it.opts.get("symbol") for it in _sp102.view3d._items
+    _sym102on = [it.opts.get("symbol") for it in v3d_items(_sp102.view3d)
                  if getattr(it, "opts", None) and it.opts.get("symbol")]
     check("重新打开标记开关，3D 点标记恢复", _sym102on.count("s") >= 2,
           str(_sym102on))
@@ -7949,7 +7999,7 @@ try:
     def _sym_items104(view):
         """带 symbol 的 PlotDataItem：(点数, 形状)；曲线几千点，图例只有 1 点。"""
         out = []
-        for it in view._items:
+        for it in v3d_items(view):
             o = getattr(it, "opts", None)
             if not o or o.get("symbol") is None:
                 continue
