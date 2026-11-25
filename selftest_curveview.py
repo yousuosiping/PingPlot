@@ -536,9 +536,17 @@ check("读数带子图名", "子图 1" in win._readout.text(), win._readout.text
 check("多组时读数带文件名", "/" in win._readout.text(), win._readout.text()[:70])
 check("本子图光标已显示", sp1.canvas._vline.isVisible())
 check("兄弟子图参考线联动", sp2.canvas._guide.isVisible(), str(sp2.canvas._guide.isVisible()))
+check("兄弟子图时间块联动", sp2.canvas._time_chip.isVisible(),
+      str(sp2.canvas._time_chip.isVisible()))
+check("兄弟格时间块与本格同值",
+      sp2.canvas._time_chip.toPlainText().strip()
+      == sp1.canvas._time_chip.toPlainText().strip(),
+      f"{sp2.canvas._time_chip.toPlainText()!r} vs {sp1.canvas._time_chip.toPlainText()!r}")
 sp1.canvas._on_mouse_moved(QPointF(-10000, -10000))
 app.processEvents()
 check("移出后参考线隐藏", not sp2.canvas._guide.isVisible())
+check("移出后兄弟格时间块也收起", not sp2.canvas._time_chip.isVisible(),
+      str(sp2.canvas._time_chip.isVisible()))
 
 print("\n=== 13. 高亮 ===")
 sp1.canvas.set_highlight(key)
@@ -8595,8 +8603,15 @@ try:
     _w117.set_cursor_effect("timeblock", True)
 
     # 范围=当前子图
+    _c1.show_guide(3.0)
+    _c1._sync_time_chip(3.0, True)
+    check("切范围前兄弟格有参考线与时间块",
+          _c1._guide.isVisible() and _c1._time_chip.isVisible(), "")
     _w117.set_cursor_effect("scope", "sub")
     check("作用范围可切到当前子图", cvc.cursor_cfg()["scope"] == "sub", "")
+    check("切到当前子图后兄弟格投影就地收起",
+          not _c1._guide.isVisible() and not _c1._time_chip.isVisible(),
+          f"guide={_c1._guide.isVisible()} chip={_c1._time_chip.isVisible()}")
     _w117._dirty = False
     _w117.hide()
     app.processEvents()
@@ -8831,6 +8846,11 @@ try:
     check("兄弟子图有圆点", _c121b._dots.isVisible(), "")
     check("兄弟子图有读数",
           any(lab.isVisible() for lab in _c121b._hover_labels.values()), "")
+    check("兄弟子图有时间块", _c121b._time_chip.isVisible(), "")
+    check("兄弟格时间块与本格同值",
+          _c121b._time_chip.toPlainText().strip()
+          == _chip121.toPlainText().strip(),
+          f"{_c121b._time_chip.toPlainText()!r} vs {_chip121.toPlainText()!r}")
 
     # 三个效果全关：圆点一并收起
     for _k121 in ("vline", "readout", "timeblock"):

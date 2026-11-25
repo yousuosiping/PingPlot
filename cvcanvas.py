@@ -2912,15 +2912,18 @@ class PlotCanvas(pg.PlotWidget):
             self._markdot.setVisible(False)
 
     def sync_cursor_x(self, x: float, use_guide: bool = False) -> None:
-        """按横轴值 x 把游标整套（线/圆点/读数）落到本格。
+        """按横轴值 x 把游标整套（线/圆点/读数/时间块）落到本格。
 
         兄弟子图联动用：mouse hover 只发生在鼠标那一格，别的格拿不到鼠标
         位置，早先只给了它们一条竖线（还是虚的），读数和圆点都没跟过来。
         现在按同一个 x 在各自曲线上找最近点，读数和圆点也就一起有了。
 
         use_guide=True 时用虚线参考线代替实线游标（同一横轴的分格沿用原来
-        "联动投影"的观感），时间块只在鼠标所在格显示，避免每格顶上都顶一
-        块重复数字。
+        "联动投影"的观感）。
+
+        轴下的时间块也跟着 x 走：早先这里按格藏掉，理由是不想在每格顶上重
+        复同一个数字，但读数、圆点都在，唯独缺时间块反而像"没在所有子图生
+        效"。同横轴的分格 x 本来就一样，一块数字正是这条参考线的读数。
         """
         if not self._curves or not np.isfinite(x):
             self._hide_cursor()
@@ -2958,7 +2961,8 @@ class PlotCanvas(pg.PlotWidget):
             self._guide.setVisible(False)
             self._vline.setPos(float(x))
             self._vline.setVisible(show_vline)
-        self._time_chip.setVisible(False)
+        # 时间块与竖线/参考线同进退：块里写的就是这条线所指的横轴值
+        self._sync_time_chip(float(x))
         self._dots.setData(x=xs, y=ys, brush=brushes)
         self._dots.setVisible(bool(xs) and cursor_effects_on())
         self._sync_hover_labels(float(x), near)
@@ -3293,12 +3297,17 @@ class PlotCanvas(pg.PlotWidget):
             lab.setVisible(False)
 
     def show_guide(self, x: float | None) -> None:
-        """兄弟子图的参考线；None 表示隐藏。"""
+        """兄弟子图的参考线；None 表示隐藏。
+
+        时间块是这条参考线的读数，一并收起——否则鼠标移出绘图区后，兄弟格
+        的时间块会一直挂在轴下（本格是 _hide_cursor 收的，兄弟格只走这里）。
+        """
         # 游标竖线整体关闭时，兄弟格的参考线也不该出现——它本质是同一条
         # 游标线在别的格里的投影。
         if (x is None or not np.isfinite(x)
                 or not bool(CURSOR_CONFIG.get("vline", True))):
             self._guide.setVisible(False)
+            self._time_chip.setVisible(False)
             return
         self._guide.setPos(float(x))
         self._guide.setVisible(True)

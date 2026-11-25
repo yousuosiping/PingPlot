@@ -1314,6 +1314,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             if key in acts:
                 acts[key].setChecked(bool(value))
             if key == "scope":
+                # 切到"当前子图"后 _on_hover 不再刷兄弟格：把上一轮的投影
+                # （参考线 + 轴下时间块）就地收掉，否则它们会一直挂在别的格上。
+                for sp in all_sp:
+                    canvas = getattr(sp, "canvas", None)
+                    guide = getattr(canvas, "_guide", None)
+                    if guide is not None and guide.isVisible():
+                        canvas.show_guide(None)
                 for k, act in getattr(area, "_cursor_scope_acts", {}).items():
                     act.setChecked(k == str(value))
         save_settings(cursor=dict(cvc.cursor_cfg()))
