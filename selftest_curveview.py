@@ -9200,6 +9200,121 @@ finally:
     _w122.hide()
     app.processEvents()
 
+# ------------------------------------------------ 123. 变量选择改成可搜索列表
+# 列/组一多，下拉列表就得滚很久；系统一改成"打字过滤 + 列表 + 计数"那套
+# 手感（和「设置横轴」「筛选规则」同一个），并保留 QComboBox 的取值接口。
+_root123 = tempfile.mkdtemp(prefix="cv123_")
+_src123 = os.path.join(_root123, "curves.csv")
+_cols123 = ["SysTime", "Alt", "Roll", "Pitch", "Mach", "Alpha", "Beta"]
+_rows123 = [",".join(_cols123)]
+for _i in range(60):
+    _rows123.append(",".join([f"{_i * 0.1}"] + [f"{_i % 9 + k}" for k in range(6)]))
+with open(_src123, "w", encoding="utf-8") as _f123:
+    _f123.write("\n".join(_rows123) + "\n")
+_w123 = cv.MainWindow()
+_w123.load_paths([_src123])
+app.processEvents()
+_sp123 = _w123.area().active
+_g123 = _w123._groups[0]
+_k_alt123 = next(s.key for s in _g123.series if s.name == "Alt")
+_k_roll123 = next(s.key for s in _g123.series if s.name == "Roll")
+_sp123.visible = {_k_alt123}
+_sp123.refresh()
+app.processEvents()
+
+_src_pick = inspect.getsource(cvd._PickCombo)
+check("可搜索下拉有「回车选第一条」与「收起还原文字」",
+      "_commit_first_match" in _src_pick and "_restore_text" in _src_pick, "")
+
+_dlg123 = cv.CurveConfigDialog(_sp123, _w123)
+_e123 = _dlg123.entries[0]
+check("更改曲线：数据组/列名/X 轴三列都是可搜索下拉",
+      all(isinstance(_e123[k], cvd._PickCombo)
+          for k in ("gcombo", "ycombo", "xcombo")),
+      "/".join(type(_e123[k]).__name__ for k in ("gcombo", "ycombo", "xcombo")))
+check("可搜索下拉仍是 QComboBox（findData/currentData 等接口不变）",
+      isinstance(_e123["ycombo"], cv.QComboBox), "")
+
+_cb123 = _e123["ycombo"]
+check("弹出列表比表格列宽（长列名不在列表里被截掉）",
+      _cb123.view().minimumWidth() >= 300, str(_cb123.view().minimumWidth()))
+_cb123.showPopup()
+app.processEvents()
+_cb123.lineEdit().setText("roll")
+_cb123._filter_rows("roll")
+_hits123 = [i for i in range(_cb123.count()) if not _cb123.view().isRowHidden(i)]
+check("打字后列表只剩匹配项",
+      _hits123 == [_cb123.findData(_k_roll123)], str(_hits123))
+_cb123._commit_first_match()
+app.processEvents()
+check("回车选中第一条匹配项", _cb123.currentData() == _k_roll123,
+      str(_cb123.currentData()))
+check("选中后这一行真的换到新列",
+      _dlg123.result_rows()[0]["key"] == _k_roll123,
+      str(_dlg123.result_rows()[0]["key"]))
+check("收起列表后输入框回到当前项文字（不留搜索词）",
+      _cb123.lineEdit().text() == _cb123.itemText(_cb123.currentIndex()),
+      _cb123.lineEdit().text())
+
+# 一条都不匹配：列表收起，但搜索词要留着让人接着改
+_cb123.showPopup()
+app.processEvents()
+_cb123.lineEdit().setText("zzz")
+_cb123._filter_rows("zzz")
+check("一条都不匹配时收起列表", not _cb123.view().isVisible(), "")
+check("无匹配时搜索词留在输入框（不还原，便于继续改）",
+      _cb123.lineEdit().text() == "zzz", _cb123.lineEdit().text())
+_cb123.hidePopup()
+app.processEvents()
+check("收起后搜索词被清回当前项",
+      _cb123.lineEdit().text() == _cb123.itemText(_cb123.currentIndex()),
+      _cb123.lineEdit().text())
+
+# 3D 表：组与三轴也是可搜索下拉
+check("3D 表：数据组与 X/Y/Z 三轴都是可搜索下拉",
+      all(isinstance(_dlg123.d3.entries[0][k], cvd._PickCombo)
+          for k in ("gcombo", "xcombo", "ycombo", "zcombo")),
+      "/".join(type(_dlg123.d3.entries[0][k]).__name__
+               for k in ("gcombo", "xcombo", "ycombo", "zcombo")))
+_dlg123.reject()
+_dlg123.deleteLater()
+app.processEvents()
+
+# 添加曲线 / 新建数据 / 筛选源：同一套
+_add123 = cv.AddCurveDialog([("a.csv", "Alt", _k_alt123),
+                             ("a.csv", "Roll", _k_roll123)], _w123)
+check("添加曲线两个下拉都可搜索",
+      isinstance(_add123.gcombo, cvd._PickCombo)
+      and isinstance(_add123.ncombo, cvd._PickCombo), "")
+_add123.deleteLater()
+_der123 = cv.DerivedDialog([_g123], 0, _w123)
+check("新建数据：数据组与源列都可搜索",
+      isinstance(_der123.group_combo, cvd._PickCombo)
+      and isinstance(_der123.col, cvd._PickCombo), "")
+_der123.deleteLater()
+_fd123 = cv.FilterDialog(_cols123, [], _w123,
+                         sources=[("uid-a", "a.csv", _cols123),
+                                  ("uid-b", "b.csv", _cols123)])
+check("筛选：数据源下拉可搜索",
+      isinstance(_fd123.source_combo, cvd._PickCombo), "")
+_fd123.deleteLater()
+
+# 独立 Y 轴：勾选列表加个过滤框，勾选状态不跟着丢
+_ia123 = cv.IndepAxisDialog([("k1", "Alt"), ("k2", "Roll"), ("k3", "Pitch")],
+                            {"k2"}, _w123)
+_ia123.filter_edit.setText("roll")
+app.processEvents()
+_hidden123 = [_ia123.listw.item(i).text() for i in range(_ia123.listw.count())
+              if _ia123.listw.isRowHidden(i)]
+check("独立 Y 轴列表可按关键字过滤", _hidden123 == ["Alt", "Pitch"],
+      str(_hidden123))
+check("过滤不影响已勾选项", _ia123.keys() == {"k2"}, str(_ia123.keys()))
+_ia123.deleteLater()
+app.processEvents()
+_w123.hide()
+app.processEvents()
+shutil.rmtree(_root123, ignore_errors=True)
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

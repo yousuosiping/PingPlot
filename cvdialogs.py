@@ -57,6 +57,205 @@ _TOKEN_KEYS = ("FG", "FG_MUTED", "PLOT_BG", "ACCENT", "BORDER", "PANEL_BG")
 cvtheme.watch_tokens(globals(), _TOKEN_KEYS)
 
 
+# ------------------------------------------------ 可搜索下拉（长变量列表共用）
+
+class _SearchCombo(QComboBox):
+    """可打字搜索、点框体任意位置都能弹出列表的下拉框。
+
+    绘图样式里的字体，以及所有"从一长串变量里选一个"的地方（数据组、列名、
+    横轴/三轴列、筛选的数据源）都用它或它的子类 _PickCombo。这些位置原来为了
+    "能搜索"改成 editable，结果踩了两个坑，用户看到的现象就是"下拉菜单出不来了"：
+
+    1. **可编辑的 combo 点正文不再弹列表**——只读时点框体任何地方都会弹，改
+       成 editable 后 Qt 把点正文当成"定位光标"，只有右端 18px 的箭头才弹。
+       用户按老习惯点框体，什么都没发生。
+    2. 再挂 QCompleter(PopupCompletion) 之后，补全器 popup 和 combo 自己的
+       列表抢鼠标，点箭头也常常一闪就关；而且那个 popup 是没吃主题样式的裸
+       QListView，出来了也不像下拉。
+
+    所以这里不挂补全器，改为：
+    * 左键点框体任意位置 → 打开列表（和只读 combo 的手感一致），焦点仍留在
+      输入框，点完立刻能打字；
+    * 打字按子串过滤列表行（隐藏不匹配项），有匹配就顺手弹出；
+    * 箭头/代码调 showPopup 一律先恢复全部行，弹的永远是完整列表；
+    * currentData() 为 None（用户直接敲了新字体名）由调用处回退 currentText
+      或原值，这部分行为不变。
+
+    弹列表的时机定在**松手**而不是按下：在 Windows 上按下时 showPopup 会立刻
+    建立鼠标 grab，紧接着那次松手被下拉窗口收走，位置又落在列表之外，于是它
+    自己调 hidePopup——用户看到的就是"列表闪一下就没了"。松手之后再弹就没有
+    后续鼠标事件了。按下只记位置，顺带让输入框正常定位光标/拖选；位移小于
+    6px 才算点击，拖选文字不会误弹。
+    """
+
+    # 按下到松开允许的位移（px）：超过就算拖选，不弹列表
+    _CLICK_SLOP = 6
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._press_global = None             # 左键按下时的全局坐标
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setMaxVisibleItems(16)
+        self.lineEdit().textEdited.connect(self._filter_rows)
+        # 输入框盖住了框体绝大部分（QSS padding 之外只剩几像素边沿），
+        # 点它的事件到不了 mousePressEvent，必须单独盯一下。
+        self.lineEdit().installEventFilter(self)
+
+    def _show_all_rows(self) -> None:
+        view = self.view()
+        for i in range(self.count()):
+            if view.isRowHidden(i):
+                view.setRowHidden(i, False)
+
+    def _filter_rows(self, text: str) -> None:
+        """打字过滤：子串匹配（大小写不敏感），只在用户输入时生效。"""
+        self._show_all_rows()
+        needle = (text or "").strip().lower()
+        if not needle:
+            return
+        view = self.view()
+        hits = 0
+        for i in range(self.count()):
+            miss = needle not in self.itemText(i).lower()
+            view.setRowHidden(i, miss)
+            if not miss:
+                hits += 1
+        if hits and not view.isVisible():
+            # 这里要弹的是**筛过**的列表，所以绕开 showPopup() 里的
+            # “恢复全部行”，直接走基类实现；否则刚过滤完就被自己还原了。
+            super().showPopup()
+        elif not hits and view.isVisible():
+            self.hidePopup()          # 一个都不匹配就别留一个空列表杵着
+
+    def showPopup(self) -> None:              # noqa: N802
+        self._show_all_rows()                 # 点开永远给完整列表
+        super().showPopup()
+
+    def _open_list(self) -> None:
+        """弹列表并把焦点/全选交给输入框：点完直接打字就是"搜"。"""
+        self.showPopup()
+        le = self.lineEdit()
+        if le is not None:
+            le.setFocus(Qt.MouseFocusReason)
+            le.selectAll()                    # 旧字体名不必先删
+
+    def _is_click(self, ev) -> bool:
+        """按下→松开的位移是否还在"单击"范围内。"""
+        if self._press_global is None:
+            return True
+        delta = ev.globalPosition().toPoint() - self._press_global
+        return delta.manhattanLength() <= self._CLICK_SLOP
+
+    def mousePressEvent(self, ev) -> None:    # noqa: N802
+        if ev.button() != Qt.LeftButton:
+            super().mousePressEvent(ev)
+            return
+        # 只记位置：这里 showPopup 会被随后的松手关掉（见类注释）
+        self._press_global = ev.globalPosition().toPoint()
+        ev.accept()
+
+    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        if ev.button() == Qt.LeftButton and self._press_global is not None:
+            if self._is_click(ev):
+                self._press_global = None
+                self._open_list()
+                ev.accept()
+                return
+            self._press_global = None
+        super().mouseReleaseEvent(ev)
+
+    def eventFilter(self, obj, ev) -> bool:   # noqa: N802
+        """输入框上的左键 = 松手后打开列表。
+
+        可编辑 combo 的 QLineEdit 子控件实测占满中间区域（220×24 的框，输入框
+        是 8,4,186,16），点在它上面的事件根本到不了 self.mousePressEvent——只有
+        顶部/底部几像素边沿和右端箭头落得进来。用户看到的就是"只有点靠上边沿
+        才弹"。这里在输入框上补一次，同样等松手再弹。
+        """
+        if obj is self.lineEdit():
+            et = ev.type()
+            if (et in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease)
+                    and ev.button() == Qt.LeftButton):
+                if et == QEvent.MouseButtonPress:
+                    self._press_global = ev.globalPosition().toPoint()
+                    # 不消费：输入框要正常定位光标、允许拖选文字
+                    return False
+                if self._press_global is not None and self._is_click(ev):
+                    self._press_global = None
+                    if not self.view().isVisible():
+                        self._open_list()
+                        return True
+                    return False
+                self._press_global = None
+                return False
+        return super().eventFilter(obj, ev)
+
+
+class _PickCombo(_SearchCombo):
+    """只能从列表里挑的"可搜索下拉"：数据组、列名、横轴/三轴列都用它。
+
+    和 _SearchCombo 只差取值语义：那边允许敲一个列表里没有的值（字体名可以
+    是系统里任意字符串），这边不行——数据组和列名必须是确实存在的一项，敲错
+    一个字母也不能当新值带下去。于是：
+
+    * 打字只用来过滤列表；回车选中第一条仍然可见的项，一条都不匹配就不动；
+    * 列表收起或焦点离开时，输入框还原成当前项的文字，格子里不留半截搜索词；
+    * 弹出列表至少 320px 宽：表格列只有 150 来像素，长列名在下拉里再被截掉，
+      搜索就白做了。
+
+    取值一律走 currentData()（跟的是 currentIndex），所以打字过程中的
+    currentText() 不影响调用方读到的值。
+    """
+
+    _POPUP_MIN_WIDTH = 320
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._filtering = False
+        self.view().setMinimumWidth(self._POPUP_MIN_WIDTH)
+        self.setMaxVisibleItems(12)        # 再多就靠打字，滚动条留着
+        self.lineEdit().returnPressed.connect(self._commit_first_match)
+
+    def _filter_rows(self, text: str) -> None:
+        # 基类在"一条都不匹配"时会自己收起列表；那一下不能算"用户选完了"，
+        # 否则刚敲到一半的搜索词会被还原，接着打字就从旧名字后面接上了。
+        self._filtering = True
+        try:
+            super()._filter_rows(text)
+        finally:
+            self._filtering = False
+
+    def _commit_first_match(self) -> None:
+        """回车：选中列表里第一条还可见的项（敲完搜索词直接回车即可）。"""
+        if not self.view().isVisible():
+            return
+        for i in range(self.count()):
+            if not self.view().isRowHidden(i):
+                self.setCurrentIndex(i)
+                self.hidePopup()
+                return
+
+    def _restore_text(self) -> None:
+        """输入框回到当前项的名字。currentIndex 为 -1 时无能为力，保持原样。"""
+        i = self.currentIndex()
+        if i < 0:
+            return
+        le = self.lineEdit()
+        if le is not None and le.text() != self.itemText(i):
+            le.setText(self.itemText(i))
+
+    def hidePopup(self) -> None:              # noqa: N802
+        super().hidePopup()
+        if not self._filtering:
+            self._restore_text()
+
+    def focusOutEvent(self, ev) -> None:      # noqa: N802
+        super().focusOutEvent(ev)
+        if not self.view().isVisible():
+            self._restore_text()
+
+
 # ------------------------------------------------------------------ 选轴对话框
 
 
@@ -167,10 +366,11 @@ class AddCurveDialog(QDialog):
         form.setVerticalSpacing(6)
         form.setColumnStretch(1, 1)
 
-        self.gcombo = QComboBox(self)
+        # 两个都是可搜索下拉：组多的工程、列几百个的文件，靠翻列表找不到
+        self.gcombo = _PickCombo(self)
         self.gcombo.setToolTip(i18n.tr("tip.addcurve.group"))
         self.gcombo.currentIndexChanged.connect(self._on_group)
-        self.ncombo = QComboBox(self)
+        self.ncombo = _PickCombo(self)
         self.ncombo.setToolTip(i18n.tr("tip.addcurve.name"))
         # 长文件名不该把窗口撑到半屏：按"最短内容长度"定宽，长名字靠 tooltip
         for _c in (self.gcombo, self.ncombo):
@@ -1246,7 +1446,7 @@ class FilterDialog(QDialog):
             _lbl_src = QLabel()
             i18n.set_text(_lbl_src, "lbl.filter.source")
             row_src.addWidget(_lbl_src)
-            self.source_combo = QComboBox()
+            self.source_combo = _PickCombo()
             for uid, tag, _cols in self._sources:
                 self.source_combo.addItem(tag, uid)
             at = max(0, self.source_combo.findData(self._source_uid))
@@ -1737,138 +1937,6 @@ def _setup_cc_table(table: QTableWidget, columns: tuple[str, ...]) -> None:
         hh.resizeSection(col, width)
 
 
-class _SearchCombo(QComboBox):
-    """可打字搜索、点框体任意位置都能弹出列表的下拉框。
-
-    这两处（绘图样式里的字体、更改曲线里的基准横轴）原来为了"能搜索"改成
-    editable，结果踩了两个坑，用户看到的现象就是"下拉菜单出不来了"：
-
-    1. **可编辑的 combo 点正文不再弹列表**——只读时点框体任何地方都会弹，改
-       成 editable 后 Qt 把点正文当成"定位光标"，只有右端 18px 的箭头才弹。
-       用户按老习惯点框体，什么都没发生。
-    2. 再挂 QCompleter(PopupCompletion) 之后，补全器 popup 和 combo 自己的
-       列表抢鼠标，点箭头也常常一闪就关；而且那个 popup 是没吃主题样式的裸
-       QListView，出来了也不像下拉。
-
-    所以这里不挂补全器，改为：
-    * 左键点框体任意位置 → 打开列表（和只读 combo 的手感一致），焦点仍留在
-      输入框，点完立刻能打字；
-    * 打字按子串过滤列表行（隐藏不匹配项），有匹配就顺手弹出；
-    * 箭头/代码调 showPopup 一律先恢复全部行，弹的永远是完整列表；
-    * currentData() 为 None（用户直接敲了新字体名）由调用处回退 currentText
-      或原值，这部分行为不变。
-
-    弹列表的时机定在**松手**而不是按下：在 Windows 上按下时 showPopup 会立刻
-    建立鼠标 grab，紧接着那次松手被下拉窗口收走，位置又落在列表之外，于是它
-    自己调 hidePopup——用户看到的就是"列表闪一下就没了"。松手之后再弹就没有
-    后续鼠标事件了。按下只记位置，顺带让输入框正常定位光标/拖选；位移小于
-    6px 才算点击，拖选文字不会误弹。
-    """
-
-    # 按下到松开允许的位移（px）：超过就算拖选，不弹列表
-    _CLICK_SLOP = 6
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self._press_global = None             # 左键按下时的全局坐标
-        self.setEditable(True)
-        self.setInsertPolicy(QComboBox.NoInsert)
-        self.setMaxVisibleItems(16)
-        self.lineEdit().textEdited.connect(self._filter_rows)
-        # 输入框盖住了框体绝大部分（QSS padding 之外只剩几像素边沿），
-        # 点它的事件到不了 mousePressEvent，必须单独盯一下。
-        self.lineEdit().installEventFilter(self)
-
-    def _show_all_rows(self) -> None:
-        view = self.view()
-        for i in range(self.count()):
-            if view.isRowHidden(i):
-                view.setRowHidden(i, False)
-
-    def _filter_rows(self, text: str) -> None:
-        """打字过滤：子串匹配（大小写不敏感），只在用户输入时生效。"""
-        self._show_all_rows()
-        needle = (text or "").strip().lower()
-        if not needle:
-            return
-        view = self.view()
-        hits = 0
-        for i in range(self.count()):
-            miss = needle not in self.itemText(i).lower()
-            view.setRowHidden(i, miss)
-            if not miss:
-                hits += 1
-        if hits and not view.isVisible():
-            # 这里要弹的是**筛过**的列表，所以绕开 showPopup() 里的
-            # “恢复全部行”，直接走基类实现；否则刚过滤完就被自己还原了。
-            super().showPopup()
-        elif not hits and view.isVisible():
-            self.hidePopup()          # 一个都不匹配就别留一个空列表杵着
-
-    def showPopup(self) -> None:              # noqa: N802
-        self._show_all_rows()                 # 点开永远给完整列表
-        super().showPopup()
-
-    def _open_list(self) -> None:
-        """弹列表并把焦点/全选交给输入框：点完直接打字就是"搜"。"""
-        self.showPopup()
-        le = self.lineEdit()
-        if le is not None:
-            le.setFocus(Qt.MouseFocusReason)
-            le.selectAll()                    # 旧字体名不必先删
-
-    def _is_click(self, ev) -> bool:
-        """按下→松开的位移是否还在"单击"范围内。"""
-        if self._press_global is None:
-            return True
-        delta = ev.globalPosition().toPoint() - self._press_global
-        return delta.manhattanLength() <= self._CLICK_SLOP
-
-    def mousePressEvent(self, ev) -> None:    # noqa: N802
-        if ev.button() != Qt.LeftButton:
-            super().mousePressEvent(ev)
-            return
-        # 只记位置：这里 showPopup 会被随后的松手关掉（见类注释）
-        self._press_global = ev.globalPosition().toPoint()
-        ev.accept()
-
-    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
-        if ev.button() == Qt.LeftButton and self._press_global is not None:
-            if self._is_click(ev):
-                self._press_global = None
-                self._open_list()
-                ev.accept()
-                return
-            self._press_global = None
-        super().mouseReleaseEvent(ev)
-
-    def eventFilter(self, obj, ev) -> bool:   # noqa: N802
-        """输入框上的左键 = 松手后打开列表。
-
-        可编辑 combo 的 QLineEdit 子控件实测占满中间区域（220×24 的框，输入框
-        是 8,4,186,16），点在它上面的事件根本到不了 self.mousePressEvent——只有
-        顶部/底部几像素边沿和右端箭头落得进来。用户看到的就是"只有点靠上边沿
-        才弹"。这里在输入框上补一次，同样等松手再弹。
-        """
-        if obj is self.lineEdit():
-            et = ev.type()
-            if (et in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease)
-                    and ev.button() == Qt.LeftButton):
-                if et == QEvent.MouseButtonPress:
-                    self._press_global = ev.globalPosition().toPoint()
-                    # 不消费：输入框要正常定位光标、允许拖选文字
-                    return False
-                if self._press_global is not None and self._is_click(ev):
-                    self._press_global = None
-                    if not self.view().isVisible():
-                        self._open_list()
-                        return True
-                    return False
-                self._press_global = None
-                return False
-        return super().eventFilter(obj, ev)
-
-
 class CurveConfigDialog(QDialog):
     """更改曲线：一张表，一行一条曲线。
 
@@ -2032,7 +2100,8 @@ class CurveConfigDialog(QDialog):
 
         # 数据组 / Y 轴 / X 轴：三个都能点开改。以前前两个是死文字，选错了
         # 只能删掉重加；现在点一下就能换文件（换同名列）或换列，整行跟着走。
-        gcombo = QComboBox()
+        # 三个都是可搜索下拉：列多到上百个时，滚列表找不到要的那一列。
+        gcombo = _PickCombo()
         for gr in (getattr(self.sp, "_groups", []) or []):
             gcombo.addItem(gr.tag or gr.short, gr.uid)
         i18n.set_text(gcombo, "tip.cc.row_group", slot="tooltip")
@@ -2042,14 +2111,14 @@ class CurveConfigDialog(QDialog):
         self.table.setCellWidget(row, CC_GROUP, gcombo)
         entry["gcombo"] = gcombo
 
-        ycombo = QComboBox()
+        ycombo = _PickCombo()
         i18n.set_text(ycombo, "tip.cc.row_y", slot="tooltip")
         ycombo.currentIndexChanged.connect(
             lambda _i, e=entry, c=ycombo: self._on_series_pick(e, c.currentData()))
         self.table.setCellWidget(row, CC_Y, ycombo)
         entry["ycombo"] = ycombo
 
-        combo = QComboBox()
+        combo = _PickCombo()
         i18n.set_text(combo, "tip.cc.row_x", slot="tooltip")
         self.table.setCellWidget(row, CC_X, combo)
         entry["xcombo"] = combo
@@ -2418,7 +2487,7 @@ class Curve3DTableWidget(QWidget):
         self.table.setCellWidget(r, P3_SHOW, chk)
         entry["chk"] = chk
 
-        gcombo = QComboBox()
+        gcombo = _PickCombo()
         for gr in self.groups:
             gcombo.addItem(gr.tag or gr.short, os.path.abspath(gr.path))
         if not self.groups:
@@ -2431,7 +2500,7 @@ class Curve3DTableWidget(QWidget):
         entry["gcombo"] = gcombo
 
         for key in ("xcombo", "ycombo", "zcombo"):
-            combo = QComboBox()
+            combo = _PickCombo()
             i18n.set_text(combo, "p3.tip.col", slot="tooltip")
             combo.currentIndexChanged.connect(lambda _i: self._touch())
             self.table.setCellWidget(
@@ -2736,6 +2805,13 @@ class IndepAxisDialog(QDialog):
         tip.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         tip.setWordWrap(True)
         lay.addWidget(tip)
+        # 一格十几条曲线时列表还能翻，几十条就得靠搜：按子串过滤行，
+        # 勾选状态留在项上，过滤只是把不匹配的行藏起来，不影响 keys()
+        self.filter_edit = QLineEdit()
+        i18n.set_text(self.filter_edit, "dlg.axis.filter_ph", slot="placeholder")
+        self.filter_edit.setClearButtonEnabled(True)
+        self.filter_edit.textChanged.connect(self._refilter)
+        lay.addWidget(self.filter_edit)
         self.listw = QListWidget()
         self.listw.setSpacing(0)
         self.listw.setUniformItemSizes(True)
@@ -2752,6 +2828,13 @@ class IndepAxisDialog(QDialog):
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
+
+    def _refilter(self, text: str) -> None:
+        needle = (text or "").strip().lower()
+        for i in range(self.listw.count()):
+            it = self.listw.item(i)
+            self.listw.setRowHidden(
+                i, bool(needle) and needle not in it.text().lower())
 
     def keys(self) -> set[str]:
         out = set()
@@ -2788,10 +2871,11 @@ class DerivedDialog(QDialog):
         root = QVBoxLayout(self)
         root.setSpacing(8)
 
-        # 数据组两页共用：切组时表达式的可用列、处理的源曲线一起刷新
+        # 数据组两页共用：切组时表达式的可用列、处理的源曲线一起刷新。
+        # 组和源列都用可搜索下拉：一个文件几百列，翻列表选源列太费劲。
         top = QFormLayout()
         top.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.group_combo = QComboBox()
+        self.group_combo = _PickCombo()
         for g in groups:
             self.group_combo.addItem(g.tag, g.uid)
         self.group_combo.setCurrentIndex(max(0, min(index, len(groups) - 1)))
@@ -2832,7 +2916,7 @@ class DerivedDialog(QDialog):
         pf = QFormLayout(proc_page)
         pf.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         pf.setSpacing(8)
-        self.col = QComboBox()
+        self.col = _PickCombo()
         _lbl_src = QLabel()
         i18n.set_text(_lbl_src, "lbl.derived.src")
         pf.addRow(_lbl_src, self.col)
