@@ -2516,15 +2516,52 @@ class PlotArea(QWidget):
             sp.canvas.set_events(self.event_marks)
         return sp
 
-    def set_layout(self, rows: int, cols: int, confirm: bool = True) -> None:
-        """等分网格。confirm 保留兼容：现在的多余子图只是收起，不删除。"""
+    def _plan_keep_positions(self, rows: int, cols: int):
+        """等分网格改行列时，尽量让原有子图留在原来的行/列上。
+
+        直接按 i//cols 排的话，2×3 → 2×4 会把第二行的子图整体提到第一行
+        （第 4 格从"第二行最左"变成"第一行最右"），看着就是整片跳位。
+        这里先按旧坐标保位，落不进新网格的再按旧顺序补空格；返回长度
+        rows*cols 的槽位表，None 表示这一格要新开。
+        """
+        old = list(self.cells or [])
+        if (self.row_counts or self.col_counts or not old
+                or len(old) != len(self.subplots)
+                or any(rs != 1 or cs != 1 for _r, _c, rs, cs in old)
+                or (rows, cols) == (self.rows, self.cols)):
+            return None
+        plan = [None] * (rows * cols)
+        loose: list[SubPlot] = []
+        for sp, (r, c, _rs, _cs) in zip(self.subplots, old):
+            if r < rows and c < cols and plan[r * cols + c] is None:
+                plan[r * cols + c] = sp
+            else:
+                loose.append(sp)
+        it = iter(loose)
+        for k in range(len(plan)):
+            if plan[k] is None:
+                plan[k] = next(it, None)
+        return plan
+
+    def set_layout(self, rows: int, cols: int, confirm: bool = True,
+                   keep_positions: bool = True) -> None:
+        """等分网格。confirm 保留兼容：现在的多余子图只是收起，不删除。
+
+        keep_positions：加行/加列时让原格子留在原位（新格补在行尾/末尾行）。
+        撤销、载入工程时关掉——那些是"照快照重放"，子图状态按索引对应，
+        位置必须回到快照里的顺序。
+        """
         _w = self.window()
         if hasattr(_w, "_record_undo"):
             _w._record_undo()
+        rows = max(1, min(MAX_ROWS, int(rows)))
+        cols = max(1, min(MAX_COLS, int(cols)))
+        # 先把旧坐标换算成新槽位，再清掉自定义布局（换算要靠 cells 判断是否等分）
+        self._slot_plan = (self._plan_keep_positions(rows, cols)
+                           if keep_positions else None)
         self.row_counts = None
         self.col_counts = None
-        self.rows = max(1, min(MAX_ROWS, int(rows)))
-        self.cols = max(1, min(MAX_COLS, int(cols)))
+        self.rows, self.cols = rows, cols
         self._apply_layout()
 
     def set_row_counts(self, counts: list[int]) -> None:
@@ -2559,9 +2596,36 @@ class PlotArea(QWidget):
         cells, grows, gcols = self._layout_cells()
         n = len(cells)
         restored: list[SubPlot] = []
+        plan = getattr(self, "_slot_plan", None)
+        self._slot_plan = None
 
+        if plan is not None and len(plan) == n:
+            # 保位重排：plan[k] 是第 k 格（行主序）该放的子图，None 是空格。
+            keep = {id(sp) for sp in plan if sp is not None}
+            from_park = {id(sp) for sp in self._parked}
+            spare: list[SubPlot] = [sp for sp in self.subplots if id(sp) not in keep]
+            spare += [sp for sp in self._parked if id(sp) not in keep]
+            self._parked = []
+            order: list[SubPlot] = []
+            for sp in plan:
+                if sp is None:
+                    if spare:
+                        sp = spare.pop(0)
+                        if id(sp) in from_park:   # 只有从收起里取回的才需要恢复视窗
+                            restored.append(sp)
+                    else:
+                        sp = self._new_subplot()
+                order.append(sp)
+            for sp in spare:            # 放不下的收起，不销毁
+                self.grid.removeWidget(sp)
+                sp._parked_view = self._view_of(sp)
+                sp.hide()
+            self._parked = spare
+            self.subplots = order
+            for sp in order:
+                sp.show()
         # 少了：收起而不是删掉，恢复布局时原样放回
-        if len(self.subplots) > n:
+        elif len(self.subplots) > n:
             extras = self.subplots[n:]
             for sp in extras:
                 self.grid.removeWidget(sp)

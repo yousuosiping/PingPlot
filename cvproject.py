@@ -303,7 +303,8 @@ class ProjectStoreMixin:
         elif cc:
             a.set_col_counts([int(v) for v in cc])
         else:
-            a.set_layout(rows, cols, confirm=False)
+            # 撤销/载入是照快照重放，子图状态按索引对应，不能按"保位"重排
+            a.set_layout(rows, cols, confirm=False, keep_positions=False)
         st = ad.get("style")
         if st:
             a.apply_style(PlotStyle(**self._style_kw(st)))

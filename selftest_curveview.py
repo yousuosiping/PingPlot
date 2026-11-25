@@ -8884,6 +8884,63 @@ try:
     check("自定义列格数也按行主序编号",
           _rows121 == sorted(_rows121), str(_a121.cells))
 
+    # 每行格数：生成顺序天然行主序，等价等分网格要逐像素不动；同值重设不动
+    _a121.set_layout(2, 3, confirm=False)
+    app.processEvents()
+    QTest.qWait(120)
+
+    def _geo121():
+        return [(sp.mapTo(_a121, QPoint(0, 0)).x(), sp.mapTo(_a121, QPoint(0, 0)).y(),
+                 sp.width(), sp.height()) for sp in _a121.subplots]
+
+    _g121a = _geo121()
+    _a121.set_row_counts([3, 3])
+    app.processEvents()
+    QTest.qWait(120)
+    check("每行格数 [3,3] 与 2×3 等分逐像素一致",
+          _geo121() == _g121a, f"{_geo121()} vs {_g121a}")
+    _a121.set_row_counts([2, 3])
+    app.processEvents()
+    QTest.qWait(120)
+    check("行内格数不同也不跨行跳号（第 3 格起是第二行）",
+          [c[0] for c in _a121.cells] == [0, 0, 1, 1, 1], str(_a121.cells))
+    _g121b = _geo121()
+    _a121.set_row_counts([2, 3])
+    app.processEvents()
+    QTest.qWait(120)
+    check("每行格数同值重设不移动子图", _geo121() == _g121b, "")
+
+    # 等分网格加列：原格子原地不动（不是按 i//cols 整体上移），新格补行尾
+    _a121.set_layout(2, 3, confirm=False)
+    app.processEvents()
+    QTest.qWait(120)
+    _objs121 = list(_a121.subplots)
+    _where121 = {id(sp): _a121.cells[i][:2] for i, sp in enumerate(_objs121)}
+    for _i, _sp in enumerate(_objs121):
+        _sp.canvas.set_curve(f"u121/{_i}", np.arange(20.0),
+                             np.zeros(20), "#cc3333", "a")
+    app.processEvents()
+    _a121.set_layout(2, 4, confirm=False)
+    app.processEvents()
+    QTest.qWait(150)
+    _moved121 = [i + 1 for i, sp in enumerate(_objs121)
+                 if _a121.cells[_a121.subplots.index(sp)][:2] != _where121[id(sp)]]
+    check("加列时原 6 格全部原地不动", not _moved121, f"移动了 {_moved121}")
+    check("加列后新格补在每行末尾",
+          [c[:2] for c in _a121.cells] ==
+          [(0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (1, 1), (1, 2), (1, 3)],
+          str(_a121.cells))
+    check("新格按位置插入编号（原第 4 格现在叫第 5 格）",
+          _a121.subplots[4] is _objs121[3], "")
+    check("加列后原格子曲线没丢",
+          all(len(sp.canvas._curves) >= 1 for sp in _objs121), "")
+    # 撤销/载入：照快照索引重放，按当前顺序截断，不做保位
+    _seq121 = list(_a121.subplots)
+    _a121.set_layout(2, 3, confirm=False, keep_positions=False)
+    app.processEvents()
+    check("撤销/载入按当前顺序回放（keep_positions=False 不保位）",
+          _a121.subplots == _seq121[:6], "")
+
     # 交换子图：只对调两个格子，不整片重排
     _a121.set_layout(2, 2, confirm=False)
     app.processEvents()
