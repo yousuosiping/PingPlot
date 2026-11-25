@@ -360,9 +360,11 @@ QWidget#bottomPanel {{ background: {c['PLOT_BG']}; border-top: 1px solid {c['BOR
 /* 分栏把手：平时透明，悬停才显出来，提示这里可以拖动 */
 QSplitter::handle {{ background: transparent; }}
 QSplitter::handle:hover {{ background: {c['SEL_BG']}; }}
+/* A-B 统计表开了交替行色：不写这条时交替行取 Fusion 调色板的浅色
+   AlternateBase，暗色主题下就变成"浅底浅字"，整行看不见。 */
 QTableWidget {{
     background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']}; border-radius: 8px;
-    gridline-color: {c['HEADER_LINE']};
+    gridline-color: {c['HEADER_LINE']}; alternate-background-color: {c['ALT_ROW']};
 }}
 QTableWidget::item {{ padding: 2px 6px; color: {c['FG']}; }}
 QTableWidget::item:selected {{ background: {c['SEL_BG']}; color: {c['FG']}; }}

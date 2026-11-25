@@ -467,18 +467,18 @@ class CurveStyleDialog(QDialog):
             b.setStyleSheet(
                 f"QPushButton {{ background: {hex_color};"
                 f" border: {3 if on else 1}px solid "
-                f"{'#274a76' if on else BORDER}; border-radius: 6px; }}")
+                f"{ACCENT if on else BORDER}; border-radius: 6px; }}")
         for key, b in self._style_btns.items():
             on = key == self._lstyle
             b.setStyleSheet(
-                f"QPushButton {{ background: {'#dfe9f7' if on else '#ffffff'};"
-                f" border: 1px solid {'#86aee2' if on else BORDER};"
+                f"QPushButton {{ background: {PANEL_BG}; color: {FG};"
+                f" border: {3 if on else 1}px solid {ACCENT if on else BORDER};"
                 f" border-radius: 6px; }}")
         for key, b in self._mark_btns.items():
             on = key == self._mark
             b.setStyleSheet(
-                f"QPushButton {{ background: {'#dfe9f7' if on else '#ffffff'};"
-                f" border: 1px solid {'#86aee2' if on else BORDER};"
+                f"QPushButton {{ background: {PANEL_BG}; color: {FG};"
+                f" border: {3 if on else 1}px solid {ACCENT if on else BORDER};"
                 f" border-radius: 6px; }}")
 
     def result_style(self) -> tuple[str, str]:

@@ -347,9 +347,10 @@ def apply_theme(name: str, app: QApplication | None = None,
         # 主窗口为父，照样吃得到这张表。
         if win is not None:
             win.setStyleSheet(QSS)
-        # tooltip 是独立顶层窗口，挂在主窗口上的表管不到它，走调色板
+        # tooltip 是独立顶层窗口，挂在主窗口上的表管不到它；对话框、
+        # QTextBrowser、表格交替行也有 QSS 覆盖不到的部分，统一走调色板兜底
         # （setPalette 只要几毫秒，比再来一张应用级样式表便宜两个数量级）。
-        _apply_tooltip_palette(app)
+        _apply_theme_palette(app)
     pg.setConfigOption("background", PLOT_BG)
     pg.setConfigOption("foreground", PLOT_FG)
     if win is not None:
@@ -363,11 +364,32 @@ def apply_theme(name: str, app: QApplication | None = None,
     return THEME_NAME
 
 
-def _apply_tooltip_palette(app: QApplication) -> None:
-    """主题色同步到 tooltip：它不吃窗口级样式表，只认调色板。"""
+def _apply_theme_palette(app: QApplication) -> None:
+    """把主题色写进应用调色板，兜住 QSS 管不到的地方。
+
+    样式表只挂在主窗口上（挂 app 上重算成本太高），对话框、QTextBrowser、
+    表格交替行这些仍按 Fusion 的浅色调色板绘制：暗色主题下对话框会先闪
+    一帧白底、关于页标题还是黑的、A-B 统计的交替行变成浅底浅字。palette
+    比 QSS 低一级，正好用来补这层底。
+    """
     pal = app.palette()
-    pal.setColor(QPalette.ToolTipBase, QColor(PANEL_BG))
-    pal.setColor(QPalette.ToolTipText, QColor(FG))
+    for role, color in (
+            (QPalette.Window, UI_BG),
+            (QPalette.WindowText, FG),
+            (QPalette.Base, PANEL_BG),
+            (QPalette.AlternateBase, ALT_ROW),
+            (QPalette.Text, FG),
+            (QPalette.Button, PANEL_BG),
+            (QPalette.ButtonText, FG),
+            (QPalette.BrightText, SEL_FG),
+            (QPalette.ToolTipBase, PANEL_BG),
+            (QPalette.ToolTipText, FG),
+            (QPalette.Highlight, SEL_BG),
+            (QPalette.HighlightedText, FG),
+            (QPalette.PlaceholderText, FG_MUTED)):
+        pal.setColor(role, QColor(color))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        pal.setColor(QPalette.Disabled, role, QColor(FG_FAINT))
     app.setPalette(pal)
 
 

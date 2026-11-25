@@ -1090,6 +1090,9 @@ class SubPlot(QFrame):
         self.x_title = ""
         self.y_title = ""
         self._auto_name = i18n.tr("name.subplot", n=1)   # 状态栏/提示用，不画到图上
+        # 上一次布局里位于第几列："每列格数"把一个列收窄再放宽时，靠它把
+        # 原来属于这一列、被折叠进 parked 的子图放回来，而不是新建空白格。
+        self._col_home: int | None = None
         self._groups: list[Group] = []
         self.visible: set[str] = set()
         # 数据筛选（全区统一）：_fmask 按组 uid 存行掩码，_filter_ver 变了
@@ -2559,32 +2562,70 @@ class PlotArea(QWidget):
         # 先把旧坐标换算成新槽位，再清掉自定义布局（换算要靠 cells 判断是否等分）
         self._slot_plan = (self._plan_keep_positions(rows, cols)
                            if keep_positions else None)
+        self._slot_reuse = True          # 加行列时空位优先复用收起的旧子图
         self.row_counts = None
         self.col_counts = None
         self.rows, self.cols = rows, cols
         self._apply_layout()
 
     def set_row_counts(self, counts: list[int]) -> None:
-        """自定义每行的格数，如 [2, 3, 1]；行内等宽。"""
+        """自定义每行的格数，如 [2, 3, 1]；行内等宽。
+
+        分配语义：原子图按编号顺序从左到右依次填新格子（第 1 行 2 格 →
+        原来的 1、2 号；第 2 行 3 格 → 3、4、5 号），多出来的收起。
+        """
         _w = self.window()
         if hasattr(_w, "_record_undo"):
             _w._record_undo()
         vals = [max(1, min(MAX_COLS, int(c))) for c in counts if int(c) > 0][:MAX_ROWS]
         if not vals:
             return
+        self._slot_plan = None        # 顺序填充，不走保位槽位
         self.row_counts = vals
         self.col_counts = None
         self.rows, self.cols = len(vals), max(vals)
         self._apply_layout()
 
+    def _plan_keep_cols(self, vals: list[int]):
+        """每列格数：列内从上到下保留，第 c 列只留前 vals[c] 个子图。
+
+        3×3 把第 1 列设成 1 格 → 这一列只剩最上面那个，下面两个收起，
+        第 2、3 列原样不动。跟"按全局顺序重新发牌"是两回事：后者会让
+        第 2 列的图跑到第 1 列去。
+        """
+        old = list(self.cells or [])
+        if not old or len(old) != len(self.subplots) or self.row_counts:
+            return None               # 每行格数布局没有稳定列，退回顺序填充
+        groups: dict[int, list[SubPlot]] = {}
+        for sp, (_r, c, _rs, _cs) in zip(self.subplots, old):
+            groups.setdefault(c, []).append(sp)
+        L = 1
+        for n in vals:
+            L = self._lcm(L, n)
+        slots: dict[tuple[int, int], object] = {}
+        for c, n in enumerate(vals):
+            span = L // n
+            col = list(groups.get(c, []))
+            if len(col) < n:
+                # 这一列上次被折叠过：先把原来属于本列、收进 parked 的图放回来
+                # （列号记在 _col_home 上），还不够才留 None 去新建。
+                col += [sp for sp in self._parked
+                        if getattr(sp, "_col_home", None) == c and sp not in col]
+            for k in range(n):
+                slots[(k * span, c)] = col[k] if k < len(col) else None
+        pos = sorted(slots)
+        return [slots[p] for p in pos]
+
     def set_col_counts(self, counts: list[int]) -> None:
-        """自定义每列的格数，如 [1, 2]；列内等高。"""
+        """自定义每列的格数，如 [1, 3]；列内等高，列内从上到下保留原子图。"""
         _w = self.window()
         if hasattr(_w, "_record_undo"):
             _w._record_undo()
         vals = [max(1, min(MAX_ROWS, int(c))) for c in counts if int(c) > 0][:MAX_COLS]
         if not vals:
             return
+        self._slot_plan = self._plan_keep_cols(vals)   # 要在改 col_counts 之前算
+        self._slot_reuse = False      # 缺的格只新建，不去别的列借图
         self.col_counts = vals
         self.row_counts = None
         self.rows, self.cols = max(vals), len(vals)
@@ -2598,9 +2639,14 @@ class PlotArea(QWidget):
         restored: list[SubPlot] = []
         plan = getattr(self, "_slot_plan", None)
         self._slot_plan = None
+        # 空位能不能拿 parked 里的旧对象来填：等分网格加行列要复用（收起不删），
+        # 每列格数不能（否则改一列会去别的列"借"图，看着像整片换位）。
+        reuse = getattr(self, "_slot_reuse", True)
+        self._slot_reuse = None
 
         if plan is not None and len(plan) == n:
-            # 保位重排：plan[k] 是第 k 格（行主序）该放的子图，None 是空格。
+            # 槽位重排：plan[k] 是第 k 格（行主序）该放的子图，None 表示这一格
+            # 没有图（加列/加行），按 reuse 决定复用收起的还是新建。
             keep = {id(sp) for sp in plan if sp is not None}
             from_park = {id(sp) for sp in self._parked}
             spare: list[SubPlot] = [sp for sp in self.subplots if id(sp) not in keep]
@@ -2609,12 +2655,14 @@ class PlotArea(QWidget):
             order: list[SubPlot] = []
             for sp in plan:
                 if sp is None:
-                    if spare:
+                    if reuse and spare:
                         sp = spare.pop(0)
                         if id(sp) in from_park:   # 只有从收起里取回的才需要恢复视窗
                             restored.append(sp)
                     else:
                         sp = self._new_subplot()
+                elif id(sp) in from_park:      # 从收起里放回本列：恢复原视窗
+                    restored.append(sp)
                 order.append(sp)
             for sp in spare:            # 放不下的收起，不销毁
                 self.grid.removeWidget(sp)
@@ -2662,6 +2710,9 @@ class PlotArea(QWidget):
             self.grid.setColumnStretch(i, 1)
         self._grid_dims = (grows, gcols)
         self.cells = cells
+        # 记住每格落在第几列：折叠某一列后想再放宽时，靠它把原来的图放回来
+        for sp, (_r, _c, _rs, _cs) in zip(self.subplots, cells):
+            sp._col_home = _c
 
         for sp in restored:
             sp.update_groups(self._groups)

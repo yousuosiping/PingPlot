@@ -1038,7 +1038,7 @@ _RAW.update({
 _RAW.update({
     # 关于窗口的内嵌 HTML 功能介绍：整篇随语言切换，占位符由 cvabout 注入
     "about.html": (
-        '<p style="margin:0;"><span style="font-size:21px;"><b>{name}</b></span><span style="font-size:12px; color:{muted};">&nbsp;&nbsp;v{version}</span></p>\n'
+        '<p style="margin:0;"><span style="font-size:21px;"><b style="color:{fg};">{name}</b></span><span style="font-size:12px; color:{muted};">&nbsp;&nbsp;v{version}</span></p>\n'
         '<p style="margin:3px 0 0 0; color:{muted}; font-size:12px;">多通道曲线查看与分析工具</p>\n'
         '<p style="margin:12px 0 14px 0;"><hr></p>\n'
         '<table width="100%" cellspacing="0" cellpadding="0">\n'
@@ -1049,7 +1049,7 @@ _RAW.update({
         '<tr><td width="50%" style="{card}"><p style="margin:0 0 5px 0;"><b style="color:{accent}; font-size:13px;">标注与工具</b></p><p style="margin:0; color:{fg}; font-size:12px;">时间点与书签共用同步竖线；文字标注与箭头可直接拖动；一键标出峰谷值。</p></td><td width="12"></td><td width="50%" style="{card}"><p style="margin:0 0 5px 0;"><b style="color:{accent}; font-size:13px;">导出与设置</b></p><p style="margin:0; color:{fg}; font-size:12px;">导出 2 倍 PNG、SVG、PDF 矢量图，或复制绘图区；整个绘图可存为工程。</p></td></tr>\n'
         '</table>\n'
         '<p style="margin:14px 0 0 0; color:{muted}; font-size:11px;">基于 PySide6 + pyqtgraph 构建</p>\n',
-        '<p style="margin:0;"><span style="font-size:21px;"><b>{name}</b></span><span style="font-size:12px; color:{muted};">&nbsp;&nbsp;v{version}</span></p>\n'
+        '<p style="margin:0;"><span style="font-size:21px;"><b style="color:{fg};">{name}</b></span><span style="font-size:12px; color:{muted};">&nbsp;&nbsp;v{version}</span></p>\n'
         '<p style="margin:3px 0 0 0; color:{muted}; font-size:12px;">Multi-channel curve viewer and analysis tool</p>\n'
         '<p style="margin:12px 0 14px 0;"><hr></p>\n'
         '<table width="100%" cellspacing="0" cellpadding="0">\n'

@@ -8977,6 +8977,95 @@ finally:
     _w121.hide()
     app.processEvents()
 
+# ---------------------------------------------------------------- 122. 格数分配语义 + 暗色兜底
+print("\n=== 122. 每行/每列格数的分配语义 / 暗色主题兜底 ===")
+_w122 = cv.MainWindow()
+_w122.resize(1200, 800)
+_w122.show()
+app.processEvents()
+_orig_theme122 = cv.cvtheme.current()
+try:
+    _a122 = _w122.area()
+    _a122.set_layout(3, 3, confirm=False)
+    app.processEvents()
+    _objs122 = list(_a122.subplots)
+    for _i122, _sp122 in enumerate(_objs122):
+        _sp122.canvas.set_curve(f"u122/{_i122}", np.arange(20.0), np.zeros(20),
+                                "#cc3333", f"c{_i122}")
+    app.processEvents()
+
+    def _col_members(col):
+        return [_objs122.index(sp) + 1 for sp, cell
+                in zip(_a122.subplots, _a122.cells) if cell[1] == col]
+
+    # 每列格数：列内从上到下保留，其他列不动
+    _a122.set_col_counts([1, 3, 3])
+    app.processEvents()
+    _park122 = sorted(_objs122.index(sp) + 1 for sp in _a122._parked if sp in _objs122)
+    check("列 [1,3,3]：第 1 列只留原来的第 1 个", _col_members(0) == [1],
+          str(_col_members(0)))
+    check("列 [1,3,3]：同列其余两个收起（4、7）", _park122 == [4, 7], str(_park122))
+    check("列 [1,3,3]：第 2 列原样不动", _col_members(1) == [2, 5, 8],
+          str(_col_members(1)))
+
+    # 再把这一列放宽：原来被折叠的要放回原位，而不是新建空白格
+    _a122.set_col_counts([3, 1, 3])
+    app.processEvents()
+    check("列放宽：原第 1 列的 1/4/7 按序放回", _col_members(0) == [1, 4, 7],
+          str(_col_members(0)))
+    check("列放宽：第 2 列只留第 1 个（2）", _col_members(1) == [2],
+          str(_col_members(1)))
+
+    # 每行格数：从左到右依次分配，多的收起（新开一区，避开上面列折叠的干扰）
+    _a122b = _w122.add_area("行语义")
+    _a122b.set_layout(3, 3, confirm=False)
+    app.processEvents()
+    _objs122b = list(_a122b.subplots)
+    _a122b.set_row_counts([2, 3, 3])
+    app.processEvents()
+    _seq122 = [_objs122b.index(sp) + 1 for sp in _a122b.subplots]
+    check("行 [2,3,3]：原子图按编号顺序依次填格子", _seq122 == list(range(1, 9)),
+          str(_seq122))
+    check("行 [2,3,3]：第 9 个收起",
+          [_objs122b.index(sp) + 1 for sp in _a122b._parked
+           if sp in _objs122b] == [9], "")
+
+    # 暗色主题兜底：调色板 / 关于页标题 / 表格交替行
+    _w122.set_theme("dark")
+    app.processEvents()
+    _tok122 = cv.cvtheme.current_tokens()
+    from PySide6.QtGui import QPalette
+    _pal122 = QApplication.instance().palette()
+    check("暗色：调色板 Window/Text 跟随主题",
+          _pal122.color(QPalette.Window).name().lower() == _tok122["UI_BG"].lower()
+          and _pal122.color(QPalette.Text).name().lower() == _tok122["FG"].lower(),
+          f"{_pal122.color(QPalette.Window).name()} / {_pal122.color(QPalette.Text).name()}")
+    check("暗色：表格交替行底色取 ALT_ROW",
+          _pal122.color(QPalette.AlternateBase).name().lower()
+          == _tok122["ALT_ROW"].lower(), "")
+    check("暗色：关于页标题带前景色",
+          f"color:{_tok122['FG']}" in cv.cvabout.about_html(), "")
+    check("暗色：QSS 给了表格交替行色",
+          "alternate-background-color" in cv.QSS, "")
+    # 裸对话框（没挂主窗口样式表）首帧也该是深色，不然打开时会闪一下白
+    _bare122 = QDialog()
+    _bare122.resize(200, 100)
+    _bare122.show()
+    app.processEvents()
+    _px122 = _bare122.grab().toImage().pixelColor(100, 50)
+    _bare122.hide()
+    check("暗色：没挂样式表的对话框底色也跟随主题",
+          _px122.name().lower() == _tok122["UI_BG"].lower(), _px122.name())
+finally:
+    try:
+        _w122.set_theme(_orig_theme122
+                        if _orig_theme122 in cv.cvtheme.theme_names() else "light")
+    except Exception:
+        pass
+    _w122._dirty = False
+    _w122.hide()
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
