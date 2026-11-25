@@ -8775,6 +8775,151 @@ finally:
     _w120.hide()
     app.processEvents()
 
+# ---------------------------------------------------------------- 121. 游标细节 / 文件表头 / 图例配色 / 布局顺序 / 交换
+_w121 = cv.MainWindow()
+_w121.resize(1150, 800)
+_w121.show()
+app.processEvents()
+_orig_lang121 = i18n.LANG
+_orig_theme121 = cv.cvtheme.current()
+try:
+    _t121 = np.arange(60, dtype=float)
+    _gs121 = []
+    for _gi in range(2):
+        _g121 = cv.Group(uid=f"g121{_gi}", path=os.path.abspath(f"g121{_gi}.csv"),
+                         short=f"g121{_gi}", tag=f"g121{_gi}", rows=60,
+                         header=["t", "a"], num=[_t121, np.sin(_t121 + _gi)],
+                         x_any=[(0, "t")], x_idx=0, x_kind="value", x_col="t")
+        cv.build_series(_g121)
+        _gs121.append(_g121)
+    _w121._groups = _gs121
+    _a121 = _w121.area()
+    if not _a121.subplots:
+        _w121.add_area()
+        app.processEvents()
+        _a121 = _w121.area()
+    _a121.set_layout(2, 1, confirm=False)
+    app.processEvents()
+    for _i, _sp121 in enumerate(_a121.subplots):
+        _sp121.canvas.set_curve(_gs121[_i].series[1].key, _t121,
+                                np.sin(_t121 + _i), "#cc3333", "a")
+    app.processEvents()
+    _c121a = _a121.subplots[0].canvas
+    _c121b = _a121.subplots[1].canvas
+    _pt121 = _c121a._plot.vb.mapViewToScene(QPointF(30.0, 0.5))
+    _c121a._on_mouse_moved(_pt121)
+    app.processEvents()
+
+    # 时间块：与 A-B / 时间点的时刻块同款——贴横轴刻度行、同锚点同层级
+    _chip121 = _c121a._time_chip
+    _vb121 = _c121a._plot.vb.sceneBoundingRect()
+    check("游标时间块可见", _chip121.isVisible(), "")
+    check("时间块与 A-B 时刻块同款（锚点 0.5,0 / z=60）",
+          _chip121.anchor.x() == 0.5 and _chip121.anchor.y() == 0.0
+          and _chip121.zValue() == 60,
+          f"{_chip121.anchor} z={_chip121.zValue()}")
+    _chip_bottom121 = _chip121.mapRectToScene(_chip121.boundingRect())
+    check("时间块贴在横轴刻度行（轴线下方几像素）",
+          -4 <= _chip_bottom121.top() - _vb121.bottom() <= 8,
+          f"top={_chip_bottom121.top():.1f} vbBottom={_vb121.bottom():.1f}")
+    check("时间块显示的是当前横轴值",
+          "30" in _chip121.toHtml(), "")
+
+    # 作用范围=所有子图：兄弟格也要有圆点和读数（不只是竖线）
+    check("兄弟子图有圆点", _c121b._dots.isVisible(), "")
+    check("兄弟子图有读数",
+          any(lab.isVisible() for lab in _c121b._hover_labels.values()), "")
+
+    # 三个效果全关：圆点一并收起
+    for _k121 in ("vline", "readout", "timeblock"):
+        _w121.set_cursor_effect(_k121, False)
+    _c121a._on_mouse_moved(_c121a._plot.vb.mapViewToScene(QPointF(31.0, 0.4)))
+    app.processEvents()
+    check("三项全关：圆点隐藏", not _c121a._dots.isVisible(), "")
+    check("三项全关：竖线/时间块/读数都隐藏",
+          not _c121a._vline.isVisible() and not _c121a._time_chip.isVisible()
+          and not any(lab.isVisible()
+                      for lab in _c121a._hover_labels.values()), "")
+    _c121b._dots.setVisible(True)
+    _c121b.apply_cursor_config()
+    check("三项全关：兄弟格圆点也隐藏", not _c121b._dots.isVisible(), "")
+    for _k121 in ("vline", "readout", "timeblock"):
+        _w121.set_cursor_effect(_k121, True)
+
+    # 文件区表头随语言切换（QTreeWidget 的 headerItem，不是 QTableWidget）
+    _hdr_zh121 = [_w121.file_tree.headerItem().text(i) for i in range(3)]
+    _w121.set_language("en")
+    _hdr_en121 = [_w121.file_tree.headerItem().text(i) for i in range(3)]
+    _w121.set_language(_orig_lang121)
+    app.processEvents()
+    check("文件区表头是词表文案（不是漏翻的中文）",
+          _hdr_zh121 == [i18n.tr("tree.files.title"), i18n.tr("tree.size"),
+                         i18n.tr("tree.modified")] and _hdr_en121[0] == "Files",
+          f"{_hdr_zh121} / {_hdr_en121}")
+
+    # 暗色主题下图例文字跟着变浅，且 HTML 真的重渲染过
+    _w121.set_theme("dark")
+    app.processEvents()
+    _fg121 = cv.cvtheme.current_tokens()["PLOT_FG"]
+    _labs121 = [lab for _s, lab in _c121a._legend.items]
+    _cols121 = [lab.opts.get("color").name().lower() for lab in _labs121]
+    check("暗色主题图例文字取前景色",
+          bool(_cols121) and all(c == _fg121.lower() for c in _cols121),
+          f"{_cols121} vs {_fg121}")
+    check("图例 HTML 已按新色重渲染",
+          all(_fg121.lstrip("#").lower() in lab.item.toHtml().lower()
+              for lab in _labs121), "")
+
+    # 列格数调整：子图编号按横向（行主序），位置不该整片重排
+    _a121.set_layout(2, 3, confirm=False)
+    app.processEvents()
+    _cells121 = list(_a121.cells)
+    _a121.set_col_counts([2, 2, 2])
+    app.processEvents()
+    check("列格数调整不重排子图位置（行主序）",
+          _a121.cells == _cells121, f"{_a121.cells} vs {_cells121}")
+    _a121.set_col_counts([1, 2, 3])
+    app.processEvents()
+    _rows121 = [c[0] for c in _a121.cells]
+    check("自定义列格数也按行主序编号",
+          _rows121 == sorted(_rows121), str(_a121.cells))
+
+    # 交换子图：只对调两个格子，不整片重排
+    _a121.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    _sp121_0, _sp121_3 = _a121.subplots[0], _a121.subplots[3]
+    _orig_apply121 = _a121._apply_layout
+
+    def _no_relayout121():
+        raise AssertionError("交换子图不该整片重排")
+
+    _a121._apply_layout = _no_relayout121
+    try:
+        _ok121 = _a121.swap_subplots(_sp121_0, _sp121_3)
+    finally:
+        _a121._apply_layout = _orig_apply121
+    app.processEvents()
+    check("交换子图成功且未整片重排", _ok121, "")
+    check("交换后顺序对调",
+          _a121.subplots[0] is _sp121_3 and _a121.subplots[3] is _sp121_0, "")
+    check("交换后落到对方格子",
+          _a121.grid.itemAtPosition(*_a121.cells[0][:2]).widget() is _sp121_3
+          and _a121.grid.itemAtPosition(*_a121.cells[3][:2]).widget() is _sp121_0,
+          "")
+    check("交换后自动编号跟着位置走",
+          _sp121_3._auto_name == i18n.tr("name.subplot", n=1)
+          and _sp121_0._auto_name == i18n.tr("name.subplot", n=4),
+          f"{_sp121_3._auto_name} / {_sp121_0._auto_name}")
+finally:
+    try:
+        _w121.set_theme(_orig_theme121
+                        if _orig_theme121 in cv.cvtheme.theme_names() else "light")
+    except Exception:
+        pass
+    _w121._dirty = False
+    _w121.hide()
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):

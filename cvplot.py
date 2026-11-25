@@ -2477,6 +2477,10 @@ class PlotArea(QWidget):
                 span = L // n
                 for k in range(n):
                     cells.append((k * span, c, span, 1))
+            # 子图编号一律按"横向"（先行后列）排：第 i 格 = 第 i 行从左到右。
+            # 按列序生成时编号是竖着走的，同一张 2×3 图从"等分网格"切到
+            # "每列格数"后，第 2 格会从右上跑到左下——整片图表像被重排过。
+            cells.sort(key=lambda t: (t[0], t[1]))
             return cells, L, len(self.col_counts)
         cells = [(i // self.cols, i % self.cols, 1, 1)
                  for i in range(self.rows * self.cols)]
@@ -2626,13 +2630,43 @@ class PlotArea(QWidget):
             setattr(_win, "_skip_tree_rebuild", _old_skip)
 
     def swap_subplots(self, a: "SubPlot", b: "SubPlot") -> bool:
-        """交换两格的位置（数据、横轴、样式、3D 状态全跟着走）。"""
+        """交换两格的位置（数据、横轴、样式、3D 状态全跟着走）。
+
+        只把这两个 widget 在网格里对调，不整片重排：走 `_apply_layout()`
+        等于把所有子图摘下来再放回去，每格都要 resize → 重算刻度 → 重绘，
+        拖拽落下时那一下就是肉眼可见的卡。格子坐标没变，所以 cells、
+        行列表头、A/B、筛选都不用重算。
+        """
         if a is b or a not in self.subplots or b not in self.subplots:
             return False
         i, j = self.subplots.index(a), self.subplots.index(b)
+        cells = self.cells or []
+        if len(cells) <= max(i, j):
+            self.subplots[i], self.subplots[j] = self.subplots[j], self.subplots[i]
+            self._apply_layout()
+            self.set_active(a)
+            return True
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
         self.subplots[i], self.subplots[j] = self.subplots[j], self.subplots[i]
-        self._apply_layout()
-        self.set_active(a)
+        ra, ca, rsa, csa = cells[i]        # a 的新格子 = b 原来的格子
+        rb, cb, rsb, csb = cells[j]
+        self.grid.removeWidget(a)
+        self.grid.removeWidget(b)
+        self.grid.addWidget(a, rb, cb, rsb, csb)
+        self.grid.addWidget(b, ra, ca, rsa, csa)
+        a.set_auto_name(j + 1)
+        b.set_auto_name(i + 1)
+        # 换位置不影响"哪个文件里勾了哪些曲线"，树不必重建
+        _old_skip = getattr(_w, "_skip_tree_rebuild", 0)
+        try:
+            setattr(_w, "_skip_tree_rebuild", _old_skip + 1)
+            self.set_active(a)
+        finally:
+            setattr(_w, "_skip_tree_rebuild", _old_skip)
+        self.sync_link_now()
+        self._queue_align()
         return True
 
     def _ask_layout_counts(self, by_row: bool) -> None:
@@ -4216,8 +4250,14 @@ class PlotArea(QWidget):
                 else:
                     sp.canvas.clear_mark()
             elif same_axis:
-                sp.canvas.show_guide(None if not values else x)
-                sp.canvas.clear_mark()
+                # 同横轴的格子：不光一条参考线，圆点和读数也一起给。
+                # 早先这里只有 show_guide + clear_mark，于是"所有子图"的
+                # 读数只在鼠标那一格出现，别的格只剩一根线。
+                if values and np.isfinite(x):
+                    sp.canvas.sync_cursor_x(x, use_guide=True)
+                else:
+                    sp.canvas.show_guide(None)
+                    sp.canvas.clear_mark()
             elif tval is not None and np.isfinite(tval):
                 sp.canvas.show_guide(None)
                 if sp._in_3d:

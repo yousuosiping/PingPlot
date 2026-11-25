@@ -135,9 +135,19 @@ def _render_slot(obj: Any, slot: str, key: str, kw: dict) -> None:
             it = obj.item(int(r), int(c))
             if it is not None:
                 it.setToolTip(text)
-        elif slot.startswith("header:"):        # QTableWidget 表头某一列
+        elif slot.startswith("header:"):        # QTableWidget / QTreeWidget 表头某一列
             from PySide6.QtWidgets import QTableWidgetItem
-            obj.setHorizontalHeaderItem(int(slot[7:]), QTableWidgetItem(text))
+            i = int(slot[7:])
+            if hasattr(obj, "headerItem"):
+                # QTreeWidget 的表头是唯一的 headerItem，没有
+                # setHorizontalHeaderItem —— 早先按 QTableWidget 的方式设，
+                # 抛 AttributeError 被下面吞掉，于是文件区表头永远是建控件
+                # 那一刻的中文，切语言不跟着变。
+                it = obj.headerItem()
+                if it is not None:
+                    it.setText(i, text)
+            else:
+                obj.setHorizontalHeaderItem(i, QTableWidgetItem(text))
     except (AttributeError, TypeError, IndexError, RuntimeError):
         # 控件已被销毁或槽型不匹配：文本没设上也别炸，MISSING 里已有记录
         pass

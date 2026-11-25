@@ -40,14 +40,23 @@ from cvui import (BOX_OUT, INDEP_INSET, _LS2QT, _alpha_brush, _label_brush,
 _DEFAULT_FONT = "Arial"
 _CJK_FALLBACK = "SimSun"
 
-# ---- 游标显示效果（全局，视图菜单可调；存进 settings.json）----------------
+# ---- 游标显示效果（全局，绘图区顶部「游标」菜单可调；存进 settings.json）----
 # vline     : 是否画竖直游标线
 # readout   : 是否在交点旁显示读数框
-# timeblock : 是否在刻度行显示时刻块（A/B、时间点的轴下小块）
+# timeblock : 是否在横轴刻度行显示游标自己的时间块（与 A-B/时间点同款）
 # scope     : "all" 所有子图联动 / "sub" 只在当前子图
 CURSOR_CONFIG: dict[str, object] = {
     "vline": True, "readout": True, "timeblock": True, "scope": "all",
 }
+
+
+def cursor_effects_on() -> bool:
+    """三个可见效果是否至少开着一样。
+
+    全关时圆点也没有意义（它标的是读数/竖线所指的那几个点），一并收起。
+    """
+    return any(bool(CURSOR_CONFIG.get(k, True))
+               for k in ("vline", "readout", "timeblock"))
 
 
 def set_cursor_config(**kw) -> None:
@@ -617,14 +626,14 @@ class PlotCanvas(pg.PlotWidget):
             item.setVisible(False)
             self.addItem(item, ignoreBounds=True)
 
-        # 游标自己的时间块：贴在竖线顶端，显示当前横轴值（时间/数值）。
-        # 和 A-B、时间点的"轴下时刻块"是两回事——那两块属于各自的功能，
-        # 不该被游标的「时间块」开关连坐关掉。
+        # 游标自己的时间块：贴在横轴刻度行，和 A-B / 时间点的时刻块同款
+        # （同样的锚点、字号、底色、z 值）。早先放在竖线顶端，位置既不合群，
+        # 又因为 ViewBox 会裁子项而整块被裁掉、根本看不见。
         self._time_chip = pg.TextItem(
-            "", anchor=(0.5, 1.0), fill=_alpha_brush(AXIS_CHIP_BG, 245))
-        self._time_chip.setZValue(30)
+            "", anchor=(0.5, 0.0), fill=_alpha_brush(AXIS_CHIP_BG, 245))
+        self._time_chip.setZValue(60)
         self._time_chip.setVisible(False)
-        self.addItem(self._time_chip, ignoreBounds=True)
+        self.scene().addItem(self._time_chip)
 
         # 图例（画在图内，不进 UI 控件）。一条也显示——名字统一放这里，
         # 纵轴标题就不再随变量名长短变宽（那会让并排的子图宽度参差不齐）。
@@ -1204,6 +1213,11 @@ class PlotCanvas(pg.PlotWidget):
         self.setBackground(PLOT_BG)
         self.apply_style(self._style)        # 轴笔/字色、网格、框线、标题、曲线笔
         self._legend.setLabelTextColor(QColor(PLOT_FG))
+        # pyqtgraph 的 setLabelTextColor 只是把 color 记进 label.opts，不会重设
+        # HTML——图例文字的实际颜色是 setText 那一刻写死的。不补这一句，切到
+        # 暗色后图例仍是深色字，看着"没跟着主题走"。
+        for _sample, _lab in self._legend.items:
+            _lab.setText(_lab.text)
         self._legend.setBrush(_alpha_brush(LEGEND_BG, LEGEND_ALPHA))
         self._legend.setPen(pg.mkPen(BORDER, width=1))
         self._dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.5))
@@ -1217,6 +1231,10 @@ class PlotCanvas(pg.PlotWidget):
             self._time_chip.fill = _alpha_brush(AXIS_CHIP_BG, 245)
             if hasattr(self._time_chip, "_last_html"):
                 delattr(self._time_chip, "_last_html")
+            # 正在显示就当场按新配色重画：光清缓存要等下一次鼠标移动，
+            # 切主题那一刻它会停在旧字色上。
+            if self._time_chip.isVisible():
+                self._sync_time_chip(float(getattr(self._time_chip, "_last_x", 0.0)))
         # 时间点竖线的名字框、读数框与时刻块
         size = max(7, self.eff_font_pt() - 1)
         for entry in self._event_items:
@@ -2886,7 +2904,63 @@ class PlotCanvas(pg.PlotWidget):
             # 鼠标所在那格，同区其它格的竖线还竖在那里。
             self._vline.setVisible(False)
             self._guide.setVisible(False)
+        if not cursor_effects_on():
+            # 效果全关：连圆点一起收，别留一个光点跟着鼠标。
             self._time_chip.setVisible(False)
+            self._dots.setVisible(False)
+            self._markdot.setVisible(False)
+
+    def sync_cursor_x(self, x: float, use_guide: bool = False) -> None:
+        """按横轴值 x 把游标整套（线/圆点/读数）落到本格。
+
+        兄弟子图联动用：mouse hover 只发生在鼠标那一格，别的格拿不到鼠标
+        位置，早先只给了它们一条竖线（还是虚的），读数和圆点都没跟过来。
+        现在按同一个 x 在各自曲线上找最近点，读数和圆点也就一起有了。
+
+        use_guide=True 时用虚线参考线代替实线游标（同一横轴的分格沿用原来
+        "联动投影"的观感），时间块只在鼠标所在格显示，避免每格顶上都顶一
+        块重复数字。
+        """
+        if not self._curves or not np.isfinite(x):
+            self._hide_cursor()
+            return
+        # 兄弟子图每个鼠标事件都会被调一次：横轴没变、可见曲线集合也没变时
+        # 结果和上次完全一样，直接跳过（整片 3×3 时这一步省掉 8 次重算）。
+        _sig = (float(x), tuple(sorted(k for k, it in self._curves.items()
+                                       if it.isVisible())))
+        if getattr(self, "_syncx_sig", None) == _sig:
+            return
+        self._syncx_sig = _sig
+        show_vline = bool(CURSOR_CONFIG.get("vline", True))
+        near: dict[str, tuple[float, float, float]] = {}
+        xs, ys, brushes = [], [], []
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            xd_arr, yd_arr = pair
+            i = _nearest_index(xd_arr, float(x),
+                               sorted_ok=self._xsorted.get(key))
+            px, yd = float(xd_arr[i]), float(yd_arr[i])
+            py = self.disp_y(key, px, yd, i)
+            near[key] = (px, yd, py)
+            xs.append(px)
+            ys.append(py)
+            brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
+        if use_guide:
+            self._vline.setVisible(False)
+            self._guide.setPos(float(x))
+            self._guide.setVisible(show_vline)
+        else:
+            self._guide.setVisible(False)
+            self._vline.setPos(float(x))
+            self._vline.setVisible(show_vline)
+        self._time_chip.setVisible(False)
+        self._dots.setData(x=xs, y=ys, brush=brushes)
+        self._dots.setVisible(bool(xs) and cursor_effects_on())
+        self._sync_hover_labels(float(x), near)
 
     def _place_event_axis(self, entry: dict) -> None:
         """时刻块贴横轴刻度行（与 A-B 的 A 时刻块同一位置）。"""
@@ -3186,9 +3260,11 @@ class PlotCanvas(pg.PlotWidget):
             brushes.append(pg.mkBrush(self._color.get(key, PALETTE[0])))
         self._vline.setVisible(False)
         self._time_chip.setVisible(False)
-        self._markdot.setData(x=xs, y=ys, brush=brushes,
+        _effects = cursor_effects_on()
+        self._markdot.setData(x=xs if _effects else [], y=ys if _effects else [],
+                              brush=brushes,
                               pen=pg.mkPen(PLOT_BG, width=1.2))
-        self._markdot.setVisible(bool(xs))
+        self._markdot.setVisible(bool(xs) and _effects)
         if near:
             self._sync_hover_labels(0.0, near)
         else:
@@ -3200,6 +3276,8 @@ class PlotCanvas(pg.PlotWidget):
             self._markdot.setVisible(False)
         for lab in getattr(self, "_hover_labels", {}).values():
             lab.setVisible(False)
+        # 收起后下次进来必须重新算，不能沿用上次的 x 判重
+        self._syncx_sig = None
 
     def mark_time_series(self, ts: dict[str, np.ndarray]) -> None:
         """每条曲线对应的"时间列"数组（和 _data 里的行一一对应），打点用。"""
@@ -3645,6 +3723,10 @@ class PlotCanvas(pg.PlotWidget):
         """纵轴范围变了：轴下的时间标签要跟着贴到新的轴线上。"""
         if self._event_items:
             self._refresh_event_label_y()
+        if getattr(self, "_time_chip", None) is not None \
+                and self._time_chip.isVisible():
+            # 缩放/平移后刻度行跟着动，游标时间块要重新贴过去
+            self._sync_time_chip(float(getattr(self._time_chip, "_last_x", 0.0)))
         if not getattr(self, "_ab_on", False):
             return
         self._ab_view_timer.start()
@@ -3721,9 +3803,12 @@ class PlotCanvas(pg.PlotWidget):
         show_vline = bool(CURSOR_CONFIG.get("vline", True))
         _vl_on = (not xy_nearest or is_spectrum) and show_vline
         self._vline.setVisible(_vl_on)
-        self._sync_time_chip(xd, _vl_on)
+        # 三个效果全关时圆点也不留：它标的是读数/竖线指到的那些点，
+        # 没有任何一种效果时只剩一个光秃秃的圆点跟着鼠标，没有意义。
+        _effects = cursor_effects_on()
+        self._sync_time_chip(xd, _effects)
         self._dots.setData(x=xs, y=ys, brush=brushes)
-        self._dots.setVisible(bool(xs))
+        self._dots.setVisible(bool(xs) and _effects)
         self._sync_hover_labels(xd, near)
         self.hovered.emit(self, xd, values)
 
@@ -3800,16 +3885,21 @@ class PlotCanvas(pg.PlotWidget):
             if key not in seen:
                 lab.setVisible(False)
 
-    def _sync_time_chip(self, xd: float, vline_on: bool) -> None:
-        """游标时间块：贴在竖线顶端，显示当前横轴值。
+    def _sync_time_chip(self, xd: float, active: bool = True) -> None:
+        """游标时间块：贴在横轴刻度行，显示当前横轴值。
 
-        「时间块」开关管的就是这一块——不是 A-B / 时间点轴下那些时刻块。
-        竖线不显示时它也没有依附对象，一起隐藏。
+        和 A-B / 时间点的时刻块用同一套画法（scene 级图元、anchor=(0.5,0)、
+        z=60、同样的字色底色、贴轴线下方 2px），三者在同一行里看着是一路的。
+
+        「时间块」开关管的就是这一块——不是 A-B / 时间点轴下那些时刻块，
+        那些属于各自的功能。它与竖线是两个独立开关：关掉竖线但留着时间块
+        时，块照样显示（只是没有线可依）。
         """
-        if not vline_on or not bool(CURSOR_CONFIG.get("timeblock", True)):
+        if not active or not bool(CURSOR_CONFIG.get("timeblock", True)):
             self._time_chip.setVisible(False)
             return
-        (_x0, _x1), (_y0, y1) = self._plot.vb.viewRange()
+        (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
+        p = self._plot.vb.mapViewToScene(QPointF(float(xd), float(y0)))
         size = max(7, self.eff_font_pt() - 1)
         html = (f"<span style='font-size:{size}pt; color:{AXIS_CHIP_FG}'>"
                 f"{self._ab_fmt_x(xd)}</span>")
@@ -3817,5 +3907,6 @@ class PlotCanvas(pg.PlotWidget):
         if getattr(self._time_chip, "_last_html", None) != html:
             self._time_chip.setHtml(html)
             self._time_chip._last_html = html
-        self._time_chip.setPos(xd, y1)
+        self._time_chip._last_x = float(xd)
+        self._time_chip.setPos(p.x(), p.y() + 2)
         self._time_chip.setVisible(True)
