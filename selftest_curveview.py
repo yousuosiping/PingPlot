@@ -9016,19 +9016,67 @@ try:
     check("列放宽：第 2 列只留第 1 个（2）", _col_members(1) == [2],
           str(_col_members(1)))
 
-    # 每行格数：从左到右依次分配，多的收起（新开一区，避开上面列折叠的干扰）
+    # 每行格数：行内从左到右保留（跟"每列格数"对称），别的行不动
     _a122b = _w122.add_area("行语义")
     _a122b.set_layout(3, 3, confirm=False)
     app.processEvents()
     _objs122b = list(_a122b.subplots)
+
+    def _row_members(row):
+        return [_objs122b.index(sp) + 1 for sp, cell
+                in zip(_a122b.subplots, _a122b.cells) if cell[0] == row]
+
     _a122b.set_row_counts([2, 3, 3])
     app.processEvents()
-    _seq122 = [_objs122b.index(sp) + 1 for sp in _a122b.subplots]
-    check("行 [2,3,3]：原子图按编号顺序依次填格子", _seq122 == list(range(1, 9)),
-          str(_seq122))
-    check("行 [2,3,3]：第 9 个收起",
-          [_objs122b.index(sp) + 1 for sp in _a122b._parked
-           if sp in _objs122b] == [9], "")
+    check("行 [2,3,3]：第 1 行只留原来的 1、2（3 号收起）",
+          _row_members(0) == [1, 2], str(_row_members(0)))
+    check("行 [2,3,3]：第 2 行原样是 4、5、6，不被上提",
+          _row_members(1) == [4, 5, 6], str(_row_members(1)))
+    check("行 [2,3,3]：第 3 行原样是 7、8、9",
+          _row_members(2) == [7, 8, 9], str(_row_members(2)))
+    check("行 [2,3,3]：只收起被挤掉的 3 号",
+          sorted(_objs122b.index(sp) + 1 for sp in _a122b._parked
+                 if sp in _objs122b) == [3], "")
+
+    # 放宽：原来被折叠的 3 号要回到原位，而不是新建空白格
+    _a122b.set_row_counts([3, 3, 3])
+    app.processEvents()
+    check("行放宽：1/2/3 复原到第 1 行", _row_members(0) == [1, 2, 3],
+          str(_row_members(0)))
+    check("行放宽：没有新建子图", len(_a122b._parked) == 0
+          and len(_a122b.subplots) == 9, str(len(_a122b.subplots)))
+
+    # 缩到 [1,2,3]：每行只留最左边的
+    _a122b.set_row_counts([1, 2, 3])
+    app.processEvents()
+    check("行 [1,2,3]：第 1 行只留 1", _row_members(0) == [1], str(_row_members(0)))
+    check("行 [1,2,3]：第 2 行留 4、5", _row_members(1) == [4, 5],
+          str(_row_members(1)))
+    _a122b.set_row_counts([3, 3, 3])
+    app.processEvents()
+    check("行 [1,2,3] 再放宽：每行按原列号归位",
+          [_row_members(0), _row_members(1), _row_members(2)]
+          == [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+          str([_row_members(0), _row_members(1), _row_members(2)]))
+
+    # 行列互切、与等分网格互切都不能整片重排
+    _a122b.set_col_counts([3, 3, 3])
+    app.processEvents()
+    check("行 [3,3,3] → 列 [3,3,3]：位置不变",
+          [_row_members(0), _row_members(1), _row_members(2)]
+          == [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+          str([_row_members(0), _row_members(1)]))
+    _a122b.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    check("3×3 → 2×2：前两行前两列原地保留",
+          [_row_members(0), _row_members(1)] == [[1, 2], [4, 5]],
+          str([_row_members(0), _row_members(1)]))
+    _a122b.set_layout(3, 3, confirm=False)
+    app.processEvents()
+    check("2×2 → 3×3：收起的按原位置放回",
+          [_row_members(0), _row_members(1), _row_members(2)]
+          == [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+          str([_row_members(0), _row_members(1)]))
 
     # 暗色主题兜底：调色板 / 关于页标题 / 表格交替行
     _w122.set_theme("dark")
