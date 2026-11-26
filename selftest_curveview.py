@@ -27,7 +27,8 @@ from PySide6.QtGui import (QColor, QDropEvent, QKeyEvent, QMouseEvent, QPainter,
                            QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QLabel,
-                               QListWidget, QMessageBox, QPushButton)
+                               QListWidget, QMessageBox, QPushButton,
+                               QVBoxLayout)
 
 import curveview as cv
 import cvi18n as i18n
@@ -9350,6 +9351,77 @@ app.processEvents()
 _w123.hide()
 app.processEvents()
 shutil.rmtree(_root123, ignore_errors=True)
+
+# -------------------------------------------- 124. 可搜索下拉不被补全器吞字
+# 可编辑 QComboBox 会自带一个 QCompleter：列表展开时它按前缀补全，并把整条
+# 列名写回输入框。用户敲 "d" 的瞬间文本就成了 "delta_a"，第二个字母再打就
+# 接在后面又被整体替换——现象就是"下拉按首字母搜索，完整文字输不进去"。
+# 这里锁两件事：补全器必须缺席；逐字符键入时输入框原样累积，回车才落地。
+_dlg124 = QDialog()
+_lay124 = QVBoxLayout(_dlg124)
+_pick124 = cvd._PickCombo(_dlg124)
+for _t124, _k124 in [("delta_a", "ka"), ("delta_b", "kb"), ("gamma", "kg"),
+                     ("alpha", "kx"), ("beta", "kz")]:
+    _pick124.addItem(_t124, _k124)
+_pick124.setCurrentIndex(3)               # alpha：确保打字前不是第一项
+_lay124.addWidget(_pick124)
+_dlg124.show()
+app.processEvents()
+
+check("可搜索下拉没有补全器（否则打字被前缀补全回写）",
+      _pick124.completer() is None, repr(_pick124.completer()))
+
+_pick124._open_list()
+app.processEvents()
+QTest.keyClicks(_pick124.lineEdit(), "delta")
+app.processEvents()
+check("列表展开时能连续打完整搜索词",
+      _pick124.lineEdit().text() == "delta", _pick124.lineEdit().text())
+check("打字只过滤列表，不改下拉的取值",
+      _pick124.currentData() == "kx", str(_pick124.currentData()))
+_vis124 = [_pick124.itemText(i) for i in range(_pick124.count())
+           if not _pick124.view().isRowHidden(i)]
+check("打字后列表只剩匹配项", _vis124 == ["delta_a", "delta_b"], str(_vis124))
+check("列表高亮落在第一行（首选）",
+      _pick124.view().currentIndex().row() == 0,
+      str(_pick124.view().currentIndex().row()))
+
+QTest.keyClick(_pick124.lineEdit(), Qt.Key_Return)
+app.processEvents()
+check("回车落到第一条匹配项", _pick124.currentData() == "ka",
+      str(_pick124.currentData()))
+check("回车后列表收起、输入框显示选中项",
+      not _pick124.view().isVisible()
+      and _pick124.lineEdit().text() == "delta_a", _pick124.lineEdit().text())
+
+# 一条都不匹配：搜索词先留着让人改，回车才还原
+_pick124._open_list()
+app.processEvents()
+QTest.keyClicks(_pick124.lineEdit(), "zzz")
+app.processEvents()
+check("无匹配时搜索词留在输入框（便于继续改）",
+      _pick124.lineEdit().text() == "zzz", _pick124.lineEdit().text())
+QTest.keyClick(_pick124.lineEdit(), Qt.Key_Return)
+app.processEvents()
+check("无匹配回车还原成原值，不留半截搜索词",
+      _pick124.lineEdit().text() == "delta_a", _pick124.lineEdit().text())
+
+# 字体那种允许自由输入的下拉同样不能被补全器接管
+_free124 = cvd._SearchCombo(_dlg124)
+_free124.addItems(["Consolas", "Courier New", "Georgia"])
+_lay124.addWidget(_free124)
+app.processEvents()
+_free124._open_list()
+app.processEvents()
+QTest.keyClicks(_free124.lineEdit(), "Menlo")
+app.processEvents()
+check("自由文本下拉能打完整的新值",
+      _free124.lineEdit().text() == "Menlo", _free124.lineEdit().text())
+check("自由文本下拉同样没有补全器", _free124.completer() is None,
+      repr(_free124.completer()))
+_dlg124.close()
+_dlg124.deleteLater()
+app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):

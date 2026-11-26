@@ -73,7 +73,8 @@ class _SearchCombo(QComboBox):
        列表抢鼠标，点箭头也常常一闪就关；而且那个 popup 是没吃主题样式的裸
        QListView，出来了也不像下拉。
 
-    所以这里不挂补全器，改为：
+    所以这里显式摘掉补全器（可编辑的 QComboBox 会自带一个，见 __init__），
+    搜索全部自己做：
     * 左键点框体任意位置 → 打开列表（和只读 combo 的手感一致），焦点仍留在
       输入框，点完立刻能打字；
     * 打字按子串过滤列表行（隐藏不匹配项），有匹配就顺手弹出；
@@ -95,6 +96,12 @@ class _SearchCombo(QComboBox):
         super().__init__(parent)
         self._press_global = None             # 左键按下时的全局坐标
         self.setEditable(True)
+        # 可编辑的 QComboBox 会自建一个 QCompleter（不是我们设的）。列表展开时
+        # 它按前缀补全，并把补全结果整条写回输入框：敲 "d" 的瞬间文本变成
+        # "delta_a"，接着敲 "e" 又从 "delta_a" 后面接、再被替换——用户看到的就是
+        # "下拉直接按首字母搜索，完整文字打不进去"。摘掉它，搜索只归 _filter_rows
+        # 管：只隐藏不匹配的列表行，绝不动输入框里的字。
+        self.setCompleter(None)
         self.setInsertPolicy(QComboBox.NoInsert)
         self.setMaxVisibleItems(16)
         self.lineEdit().textEdited.connect(self._filter_rows)
@@ -108,12 +115,15 @@ class _SearchCombo(QComboBox):
             if view.isRowHidden(i):
                 view.setRowHidden(i, False)
 
-    def _filter_rows(self, text: str) -> None:
-        """打字过滤：子串匹配（大小写不敏感），只在用户输入时生效。"""
+    def _filter_rows(self, text: str) -> int:
+        """打字过滤：子串匹配（大小写不敏感），只在用户输入时生效。
+
+        返回还留在列表里的行数，让子类决定要不要把高亮拉回第一行。
+        """
         self._show_all_rows()
         needle = (text or "").strip().lower()
         if not needle:
-            return
+            return self.count()
         view = self.view()
         hits = 0
         for i in range(self.count()):
@@ -127,6 +137,7 @@ class _SearchCombo(QComboBox):
             super().showPopup()
         elif not hits and view.isVisible():
             self.hidePopup()          # 一个都不匹配就别留一个空列表杵着
+        return hits
 
     def showPopup(self) -> None:              # noqa: N802
         self._show_all_rows()                 # 点开永远给完整列表
@@ -199,7 +210,8 @@ class _PickCombo(_SearchCombo):
     是系统里任意字符串），这边不行——数据组和列名必须是确实存在的一项，敲错
     一个字母也不能当新值带下去。于是：
 
-    * 打字只用来过滤列表；回车选中第一条仍然可见的项，一条都不匹配就不动；
+    * 打字只用来过滤列表；回车落到第一条匹配项（列表开着时优先用高亮行），
+      一条都不匹配就还原成原值；
     * 列表收起或焦点离开时，输入框还原成当前项的文字，格子里不留半截搜索词；
     * 弹出列表至少 320px 宽：表格列只有 150 来像素，长列名在下拉里再被截掉，
       搜索就白做了。
@@ -222,19 +234,44 @@ class _PickCombo(_SearchCombo):
         # 否则刚敲到一半的搜索词会被还原，接着打字就从旧名字后面接上了。
         self._filtering = True
         try:
-            super()._filter_rows(text)
+            hits = super()._filter_rows(text)
+            # 高亮跟着过滤走：过滤后列表第一行就是"首选"，回车即取它。
+            # 只动列表自己的 currentIndex，combo 的取值仍等回车才改（实测不联动）。
+            if hits:
+                for i in range(self.count()):
+                    if not self.view().isRowHidden(i):
+                        self.view().setCurrentIndex(self.model().index(i, 0))
+                        break
         finally:
             self._filtering = False
 
     def _commit_first_match(self) -> None:
-        """回车：选中列表里第一条还可见的项（敲完搜索词直接回车即可）。"""
-        if not self.view().isVisible():
+        """回车：落到第一条匹配项。
+
+        打字只过滤列表、不动 currentIndex，所以"首选"得自己算：列表开着就取
+        高亮行（上下键浏览过就跟着走），列表已被收起就按同一套子串规则重新
+        找第一条。一条都不匹配则还原成原值——这里不能"不动"，否则半截搜索词
+        会跟着对话框一起交出去（调用方读的虽是 currentData，但人眼看着是错的）。
+        """
+        le = self.lineEdit()
+        needle = (le.text() if le is not None else "").strip().lower()
+        if not needle:
+            self.hidePopup()              # 没搜索词：回车只是把列表收起来
             return
+        view = self.view()
+        if view.isVisible():
+            row = view.currentIndex().row()
+            if 0 <= row < self.count() and not view.isRowHidden(row):
+                self.setCurrentIndex(row)
+                self.hidePopup()
+                return
         for i in range(self.count()):
-            if not self.view().isRowHidden(i):
+            if needle in self.itemText(i).lower():
                 self.setCurrentIndex(i)
                 self.hidePopup()
                 return
+        self._restore_text()              # 一条都不匹配：回到原值
+        self.hidePopup()
 
     def _restore_text(self) -> None:
         """输入框回到当前项的名字。currentIndex 为 -1 时无能为力，保持原样。"""
