@@ -2977,11 +2977,41 @@ try:
     w27b.close()
     w27b.deleteLater()
 
-    # --- 选列对话框：筛选/参考值都改成"关键字 + 滚动列表" ---
-    fd27 = cv.FilterDialog(["Alt", "Mach"], [cv.FilterRule("Mach", "gt", 0.5)])
+    # --- 选列：表格里就地可搜索下拉；参考值的"选数据列…"仍是搜索窗口 ---
+    fd27 = cv.FilterDialog(["Alt", "Mach", "Pitch"],
+                           [cv.FilterRule("Mach", "gt", 0.5)])
     picker = fd27.table.cellWidget(0, 1)
-    check("筛选对话框的列是按钮+选列窗口（不是下拉）",
-          isinstance(picker, cv.ColumnPickerButton) and picker.currentText() == "Mach", type(picker).__name__)
+    check("筛选对话框的列名是可搜索下拉（与同排控件一致）",
+          isinstance(picker, cvd._PickCombo), type(picker).__name__)
+    check("筛选列下拉列出全部候选且选中原规则那一列",
+          [picker.itemText(i) for i in range(picker.count())]
+          == ["Alt", "Mach", "Pitch"] and picker.currentData() == "Mach",
+          f"{picker.currentData()}/{picker.currentText()}")
+    # 打字时 currentText() 是搜索词；rules() 必须读 currentData()，否则敲了半截
+    # 就点「应用」，搜索词会被当成列名写进规则
+    picker.lineEdit().setText("alt")
+    check("列下拉打字只改显示、不改已选（规则仍读 Mach）",
+          fd27.rules()[0].col == "Mach", str(fd27.rules()[0].col))
+    picker.showPopup()
+    app.processEvents()
+    picker.lineEdit().setText("pit")
+    picker._filter_rows("pit")
+    picker._commit_first_match()
+    app.processEvents()
+    check("列下拉按关键字回车就换到新列",
+          fd27.rules()[0].col == "Pitch", str(fd27.rules()[0].col))
+    # 载入的工程里可能留着指向已改名/已换源列的规则：不能悄悄改成第一列
+    fd27b = cv.FilterDialog(["Alt", "Mach"], [cv.FilterRule("Ghost", "gt", 1.0)])
+    check("指向已消失列的规则原样保留（不被改成第一列）",
+          fd27b.rules()[0].col == "Ghost"
+          and fd27b.table.cellWidget(0, 1).currentData() == "Ghost",
+          str(fd27b.rules()[0].col))
+    fd27b.reject()
+    fd27b.deleteLater()
+    app.processEvents()
+    fd27.reject()
+    fd27.deleteLater()
+    app.processEvents()
     dlg27 = cv.FilterRuleDialog(["Alt", "Mach", "Pitch"], "Mach")
     dlg27.edit.setText("pit")
     check("选列窗口有关键字过滤", dlg27.listw.count() == 1
@@ -5180,6 +5210,10 @@ try:
     check("添加事件对话框带条件与读数/简化开关",
           _add_dlg.op_combo.count() >= 6 and _add_dlg.chk_readings.isChecked()
           and not _add_dlg.chk_simple.isChecked(), "")
+    check("时间点条件的列是可搜索下拉（不再弹选列窗口）",
+          isinstance(_add_dlg.col_combo, cvd._PickCombo)
+          and bool(_add_dlg.col_combo.currentData()),
+          type(_add_dlg.col_combo).__name__)
     _add_dlg.chk_simple.setChecked(True)
     _add_dlg.chk_readings.setChecked(False)
     check("勾简化后读数开关仍可用，可真正关掉",
@@ -5187,7 +5221,9 @@ try:
     _add_dlg.chk_readings.setChecked(True)
     _add_dlg.chk_simple.setChecked(False)
     app.processEvents()
-    _add_dlg._col = "Alt"
+    _add_dlg.col_combo.setCurrentIndex(_add_dlg.col_combo.findData("Alt"))
+    check("换条件列会同步到对话框内部状态",
+          _add_dlg._col == "Alt", _add_dlg._col)
     _add_dlg.chk_cond.setChecked(True)
     _add_dlg.op_combo.setCurrentIndex(_add_dlg.op_combo.findData("gt"))
     _add_dlg.v1.setValue(1050.0)

@@ -1032,10 +1032,10 @@ class AddEventDialog(QDialog):
 
         row = QHBoxLayout()
         row.setSpacing(6)
-        # 有可用列时按钮文本会被替换成列名，所以这里只能按当前语言渲染、
-        # 不能绑 key——绑了切语言就会把用户选中的列名冲回"选择列…"。
-        self.col_btn = QPushButton(i18n.tr("btn.addevent.pick"))
-        self.col_btn.clicked.connect(self._pick_col)
+        # 列名和旁边的运算符、阈值一样就地选（候选列在 __init__ 末尾才拿到，
+        # 那时才 addItem，见下面的 event_source）。
+        self.col_combo = _PickCombo()
+        i18n.set_text(self.col_combo, "tip.addevent.col", slot="tooltip")
         self.op_combo = QComboBox()
         # OPS 里存的是 i18n 键（"op.gt"），不是给人看的文本：直接拿它当
         # addItem 的 text，下拉里就显示成 "op.eq/op.gt"，中英都不是。
@@ -1049,7 +1049,7 @@ class AddEventDialog(QDialog):
             sp.setFixedWidth(86)
             sp.setKeyboardTracking(False)   # 别每敲一个字符就扫一遍数据
             sp.valueChanged.connect(self._update_preview)
-        row.addWidget(self.col_btn, 1)
+        row.addWidget(self.col_combo, 1)
         row.addWidget(self.op_combo)
         row.addWidget(self.v1)
         row.addWidget(self.v2)
@@ -1086,16 +1086,19 @@ class AddEventDialog(QDialog):
         lay.addWidget(box)
 
         self._cols, _g = area.event_source()
+        for _c in self._cols:
+            self.col_combo.addItem(_c, _c)
         if self._cols:
             self._col = self._cols[0]
-            self.col_btn.setText(self._col)
+            self.col_combo.setCurrentIndex(0)
+            self.col_combo.currentIndexChanged.connect(self._on_col_pick)
         else:
             self.chk_cond.setEnabled(False)
         self._sync_cond_enabled(False)
 
     # -- 条件 ----------------------------------------------------------
     def _sync_cond_enabled(self, on: bool) -> None:
-        for w in (self.col_btn, self.op_combo, self.v1, self.v2):
+        for w in (self.col_combo, self.op_combo, self.v1, self.v2):
             w.setEnabled(bool(on))
         self._update_preview()
 
@@ -1105,14 +1108,12 @@ class AddEventDialog(QDialog):
                       "tip.addevent.readout_simple" if on else "tip.addevent.readout",
                       slot="tooltip")
 
-    def _pick_col(self) -> None:
-        if not self._cols:
-            return
-        dlg = FilterRuleDialog(self._cols, self._col, self)
-        if dlg.exec() == QDialog.Accepted and dlg.selected:
-            self._col = dlg.selected
-            self.col_btn.setText(self._col)
-            self._update_preview()
+    def _on_col_pick(self, *_a) -> None:
+        """条件列换了：重新取第一满足点，下面那行预览跟着变。"""
+        col = self.col_combo.currentData()
+        if col:
+            self._col = str(col)
+        self._update_preview()
 
     def _eval(self) -> float | None:
         if not self._col:
@@ -1381,48 +1382,6 @@ class FilterRuleDialog(QDialog):
         self.accept()
 
 
-class ColumnPickerButton(QPushButton):
-    """一个按钮，点开就是"关键字过滤 + 滚动列表"的选列对话框。"""
-
-    def __init__(self, columns: list[str], current: str = "", parent=None,
-                 title_key: str = "dlg.cols.pick_title", **title_kw) -> None:
-        super().__init__(parent)
-        self._columns = list(columns)
-        self.value = current
-        # 标题存 key 而不是渲染好的字符串：子对话框点开时才渲染，永远是当前语言。
-        self._title_key = title_key
-        self._title_kw = dict(title_kw)
-        self.setCursor(Qt.PointingHandCursor)
-        # 描边 + 末尾小三角：平铺样式的按钮放在表格里会像一段文字，看不出能点
-        self.setStyleSheet(
-            f"QPushButton {{ border: 1px solid {BORDER}; border-radius: 4px;"
-            f" background: {PANEL_BG}; color: {FG}; padding: 2px 6px;"
-            f" text-align: left; }}"
-            f"QPushButton:hover {{ border-color: {ACCENT}; }}"
-        )
-        self.setFixedHeight(26)
-        self.clicked.connect(self._open)
-        self._sync_text()
-
-    def _sync_text(self) -> None:
-        # 这里不 set_text 绑 key：文本是"用户选的列名 or 占位提示"，绑了 key 就会把
-        # 用户的选择覆盖掉。占位分支每次重建时按当前语言取，够用。
-        self.setText(self.value or i18n.tr("lbl.cols.pick_empty"))
-        self.setToolTip(i18n.tr("tip.cols.pick",
-                                val=self.value or i18n.tr("lbl.cols.pick_none")))
-
-    def _open(self) -> None:
-        dlg = FilterRuleDialog(self._columns, self.value, self, )
-        # 子窗内的标题按 key 绑：FilterRuleDialog 自己也绑了一次通用标题，
-        # 这里覆盖成带语境的（"选择筛选变量" / "选择 X 轴列"）。
-        i18n.set_text(dlg, self._title_key, slot="window_title", **self._title_kw)
-        if dlg.exec() == QDialog.Accepted and dlg.selected:
-            self.value = dlg.selected
-            self._sync_text()
-
-    def currentText(self) -> str:           # 与 QComboBox 同名，读回规则时不用分支
-        return self.value
-
 class FilterDialog(QDialog):
     """数据筛选规则编辑器（条件之间是与的关系）。"""
 
@@ -1535,8 +1494,21 @@ class FilterDialog(QDialog):
         self.table.setItem(r, 0, pick)
         # 必须等 item 进了表格再绑：cell_tip 槽是靠 table.item(r,c) 找到它的
         i18n.set_text(self.table, "tip.filter.pick", slot=f"cell_tip:{r}:0")
-        col_combo = ColumnPickerButton(self._columns, rule.col, self,
-                                       "dlg.cols.pick_filter")
+        # 列名和同排的运算符、阈值一样就地选。以前是"按钮→选列窗口→再点→确定"，
+        # 改一条规则的列要三次点击，而且这个对话框本身已经是模态了，再弹一层
+        # 反而容易用 Esc 连人带窗一起关掉。
+        col_combo = _PickCombo()
+        for _name in self._columns:
+            col_combo.addItem(_name, _name)
+        if rule.col:
+            _at = col_combo.findData(rule.col)
+            if _at < 0:
+                # 载入的工程里可能留着一条指向已不存在列的规则（列被改名/换源）。
+                # 补一项把它原样显示出来，别悄悄改成第一列——那等于替用户改规则。
+                col_combo.addItem(rule.col, rule.col)
+                _at = col_combo.count() - 1
+            col_combo.setCurrentIndex(_at)
+        i18n.set_text(col_combo, "tip.filter.col", slot="tooltip")
         self.table.setCellWidget(r, 1, col_combo)
 
         op_combo = QComboBox()
@@ -1584,7 +1556,12 @@ class FilterDialog(QDialog):
             op_w = self.table.cellWidget(r, 2)
             v1 = self.table.cellWidget(r, 3)
             v2 = self.table.cellWidget(r, 4)
-            col = col_w.currentText().strip() if col_w else ""
+            # 取 currentData()：这是可搜索下拉，正在打字时 currentText() 是搜索词，
+            # 用户敲完没回车就直接点「应用」会把它当列名写进规则。
+            data = col_w.currentData() if col_w is not None else None
+            col = str(data) if data else ""
+            if not col and col_w is not None:
+                col = col_w.currentText().strip()
             op = op_w.currentData() if op_w else "between"
             if not col:
                 continue

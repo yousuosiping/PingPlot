@@ -1359,11 +1359,10 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `CurveConfigDialog` | 更改曲线：X 页选横轴、Y 页表格（显示/颜色/线型/独立Y/删除），默认打开 Y 页 |
 | `StyleDialog` | 全局绘图样式：字号/线宽/网格/刻度/边框/轴标题/logY |
 
-> 共 19 个 `QDialog` + 1 个 `ColumnPickerButton`。所有窗的文案都已走 `cvstrings` key（P2 完成）。
+> 共 19 个 `QDialog`。所有窗的文案都已走 `cvstrings` key（P2 完成）。
 | `CurveStyleDialog` | 单条曲线的颜色（24 格预设色板）+ 线型 |
-| `FilterDialog` | 筛选条件表（列/运算符/值，带勾选列），运算符走 `op.*` key |
-| `FilterRuleDialog` | **可搜索的选列窗口**，筛选/真值/3D/导出共用 |
-| `ColumnPickerButton` | 表格里的「按钮 + ▾」，点开就是上面那个窗口（不是对话框，但同一套） |
+| `FilterDialog` | 筛选条件表（列/运算符/值，带勾选列）；列名是 `_PickCombo` 可搜索下拉，与同排控件一致 |
+| `FilterRuleDialog` | **可搜索的选列窗口**，现在只剩 `TruthDialog` 的「选数据列…」在用 |
 | `ColumnSelectDialog` | 宽表 >200 列时的双栏选列（Shift/Ctrl/拖选、批量移动） |
 | `AddCurveDialog` | 从可搜索列表加曲线（已显示的置灰） |
 | `AxisDialog` | 挑横轴（可过滤），被更改曲线的 X 页复用 |

@@ -154,13 +154,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "btn.cols.remove_all": ("全部移回 ⇇", "Remove all ⇇"),
     "dlg.cols.count": ("已选 {n} / {all} 列", "Selected {n} / {all} columns"),
 
-    # ---- P2 ColumnPickerButton（表格里那个"点开选列"的小按钮）
-    "dlg.cols.pick_title": ("选择列", "Select columns"),
+    # ---- 选列弹窗（FilterRuleDialog：参考值的"选数据列…"还在用）
     "dlg.cols.pick_filter": ("选择筛选变量", "Select filter variable"),
-    "lbl.cols.pick_empty": ("（选择列…）", "(Select columns…)"),
-    "tip.cols.pick": ("点击选择列（可输入关键字筛选）：{val}",
-                      "Click to select a column (type to filter): {val}"),
-    "lbl.cols.pick_none": ("未选", "Unselected"),
 
     # ---- P2 CurveStyleDialog
     "dlg.cstyle.window": ("曲线样式 — {name}", "Curve style — {name}"),
@@ -219,7 +214,8 @@ _RAW: dict[str, tuple[str, str]] = {
                             "the located point wins"),
     "chk.addevent.by_cond": ("按条件定位：取第一个满足条件的点",
                              "Locate by condition: use the first matching point"),
-    "btn.addevent.pick": ("选择列…", "Select columns…"),
+    "tip.addevent.col": ("按条件定位所用的变量（可输入关键字过滤）",
+                         "Variable used to locate the point (type to filter)"),
     "chk.addevent.readout": ("显示曲线读数", "Show curve readout"),
     "tip.addevent.readout": (
         "读数框贴曲线交点，时刻块贴横轴刻度行（与 A-B 的 A 一致）",
@@ -275,6 +271,8 @@ _RAW: dict[str, tuple[str, str]] = {
     # v2 是有值/无值两种说法，各占一条；不要用 f-string 拼，切语言时拼不回来
     "tip.filter.v2": ("介于/不介于的第二个值",
                       "Second value for between/not-between"),
+    "tip.filter.col": ("筛选变量（可输入关键字过滤）",
+                       "Filter variable (type to search)"),
     "tip.filter.v2_off": ("仅介于/不介于需要第二个值",
                           "Only between/not-between needs a second value"),
 

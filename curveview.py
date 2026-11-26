@@ -139,7 +139,7 @@ from cvdialogs import (  # noqa: F401
     CC_MARK, CC_SHOW, CC_X, CC_Y, P3_COLUMNS, P3_COLOR, P3_DEL, P3_GROUP,
     P3_LEGEND, P3_LINE, P3_MARK, P3_SHOW, P3_X, P3_Y, P3_Z,
     SPECTRUM_DETRENDS, SPECTRUM_OUTPUTS, SPECTRUM_WINDOWS, AddCurveDialog,
-    AddEventDialog, ApplySettingsDialog, AxisDialog, BookmarkDialog, ColumnPickerButton,
+    AddEventDialog, ApplySettingsDialog, AxisDialog, BookmarkDialog,
     ColumnSelectDialog, Curve3DTableWidget, CurveConfigDialog, CurveStyleDialog,
     DerivedDialog, EventDialog, ExportDataDialog, FilterDialog, FilterRule,
     FilterRuleDialog, IndepAxisDialog, Plot3DDialog, SpectrumDialog,
