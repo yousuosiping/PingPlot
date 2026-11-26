@@ -82,6 +82,11 @@ class _SearchCombo(QComboBox):
     * currentData() 为 None（用户直接敲了新字体名）由调用处回退 currentText
       或原值，这部分行为不变。
 
+    3. **列表弹出后会把键盘抢走**——Windows 上popup 容器 grab 键盘，敲的字
+       落到列表视图里，QListView 按首字母跳高亮，输入框一个字也收不到；用户
+       看到的也是"直接按首字母搜索"。所以弹出后给容器和视图都装上过滤器，
+       编辑类按键一律转回输入框（方向键/回车/Esc 仍留给列表自己）。
+
     弹列表的时机定在**松手**而不是按下：在 Windows 上按下时 showPopup 会立刻
     建立鼠标 grab，紧接着那次松手被下拉窗口收走，位置又落在列表之外，于是它
     自己调 hidePopup——用户看到的就是"列表闪一下就没了"。松手之后再弹就没有
@@ -91,6 +96,43 @@ class _SearchCombo(QComboBox):
 
     # 按下到松开允许的位移（px）：超过就算拖选，不弹列表
     _CLICK_SLOP = 6
+    # 这些键永远属于输入框，不能让列表拿去做首字母跳转
+    _EDIT_KEYS = frozenset((Qt.Key_Backspace, Qt.Key_Delete, Qt.Key_Left,
+                            Qt.Key_Right, Qt.Key_Home, Qt.Key_End))
+    _EDIT_MOD_KEYS = frozenset((Qt.Key_A, Qt.Key_C, Qt.Key_V,
+                                Qt.Key_X, Qt.Key_Z, Qt.Key_Y))
+
+    @classmethod
+    def _is_edit_key(cls, ev) -> bool:
+        key = ev.key()
+        if key in cls._EDIT_KEYS:
+            return True
+        mods = ev.modifiers()
+        if mods & Qt.AltModifier:             # Alt 组合留给系统/菜单
+            return False
+        if mods & (Qt.ControlModifier | Qt.MetaModifier):
+            return key in cls._EDIT_MOD_KEYS   # Ctrl+A/V/C/X/撤销重做
+        text = ev.text()
+        # Tab/Enter/Esc/上下键的 text 都不可打印，自然留给列表处理
+        return bool(text) and all(ch.isprintable() for ch in text)
+
+    def _feed_edit(self, ev) -> bool:
+        """把按键原样交给输入框，让它自己走 textEdited → 列表过滤。"""
+        le = self.lineEdit()
+        if le is None:
+            return False
+        if not le.hasFocus():
+            le.setFocus(Qt.OtherFocusReason)
+        QApplication.sendEvent(le, ev)
+        return True
+
+    def _hook_popup(self) -> None:
+        """列表展开后给弹窗容器装过滤器，抢走的按键要能送回输入框。"""
+        view = self.view()
+        win = view.window()
+        if win is not view and win is not self and win is not self.window():
+            win.installEventFilter(self)
+        view.installEventFilter(self)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -135,6 +177,7 @@ class _SearchCombo(QComboBox):
             # 这里要弹的是**筛过**的列表，所以绕开 showPopup() 里的
             # “恢复全部行”，直接走基类实现；否则刚过滤完就被自己还原了。
             super().showPopup()
+            self._hook_popup()
         elif not hits and view.isVisible():
             self.hidePopup()          # 一个都不匹配就别留一个空列表杵着
         return hits
@@ -142,6 +185,7 @@ class _SearchCombo(QComboBox):
     def showPopup(self) -> None:              # noqa: N802
         self._show_all_rows()                 # 点开永远给完整列表
         super().showPopup()
+        self._hook_popup()
 
     def _open_list(self) -> None:
         """弹列表并把焦点/全选交给输入框：点完直接打字就是"搜"。"""
@@ -184,6 +228,13 @@ class _SearchCombo(QComboBox):
         顶部/底部几像素边沿和右端箭头落得进来。用户看到的就是"只有点靠上边沿
         才弹"。这里在输入框上补一次，同样等松手再弹。
         """
+        # 列表展开时键盘可能落在弹窗容器或视图上（Windows 上它们 grab 键盘）。
+        # 编辑类按键拦下来送回输入框；方向键/回车/Esc/Tab 放行，列表照常导航。
+        if (ev.type() == QEvent.KeyPress and self.view().isVisible()
+                and self._is_edit_key(ev)
+                and (obj is self.view() or obj is self.view().window())
+                and obj is not self.window()):
+            return self._feed_edit(ev)
         if obj is self.lineEdit():
             et = ev.type()
             if (et in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease)

@@ -9423,6 +9423,61 @@ _dlg124.close()
 _dlg124.deleteLater()
 app.processEvents()
 
+# ------------------------------- 125. 弹窗抢键盘时输入仍归输入框（真机路径）
+# 1.4.3 只摘了 QCompleter；真机 Windows 上列表弹出后 popup 容器还会 grab 键盘，
+# 字符落到视图里被当成首字母跳转，输入框一个字也拿不到。逐条验证键盘可能
+# 落到的四个对象，编辑键必须都能转回输入框，导航键则留给列表。
+_dlg125 = QDialog()
+_lay125 = QVBoxLayout(_dlg125)
+_pick125 = cvd._PickCombo(_dlg125)
+for _t125, _k125 in [("delta_a", "ka"), ("delta_b", "kb"),
+                     ("gamma", "kg"), ("alpha", "kx")]:
+    _pick125.addItem(_t125, _k125)
+_pick125.setCurrentIndex(3)
+_lay125.addWidget(_pick125)
+_dlg125.show()
+app.processEvents()
+
+for _tag125, _target125 in (("输入框", _pick125.lineEdit()), ("下拉框", _pick125),
+                            ("列表视图", _pick125.view()),
+                            ("弹窗容器", _pick125.view().window())):
+    _pick125._open_list()
+    app.processEvents()
+    _pick125._show_all_rows()
+    _pick125.lineEdit().setText("")
+    QTest.keyClicks(_target125, "del")
+    app.processEvents()
+    check(f"键盘落在{_tag125}时，输入仍进输入框",
+          _pick125.lineEdit().text() == "del", _pick125.lineEdit().text())
+    _pick125.hidePopup()
+    app.processEvents()
+
+# 列表视图抢到字符时，打字 + 回车也要能落地
+_pick125._open_list()
+app.processEvents()
+_pick125.lineEdit().setText("")
+_pick125._show_all_rows()
+QTest.keyClicks(_pick125.view(), "gam")
+app.processEvents()
+QTest.keyClick(_pick125.view(), Qt.Key_Return)
+app.processEvents()
+check("列表抢到键盘时，打字加回车仍能落地",
+      _pick125.currentData() == "kg", str(_pick125.currentData()))
+
+# 退格是编辑键：落在列表上也要删输入框里的字
+_pick125._open_list()
+app.processEvents()
+_pick125.lineEdit().setText("delta")
+_pick125._filter_rows("delta")
+app.processEvents()
+QTest.keyClick(_pick125.view(), Qt.Key_Backspace)
+app.processEvents()
+check("列表收到退格也删输入框的字",
+      _pick125.lineEdit().text() == "delt", _pick125.lineEdit().text())
+_dlg125.close()
+_dlg125.deleteLater()
+app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP):
     if os.path.exists(p):
