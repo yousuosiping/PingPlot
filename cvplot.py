@@ -2372,7 +2372,7 @@ class PlotArea(QWidget):
         # 竖向工具条：从上到下依次是"绘图区切换 → 布局 → 分析 → 右侧常用"，
         # 中间那个 addStretch 把复制/清空/缩放压到最下面。
         h = QVBoxLayout(bar)
-        h.setContentsMargins(6, 8, 6, 8)
+        h.setContentsMargins(4, 8, 4, 8)
         h.setSpacing(5)
         bar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
@@ -2395,9 +2395,6 @@ class PlotArea(QWidget):
             b.setFont(font)
             return b
 
-        self.btn_prev_area = nav("‹", "area.prev", 20, 14)
-        h.addWidget(self.btn_prev_area)
-
         self.area_combo = QComboBox()
         self.area_combo.setFixedHeight(24)
         self.area_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
@@ -2406,12 +2403,20 @@ class PlotArea(QWidget):
         self.area_combo.setContextMenuPolicy(Qt.CustomContextMenu)
         h.addWidget(self.area_combo)
 
+        # 四个导航键并成一行：竖排时若各占一行，光是切换绘图区就要吃掉
+        # 一百多像素高度，还看不出它们是一组。
+        self.btn_prev_area = nav("‹", "area.prev", 20, 14)
         self.btn_next_area = nav("›", "area.next", 20, 14)
-        h.addWidget(self.btn_next_area)
         self.btn_add_area = nav("+", "area.add", 24, 16)
-        h.addWidget(self.btn_add_area)
         self.btn_close_area = nav("×", "area.close", 24, 15)
-        h.addWidget(self.btn_close_area)
+        _nav = QWidget()
+        _nl = QHBoxLayout(_nav)
+        _nl.setContentsMargins(0, 0, 0, 0)
+        _nl.setSpacing(4)
+        for _b in (self.btn_prev_area, self.btn_next_area,
+                   self.btn_add_area, self.btn_close_area):
+            _nl.addWidget(_b)
+        h.addWidget(_nav)
 
 
         h.addWidget(cap("area.layout"))
@@ -2428,9 +2433,16 @@ class PlotArea(QWidget):
 
         self.spin_rows = layout_spin(self.rows, MAX_ROWS, "area.rows_tip")
         self.spin_cols = layout_spin(self.cols, MAX_COLS, "area.cols_tip")
-        h.addWidget(self.spin_rows)
-        h.addWidget(cap("area.times"))
-        h.addWidget(self.spin_cols)
+        # 竖排时"行 × 列"两个数字框并成一行：拆成三行既高又难读，
+        # 并排后宽度仍是 112px，不撑宽工具条。
+        _rc = QWidget()
+        _rcl = QHBoxLayout(_rc)
+        _rcl.setContentsMargins(0, 0, 0, 0)
+        _rcl.setSpacing(4)
+        _rcl.addWidget(self.spin_rows)
+        _rcl.addWidget(cap("area.times"))
+        _rcl.addWidget(self.spin_cols)
+        h.addWidget(_rc)
 
         # 有下拉菜单的一律写成文字（不带下拉的小按钮才用图标）：
         # 「调整格数」点开是三种自定义布局，写成图标没人猜得到是干什么的。
