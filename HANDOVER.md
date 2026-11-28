@@ -614,7 +614,7 @@ v98 的"每条曲线单独一层 `ScatterPlotItem`"被用户否掉：
   - 对话框在「标记大小」下面多一行 hint：点多且勾着开关时用 `#d9822b` 写明
     "标记会叠成一条粗带，缩放也会变慢，建议不要开启"；没勾时用灰字，
     点不多时只写"形状逐条在「更改曲线 → Y 轴」里改"；
-  - 确定后状态栏再提示一次（按应用范围汇总点数），不弹模态框。
+  - 确定后右下角提示条再提示一次（按应用范围汇总点数），不弹模态框。
 - 实测 12 万点：开标记一次 938ms、关掉 281ms，所以提醒只给建议、不做拦截。
 
 **4. 已知边界（不变）**
@@ -640,7 +640,7 @@ v98 的"每条曲线单独一层 `ScatterPlotItem`"被用户否掉：
 - 常量 `MARK_POINT_WARN` → `MARK_POINT_MAX = 3000`（语义从"提醒线"变"上限"）。
 - `open_style_dialog()` 先按三档范围各数一遍点数（`scope_points`），传给
   `StyleDialog(points=, scope_points=)`；对话框里换「应用范围」，提示跟着换数。
-- 确定时：选中范围的点数 > 上限就 `style.marks = False` 再应用，状态栏提示
+- 确定时：选中范围的点数 > 上限就 `style.marks = False` 再应用，右下角提示
   「当前可视范围超过最大显示数量（N 点），已取消显示标记」。**先改后应用**，
   不重复套两遍样式。
 - 对话框提示文案改成"会取消显示"，且不再依赖勾选状态——反正都要取消。
@@ -902,7 +902,7 @@ selftest 969 → 971，版本 1.2.11 → 1.2.12。**已重新打包**：绿色�
 - combo 项与表格表头用 exact_only（整串匹配），纯界面控件才允许子串替换。
 
 **接入点**：视图菜单加「语言 → 中文/English」互斥子菜单 + `set_language()`；
-`_flash()` 状态栏统一入口包 `t()`；`set_theme()` 的提示包 `t()`。
+`_flash()`（右下角浮出提示条）统一入口包 `t()`；`set_theme()` 的提示包 `t()`。
 
 **坑**：QAction 在 PySide6 的 QtGui 不在 QtWidgets；Git Bash 里 `LOCALAPPDATA=/tmp/x`
 会被 MSYS 转成 `C:/.../Temp/x`，测试路径要用 Python 的 os.environ 统一；改完 argparse
@@ -1181,7 +1181,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 文件 | 行 | 作用 |
 |---|---|---|
-| `curveview.py` | 2315 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/底栏装配、载入与选列、撤销、状态栏）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
+| `curveview.py` | 2315 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/装配、载入与选列、撤销、浮层提示）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
 | `cvapp.py` | 22 | `APP_NAME` / `APP_VERSION` / `APP_TITLE` 的**唯一来源**（打包脚本从这里读版本） |
 | `cvtheme.py` | 513 | 5 套主题的 token、QSS、`add_refresher()` 跨模块主题传播 |
 | `cvui.py` | 337 | 通用小件：线型表、网格/刻度选项、`_ok_cancel`、预设色板、`GRID_CHOICES`/`TICK_CHOICES` |
@@ -1318,6 +1318,14 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 箭头而不是 I 形光标。A-B 用 `_VertChip`（QAbstractButton 自绘，26×30）竖排：
 QSS 画不了旋转文字，底和字都在 paintEvent 里画，点亮时用主题强调色，`text()` 仍是 "A-B"。
 
+**竖排顺序（1.4.10）**分三段，段间各一条 1px 发丝线（`QFrame#toolSep`，宽 `TOOL_W-16`）：
+①绘图区名字 + `‹ › + ×` 四个导航键（切区/新建/关闭是一件事，紧跟名字条）；
+②带下拉三角的：调整格数、游标、书签、标记（点开还有一层菜单）；
+③点一下立即生效的：行列数、A-B、筛选、频谱、复制/清空/缩放。分段的理由是：
+两类混排时眼睛要逐个分辨"这个点了会不会再弹东西"，分组后一眼能扫到要的那一档。
+`‹ › + ×` 字号 20/19/19（单角引号字形本身小，14px 时像两个小点），浅色主题下颜色是
+`ARROW_FG`＝**纯黑**（灰调在这几个细笔画上发虚），暗色主题仍用正文色（纯黑会糊进底里）。
+
 - 状态：`_groups`、`subplots`、`rows/cols`、`default_style`、`filter_rules`（当前数据源那套）/
   `filter_rules` / `_filter_source_path` / `_filter_x_sel`（**整区一套跨源规则**）/ `_masks`、
   `ab_mode("off"/"one"/"two")`/`ab_a`/`ab_b`、`truth_modes`、`derived`（频谱来源）。
@@ -1354,6 +1362,12 @@ QSS 画不了旋转文字，底和字都在 paintEvent 里画，点亮时用主�
 - 左栏：文件树 + 工作区树（两节都可折叠，整栏 F9 收起）。
 - 中间：`QTabWidget`（tab 头隐藏，切换走每个绘图区头部的下拉）。
 - 底部：AB 统计面板（真值按钮 / 导出统计 / 表格），与主区放在**竖向 QSplitter** 里可拖高。
+- 最底部：**没有状态栏**（1.4.10 起整条去掉——常驻一条空栏白占二十多像素高度）。
+  原先挂在它上面的三样各有去处：① 悬停读数在绘图区内已有读数框（`_on_cursor` 仍算一遍
+  写进 `_readout`，但那个 QLabel 不上界面，只留数据通路，日期/北京时间的格式化因此仍有测试
+  覆盖）；② 临时提示改挂 `_Toast`（QLabel 子类，浮在窗口右下角、有内容才出现、几秒后自己
+  隐藏，`WA_TransparentForMouseEvents` 保证点在它上面照旧落到绘图区），`_flash()` 签名不变；
+  ③ 缩放抓手 `QSizeGrip` 改成窗口的直接子控件，`resizeEvent` → `_place_overlays()` 里贴右下角摆位。
 - 重要方法：`load_paths`、`select_columns`、`_on_tree_changed`、`_rebuild_tree`、
   `add_area`、`_close_area`、`copy_subplot_to_new_area`、`_on_ab_stats` / `_fill_ab_table`、
   `_record_undo` / `_restore_ui`（撤销栈在 curveview.py）；
@@ -1474,8 +1488,8 @@ QSS 画不了旋转文字，底和字都在 paintEvent 里画，点亮时用主�
 | 显示方式 | 每个子图可选原始值 / 归一化 0-1，可“堆叠显示”把曲线错开；堆叠时纵轴隐藏叠加坐标数字、轴名写“归一化（堆叠）”；只改显示，读数与 A/B 统计仍用原始值；随工程保存 | `SubPlot.set_view_mode/set_stack` / `_display_y` |
 | 子图布局 | 等分网格，或自定义每行/每列的格数（不规则）；**缩小行列只收起不删除**，恢复后对象/横轴/可见曲线/缩放都原样回来；拖子图右上角 ⠿ 或右键菜单交换两格 | `PlotArea.set_layout/set_row_counts/set_col_counts/_parked/swap_subplots` |
 | 3D 盒子 | 不锁等比例，按格子宽高拉伸成长方体（以前是立方体） | `Curve3DView.setAspectLocked(False)` |
-| 日期列 | 形如 `2026/08/05`、`2026-08-05` 的列解析成 UTC 零点，横轴用 pyqtgraph 日期轴：跨度大显示月/日，缩小后显示 `周几 日` 与小时；**多级文字要保留（maxTextLevel=2）**，否则日期轴一个字都不显示。`PlotCanvas._x_date_only` 记住"这列只到日期"（A/B 线可以落在两个日期之间），A/B、状态栏、统计表/CSV 对任意位置都写 `YYYY-MM-DD`；A-B 间隔跨天写 `8 天`（非整天 `1.50 天`），一天以内仍是 `10.000 s` / `1:30.000` | `_DateAxisItem` + `x_date_only()` + `_fmt_ab_x()` + `_fmt_ab_span()` |
-| 北京时间 | 列名含 BJ/北京/localtime 的列做横轴时按 **hh:mm:ss** 显示。认得三种写法：打包时刻 `55246050`=5:52:46.050（遥测 BJTimeInt 实际写法）、打包日期 `20260805054937123`、epoch 秒/毫秒；状态栏与 AB 表也用北京时间 | `_is_bj_time_col()` / `_packed_sod()` / `_bj_time_array()` / `_ClockAxisItem` |
+| 日期列 | 形如 `2026/08/05`、`2026-08-05` 的列解析成 UTC 零点，横轴用 pyqtgraph 日期轴：跨度大显示月/日，缩小后显示 `周几 日` 与小时；**多级文字要保留（maxTextLevel=2）**，否则日期轴一个字都不显示。`PlotCanvas._x_date_only` 记住"这列只到日期"（A/B 线可以落在两个日期之间），A/B、悬停读数、统计表/CSV 对任意位置都写 `YYYY-MM-DD`；A-B 间隔跨天写 `8 天`（非整天 `1.50 天`），一天以内仍是 `10.000 s` / `1:30.000` | `_DateAxisItem` + `x_date_only()` + `_fmt_ab_x()` + `_fmt_ab_span()` |
+| 北京时间 | 列名含 BJ/北京/localtime 的列做横轴时按 **hh:mm:ss** 显示。认得三种写法：打包时刻 `55246050`=5:52:46.050（遥测 BJTimeInt 实际写法）、打包日期 `20260805054937123`、epoch 秒/毫秒；悬停读数与 AB 表也用北京时间 | `_is_bj_time_col()` / `_packed_sod()` / `_bj_time_array()` / `_ClockAxisItem` |
 | 主频/积分 | 底栏至少 **2 位小数**，不用科学计数（0.001234 → 0.0012） | `_fmt_small_at_least()` |
 | 频谱增强 | 频谱设置对话框：窗函数（矩形/汉宁/汉明/布莱克曼/平顶）、去趋势（不处理/去均值/去线性）、输出（幅值/功率/PSD/幅值 dB）、Welch 分段平均（段数/重叠）；每条曲线成组，Y 轴按输出写；频谱区禁止再做频谱；工程按 `derived.spectrum` 重建 | `SpectrumDialog` / `_spectrum_compute()` / `make_spectrum(options)` |
 | 3D | 一条 X/Y/Z 折线；AB 在 3D 里是**点**（A、B 各一个） | `_show_3d` / `set_ab3d` |

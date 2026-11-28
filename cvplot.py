@@ -2623,17 +2623,15 @@ class PlotArea(QWidget):
         self.area_combo = _VertCombo()
         i18n.set_text(self.area_combo, "area.combo_tip", slot="tooltip")
         self.area_combo.setContextMenuPolicy(Qt.CustomContextMenu)
-        h.addWidget(self.area_combo, 0, Qt.AlignHCenter)
 
         # 四个导航键各占一行：并排成一格的话，80px 要挤两个箭头，
         # 点起来容易点错；竖排后每个都是整列宽，好按也整齐。
-        self.btn_prev_area = nav("‹", "area.prev", TOOL_W, 14)
-        self.btn_next_area = nav("›", "area.next", TOOL_W, 14)
-        self.btn_add_area = nav("+", "area.add", TOOL_W, 16)
-        self.btn_close_area = nav("×", "area.close", TOOL_W, 15)
-        for _b in (self.btn_prev_area, self.btn_next_area,
-                   self.btn_add_area, self.btn_close_area):
-            h.addWidget(_b, 0, Qt.AlignHCenter)
+        # 字号给足：‹ › 是"单角引号"字形，本身只有数字的一半高，14px 时缩成
+        # 两个小点；20px 之后笔画长度才和 16px 的图标相当，一列里不再显小。
+        self.btn_prev_area = nav("‹", "area.prev", TOOL_W, 20)
+        self.btn_next_area = nav("›", "area.next", TOOL_W, 20)
+        self.btn_add_area = nav("+", "area.add", TOOL_W, 19)
+        self.btn_close_area = nav("×", "area.close", TOOL_W, 19)
 
         def layout_spin(value: int, limit: int, key: str) -> QSpinBox:
             sp = _TinySpin()
@@ -2654,8 +2652,6 @@ class PlotArea(QWidget):
         # 行、列各占一行：并排要 100px，竖工具条总共才 80px 宽
         self.spin_rows = layout_spin(self.rows, MAX_ROWS, "area.rows_tip")
         self.spin_cols = layout_spin(self.cols, MAX_COLS, "area.cols_tip")
-        h.addWidget(self.spin_rows, 0, Qt.AlignHCenter)
-        h.addWidget(self.spin_cols, 0, Qt.AlignHCenter)
 
         # 自定义格数：三种做法都在菜单里，按钮只留一枚田字格图标
         menu = QMenu(bar)
@@ -2667,16 +2663,13 @@ class PlotArea(QWidget):
                              lambda: self.set_layout(self.rows, self.cols))):
             i18n.set_text(menu.addAction("", _slot), _key)
         self.btn_layout = icon_menu_btn("grid", "area.grid_tip", menu)
-        h.addWidget(self.btn_layout, 0, Qt.AlignHCenter)
 
         # —— 数据分析：筛选 / 频谱 / 游标（小图标按钮，悬停看说明）——
         self.btn_filter = self._icon_btn("filter", "area.filter_tip")
         self.btn_filter.clicked.connect(self._open_filter_dialog)
-        h.addWidget(self.btn_filter, 0, Qt.AlignHCenter)
 
         self.btn_spec = self._icon_btn("spectrum", "area.spec_tip")
         self.btn_spec.clicked.connect(self._ask_spectrum)
-        h.addWidget(self.btn_spec, 0, Qt.AlignHCenter)
 
         # 游标显示效果：竖线/读数/时间块开关 + 作用范围（当前/所有子图）。
         # 放在绘图区工具条就近操作——它调的是这一个区的显示，不该藏在主窗口
@@ -2711,7 +2704,6 @@ class PlotArea(QWidget):
             _cgrp.addAction(_act)
             self._cursor_scope_acts[_k] = _act
         self.btn_cursor = icon_menu_btn("cursor", "area.cursor_tip", _cmenu)
-        h.addWidget(self.btn_cursor, 0, Qt.AlignHCenter)
 
         # 游标只有 A-B 一档（单线 A 已取消）：点一下开启，再点一下关闭。
         # 文字转 90° 竖排后只占一个字高，跟列里其它竖排元素同一个调子。
@@ -2721,7 +2713,6 @@ class PlotArea(QWidget):
             i18n.set_text(b, "area.ab_tip", slot="tooltip")
             b.clicked.connect(lambda _c=False, k=key: self._toggle_ab_mode(k))
             self._ab_btns[key] = b
-            h.addWidget(b, 0, Qt.AlignHCenter)
 
         bm_menu = QMenu(bar)
         i18n.set_text(bm_menu.addAction("", self._save_ab_bookmark),
@@ -2732,7 +2723,6 @@ class PlotArea(QWidget):
         bm_menu.aboutToShow.connect(lambda: self._fill_bm_menu(bm_menu))
         self._bm_menu = bm_menu
         self.btn_bm = icon_menu_btn("bookmark", "area.bm_tip", bm_menu)
-        h.addWidget(self.btn_bm, 0, Qt.AlignHCenter)
 
         # 时间点：添加（当前 A 处）/管理/点名字定位，跨所有子图画竖线
         ev_menu = QMenu(bar)
@@ -2745,21 +2735,45 @@ class PlotArea(QWidget):
         ev_menu.aboutToShow.connect(lambda: self._fill_event_menu(ev_menu))
         self._ev_menu = ev_menu
         self.btn_ev = icon_menu_btn("pin", "area.ev_tip", ev_menu)
-        h.addWidget(self.btn_ev, 0, Qt.AlignHCenter)
 
         # 常用动作紧跟其后，一路排到底：原来用 addStretch 把它们压在栏底，
         # 中间空出一段，扫视时要跨过空白才找到，反而更慢。
         self.btn_copy = self._icon_btn(
             "copy", "area.copy_tip_svg" if HAVE_SVG else "area.copy_tip")
-        h.addWidget(self.btn_copy, 0, Qt.AlignHCenter)
 
         self.btn_clear = self._icon_btn("trash", "area.clear_tip")
         self.btn_clear.clicked.connect(self.clear_all_curves)
-        h.addWidget(self.btn_clear, 0, Qt.AlignHCenter)
 
         self.btn_scale = self._icon_btn("fit", "area.scale_tip")
         self.btn_scale.clicked.connect(self._autoscale_all)
-        h.addWidget(self.btn_scale, 0, Qt.AlignHCenter)
+
+        # —— 竖排顺序 ——
+        # 1) 绘图区名字，紧跟它的四个导航键（切到上一区/下一区、新建、关闭）：
+        #    这五个是一件事，中间不插别的东西；
+        # 2) 带下拉三角的（点开还有一层菜单）：格数、游标、书签、标记；
+        # 3) 点一下立即生效的：行列数、A-B、筛选、频谱、复制/清空/缩放。
+        # 2、3 分开排是 1.4.10 的要求——两类混着串下来时，眼睛得逐个分辨
+        # "这个点了会不会再弹东西"，分组后一眼就能扫到要的那一档。
+        def _sep() -> None:
+            """两段之间的发丝线：一列 17 个控件串到底，没有界标就分不清
+            "到这里换一类了"。只占 1px 高，宽度收在图标内侧。"""
+            ln = QFrame()
+            ln.setObjectName("toolSep")
+            ln.setFixedSize(TOOL_W - 16, 1)
+            h.addWidget(ln, 0, Qt.AlignHCenter)
+
+        for _w in (self.area_combo,
+                   self.btn_prev_area, self.btn_next_area,
+                   self.btn_add_area, self.btn_close_area):
+            h.addWidget(_w, 0, Qt.AlignHCenter)
+        _sep()
+        for _w in (self.btn_layout, self.btn_cursor, self.btn_bm, self.btn_ev):
+            h.addWidget(_w, 0, Qt.AlignHCenter)
+        _sep()
+        for _w in (self.spin_rows, self.spin_cols, *self._ab_btns.values(),
+                   self.btn_filter, self.btn_spec,
+                   self.btn_copy, self.btn_clear, self.btn_scale):
+            h.addWidget(_w, 0, Qt.AlignHCenter)
 
         # 富余高度全收在末尾：QVBoxLayout 在没有任何可拉伸项时，会把多余
         # 空间平摊到各项之间（22px 的按钮被拉开成 40px 一格）。一个 stretch

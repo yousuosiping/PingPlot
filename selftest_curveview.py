@@ -28,7 +28,7 @@ from PySide6.QtGui import (QColor, QDropEvent, QKeyEvent, QMouseEvent, QPainter,
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QLabel,
                                QListWidget, QMessageBox, QPushButton,
-                               QVBoxLayout)
+                               QStatusBar, QVBoxLayout)
 
 import curveview as cv
 import cvi18n as i18n
@@ -9588,9 +9588,37 @@ check("‹ › + × 各占一行（纵向依次布置）",
       str(_y126))
 _yev126 = _a126.btn_ev.mapTo(_a126.header, QPoint(0, 0)).y()
 _ycp126 = _a126.btn_copy.mapTo(_a126.header, QPoint(0, 0)).y()
-check("复制/删除/缩放紧跟标记按钮之后（不再压在栏底）",
-      0 < _ycp126 - _yev126 <= 40,
-      f"ev={_yev126} copy={_ycp126} 差={_ycp126 - _yev126}")
+# 1.4.10：名字 + ‹ › + × 仍是一组占最上面，其下按"有菜单 / 无菜单"分段
+_namey126 = _a126.area_combo.mapTo(_a126.header, QPoint(0, 0)).y()
+_nav126 = [w.mapTo(_a126.header, QPoint(0, 0)).y() for w in (
+    _a126.btn_prev_area, _a126.btn_next_area,
+    _a126.btn_add_area, _a126.btn_close_area)]
+_menu126 = [w.mapTo(_a126.header, QPoint(0, 0)).y() for w in (
+    _a126.btn_layout, _a126.btn_cursor, _a126.btn_bm, _a126.btn_ev)]
+_act126 = [w.mapTo(_a126.header, QPoint(0, 0)).y() for w in (
+    _a126.spin_rows, _a126.spin_cols, _a126._ab_btns["two"],
+    _a126.btn_filter, _a126.btn_spec,
+    _a126.btn_copy, _a126.btn_clear, _a126.btn_scale)]
+_namebot126 = _namey126 + _a126.area_combo.height()
+check("‹ › + × 仍在绘图区名字正下方（中间不插别的控件）",
+      0 < min(_nav126) - _namebot126 <= 12
+      and _nav126 == sorted(_nav126)
+      and len(set(_nav126)) == 4,
+      f"name底={_namebot126} nav={_nav126} 缝={min(_nav126) - _namebot126}")
+check("导航键之下才是带下拉菜单的一组",
+      max(_nav126) < min(_menu126),
+      f"nav={_nav126} 菜单={_menu126}")
+check("无菜单的动作键排在带菜单的一组之下",
+      max(_menu126) < min(_act126),
+      f"菜单={_menu126} 动作={_act126}")
+_seps126 = [f for f in _a126.header.findChildren(cvp.QFrame)
+            if f.objectName() == "toolSep"]
+check("三段之间有两条发丝分隔线",
+      len(_seps126) == 2 and all(f.height() == 1 for f in _seps126),
+      f"{[(f.geometry().x(), f.geometry().y(), f.width()) for f in _seps126]}")
+check("下半段动作键自上而下顺排（不再越过空白）",
+      _ycp126 > _yev126 and _act126 == sorted(_act126),
+      f"ev={_yev126} copy={_ycp126} 动作={_act126}")
 check("「时间点」统一改叫「标记」",
       i18n.tr("area.ev") == "标记"
       and i18n.tr("area.ev.add") == "添加标记"
@@ -9658,6 +9686,42 @@ check("图标/导航/数字框统一收到 38px（不再沿用横排的 80px）"
 check("按钮宽于图标本身但不再虚胖（38 = 图标 16 + 三角 + 呼吸位）",
       cvp.TOOL_W <= 40 and _a126.area_combo.width() < cvp.TOOL_W,
       f"TOOL_W={cvp.TOOL_W} combo={_a126.area_combo.width()}")
+
+# —— 1.4.10：导航符号放大、浅色纯黑；状态栏去掉改浮层提示 ——
+check("‹ › + × 的字号放大（14/16/15 → 20/19/19）",
+      _a126.btn_prev_area.font().pixelSize() >= 18
+      and _a126.btn_next_area.font().pixelSize() >= 18
+      and _a126.btn_add_area.font().pixelSize() >= 18
+      and _a126.btn_close_area.font().pixelSize() >= 18,
+      f"{_a126.btn_prev_area.font().pixelSize()}/"
+      f"{_a126.btn_add_area.font().pixelSize()}")
+check("浅色主题下 ‹ › + × 用纯黑，深色主题仍用正文色",
+      cvtheme.tokens("light")["ARROW_FG"] == "#000000"
+      and cvtheme.tokens("dark")["ARROW_FG"] != "#000000",
+      f"light={cvtheme.tokens('light')['ARROW_FG']} "
+      f"dark={cvtheme.tokens('dark')['ARROW_FG']}")
+check("窗口已无状态栏",
+      _win126.findChild(QStatusBar) is None,
+      str(_win126.findChild(QStatusBar)))
+check("临时提示改成浮层（_Toast，不占布局高度）",
+      isinstance(_win126._hint, cv._Toast)
+      and not _win126._hint.isVisible(),
+      type(_win126._hint).__name__)
+_win126._flash("测试提示", 5000)
+QTest.qWait(60)
+_h126t = _win126._hint
+check("提示浮在窗口内右下角（在窗口范围内、贴右下）",
+      _h126t.isVisible()
+      and _h126t.geometry().right() <= _win126.width()
+      and _h126t.geometry().bottom() <= _win126.height()
+      and _h126t.geometry().right() > _win126.width() * 0.6
+      and _h126t.geometry().bottom() > _win126.height() * 0.8,
+      f"{_h126t.geometry()} / win {_win126.size()}")
+check("提示不接鼠标，点上去照旧落到绘图区",
+      bool(_h126t.testAttribute(Qt.WA_TransparentForMouseEvents)), "")
+_win126._hint.setText("")
+QTest.qWait(30)
+check("提示清空后自动隐藏（不占地方）", not _h126t.isVisible(), "")
 
 _win126.close()
 _win126.deleteLater()

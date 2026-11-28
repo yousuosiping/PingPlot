@@ -304,6 +304,9 @@ def tokens(name: str = DEFAULT_THEME) -> dict:
         # 图上辅助线/标注框：从画布底色朝字色走，暗底自动变浅
         "DIM_LINE": mix(plot_bg, plot_fg, 0.30),
         "ANN_BORDER": mix(plot_bg, plot_fg, 0.45),
+        # 工具条上的 ‹ › + ×：浅色主题要纯黑（灰调在这几个细笔画字符上
+        # 看着发虚），暗色主题纯黑会糊进底里，仍用正文色。
+        "ARROW_FG": "#000000" if not dark else fg,
         "MARKER_OUTLINE": plot_bg,
         "AXIS_CHIP_BG": chip_bg,
         "AXIS_CHIP_FG": _ink_on(chip_bg),
@@ -373,8 +376,12 @@ QMenu {{
 }}
 QMenu::item {{ padding: 4px 18px; border-radius: 4px; color: {c['FG']}; }}
 QMenu::item:selected {{ background: {c['SEL_BG']}; }}
-QStatusBar {{ background: {c['UI_BG']}; border-top: 1px solid {c['BORDER']}; }}
-QStatusBar QLabel {{ color: {c['FG']}; }}
+/* 浮出的临时提示（原状态栏）：浅底 + 细边框，盖在绘图区上不抢眼；
+   只活几秒，所以不给它描阴影，免得像一张"卡片"停在图上。 */
+QLabel#toastLabel {{
+    background: {c['UI_BG']}; color: {c['FG']};
+    border: 1px solid {c['BORDER']}; border-radius: 6px; padding: 5px 10px;
+}}
 QTreeWidget {{
     background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']}; border-radius: 8px;
     alternate-background-color: {c['ALT_ROW']}; outline: none;
@@ -520,11 +527,13 @@ QCheckBox::indicator:checked:disabled, QRadioButton::indicator:checked:disabled 
     background: {c['DISABLED_BORDER']}; border-color: {c['DISABLED_BORDER']};
 }}
 /* 子图头部与绘图区头部的图标按钮：‹ › 翻页、书签、事件、A/A-B */
+/* 竖工具条里"导航 / 带菜单 / 纯动作"三段之间的发丝线 */
+QFrame#toolSep {{ background: {c['BORDER']}; border: none; }}
 QToolButton#arrowBtn {{
-    border: none; background: transparent; color: {c['FG_MUTED']}; padding: 0px;
+    border: none; background: transparent; color: {c['ARROW_FG']}; padding: 0px;
 }}
 QToolButton#arrowBtn:hover {{
-    background: {c['HOVER_BG']}; color: {c['FG']}; border-radius: 4px;
+    background: {c['HOVER_BG']}; color: {c['ARROW_FG']}; border-radius: 4px;
 }}
 QToolButton#arrowBtn:pressed {{ background: {c['PRESS_BG']}; border-radius: 4px; }}
 QToolButton#arrowBtn:disabled {{ color: {c['FG_FAINT']}; }}

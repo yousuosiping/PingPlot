@@ -99,7 +99,6 @@ from PySide6.QtWidgets import (  # noqa: F401
     QSpinBox,
     QSplitter,
     QStackedWidget,
-    QStatusBar,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -511,6 +510,40 @@ def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
 # ------------------------------------------------------------------ 外壳层
 
 
+class _Toast(QLabel):
+    """浮在窗口右下角的临时提示条（替代原来的状态栏）。
+
+    这些提示原来常驻底部一条横栏，可它绝大多数时间是空的，提示本身又只活
+    几秒；改成浮层后只有真有话时才冒出来，不占窗口高度、不挤布局。文本仍
+    走 text()（切主题/切语言重译、自测读的都是它），只是显隐自己管。
+    """
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("toastLabel")
+        # 只是提示，不该接住鼠标：点在它上面要照旧落到绘图区
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.hide()
+
+    def setText(self, text: str) -> None:        # noqa: N802
+        super().setText(text)
+        if not text:
+            self.hide()
+            return
+        self.adjustSize()
+        self.reposition()
+        self.show()
+        self.raise_()
+
+    def reposition(self) -> None:
+        """贴右下角；右侧留出缩放抓手的位置，别压住它。"""
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self.move(max(8, parent.width() - self.width() - 26),
+                  max(8, parent.height() - self.height() - 12))
+
+
 class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -603,17 +636,18 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
         self._build_menubar()
 
-        bar = QStatusBar()
-        self._readout = QLabel("—")
-        self._hint = QLabel("")
-        self._hint.setObjectName("hintLabel")    # 颜色由 QSS 给，切主题自动跟随
-        bar.addWidget(self._readout, 1)
-        bar.addPermanentWidget(self._hint)
-        # 无边框窗口没有系统边框可拖：右下角留一个抓手调大小
-        grip = QSizeGrip(self)
-        grip.setFixedSize(14, 14)
-        bar.addPermanentWidget(grip)
-        self.setStatusBar(bar)
+        # 底部状态栏整条取消：它常年是一条空栏，白占二十多像素高度。
+        # 原先挂在它上面的三样各有去处——
+        #   · 悬停读数：绘图区内的读数框已经在显示同样的时刻和各曲线值，还
+        #     跟着游标走，这里只留数据通路（不上界面，_on_cursor 仍写这里）；
+        #   · 临时提示：改成右下角浮出的窄条（_Toast），有内容才冒出来；
+        #   · 缩放抓手：浮在窗口右下角（无边框窗口没有系统边框可拖）。
+        self._readout = QLabel(self)
+        self._readout.hide()
+        self._hint = _Toast(self)
+        self._grip = QSizeGrip(self)
+        self._grip.setFixedSize(14, 14)
+        self._grip.setCursor(Qt.SizeFDiagCursor)
 
         self.add_area()
         self.set_workdir(self._workdir)
@@ -626,6 +660,25 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.setStyleSheet(QSS)
         if RECOVERY_PROMPT:
             QTimer.singleShot(400, self._maybe_recover)
+
+    def resizeEvent(self, ev) -> None:      # noqa: N802
+        super().resizeEvent(ev)
+        self._place_overlays()
+
+    def _place_overlays(self) -> None:
+        """浮层摆位：缩放抓手贴右下角，提示条在它左边一点。
+
+        __init__ 里窗口先 resize 过一次（_fit_screen），那时这两个控件还没
+        建，所以取值一律走 getattr。
+        """
+        grip = getattr(self, "_grip", None)
+        if grip is not None:
+            grip.move(self.width() - grip.width() - 2,
+                      self.height() - grip.height() - 2)
+            grip.raise_()
+        hint = getattr(self, "_hint", None)
+        if hint is not None:
+            hint.reposition()
 
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
         """点绘图区以外的地方就把子图高亮收掉；顺带做无边框窗口的拖动。"""
