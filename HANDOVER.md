@@ -1,10 +1,10 @@
 # PingPlot 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**PingPlot 1.4.14**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
+> 当前版本：**PingPlot 1.4.15**（**未打包**；产物仍是 1.4.14，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `f29246e`）；发布 tag：`v1.2.18`
-> 自测：**1478 条 PASS / 88 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
-> 模块：`curveview.py` 2804 行 + 25 个 `cv*.py` 模块（合计 22330 行，不含自测 10074 行）
+> 自测：**1483 条 PASS / 88 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 模块：`curveview.py` 2804 行 + 25 个 `cv*.py` 模块（合计 22381 行，不含自测 10110 行）
 > 最后更新：**2026-11-28**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
@@ -989,7 +989,7 @@ commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容�
 | 4 | `cvmodel.py` | 830 | `Series`/`Group`/横轴解析/时间换算/AB 列/标记常量/建组与流式读取 |
 | 5 | `cvui.py` + `cvdialogs.py` | 337 + 2706 | 通用小件（线型表/网格选项/确定取消/预设色板）+ **21 个对话框** |
 | 6 | `cvcanvas.py` | 3936 | `PlotCanvas` 及卫星类（各 AxisItem/FrameItem/RubberViewBox/图例样例） |
-| 7 | `cvplot.py` | 4886 | `SubPlot`/`PlotArea`/`Curve3DView`/拖拽柄/频谱/子图 MIME |
+| 7 | `cvplot.py` | 4917 | `SubPlot`/`PlotArea`/`Curve3DView`/拖拽柄/频谱/子图 MIME |
 | 8 | `cvexport.py` | 773 | `ExportMixin`（21 方法）：统计报告/A-B 统计/CSV/图片/剪贴板 |
 | 9 | `cvtree.py` | 408 | `TreeControllerMixin`（21 方法）：组增删/配色/树重建/右键菜单 |
 | 10 | `cvproject.py` | 485 | `ProjectStoreMixin`（15 方法）：`.cvproj` 存取 |
@@ -1244,7 +1244,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | 文件 | 行 | 作用 |
 |---|---|---|
 | `curveview.py` | 2804 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/装配、载入与选列、撤销、浮层提示）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
-| `cvapp.py` | 180 | `APP_NAME` / `APP_VERSION` / `APP_TITLE` 的**唯一来源**（打包脚本从这里读版本） |
+| `cvapp.py` | 184 | `APP_NAME` / `APP_VERSION` / `APP_TITLE` 的**唯一来源**（打包脚本从这里读版本） |
 | `cvtheme.py` | 556 | 5 套主题的 token、QSS、`add_refresher()` 跨模块主题传播 |
 | `cvui.py` | 350 | 通用小件：线型表、网格/刻度选项、`_ok_cancel`、预设色板、`GRID_CHOICES`/`TICK_CHOICES` |
 | `cvdialogs.py` | 3472 | **21 个对话框**（更改曲线/样式/筛选/真值/频谱/导出/书签/时间点/列选择…） |
@@ -1286,7 +1286,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 文件 | 作用 |
 |---|---|
-| `selftest_curveview.py` | **自测**，88 节 / **1478 条断言**，offscreen 跑（10074 行） |
+| `selftest_curveview.py` | **自测**，88 节 / **1483 条断言**，offscreen 跑（10110 行） |
 | `tools/read_version.py` / `tools/make_zip.py` | 发版辅助：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
 | `tools/export_strings.py` | 把 626 条词表导出成中英对照 CSV，供校对/翻译 |
 | `pyproject.toml` / `requirements.txt` / `requirements-dev.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测（CI lint 覆盖全部 23 个生产模块） |
@@ -1740,7 +1740,8 @@ python -c "import cvstrings; print(len(cvstrings.TEXT), 'keys;', cvstrings.probl
 - **撤销**：快照式，覆盖可见性/布局/筛选/样式/标注/AB/文件增删/派生/处理/绘图区增删；
   曲线数据本身（大数组）不做深拷贝，不要在撤销栈里放会修改原数组的操作。
 - **两文件对比**：尚未实现（用户之前明确说暂不需要）。
-- **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip + Inno Setup 安装包，**1.4.14 已生成**。
+- **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip + Inno Setup 安装包，**1.4.14 已生成**
+  （1.4.15 只改了 3D 字体，需重新打包才会带进 exe）。
   发版流程：`build_exe.bat` → `build_installer.bat`；版本号只改 `cvapp.py` 的 `APP_VERSION`，
   三个产物自动跟随。`curveview.spec` 已修正为从 `cvapp.py` 读版本（阶段 D 后不能再读 curveview.py）。产物都不入 git。
 - **UI 核心拆分**：已拆到「一个类一个模块」（`cvcanvas` / `cvplot`），不再按 mixin 细拆
@@ -1748,7 +1749,7 @@ python -c "import cvstrings; print(len(cvstrings.TEXT), 'keys;', cvstrings.probl
 - **国际化已完成**：626 条稳定 key；21 个 UI 模块裸中文清零；旧 `t()`/子串替换/扫树已删除。
   所以**界面行为与迁移前完全一致**，P4 之前看不出任何差别。不要在没读完 §0.2 的情况下
   改整段文案——很可能改的是旧机制的键，改了没人用。
-- **测试**：`selftest_curveview.py` 是 88 节 / 1478 条，offscreen；Windows 退出阶段偶发
+- **测试**：`selftest_curveview.py` 是 88 节 / 1483 条，offscreen；Windows 退出阶段偶发
   `0xC0000005` 但断言全绿，属于 Qt finalize 问题，不是产品失败。
 
 ### 9.1 交接时的两个未决问题
@@ -2049,3 +2050,34 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 - 旧产物已于 2026-11-28 清理：根目录 `v1.3.3`/`v1.4.4` 的 zip 与 setup、以及 `%TEMP%` 下
   7 个旧构建副本（含本次打包时 mv 出去的两份），合计约 1.2 GB。仓库与 `%TEMP%` 现在只留
   1.4.14 的三件产物；以后重新打包会再产生临时副本，记得同样清掉。
+
+
+### v1.4.15：3D 子图的字不跟绘图样式（2026-11-28，未打包）
+
+用户报「3D 曲线子图的字体没有随绘图样式修改而改变」。根因两条，都在 `Curve3DView`：
+
+1. **根本没设字体族/粗细/斜体**：3D 的刻度、轴名、图例、A/B 读数框全是自绘
+   `pg.TextItem`，html 里只写了 `color` 与 `font-size`；`_text_font()` 不存在，
+   `_font_family()` 只用于估算文字包围盒（`QFontMetrics`），从没交给渲染。
+   于是「绘图样式 → 字体 / 加粗 / 斜体」对 3D 完全无效（2D 走 `QSS` + `AxisItem.setTickFont`，
+   一直是好的）。
+2. **字号也不会当场更新**：`SubPlot.set_style()` 只把样式交给 `canvas.apply_style()`
+   （2D）与线宽、标记开关，3D 不重画；`_font_pt()` 虽然读的是 `canvas.eff_font_pt()`，
+   但要等下一次缩放/换数据触发 `_redraw()` 才被用上。
+
+修法：
+
+- `Curve3DView._text_font(pt)` → `cvcanvas._ui_font(family, pt, bold, italic)`，与 2D
+  刻度同一套字体栈（`Arial` + `SimSun` 回退，`""` = 默认）。
+- `_text_item()` 每轮 `setFont`，池化缓存键从 `html` 扩成 `(html, 字族/粗/斜/pt)`；
+  `_mark_label()` 同样 `setFont`；`_text_box()` 用同一 `QFont` 量宽，避免框和字错位。
+- `Curve3DView.refresh_fonts()`：有曲线就 `_redraw()`。
+- `SubPlot.set_style()` 比较改前/改后的 `(font_family, font_size, font_bold, font_italic)`，
+  变了才 `refresh_fonts()`（不受影响的子图不重画）。
+- 删掉只为量宽存在的 `_font_family()`，顺带清掉 `QApplication` 这个不再需要的导入。
+
+验证：selftest 1478 → **1483**（第 39 节 +5：字体族、粗/斜、字号当场生效、回退、
+图元存在）。另用离屏窗口渲染两张 1200×780 对比图（默认 vs 宋体/160%/加粗），
+刻度与轴名确实换族、变大、加粗，且没有裁切或叠字。
+
+> 注意：`dist/` 与安装包仍是 1.4.14；要让绿色版带上这个修复需重新打包。

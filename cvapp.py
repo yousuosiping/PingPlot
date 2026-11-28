@@ -175,6 +175,10 @@ APP_NAME = "PingPlot"
 # 1.4.14：打包前补一个只在绿色版才暴露的坑——PyInstaller 的窗口版（console=False）
 # 里 sys.stdout / sys.stderr 都是 None，任何 print 都会抛 AttributeError，而
 # --list-columns 与无头摘要正好走这两条路。main() 入口补 _NullStream 黑洞。
-APP_VERSION = "1.4.14"
+# 1.4.15：3D 曲线子图的字（刻度/轴名/图例/读数框）原来压根没设字体，改
+# 「绘图样式」里的字体、加粗、斜体全不生效，字号也要等下次缩放才顺带更新。
+# 现在 3D 文字与 2D 刻度共用 _ui_font（族 + 粗 + 斜），样式里字体四项一变
+# 就 refresh_fonts() 整幅重画一次。
+APP_VERSION = "1.4.15"
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME

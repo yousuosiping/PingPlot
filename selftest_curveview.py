@@ -2534,6 +2534,42 @@ try:
           any("清空" in ac.text() for ac in menu22.actions()),
           str([ac.text() for ac in menu22.actions()]))
     check("3D 视图接了右键转发", hasattr(v3d, "_on_context_menu"), "")
+
+    # 3D 页的字是自绘 TextItem：改「绘图样式」里的字体/字号/粗细/斜体也得跟。
+    # 以前只把样式交给 canvas（2D 刻度）与线宽，3D 的字要等下次缩放才顺带更新。
+    _vis22 = lambda: [t for t in v3d._pool.get("text", []) if t.isVisible()]
+    _items22 = _vis22()
+    check("3D 页有可见的刻度/轴名文字图元", len(_items22) >= 6, str(len(_items22)))
+    _pt22 = v3d._font_pt(0.95)
+    _st22 = v3d.owner_sub.pstyle
+    _st22b = replace(_st22, font_family="SimSun", font_size=150,
+                     font_bold=True, font_italic=True)
+    sp22.set_style(_st22b)
+    app.processEvents()
+    _items22b = _vis22()
+    _f22 = _items22b[0].textItem.font()
+    check("3D 字体族随样式改",
+          _f22.family() == "SimSun" and all(
+              t.textItem.font().family() == "SimSun" for t in _items22b),
+          _f22.family())
+    check("3D 加粗/斜体随样式改（以前完全不生效）",
+          _f22.bold() and _f22.italic(), f"{_f22.bold()}/{_f22.italic()}")
+    _big22 = v3d._font_pt(0.95)
+    _big_name22 = v3d._font_pt(1.1)
+    _sizes22 = {t.textItem.font().pointSize() for t in _items22b}
+    check("3D 字号随样式放大且当场生效（不用等下次缩放）",
+          _big22 > _pt22 and _sizes22 <= {_big22, _big_name22}
+          and _big22 in _sizes22,
+          f"{_pt22} → {_big22}，实际 {sorted(_sizes22)}")
+    sp22.set_style(_st22)
+    app.processEvents()
+    _items22c = _vis22()
+    _back22 = {t.textItem.font().pointSize() for t in _items22c}
+    _back_name22 = v3d._font_pt(1.1)
+    check("改回原样式后 3D 字号同步回退",
+          _back22 <= {_pt22, _back_name22} and _pt22 in _back22
+          and not _items22c[0].textItem.font().bold(),
+          f"实际 {sorted(_back22)}")
     # 5) 游标只剩 A-B 一档：旧工程里的 "one" 按 A-B 打开
     a23.set_active(a23.subplots[0])
     a23.set_ab_mode("off")

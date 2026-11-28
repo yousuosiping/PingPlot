@@ -198,8 +198,12 @@ X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数�
 | 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
 | 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
 
-> 当前源代码版本是 **1.4.14**（**已打包**：`dist/PingPlot/`、
+> 当前源代码版本是 **1.4.15**（**未打包**；现成产物仍是 1.4.14：`dist/PingPlot/`、
 > `PingPlot_portable_v1.4.14.zip`、`dist_installer/PingPlot_setup_1.4.14.exe`）。
+> v1.4.15 修 3D 曲线子图的字不跟「绘图样式」走：3D 的刻度/轴名/图例/读数框
+> 是自绘 TextItem，以前只换了字号基准、没设 QFont，字体族与加粗/斜体完全
+> 无效，字号也要等下次缩放才更新；现在与 2D 刻度共用 `_ui_font`，样式一改
+> 立刻重画。
 > v1.4.14 只修一个**只有绿色版才暴露**的坑：PyInstaller 窗口版（`console=False`）
 > 里 `sys.stdout` / `sys.stderr` 都是 `None`，`print` 会抛 `AttributeError`，而
 > `--list-columns` 与无头摘要正好走这两条路——`main()` 入口补一个 `_NullStream`。

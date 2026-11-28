@@ -20,7 +20,7 @@ from PySide6.QtCore import (QEvent, QMimeData, QPoint, QPointF, QRectF,
                               QSize, QTimer, Qt, Signal)
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDrag, QFont,
                               QFontMetrics, QPainter, QPen, QPolygonF)
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox,
+from PySide6.QtWidgets import (QAbstractButton, QComboBox,
                                QDialog, QFrame,
                                QGridLayout, QHBoxLayout, QInputDialog,
                                QLineEdit, QMenu, QMessageBox, QPushButton,
@@ -32,7 +32,7 @@ import cv3dmath
 import cvlog
 import cvstats
 import cvtheme
-from cvcanvas import (PlotCanvas, _OneStepSpinBox, cursor_cfg,
+from cvcanvas import (PlotCanvas, _OneStepSpinBox, _ui_font, cursor_cfg,
                       cursor_effects_on, set_cursor_config)
 from cvdialogs import (AddEventDialog, BookmarkDialog, CurveConfigDialog,
                        EventDialog, FilterDialog, FilterRule,
@@ -697,6 +697,7 @@ class Curve3DView(pg.PlotWidget):
             html=f"<span style='color:{color}; font-size:{pt}pt'>{safe}</span>",
             anchor=(0, 0.5), fill=_label_brush(232),
             border=pg.mkPen(color, width=1.0))
+        t.setFont(self._text_font(pt))      # 读数框的字也跟着绘图样式走
         t.setPos(*pos)
         t.setZValue(30)
         self._plot.addItem(t, ignoreBounds=True)
@@ -1021,11 +1022,26 @@ class Curve3DView(pg.PlotWidget):
         base = canvas.eff_font_pt() if canvas is not None else 9
         return max(6, int(round(base * scale)))
 
-    def _font_family(self) -> str:
-        """绘图样式里选的字体；"" = 跟随应用默认（和 2D 刻度一致）。"""
-        canvas = getattr(getattr(self, "owner_sub", None), "canvas", None)
-        st = getattr(canvas, "_style", None)
-        return getattr(st, "font_family", "") or QApplication.font().family()
+    def _text_font(self, pt: int) -> QFont:
+        """三维页的字用和 2D 刻度同一套 QFont（族 + 粗细 + 斜体）。
+
+        TextItem 的 html 只负责颜色和字号；族/粗/斜必须走 QFont——以前 3D 页
+        压根没设字体，改「绘图样式」里的字体、加粗、斜体全都不生效。
+        """
+        st = getattr(getattr(getattr(self, "owner_sub", None), "canvas", None),
+                     "_style", None)
+        return _ui_font(getattr(st, "font_family", ""), pt,
+                        bool(getattr(st, "font_bold", False)),
+                        bool(getattr(st, "font_italic", False)))
+
+    def refresh_fonts(self) -> None:
+        """绘图样式里的字体/字号/粗细/斜体改了，整幅重画一次。
+
+        3D 页的刻度、轴名、图例是自绘 TextItem，不跟 QSS 走；不主动重画的话，
+        要等到下次缩放/换数据才顺带更新，看起来就是"字体没变"。
+        """
+        if self._curves:
+            self._redraw()
 
     def _text_box(self, text: str, pos, anchor, pt: int,
                   angle: float = 0.0) -> tuple[float, float, float, float] | None:
@@ -1033,7 +1049,7 @@ class Curve3DView(pg.PlotWidget):
         vw = self.viewport().width()
         if vw < 150:
             return None
-        fm = QFontMetrics(QFont(self._font_family(), pt))
+        fm = QFontMetrics(self._text_font(pt))
         (x0, x1), _yr = self._plot.vb.viewRange()
         scale = (x1 - x0) / float(vw)
         w = fm.horizontalAdvance(text) * scale
@@ -1085,21 +1101,29 @@ class Curve3DView(pg.PlotWidget):
 
         走池：刻度字与轴名每帧都有一模一样的一批，setHtml 会比新建便宜得多，
         内容没变时连 setHtml 都跳过（旋转时文字基本不变，只有位置在动）。
+        字体（族/粗/斜）走 QFont：span 里的 font-size 会盖掉字号，但族与粗细
+        只认文档字体，所以每次都要 setFont 一次——样式一改立刻跟着变。
         """
         safe = (text.replace("&", "&amp;").replace("<", "&lt;")
                 .replace(">", "&gt;"))
         html = f"<span style='color:{self.C_TEXT}; font-size:{pt}pt'>{safe}</span>"
+        font = self._text_font(pt)
+        fsig = (tuple(font.families()), font.bold(), font.italic(), pt)
 
         def make():
             t = pg.TextItem(html=html, anchor=anchor, angle=angle)
+            t.setFont(font)
             self._plot.addItem(t, ignoreBounds=True)
             t._cv_html = html
+            t._cv_fsig = fsig
             return t
 
         t = self._take("text", make)
-        if getattr(t, "_cv_html", None) != html:
+        if (getattr(t, "_cv_html", None), getattr(t, "_cv_fsig", None)) != (html, fsig):
+            t.setFont(font)
             t.setHtml(html)
             t._cv_html = html
+            t._cv_fsig = fsig
         t.setAnchor(anchor)
         t.setAngle(angle)
         t.setPos(*pos)
@@ -2236,11 +2260,18 @@ class SubPlot(QFrame):
     def set_style(self, style: PlotStyle) -> None:
         log_before = bool(self.canvas._style.log_y)
         y_before = self.canvas.y_view()
+        font_before = (self.pstyle.font_family, self.pstyle.font_size,
+                       self.pstyle.font_bold, self.pstyle.font_italic)
         self.pstyle = replace(style)
         self.canvas.apply_style(self.pstyle)
         if self.view3d is not None:
             self.view3d.set_mark_enabled(bool(style.marks))
             self.view3d.set_line_width(float(style.line_width))
+            # 3D 页的字是自绘 TextItem，不跟 QSS 走：字号/字体/粗细/斜体变了
+            # 必须主动重画，否则要等下次缩放才"顺带"更新（看起来像没生效）。
+            if font_before != (self.pstyle.font_family, self.pstyle.font_size,
+                               self.pstyle.font_bold, self.pstyle.font_italic):
+                self.view3d.refresh_fonts()
         if bool(style.log_y) != log_before:
             # 换对数轴是换了量纲，旧范围没意义，只能按数据重算
             self.canvas._auto_y()
