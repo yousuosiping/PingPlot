@@ -172,6 +172,9 @@ APP_NAME = "PingPlot"
 # （数据搬走后按文件名到新目录找）。这之前 AI 只能靠一堆参数拼样式，颜色线宽
 # 网格图例事件一个都带不过去；现在整套现场进出，用户拿回去还能在界面里改。
 # 无头模式下不弹"选新目录"的模态框：没人守着的进程里，对话框等于死锁。
-APP_VERSION = "1.4.13"
+# 1.4.14：打包前补一个只在绿色版才暴露的坑——PyInstaller 的窗口版（console=False）
+# 里 sys.stdout / sys.stderr 都是 None，任何 print 都会抛 AttributeError，而
+# --list-columns 与无头摘要正好走这两条路。main() 入口补 _NullStream 黑洞。
+APP_VERSION = "1.4.14"
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME

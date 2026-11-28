@@ -9905,6 +9905,52 @@ check("project_files() 读出工程引用的数据文件",
 check("project_files() 对非工程文件返回空表（不抛异常）",
       cvj.project_files(DATE) == [])
 
+# —— 绿色版 exe 没有控制台：stdout/stderr 是 None，print 会抛 AttributeError ——
+_ns128 = cv._NullStream()
+check("_NullStream 吞掉写入、报告长度、不冒充终端",
+      _ns128.write("abc") == 3 and _ns128.isatty() is False
+      and _ns128.encoding == "utf-8")
+_so128, _se128 = sys.stdout, sys.stderr
+_real_install128a = cv.cvlog.install
+cv.cvlog.install = lambda *a, **k: ""
+sys.stdout = sys.stderr = None
+try:
+    _rc128 = cv.main(["--list-columns", "--csv", DATE])
+    _guard128 = sys.stdout is not None and sys.stderr is not None
+finally:
+    sys.stdout, sys.stderr = _so128, _se128
+    cv.cvlog.install = _real_install128a
+check("stdout/stderr 为 None 时命令行不再抛异常（窗口版 exe 的处境）",
+      _rc128 == 0 and _guard128, f"rc={_rc128} guard={_guard128}")
+
+
+# 绿色版 stdout 的编码取自控制台代码页：被重定向时要换成 UTF-8，终端里不动。
+class _FakePipe128:
+    def __init__(self, tty):
+        self.tty = tty
+        self.encoding = "cp936"
+
+    def isatty(self):
+        return self.tty
+
+    def reconfigure(self, **kw):
+        self.encoding = kw.get("encoding", self.encoding)
+
+    def write(self, s):
+        return len(s)
+
+
+_pipe128, _tty128 = _FakePipe128(False), _FakePipe128(True)
+_so128b, _se128b = sys.stdout, sys.stderr
+sys.stdout, sys.stderr = _pipe128, _tty128
+try:
+    cv._utf8_when_piped()
+finally:
+    sys.stdout, sys.stderr = _so128b, _se128b
+check("管道/文件重定向切 UTF-8，终端保持控制台编码",
+      _pipe128.encoding == "utf-8" and _tty128.encoding == "cp936",
+      f"{_pipe128.encoding}/{_tty128.encoding}")
+
 # —— 换一个空窗口把工程载回来：布局/曲线/A-B 都得跟着回来 ——
 _win128b = _mk128()
 _ok128 = cv._open_project(_win128b, argparse.Namespace(project=_proj128,

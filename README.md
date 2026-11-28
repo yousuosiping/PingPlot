@@ -188,7 +188,8 @@ X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数�
 
 ## 版本号
 
-**唯一来源是 `curveview.py` 顶部的 `APP_VERSION`**，其余全部自动跟：
+**唯一来源是 `cvapp.py` 顶部的 `APP_VERSION`**（拆分后从 `curveview.py` 下沉过去，
+`cv.APP_VERSION` 仍可用），其余全部自动跟：
 
 | 用处 | 怎么取 |
 |---|---|
@@ -197,31 +198,21 @@ X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数�
 | 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
 | 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
 
-> 当前源代码版本是 **1.2.16**（尚未打包，产物仍是 v1.2.14）。
-> v1.2.16 修复排查报告里最具确定性的 bug：① M1 词典译文碰撞（开始/起点同为 Start
-> 等）导致中→英→中往返后标签错显——消歧为 From/To/Moment/Span/Derivative，`_SRC`
-> 反查恢复一一对应；② M4 `_PROTECTED` 只增不减——`_protect_data_texts` 改为先清空
-> 再重建；③ M5 移除数据组后真值/独立轴状态残留导致底栏"3/2 条设了真值"——补齐
-> `truth_modes`/`indep_keys` 清理；④ 两处 `np.unique` 无用全排序改 min/max/直接返回，
-> 大文件加载提速；⑤ CI lint 覆盖全部 9 个生产模块、pyproject 版本同步、删重复定义。
-> 自测 1015 条全过、源码 ruff 全绿。
-> v1.2.15 修复两处英文态缺陷：① `retranslate_tree` 表头用整数方向参数在 PySide6
-> 抛 `TypeError` 被吞、表格表头从不翻译；`children()` 递归不到 `setCellWidget` 放进
-> 表格的控件，"更改曲线"界面的表头/tooltip/placeholder/下拉项大量残留中文——改用
-> `Qt.Orientation` 枚举 + `findChildren` 递归后，"更改曲线"对话框英文态零残留；
-> ② 绘图区头部工具条英文标签更长（Adjust grid/Bookmark/Time point…），把绘图区
-> `minimumSizeHint` 撑到 1170px，经 QSplitter 下限把英文模式左侧文件区挤到 226px
-> 拖不动——tabs 水平策略改 `Ignored` 后侧栏宽度恢复可拖动。
+> 当前源代码版本是 **1.4.14**（**已打包**：`dist/PingPlot/`、
+> `PingPlot_portable_v1.4.14.zip`、`dist_installer/PingPlot_setup_1.4.14.exe`）。
+> v1.4.14 只修一个**只有绿色版才暴露**的坑：PyInstaller 窗口版（`console=False`）
+> 里 `sys.stdout` / `sys.stderr` 都是 `None`，`print` 会抛 `AttributeError`，而
+> `--list-columns` 与无头摘要正好走这两条路——`main()` 入口补一个 `_NullStream`。
+> v1.4.13 命令行补工程文件（`--project` / `--save-project` / `--relocate`）；
+> v1.4.12 加无头子命令（`--export-png` / `--stats-out` / `--ab` / `--size` /
+> `--json` / `--theme`），详见上文「命令行与无头导出」。
 > v1.2.14 及之前：中英文即时切换（视图 → 语言），即时生效、写入偏好；数据列名/
 > 文件名/图例/自定义标题不会被误翻；短词不误伤、tooltip/placeholder/主题名等整句翻译。
-> 产物仍是上一版 v1.2.14：
-> `dist/PingPlot/PingPlot.exe`、`PingPlot_portable_v1.2.14.zip`、
-> `dist_installer/PingPlot_setup_1.2.14.exe`（按用户要求本次暂不打包）。
 
 发版只改一处：
 
 ```python
-APP_VERSION = "1.0.0"      # curveview.py 顶部
+APP_VERSION = "1.4.14"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -232,9 +223,9 @@ APP_VERSION = "1.0.0"      # curveview.py 顶部
 
 | 产物 | 体积 | 用途 |
 |---|---|---|
-| `dist/PingPlot/PingPlot.exe` | 154 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.0.0.zip` | 61 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.0.0.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
+| `PingPlot_portable_v1.4.14.zip` | 61.5 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.14.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
 zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
 
@@ -249,6 +240,9 @@ python -m PyInstaller curveview.spec --noconfirm --clean
 - `curveview.spec`：PyInstaller 配置（onedir；应用名/版本/图标都从源码与 `assets/` 读取，不硬编码）
 - `build_exe.bat`：一键打包，产物在 `dist/PingPlot/`
 - `assets/pingplot.ico`：exe 内嵌图标，由 `tools/make_icon.py` 从 `_app_icon_pixmap()` 逐尺寸渲染后合成
+- 绿色版是**窗口程序**（`console=False`）：双击不弹黑窗，命令行参数照常可用。因为
+  没有控制台时 `sys.stdout`/`sys.stderr` 是 `None`，`main()` 启动时补了空流；输出被
+  重定向到管道/文件时自动转 UTF-8（终端里仍用系统代码页，免得 cmd 花屏）。
 
 ### 安装包（Inno Setup）
 

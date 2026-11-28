@@ -2549,7 +2549,55 @@ def _open_project(win, args, headless: bool) -> bool:
     return False
 
 
+class _NullStream:
+    """吃掉写入的空流。
+
+    PyInstaller 的窗口版（``console=False``）里 ``sys.stdout`` / ``sys.stderr``
+    都是 ``None``：``print(...)`` 会抛 ``AttributeError: 'NoneType' object has
+    no attribute 'write'``。命令行参数在绿色版里照样能用（--list-columns、
+    --export-png…），不能因为"想打一行提示"把进程打挂，所以启动时补一个黑洞。
+    """
+
+    def write(self, s: str) -> int:      # noqa: D102
+        return len(s)
+
+    def flush(self) -> None:             # noqa: D102
+        pass
+
+    def isatty(self) -> bool:            # noqa: D102
+        return False
+
+    @property
+    def encoding(self) -> str:           # noqa: D102
+        return "utf-8"
+
+
+def _utf8_when_piped() -> None:
+    """输出被重定向到管道/文件时，把 stdout/stderr 切到 UTF-8。
+
+    绿色版（PyInstaller 窗口版）的 stdout 由 bootloader 现造，编码取自 Windows
+    控制台代码页——简中机器是 cp936。脚本/AI 按 UTF-8 读 ``--json`` 的摘要就会
+    拿到乱码，`json.loads` 直接抛错。终端里（isatty）保持原编码不动，免得把 cmd
+    用户的屏幕弄花。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None or not hasattr(stream, "reconfigure"):
+            continue
+        try:
+            if not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    # 必须在任何 print 之前：--list-columns 与出图摘要都走 stdout。
+    if sys.stdout is None:
+        sys.stdout = _NullStream()
+    if sys.stderr is None:
+        sys.stderr = _NullStream()
+    _utf8_when_piped()
+
     try:
         cvlog.install()
     except Exception as exc:            # noqa: BLE001
