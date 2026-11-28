@@ -1308,6 +1308,8 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 ### 4.4 绘图区 `PlotArea(QWidget)` —— `cvplot.py`
 
 一个标签页 = 头部工具条（绘图区下拉、行列、筛选/AB/频谱、复制图/清空/自动缩放）+ 子图网格。
+工具条自 1.4.6 起**竖排在绘图区右侧**（88px 宽，原来横排在顶部）：一行一个控件，长文字按钮
+（调整格数/游标/书签/时间点）用自绘图标＋tooltip，菜单内容不变；行/列数字框各占一行。
 
 - 状态：`_groups`、`subplots`、`rows/cols`、`default_style`、`filter_rules`（当前数据源那套）/
   `filter_rules` / `_filter_source_path` / `_filter_x_sel`（**整区一套跨源规则**）/ `_masks`、

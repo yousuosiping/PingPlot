@@ -18,7 +18,7 @@ import cvi18n as i18n
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QIcon, QImage, QPainter, QPen,
                            QPixmap)
-from PySide6.QtWidgets import QDialogButtonBox, QPushButton, QWidget
+from PySide6.QtWidgets import QAbstractButton, QDialogButtonBox, QWidget
 
 # SVG 矢量导出依赖 QtSvg；万一环境缺模块，栅格导出不受影响，只是少一个格式。
 try:
@@ -156,6 +156,22 @@ def _draw_glyph(p: QPainter, kind: str) -> None:
             cy = 8.0 + sy * 5.6
             p.drawLine(QPointF(cx, cy), QPointF(cx - sx * 3.2, cy))
             p.drawLine(QPointF(cx, cy), QPointF(cx, cy - sy * 3.2))
+    elif kind == "grid":                    # 田字格：调整每行/每列格数
+        p.drawRoundedRect(QRectF(2.6, 2.6, 10.8, 10.8), 1.2, 1.2)
+        p.drawLine(QPointF(8.0, 2.6), QPointF(8.0, 13.4))
+        p.drawLine(QPointF(2.6, 8.0), QPointF(13.4, 8.0))
+    elif kind == "cursor":                  # 竖线 + 读数小框：游标显示效果
+        p.drawLine(QPointF(4.6, 2.6), QPointF(4.6, 13.4))
+        p.drawRoundedRect(QRectF(7.0, 4.4, 6.8, 5.2), 1.0, 1.0)
+    elif kind == "bookmark":                # 书签：上宽下尖
+        p.drawLine(QPointF(4.4, 2.6), QPointF(11.6, 2.6))
+        p.drawLine(QPointF(4.4, 2.6), QPointF(4.4, 13.4))
+        p.drawLine(QPointF(11.6, 2.6), QPointF(11.6, 13.4))
+        p.drawLine(QPointF(4.4, 13.4), QPointF(8.0, 10.2))
+        p.drawLine(QPointF(11.6, 13.4), QPointF(8.0, 10.2))
+    elif kind == "pin":                     # 竖线 + 圆点：时间点标记
+        p.drawLine(QPointF(8.0, 5.4), QPointF(8.0, 13.4))
+        p.drawEllipse(QPointF(8.0, 4.6), 2.2, 2.2)
     elif kind == "data":                    # 数据文件：一张小表
         p.drawRoundedRect(QRectF(2.2, 3.4, 11.6, 9.2), 1.5, 1.5)
         p.drawLine(QPointF(2.2, 6.6), QPointF(13.8, 6.6))
@@ -324,7 +340,9 @@ def _restyle_glyph_buttons(root: QWidget, color: str) -> None:
     图标是 QPainter 画的位图，颜色在 setIcon 那一刻就固定了：浅色主题的近黑
     箭头换到暗色主题上等于消失了，必须重画一遍。
     """
-    for btn in root.findChildren(QPushButton):
+    # QToolButton 不是 QPushButton 的子类（只到 QAbstractButton），而工具条
+    # 里带下拉菜单的图标按钮都是 QToolButton——按基类遍历才能一起换色。
+    for btn in root.findChildren(QAbstractButton):
         kind = btn.property("glyphKind")
         if not kind:
             continue

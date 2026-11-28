@@ -1005,19 +1005,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         i18n.set_text(self.btn_files, "tree.files.title")
         i18n.set_text(self.btn_files, "tree.files.tip", slot="tooltip")
         self.btn_files.toggled.connect(self._toggle_file_section)
-        # 原来是窗口标题栏里那行"PingPlot"，标题栏去掉后缩成一枚图标，
-        # 贴在「文件」标题左边——不占高度，品牌也还在。
-        self._brand = QLabel()
-        self._brand.setPixmap(_app_icon().pixmap(QSize(16, 16)))
-        self._brand.setFixedSize(16, 16)
-        self._brand.setToolTip(APP_NAME)
-        fhead = QWidget()
-        fhl = QHBoxLayout(fhead)
-        fhl.setContentsMargins(0, 0, 0, 0)
-        fhl.setSpacing(6)
-        fhl.addWidget(self._brand)
-        fhl.addWidget(self.btn_files, 1)
-        flay.addWidget(fhead)
+        flay.addWidget(self.btn_files)
 
         self.file_tree = QTreeWidget()
         self.file_tree.setHeaderLabels([i18n.tr("tree.files.title"), i18n.tr("tree.size"), i18n.tr("tree.modified")])
@@ -1276,21 +1264,40 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._build_window_buttons()
 
     def _build_window_buttons(self) -> None:
-        """最小化/最大化/关闭放在路径栏右端（无边框窗口没有系统按钮）。
+        """品牌图标贴菜单栏左端，最小化/最大化/关闭贴菜单栏右端。
 
-        不额外占一行——这正是这次去掉标题栏的目的：那一行只写了程序名，
-        却和菜单栏一样高。
+        无边框窗口自己管这一行：品牌放在「文件」菜单左边（cornerWidget
+        的 TopLeftCorner 就在菜单项之前），窗口按钮放在最右边。两处都用
+        菜单栏的 cornerWidget，不额外占一行。
         """
-        box = QWidget()
+        mb = self.menuBar()
+
+        # —— 左端：品牌图标（原窗口标题那行缩成这样一枚 16px 图标）——
+        # 必须给 parent：无父的 QWidget 在 Python 侧拥有所有权，函数一返回
+        # 就被回收，cornerWidget 会变成悬空指针（读回来是 None）。
+        brand_box = QWidget(mb)
+        bl = QHBoxLayout(brand_box)
+        bl.setContentsMargins(6, 0, 4, 0)
+        bl.setSpacing(0)
+        self._brand = QLabel()
+        self._brand.setPixmap(_app_icon().pixmap(QSize(16, 16)))
+        self._brand.setFixedSize(16, 16)
+        self._brand.setToolTip(APP_NAME)
+        bl.addWidget(self._brand)
+        mb.setCornerWidget(brand_box, Qt.TopLeftCorner)
+
+        # —— 右端：窗口三键 ——
+        box = QWidget(mb)
         box.setObjectName("winBox")
         lay = QHBoxLayout(box)
-        lay.setContentsMargins(8, 0, 4, 0)
+        # 上下各留 4px：菜单栏比按钮高，不给边距时三键会贴顶
+        lay.setContentsMargins(6, 4, 4, 4)
         lay.setSpacing(2)
 
         def btn(glyph: str, key: str, slot, close: bool = False) -> QToolButton:
             b = QToolButton()
             b.setText(glyph)
-            b.setFixedSize(28, 20)
+            b.setFixedSize(26, 18)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
             b.setObjectName("winBtnClose" if close else "winBtn")
@@ -1302,11 +1309,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.btn_min = btn("−", "win.min", self.showMinimized)
         self.btn_max = btn("□", "win.max", self._toggle_max)
         self.btn_close = btn("×", "win.close", self.close, True)
-        # 挂在路径栏右端而不是菜单栏 cornerWidget：非原生菜单栏下
-        # setCornerWidget 不接管父对象，控件会被回收（实测 cornerWidget 为 None）。
-        if getattr(self, "_path_lay", None) is not None:
-            self._path_lay.addSpacing(6)
-            self._path_lay.addWidget(box)
+        mb.setCornerWidget(box, Qt.TopRightCorner)
 
     def _show_about(self) -> None:
         """打开功能介绍窗口（内嵌 HTML，版本取自 APP_VERSION）。"""

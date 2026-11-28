@@ -228,8 +228,9 @@ check("绘图区无 全选/全不选/反选/清空",
       not any(t in ("全选", "全不选", "反选", "清空") for t in area_btns), str(area_btns))
 check("绘图区无「作用于」下拉", not hasattr(win.area(), "scope"))
 check("绘图区无绘图样式按钮", "绘图样式…" not in area_btns, str(area_btns))
-check("布局按钮是有下拉的文字「调整格数」",
-      win.area().btn_layout.text() == "调整格数"
+check("布局按钮改成图标（竖排时文字太占宽度）",
+      win.area().btn_layout.text() == ""
+      and not win.area().btn_layout.icon().isNull()
       and win.area().btn_layout.menu() is not None,
       repr(win.area().btn_layout.text()))
 check("绘图区保留自动缩放（图标按钮，说明在 tooltip）",
@@ -3063,9 +3064,13 @@ try:
     check("切到非时间轴不清掉 AB（仍是时间窗口）", a28.ab_a > 1e9, f"{a28.ab_a:.0f}")
 
     # --- 头部按钮排布（v28）---
-    check("布局数字框变窄（不再占大块）",
-          a28.spin_rows.width() <= 50 and a28.spin_cols.width() <= 50,
-          f"{a28.spin_rows.width()}/{a28.spin_cols.width()}")
+    _r28 = a28.spin_rows.mapTo(a28.header, QPoint(0, 0)).y()
+    _c28 = a28.spin_cols.mapTo(a28.header, QPoint(0, 0)).y()
+    check("行/列数字框各占一行（不再并排撑宽）",
+          _r28 != _c28
+          and a28.spin_rows.width() <= a28.header.width()
+          and a28.spin_cols.width() <= a28.header.width(),
+          f"y={_r28}/{_c28} w={a28.spin_rows.width()}")
     check("筛选按钮只留图标（文字为空、说明在 tooltip）",
           a28.btn_filter.text() == "" and "筛选" in a28.btn_filter.toolTip(),
           a28.btn_filter.text())
@@ -4956,8 +4961,9 @@ try:
           == ["添加时间点", "管理时间点…", "清空时间点", ""]
           and a62._ev_menu.actions()[3].isSeparator(),
           str([ac.text() for ac in a62._ev_menu.actions()[:4]]))
-    check("工具条按钮已改叫「时间点」",
-          a62.btn_ev.text() == "时间点", a62.btn_ev.text())
+    check("时间点按钮改成图标（文字竖排太占宽度）",
+          a62.btn_ev.text() == "" and not a62.btn_ev.icon().isNull()
+          and a62.btn_ev.menu() is not None, repr(a62.btn_ev.text()))
     _spmenu62 = sp62._build_menu()
     check("2D 右键菜单已去掉「在此刻添加时间点」",
           not any("在此刻添加时间点" in ac.text() for ac in _spmenu62.actions()),
@@ -9533,14 +9539,28 @@ check("工具条改为竖向排列",
       type(_a126.header.layout()).__name__)
 check("窗口无边框（不再有标题栏那行）",
       bool(_win126.windowFlags() & Qt.FramelessWindowHint), "")
+_mb126 = _win126.menuBar()
 check("窗口按钮齐全（最小化/最大化/关闭）",
       all(w.isVisible() for w in (_win126.btn_min, _win126.btn_max,
                                   _win126.btn_close)), "")
-check("品牌缩成「文件」左边的小图标",
+_bx126 = _win126.btn_close.mapTo(_win126, QPoint(0, 0))
+check("窗口三键在菜单栏右端（不另占一行）",
+      _win126.btn_min.parent() is _mb126.cornerWidget(Qt.TopRightCorner)
+      and _bx126.y() < _mb126.height()
+      and _bx126.x() > _win126.width() - 160,
+      f"close=({_bx126.x()},{_bx126.y()}) mb_h={_mb126.height()}")
+_mx126 = _win126._brand.mapTo(_win126, QPoint(0, 0))
+_first126 = _mb126.actionGeometry(_mb126.actions()[0])
+check("品牌图标在顶部菜单栏「文件」左边",
       _win126._brand.isVisible()
       and _win126._brand.pixmap().width() == 16
-      and _win126._brand.mapTo(_win126, QPoint(0, 0)).x()
-      < _win126.btn_files.mapTo(_win126, QPoint(0, 0)).x(), "")
+      and _win126._brand.parent() is _mb126.cornerWidget(Qt.TopLeftCorner)
+      and _mx126.y() < _mb126.height()
+      and _mx126.x() < _first126.x(),
+      f"brand=({_mx126.x()},{_mx126.y()}) 文件x={_first126.x()}")
+check("竖向工具条足够窄（不再是被文字撑宽的 120px）",
+      _a126.header.width() <= 96,
+      f"header.width={_a126.header.width()}")
 _win126.close()
 _win126.deleteLater()
 app.processEvents()

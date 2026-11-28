@@ -19,7 +19,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDrag, QFont, QFontMetrics
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+                               QGridLayout, QHBoxLayout, QInputDialog,
                                QMenu, QMessageBox, QPushButton, QSizePolicy,
                                QSpinBox, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
@@ -2369,92 +2369,93 @@ class PlotArea(QWidget):
     def _build_header(self) -> QWidget:
         bar = QWidget()
         bar.setObjectName("areaHeader")
-        # 竖向工具条：从上到下依次是"绘图区切换 → 布局 → 分析 → 右侧常用"，
-        # 中间那个 addStretch 把复制/清空/缩放压到最下面。
+        # 竖向工具条＝原来那行横向工具条整体转置：一行一个控件，从上到下
+        # 依次是"绘图区切换 → 布局 → 分析 → 常用动作"，addStretch 把复制/
+        # 清空/缩放压到最下面。
+        #
+        # 收窄的关键是"不带文字"：「调整格数」「游标」「书签」「时间点」横排
+        # 时只是几个字，竖排后每个都要撑满一列宽度，全换成图标＋悬停说明
+        # （弹出的菜单本身照旧，功能一点没少）。
         h = QVBoxLayout(bar)
-        h.setContentsMargins(4, 8, 4, 8)
-        h.setSpacing(5)
+        h.setContentsMargins(4, 6, 4, 6)
+        h.setSpacing(4)
         bar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
-        def cap(key: str) -> QLabel:
-            lb = QLabel()
-            lb.setObjectName("capLabel")     # 颜色交给 QSS，切主题自动生效
-            i18n.set_text(lb, key)
-            return lb
-
-        # —— 绘图区选择：tab 栏已隐藏，切换/新增/关闭/改名都走这组控件 ——
         def nav(glyph: str, key: str, w: int, fs: int) -> QToolButton:
             b = QToolButton()
             b.setText(glyph)                 # ‹ › + × 是符号，语言无关
             i18n.set_text(b, key, slot="tooltip")
             b.setCursor(Qt.PointingHandCursor)
-            b.setFixedSize(w, 24)
+            b.setFixedSize(w, 22)
             b.setObjectName("arrowBtn")
             font = QFont(b.font())
             font.setPixelSize(fs)
             b.setFont(font)
             return b
 
+        def icon_menu_btn(kind: str, tip_key: str, menu: QMenu) -> QToolButton:
+            """带下拉菜单的图标按钮：竖排时文字太占宽度，改图标。"""
+            b = QToolButton()
+            b.setIcon(_glyph_icon(kind, 14, FG))
+            b.setIconSize(QSize(14, 14))
+            b.setProperty("glyphKind", kind)     # 切主题时按新前景色重画
+            b.setFixedSize(80, 22)
+            b.setAutoRaise(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setObjectName("chipMuted")
+            b.setPopupMode(QToolButton.InstantPopup)
+            i18n.set_text(b, tip_key, slot="tooltip")
+            b.setMenu(menu)
+            return b
+
+        def twin(a: QToolButton, b: QToolButton) -> QWidget:
+            """两个按钮并成一行：四个导航键各占一行要吃掉近百像素高度。"""
+            w = QWidget()
+            lay = QHBoxLayout(w)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(4)
+            lay.addWidget(a)
+            lay.addWidget(b)
+            return w
+
+        # —— 绘图区选择：tab 栏已隐藏，切换/新增/关闭/改名都走这组控件 ——
         self.area_combo = QComboBox()
-        self.area_combo.setFixedHeight(24)
+        self.area_combo.setFixedSize(80, 22)
         self.area_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        self.area_combo.setMinimumContentsLength(6)
+        self.area_combo.setMinimumContentsLength(4)
         i18n.set_text(self.area_combo, "area.combo_tip", slot="tooltip")
         self.area_combo.setContextMenuPolicy(Qt.CustomContextMenu)
-        h.addWidget(self.area_combo)
+        h.addWidget(self.area_combo, 0, Qt.AlignHCenter)
 
-        # 四个导航键并成一行：竖排时若各占一行，光是切换绘图区就要吃掉
-        # 一百多像素高度，还看不出它们是一组。
-        self.btn_prev_area = nav("‹", "area.prev", 20, 14)
-        self.btn_next_area = nav("›", "area.next", 20, 14)
-        self.btn_add_area = nav("+", "area.add", 24, 16)
-        self.btn_close_area = nav("×", "area.close", 24, 15)
-        _nav = QWidget()
-        _nl = QHBoxLayout(_nav)
-        _nl.setContentsMargins(0, 0, 0, 0)
-        _nl.setSpacing(4)
-        for _b in (self.btn_prev_area, self.btn_next_area,
-                   self.btn_add_area, self.btn_close_area):
-            _nl.addWidget(_b)
-        h.addWidget(_nav)
+        self.btn_prev_area = nav("‹", "area.prev", 38, 14)
+        self.btn_next_area = nav("›", "area.next", 38, 14)
+        h.addWidget(twin(self.btn_prev_area, self.btn_next_area),
+                   0, Qt.AlignHCenter)
 
+        self.btn_add_area = nav("+", "area.add", 38, 16)
+        self.btn_close_area = nav("×", "area.close", 38, 15)
+        h.addWidget(twin(self.btn_add_area, self.btn_close_area),
+                   0, Qt.AlignHCenter)
 
-        h.addWidget(cap("area.layout"))
         def layout_spin(value: int, limit: int, key: str) -> QSpinBox:
             sp = _OneStepSpinBox()
             sp.setRange(1, limit)
             sp.setValue(value)
-            sp.setFixedSize(46, 24)
+            sp.setFixedSize(80, 24)
             i18n.set_text(sp, key, slot="tooltip")
             sp.setKeyboardTracking(False)
             sp.setAccelerated(False)
             sp.valueChanged.connect(self._on_layout_spin)
             return sp
 
+        # 行、列各占一行：并排要 100px，竖工具条总共才 80px 宽
         self.spin_rows = layout_spin(self.rows, MAX_ROWS, "area.rows_tip")
         self.spin_cols = layout_spin(self.cols, MAX_COLS, "area.cols_tip")
-        # 竖排时"行 × 列"两个数字框并成一行：拆成三行既高又难读，
-        # 并排后宽度仍是 112px，不撑宽工具条。
-        _rc = QWidget()
-        _rcl = QHBoxLayout(_rc)
-        _rcl.setContentsMargins(0, 0, 0, 0)
-        _rcl.setSpacing(4)
-        _rcl.addWidget(self.spin_rows)
-        _rcl.addWidget(cap("area.times"))
-        _rcl.addWidget(self.spin_cols)
-        h.addWidget(_rc)
+        h.addWidget(self.spin_rows, 0, Qt.AlignHCenter)
+        h.addWidget(self.spin_cols, 0, Qt.AlignHCenter)
 
-        # 有下拉菜单的一律写成文字（不带下拉的小按钮才用图标）：
-        # 「调整格数」点开是三种自定义布局，写成图标没人猜得到是干什么的。
-        self.btn_layout = QToolButton()
-        i18n.set_text(self.btn_layout, "area.grid")
-        self.btn_layout.setAutoRaise(True)
-        self.btn_layout.setCursor(Qt.PointingHandCursor)
-        self.btn_layout.setFixedHeight(24)
-        self.btn_layout.setObjectName("chipMuted")
-        self.btn_layout.setPopupMode(QToolButton.InstantPopup)
-        i18n.set_text(self.btn_layout, "area.grid_tip", slot="tooltip")
-        menu = QMenu(self.btn_layout)
+        # 自定义格数：三种做法都在菜单里，按钮只留一枚田字格图标
+        menu = QMenu(bar)
         for _key, _slot in (("area.grid.rows",
                              lambda: self._ask_layout_counts(True)),
                             ("area.grid.cols",
@@ -2462,37 +2463,23 @@ class PlotArea(QWidget):
                             ("area.grid.equal",
                              lambda: self.set_layout(self.rows, self.cols))):
             i18n.set_text(menu.addAction("", _slot), _key)
-        self.btn_layout.setMenu(menu)
-        h.addWidget(self.btn_layout)
-
-        # 联动不再做成可选项（下拉太占地方）：横轴同步是唯一模式。
-        # 横纵一起同步会把量纲完全不同的格子（高度/过载/迎角）压到一条
-        # 纵向量程上，从来没人想看；不同横轴的格子也不会互相拉扯
-        # （见 _apply_link 里按横轴标签过滤）。
-
+        self.btn_layout = icon_menu_btn("grid", "area.grid_tip", menu)
+        h.addWidget(self.btn_layout, 0, Qt.AlignHCenter)
 
         # —— 数据分析：筛选 / 频谱 / 游标（小图标按钮，悬停看说明）——
         self.btn_filter = self._icon_btn("filter", "area.filter_tip")
         self.btn_filter.clicked.connect(self._open_filter_dialog)
-        h.addWidget(self.btn_filter)
+        h.addWidget(self.btn_filter, 0, Qt.AlignHCenter)
 
         self.btn_spec = self._icon_btn("spectrum", "area.spec_tip")
         self.btn_spec.clicked.connect(self._ask_spectrum)
-        h.addWidget(self.btn_spec)
+        h.addWidget(self.btn_spec, 0, Qt.AlignHCenter)
 
         # 游标显示效果：竖线/读数/时间块开关 + 作用范围（当前/所有子图）。
-        # 放在绘图区顶部就近操作——它调的是这一个区的显示，不该藏在主窗口
+        # 放在绘图区工具条就近操作——它调的是这一个区的显示，不该藏在主窗口
         # 的视图菜单里。勾选状态来自全局配置，多个绘图区各有一份菜单但共用
         # 同一份设置（主窗口 set_cursor_effect 负责同步所有区的勾选）。
-        self.btn_cursor = QToolButton()
-        i18n.set_text(self.btn_cursor, "area.cursor")
-        self.btn_cursor.setAutoRaise(True)
-        self.btn_cursor.setCursor(Qt.PointingHandCursor)
-        self.btn_cursor.setFixedHeight(24)
-        self.btn_cursor.setObjectName("chipMuted")
-        self.btn_cursor.setPopupMode(QToolButton.InstantPopup)
-        i18n.set_text(self.btn_cursor, "area.cursor_tip", slot="tooltip")
-        _cmenu = QMenu(self.btn_cursor)
+        _cmenu = QMenu(bar)
         self._cursor_acts: dict[str, QAction] = {}
         _cfg0 = cursor_cfg()
         for _k, _lk in (("vline", "cursor.vline"),
@@ -2520,8 +2507,8 @@ class PlotArea(QWidget):
                 lambda _c=False, k=_k: self._set_cursor_effect("scope", k))
             _cgrp.addAction(_act)
             self._cursor_scope_acts[_k] = _act
-        self.btn_cursor.setMenu(_cmenu)
-        h.addWidget(self.btn_cursor)
+        self.btn_cursor = icon_menu_btn("cursor", "area.cursor_tip", _cmenu)
+        h.addWidget(self.btn_cursor, 0, Qt.AlignHCenter)
 
         # 游标只有 A-B 一档（单线 A 已取消）：点一下开启，再点一下关闭
         self._ab_btns: dict[str, QToolButton] = {}
@@ -2531,42 +2518,26 @@ class PlotArea(QWidget):
             b.setCheckable(True)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
-            b.setFixedHeight(24)
+            b.setFixedSize(80, 22)
             i18n.set_text(b, "area.ab_tip", slot="tooltip")
             b.clicked.connect(lambda _c=False, k=key: self._toggle_ab_mode(k))
             b.setObjectName("chipBtn")       # 开关态配色在 QSS 里，跟主题走
             self._ab_btns[key] = b
-            h.addWidget(b)
+            h.addWidget(b, 0, Qt.AlignHCenter)
 
-        self.btn_bm = QToolButton()
-        i18n.set_text(self.btn_bm, "area.bm")
-        self.btn_bm.setAutoRaise(True)
-        self.btn_bm.setCursor(Qt.PointingHandCursor)
-        self.btn_bm.setFixedHeight(24)
-        i18n.set_text(self.btn_bm, "area.bm_tip", slot="tooltip")
-        self.btn_bm.setObjectName("chipMuted")
-        self.btn_bm.setPopupMode(QToolButton.InstantPopup)
-        bm_menu = QMenu(self.btn_bm)
+        bm_menu = QMenu(bar)
         i18n.set_text(bm_menu.addAction("", self._save_ab_bookmark),
                       "area.bm.save")
         i18n.set_text(bm_menu.addAction("", self._manage_ab_bookmarks),
                       "area.bm.manage")
         bm_menu.addSeparator()
         bm_menu.aboutToShow.connect(lambda: self._fill_bm_menu(bm_menu))
-        self.btn_bm.setMenu(bm_menu)
         self._bm_menu = bm_menu
-        h.addWidget(self.btn_bm)
+        self.btn_bm = icon_menu_btn("bookmark", "area.bm_tip", bm_menu)
+        h.addWidget(self.btn_bm, 0, Qt.AlignHCenter)
 
         # 时间点：添加（当前 A 处）/管理/点名字定位，跨所有子图画竖线
-        self.btn_ev = QToolButton()
-        i18n.set_text(self.btn_ev, "area.ev")
-        self.btn_ev.setAutoRaise(True)
-        self.btn_ev.setCursor(Qt.PointingHandCursor)
-        self.btn_ev.setFixedHeight(24)
-        i18n.set_text(self.btn_ev, "area.ev_tip", slot="tooltip")
-        self.btn_ev.setObjectName("chipMuted")
-        self.btn_ev.setPopupMode(QToolButton.InstantPopup)
-        ev_menu = QMenu(self.btn_ev)
+        ev_menu = QMenu(bar)
         i18n.set_text(ev_menu.addAction("", self._add_event_here), "area.ev.add")
         i18n.set_text(ev_menu.addAction("", self._manage_events),
                       "area.ev.manage")
@@ -2574,23 +2545,23 @@ class PlotArea(QWidget):
                       "area.ev.clear")
         ev_menu.addSeparator()
         ev_menu.aboutToShow.connect(lambda: self._fill_event_menu(ev_menu))
-        self.btn_ev.setMenu(ev_menu)
         self._ev_menu = ev_menu
-        h.addWidget(self.btn_ev)
+        self.btn_ev = icon_menu_btn("pin", "area.ev_tip", ev_menu)
+        h.addWidget(self.btn_ev, 0, Qt.AlignHCenter)
 
         h.addStretch(1)
 
         self.btn_copy = self._icon_btn(
             "copy", "area.copy_tip_svg" if HAVE_SVG else "area.copy_tip")
-        h.addWidget(self.btn_copy)
+        h.addWidget(self.btn_copy, 0, Qt.AlignHCenter)
 
         self.btn_clear = self._icon_btn("trash", "area.clear_tip")
         self.btn_clear.clicked.connect(self.clear_all_curves)
-        h.addWidget(self.btn_clear)
+        h.addWidget(self.btn_clear, 0, Qt.AlignHCenter)
 
         self.btn_scale = self._icon_btn("fit", "area.scale_tip")
         self.btn_scale.clicked.connect(self._autoscale_all)
-        h.addWidget(self.btn_scale)
+        h.addWidget(self.btn_scale, 0, Qt.AlignHCenter)
 
         return bar
 
@@ -2615,7 +2586,7 @@ class PlotArea(QWidget):
         b.setProperty("glyphKind", kind)    # 切主题时按新前景色重画图标
         b.setIcon(_glyph_icon(kind, 16, FG))
         b.setIconSize(QSize(16, 16))
-        b.setFixedSize(26, 24)
+        b.setFixedSize(80, 22)
         b.setCursor(Qt.PointingHandCursor)
         i18n.set_text(b, key, slot="tooltip")
         return b
