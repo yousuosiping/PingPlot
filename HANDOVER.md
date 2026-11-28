@@ -2046,4 +2046,6 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
   `python -m PyInstaller curveview.spec --noconfirm --clean` →
   `python tools/make_zip.py dist/PingPlot PingPlot_portable_v1.4.14.zip` →
   `MSYS2_ARG_CONV_EXCL='*' ISCC.exe /DMyAppVersion=1.4.14 /DMyAppVersion4=1.4.14.0 installer/pingplot.iss`
-- 旧产物 `PingPlot_portable_v1.3.3.zip` / `v1.4.4.zip` / `setup_1.3.3` / `setup_1.4.4` 仍在本地，未清理。
+- 旧产物已于 2026-11-28 清理：根目录 `v1.3.3`/`v1.4.4` 的 zip 与 setup、以及 `%TEMP%` 下
+  7 个旧构建副本（含本次打包时 mv 出去的两份），合计约 1.2 GB。仓库与 `%TEMP%` 现在只留
+  1.4.14 的三件产物；以后重新打包会再产生临时副本，记得同样清掉。
