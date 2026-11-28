@@ -198,6 +198,20 @@ X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数�
 | 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
 | 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
 
+发版前用一个脚本把上面四处版本、自测、lint、词表、产物冒烟全查一遍，
+任一失败退出码为 1：
+
+```powershell
+python tools/preflight.py             # 源码 + 产物，31 项
+python tools/preflight.py source      # 只查源码（打包前）
+python tools/preflight.py artifacts   # 只查产物（打包后）
+python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
+```
+
+产物阶段会真跑绿色版和解压后的便携版：中文列名、无头出图的 JSON 摘要与
+1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
+不做实际安装（会改注册表与程序目录）。
+
 > 当前版本是 **1.4.15**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.15.zip`、
 > `dist_installer/PingPlot_setup_1.4.15.exe`）。
 > v1.4.15 修 3D 曲线子图的字不跟「绘图样式」走：3D 的刻度/轴名/图例/读数框
@@ -279,3 +293,4 @@ python -m PyInstaller curveview.spec --noconfirm --clean
 - `tools/make_icon.py`：生成多尺寸 `.ico`
 - `tools/read_version.py`：向打包脚本输出 `应用名|版本|四段版本`
 - `tools/make_zip.py`：把 onedir 产物压成便携 zip
+- `tools/preflight.py`：发版前冒烟检查，分 `source` / `artifacts` / `all` 三段

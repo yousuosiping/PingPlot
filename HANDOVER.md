@@ -1288,6 +1288,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 |---|---|
 | `selftest_curveview.py` | **自测**，88 节 / **1483 条断言**，offscreen 跑（10110 行） |
 | `tools/read_version.py` / `tools/make_zip.py` | 发版辅助：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
+| `tools/preflight.py` | **发版冒烟**：source（版本四处一致/自测/lint/词表/符号/编译）+ artifacts（产物版本/zip/绿色版与便携版真跑命令行），任一失败退 1 |
 | `tools/export_strings.py` | 把 626 条词表导出成中英对照 CSV，供校对/翻译 |
 | `pyproject.toml` / `requirements.txt` / `requirements-dev.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测（CI lint 覆盖全部 23 个生产模块） |
 | `shot_v10.py` … `shot_v89.py` | 各版本截图脚本（每个都自建临时目录、造数据、出 png）。`shot_v84`～`shot_v89` 分别出右键菜单/峰谷开关、极值标签、自定义数据双页、改名页签、事件竖线、疏虚线 |
@@ -1709,7 +1710,27 @@ python shot_v36.py
 - **实测**（20k 行 × 4 子图，同机多次取最好值，虚拟机动静大、只看趋势）：
   载入 543→465ms，连续滚轮 60 次 74~126ms→43~74ms；悬停/刷新在噪声范围内。
 
-### 8.6 两条自检命令（改完必跑）
+### 8.6 发版自检（改完必跑）
+
+`python tools/preflight.py` 把下面的①②和产物冒烟合成一条命令，
+分 `source` / `artifacts` / `all`（默认）三个阶段，任一 FAIL 退 1：
+
+```bash
+python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
+python tools/preflight.py                        # 发版前完整跑：31 项
+```
+
+- **source**：APP_VERSION 与 pyproject/version_info/两处文档一致；自测无 FAIL
+  且 PASS 数不低于 HANDOVER 记录；生产模块 ruff 零告警；词表没问题；
+  自测里的 `cv.*` 符号都在（走 AST，不扫注释）；全部可 `py_compile`。
+- **artifacts**：三件产物文件名带当前版本、exe 与 setup 的版本资源正确；
+  zip 顶层 `PingPlot/` 且条目数等于绿色目录文件数；绿色版与解压后的便携版
+  都真跑 `--list-columns`（中文 UTF-8）、无头出图（1200×700 + JSON 摘要）
+  与 `--size 0x0`（退 2 且中文原因）。安装包不做实际安装/卸载，需人工确认。
+
+2026-11-28 首次实跑：31 通过 / 0 失败 / 1 警告（未安装验证）。
+
+下面两条原始命令仍可单独用，便于定位单项问题：
 
 ```bash
 # ① 自测里用到的每个 cv.X 都必须还在（拆分后靠 import * 保住，ruff 容易误删）
@@ -1741,7 +1762,8 @@ python -c "import cvstrings; print(len(cvstrings.TEXT), 'keys;', cvstrings.probl
   曲线数据本身（大数组）不做深拷贝，不要在撤销栈里放会修改原数组的操作。
 - **两文件对比**：尚未实现（用户之前明确说暂不需要）。
 - **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip + Inno Setup 安装包，**1.4.15 已生成**。
-  发版流程：`build_exe.bat` → `build_installer.bat`；版本号只改 `cvapp.py` 的 `APP_VERSION`，
+  发版流程：`python tools/preflight.py source` → `build_exe.bat` → `build_installer.bat`
+  → `python tools/preflight.py artifacts`；版本号只改 `cvapp.py` 的 `APP_VERSION`，
   三个产物自动跟随。`curveview.spec` 已修正为从 `cvapp.py` 读版本（阶段 D 后不能再读 curveview.py）。产物都不入 git。
 - **UI 核心拆分**：已拆到「一个类一个模块」（`cvcanvas` / `cvplot`），不再按 mixin 细拆
   `PlotArea`/`SubPlot`——收益低、回归风险高（#16 已放弃）。
