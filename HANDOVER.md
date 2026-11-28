@@ -2,7 +2,7 @@
 
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.14**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
-> 分支：**`main`**（已合并 `refactor/optimize`，当前 `64493ae`）；发布 tag：`v1.2.18`
+> 分支：**`main`**（已合并 `refactor/optimize`，当前 `ce52c5e`）；发布 tag：`v1.2.18`
 > 自测：**1478 条 PASS / 88 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` 2804 行 + 25 个 `cv*.py` 模块（合计 22330 行，不含自测 10074 行）
 > 最后更新：**2026-11-28**
@@ -2020,3 +2020,30 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 - 验收：23 模块 ruff 全绿；selftest **999 PASS / 0 FAIL**。
 - 1.2.18 包与 main 同源（绿色版 / portable zip / installer）。
 - tag：`v1.2.18`。
+
+
+### v1.4.14：发版打包 + 窗口版两个 stdout 坑（2026-11-28）
+
+1.4.8～1.4.13 一直没打包，这次按用户要求出全套产物，打包前的冒烟测试暴露两个
+**只在 `console=False` 的 exe 里才出现**的问题（源码跑一律正常）：
+
+- `sys.stdout` / `sys.stderr` 是 `None` → `print` 抛 `AttributeError`。`--list-columns`
+  与无头摘要正好走这两条路。`main()` 入口补 `_NullStream`（有 `write/flush/isatty/encoding`）。
+- 窗口版 stdout 的编码取自控制台代码页（简中 cp936），**不认 `PYTHONIOENCODING`**：
+  被管道/文件重定向时，脚本按 UTF-8 读 `--json` 会乱码。`_utf8_when_piped()` 只在
+  `not isatty()` 时切 UTF-8，终端里保持原编码（不把 cmd 用户屏幕弄花）。
+
+产物（均不入 git）：
+
+| 产物 | 体积 | 校验 |
+|---|---|---|
+| `dist/PingPlot/` | 155 MB / 313 文件 | `PingPlot.exe` 属性 1.4.14；`--list-columns` 与无头出图/统计实测通过 |
+| `PingPlot_portable_v1.4.14.zip` | 61.5 MB / 313 条目 | 顶层 `PingPlot/` |
+| `dist_installer/PingPlot_setup_1.4.14.exe` | 43 MB | ISCC 编译成功，版本 1.4.14 |
+
+- 自测 1475 → **1478 PASS**（第 128 节 +3：空流、管道编码、终端不变）。
+- 打包命令（`.bat` 带 `pause`，非交互环境手动执行）：
+  `python -m PyInstaller curveview.spec --noconfirm --clean` →
+  `python tools/make_zip.py dist/PingPlot PingPlot_portable_v1.4.14.zip` →
+  `MSYS2_ARG_CONV_EXCL='*' ISCC.exe /DMyAppVersion=1.4.14 /DMyAppVersion4=1.4.14.0 installer/pingplot.iss`
+- 旧产物 `PingPlot_portable_v1.3.3.zip` / `v1.4.4.zip` / `setup_1.3.3` / `setup_1.4.4` 仍在本地，未清理。
