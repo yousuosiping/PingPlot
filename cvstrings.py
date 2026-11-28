@@ -203,17 +203,17 @@ _RAW: dict[str, tuple[str, str]] = {
     "lbl.bm.span": ("间隔", "Interval"),
 
     # ---- P2 EventDialog
-    "dlg.event.window": ("时间点管理", "Time points"),
+    "dlg.event.window": ("标记管理", "Marks"),
     "lbl.event.readout": ("读数", "Readout"),
     "lbl.event.simple": ("简化", "Simple"),
     "btn.event.add": ("添加…", "Add…"),
     "btn.event.goto": ("定位", "Locate"),
 
     # ---- P2 AddEventDialog
-    "dlg.addevent.window": ("添加时间点", "Add time point"),
+    "dlg.addevent.window": ("添加标记", "Add mark"),
     "dlg.addevent.name_ph": ("可留空：竖线旁不显示名字",
                              "May be blank: no name shown by the line"),
-    "tip.addevent.moment": ("时间点在横轴上的位置；勾选条件时以条件算出的点为准",
+    "tip.addevent.moment": ("标记在横轴上的位置；勾选条件时以条件算出的点为准",
                             "X position of the point; if condition is checked, "
                             "the located point wins"),
     "chk.addevent.by_cond": ("按条件定位：取第一个满足条件的点",
@@ -611,13 +611,13 @@ _RAW: dict[str, tuple[str, str]] = {
                     "Save / switch frequently used A-B ranges"),
     "area.bm.save": ("保存当前 A-B…", "Save current A-B…"),
     "area.bm.manage": ("管理书签…", "Manage bookmarks…"),
-    "area.ev": ("时间点", "Time point"),
-    "area.ev_tip": ("在时刻点上打标记（起飞/着陆/拉杆…），各子图同步竖线",
+    "area.ev": ("标记", "Mark"),
+    "area.ev_tip": ("在任意时刻打标记，各子图同步一条竖线",
                     "Mark moments (takeoff / landing / stick input…); "
                     "a vertical line appears in every subplot"),
-    "area.ev.add": ("添加时间点", "Add time point"),
-    "area.ev.manage": ("管理时间点…", "Manage time points…"),
-    "area.ev.clear": ("清空时间点", "Clear time points"),
+    "area.ev.add": ("添加标记", "Add mark"),
+    "area.ev.manage": ("管理标记…", "Manage marks…"),
+    "area.ev.clear": ("清空标记", "Clear marks"),
     "area.copy_tip": (
         "复制整个绘图区到剪贴板：2 倍分辨率位图，可直接粘贴进 Word/WPS",
         "Copy the whole plot area to the clipboard: 2x bitmap, "
@@ -672,13 +672,13 @@ _RAW: dict[str, tuple[str, str]] = {
     "dlg.bm.title": ("保存区间书签", "Save interval bookmark"),
     "dlg.bm.prompt": ("名称：", "Name:"),
     "dlg.bm.default": ("区间 {n}", "Range {n}"),
-    "dlg.ev.clear_title": ("清空时间点", "Clear time points"),
-    "dlg.ev.clear_msg": ("删除全部 {n} 个时间点？", "Delete all time points ({n})?"),
+    "dlg.ev.clear_title": ("清空标记", "Clear marks"),
+    "dlg.ev.clear_msg": ("删除全部 {n} 个标记？", "Delete all marks ({n})?"),
     "hint.indep.title": ("独立 Y 轴", "Independent Y axis"),
     # 默认名字在"生成那一刻"渲染一次，之后就是数据：切语言不会改已起的名字。
     "name.subplot": ("子图 {n}", "Subplot {n}"),
     "name.area": ("绘图区 {n}", "Plot area {n}"),
-    "name.event": ("时间点 {n}", "Time point {n}"),
+    "name.event": ("标记 {n}", "Mark {n}"),
     "tip.drop_swap": ("按住拖到另一个子图：交换位置",
                       "Drag onto another subplot to swap positions"),
     "hint.filter.none": ("还没有可筛选的数据列，先载入数据",
@@ -702,8 +702,8 @@ _RAW: dict[str, tuple[str, str]] = {
                    "A-B cursors: interval statistics "
                    "(drag a line in any subplot; the others follow)"),
     "hint.ab.off": ("已关闭游标", "Cursors off"),
-    "hint.ev.none": ("当前没有时间点", "No time points"),
-    "hint.ev.cleared": ("已清空 {n} 个时间点", "Time points cleared: {n}"),
+    "hint.ev.none": ("当前没有标记", "No marks"),
+    "hint.ev.cleared": ("已清空 {n} 个标记", "Marks cleared: {n}"),
     "hint.bm.saved": ("已保存区间书签：{name}", "Interval bookmark saved: {name}"),
     "hint.bm.applied": ("已切换到书签：{name}", "Switched to bookmark: {name}"),
     "hint.bm.no_ab": ("先打开 A-B 双游标，再保存区间书签",
@@ -718,7 +718,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "spec.need_ab": ("请先开启 A-B 区间，再对区间内数据做频谱",
                      "Turn on the A-B interval before computing a spectrum"),
     "spec.need_ab_short": ("需先开 A-B 区间", "A-B interval required"),
-    "spec.no_ab_ev": ("频谱图不支持 A-B 区间与时间点",
+    "spec.no_ab_ev": ("频谱图不支持 A-B 区间与标记",
                       "A-B interval and time marks are unavailable on spectra"),
     "spec.too_few": ("没有足够的数据点做频谱（每条至少 8 点）",
                      "Not enough points for a spectrum (at least 8 per curve)"),
@@ -824,7 +824,7 @@ _RAW.update({
     "dlg.apply.none": ("— 无对应列 —", "— no matching column —"),
     "dlg.apply.scope_layout": ("布局与每格显示内容", "Layout and per-cell content"),
     "dlg.apply.scope_style": ("曲线与子图样式", "Curve and subplot styles"),
-    "dlg.apply.scope_analysis": ("A-B 区间与时间点", "A-B interval and time marks"),
+    "dlg.apply.scope_analysis": ("A-B 区间与标记", "A-B interval and marks"),
     "dlg.apply.scope_filter": ("筛选规则", "Filter rules"),
     "dlg.apply.no_cols": ("两个数据源没有可对应的列", "No matching columns between the two sources"),
     "dlg.apply.done": ("已把「{src}」的设置套用到「{dst}」",
@@ -1048,7 +1048,7 @@ _RAW.update({
         '<tr><td height="12"></td></tr>\n'
         '<tr><td width="50%" style="{card}"><p style="margin:0 0 5px 0;"><b style="color:{accent}; font-size:13px;">曲线与坐标</b></p><p style="margin:0; color:{fg}; font-size:12px;">逐行指定数据组、X/Y/Z 列、颜色、线型与标记；支持独立 Y 轴、归一化、堆叠显示与对数 Y 轴。</p></td><td width="12"></td><td width="50%" style="{card}"><p style="margin:0 0 5px 0;"><b style="color:{accent}; font-size:13px;">分析与统计</b></p><p style="margin:0; color:{fg}; font-size:12px;">A-B 双游标区间统计、Welch 频谱、按条件筛选；设定参考值即可算 RMSE。</p></td></tr>\n'
         '<tr><td height="12"></td></tr>\n'
-        '<tr><td width="50%" style="{card}"><p style="margin:0 0 5px 0;"><b style="color:{accent}; font-size:13px;">标注与工具</b></p><p style="margin:0; color:{fg}; font-size:12px;">时间点与书签共用同步竖线；文字标注与箭头可直接拖动；一键标出峰谷值。</p></td><td width="12"></td><td width="50%" style="{card}"><p style="margin:0 0 5px 0;"><b style="color:{accent}; font-size:13px;">导出与设置</b></p><p style="margin:0; color:{fg}; font-size:12px;">导出 2 倍 PNG、SVG、PDF 矢量图，或复制绘图区；整个绘图可存为工程。</p></td></tr>\n'
+        '<tr><td width="50%" style="{card}"><p style="margin:0 0 5px 0;"><b style="color:{accent}; font-size:13px;">标注与工具</b></p><p style="margin:0; color:{fg}; font-size:12px;">标记与书签共用同步竖线；文字标注与箭头可直接拖动；一键标出峰谷值。</p></td><td width="12"></td><td width="50%" style="{card}"><p style="margin:0 0 5px 0;"><b style="color:{accent}; font-size:13px;">导出与设置</b></p><p style="margin:0; color:{fg}; font-size:12px;">导出 2 倍 PNG、SVG、PDF 矢量图，或复制绘图区；整个绘图可存为工程。</p></td></tr>\n'
         '</table>\n'
         '<p style="margin:14px 0 0 0; color:{muted}; font-size:11px;">基于 PySide6 + pyqtgraph 构建</p>\n',
         '<p style="margin:0;"><span style="font-size:21px;"><b style="color:{fg};">{name}</b></span><span style="font-size:12px; color:{muted};">&nbsp;&nbsp;v{version}</span></p>\n'

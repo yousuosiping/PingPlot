@@ -4953,12 +4953,14 @@ try:
     _ev_names = [ac.text() for ac in a62._ev_menu.actions()[_ev_sep + 1:]]
     check("事件下拉只显示名字", "抬轮" in _ev_names and "着陆" in _ev_names,
           str(_ev_names))
-    check("时间点下拉首项文案为添加时间点",
-          a62._ev_menu.actions()[0].text() == "添加时间点",
+    check("标记下拉首项文案为「添加标记」",
+          a62._ev_menu.actions()[0].text() == i18n.tr("area.ev.add")
+          and "标记" in a62._ev_menu.actions()[0].text(),
           a62._ev_menu.actions()[0].text())
-    check("时间点下拉有「清空时间点」（在分隔符之前）",
+    check("标记下拉有「清空标记」（在分隔符之前）",
           [ac.text() for ac in a62._ev_menu.actions()[:4]]
-          == ["添加时间点", "管理时间点…", "清空时间点", ""]
+          == [i18n.tr("area.ev.add"), i18n.tr("area.ev.manage"),
+              i18n.tr("area.ev.clear"), ""]
           and a62._ev_menu.actions()[3].isSeparator(),
           str([ac.text() for ac in a62._ev_menu.actions()[:4]]))
     check("时间点按钮改成图标（文字竖排太占宽度）",
@@ -9561,6 +9563,44 @@ check("品牌图标在顶部菜单栏「文件」左边",
 check("竖向工具条足够窄（不再是被文字撑宽的 120px）",
       _a126.header.width() <= 96,
       f"header.width={_a126.header.width()}")
+
+# —— 1.4.7：名字竖排、导航键各占一行、动作键顺排、术语改「标记」——
+_ac126 = _a126.area_combo
+check("绘图区名字改成竖排窄条（不是 80px 横排下拉）",
+      isinstance(_ac126, cvp._VertCombo) and _ac126.width() <= 30
+      and _ac126.sizeHint().height() > _ac126.sizeHint().width(),
+      f"{type(_ac126).__name__} {_ac126.size()}")
+_vc126 = cvp._VertCombo()
+_vc126.addItem("绘图区 1")
+_h126a = _vc126.sizeHint().height()
+_vc126.addItem("一个明显更长的绘图区名字")
+_vc126.setCurrentIndex(1)
+check("竖排条高度随名字长度增长（不会截断成长名省略）",
+      _vc126.sizeHint().height() > _h126a,
+      f"{_h126a} -> {_vc126.sizeHint().height()}")
+_vc126.deleteLater()
+_y126 = [_b.mapTo(_a126.header, QPoint(0, 0)).y() for _b in (
+    _a126.btn_prev_area, _a126.btn_next_area,
+    _a126.btn_add_area, _a126.btn_close_area)]
+check("‹ › + × 各占一行（纵向依次布置）",
+      _y126 == sorted(_y126) and len(set(_y126)) == 4
+      and min(b - a for a, b in zip(_y126, _y126[1:])) >= 22,
+      str(_y126))
+_yev126 = _a126.btn_ev.mapTo(_a126.header, QPoint(0, 0)).y()
+_ycp126 = _a126.btn_copy.mapTo(_a126.header, QPoint(0, 0)).y()
+check("复制/删除/缩放紧跟标记按钮之后（不再压在栏底）",
+      0 < _ycp126 - _yev126 <= 40,
+      f"ev={_yev126} copy={_ycp126} 差={_ycp126 - _yev126}")
+check("「时间点」统一改叫「标记」",
+      i18n.tr("area.ev") == "标记"
+      and i18n.tr("area.ev.add") == "添加标记"
+      and i18n.tr("name.event", n=1) == "标记 1"
+      and i18n.tr("dlg.event.window") == "标记管理",
+      f'{i18n.tr("area.ev")}/{i18n.tr("area.ev.add")}')
+_tip126 = i18n.tr("area.ev_tip")
+check("标记的说明文案不含飞机专用词",
+      not any(w in _tip126 for w in ("起飞", "着陆", "拉杆", "抬轮", "跑道")),
+      _tip126)
 _win126.close()
 _win126.deleteLater()
 app.processEvents()

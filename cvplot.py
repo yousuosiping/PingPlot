@@ -16,8 +16,10 @@ from dataclasses import fields, replace
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QSize, QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QDrag, QFont, QFontMetrics
+from PySide6.QtCore import (QEvent, QMimeData, QPoint, QPointF, QRectF,
+                              QSize, QTimer, Qt, Signal)
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QDrag, QFont,
+                              QFontMetrics, QPainter, QPen, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame,
                                QGridLayout, QHBoxLayout, QInputDialog,
                                QMenu, QMessageBox, QPushButton, QSizePolicy,
@@ -2265,6 +2267,80 @@ class SubPlot(QFrame):
 # ------------------------------------------------------------------ 绘图区
 
 
+class _VertCombo(QComboBox):
+    """绘图区名字竖排（旋转 90°）的窄下拉。
+
+    名字横排时一条就吃掉 80px 宽，而它在整列里只是个"现在在哪个区"的标识。
+    转成竖排后同样的文字只占一条窄边，宽度让给别的按钮。
+
+    绘制不走 QSS：样式表没法旋转文字，所以框、竖排文字、底部小三角都自己画，
+    颜色每次从当前主题取（切主题重绘时自然跟上）。
+    """
+
+    _W = 26          # 控件宽（一条竖签的宽度）
+    _PAD = 4         # 内边距
+    _ARROW = 10      # 底部留给 ▾ 的高度
+    _MIN_H = 44      # 名字很短时也别缩成一个小方块
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setFixedWidth(self._W)
+        self.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        # 弹出列表按内容宽度来：控件本身只有 26px，别把列表也挤成一条
+        self.view().setMinimumWidth(180)
+        # 名字变了高度就得跟着变（竖排长度＝文本横向宽度）
+        self.currentIndexChanged.connect(lambda _i: self.updateGeometry())
+        self.model().dataChanged.connect(lambda *_a: self.updateGeometry())
+
+    def sizeHint(self) -> QSize:              # noqa: N802
+        need = self.fontMetrics().horizontalAdvance(self.currentText())
+        # +2 是给绘制时的取整留的余量：少这 2px，文字会被判成"放不下"
+        # 而省略成"绘图…"，明明只差一点点。
+        return QSize(self._W, max(self._MIN_H,
+                                  need + self._ARROW + 2 * self._PAD + 2))
+
+    def minimumSizeHint(self) -> QSize:       # noqa: N802
+        return self.sizeHint()
+
+    def paintEvent(self, ev) -> None:         # noqa: N802
+        tok = cvtheme.current_tokens()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(tok["BORDER"]), 1.0))
+        p.setBrush(QColor(tok["PANEL_BG"]))
+        p.drawRoundedRect(r, 6.0, 6.0)
+
+        # 底部 ▾：竖条太窄，箭头横过来放会比下拉框本身还宽
+        cx = r.center().x()
+        by = r.bottom() - self._PAD - 1.0
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(tok["FG_MUTED"]))
+        p.drawPolygon(QPolygonF([QPointF(cx - 3.5, by - 3.5),
+                                 QPointF(cx + 3.5, by - 3.5),
+                                 QPointF(cx, by + 0.5)]))
+
+        text = self.currentText()
+        # 可用长度按控件高度算，和 sizeHint 用同一套口径；用 r（缩进 0.5）
+        # 算会少 1px，正好卡在边界上把好好的名字省略成"绘图…"。
+        avail = float(self.height() - self._ARROW - 2 * self._PAD)
+        tr = QRectF(1.0, self._PAD, self.width() - 2.0, max(8.0, avail))
+        if not text or avail <= 8:
+            return
+        fm = self.fontMetrics()
+        if fm.horizontalAdvance(text) > avail - 1:
+            text = fm.elidedText(text, Qt.ElideRight, max(8, int(avail) - 2))
+        p.setPen(QColor(tok["FG"]))
+        p.setBrush(Qt.NoBrush)
+        p.save()
+        p.translate(tr.center())
+        p.rotate(-90)                         # 自下而上读，和竖排标题一致
+        p.drawText(QRectF(-tr.height() / 2, -tr.width() / 2,
+                          tr.height(), tr.width()),
+                   Qt.AlignCenter, text)
+        p.restore()
+
+
 class PlotArea(QWidget):
     """一个绘图区（一个 tab）：格状子图布局 + 自己的工具条。"""
 
@@ -2302,7 +2378,7 @@ class PlotArea(QWidget):
         # AB 区间分析：全区共享一对位置，每格各画一对标记
         self.ab_mode = "off"       # off | two（单线 A 已取消）
         self.ab_bookmarks: list[dict] = []
-        # 时间点标记：全区共享一批时刻点，每格画一条竖线（起飞/着陆/拉杆…）
+        # 标记：全区共享一批时刻点，每格画一条竖线（任意业务节点都可用）
         self.event_marks: list[dict] = []
         self.ab_on = False
         self.ab_a, self.ab_b = 0.0, 1.0
@@ -2370,12 +2446,12 @@ class PlotArea(QWidget):
         bar = QWidget()
         bar.setObjectName("areaHeader")
         # 竖向工具条＝原来那行横向工具条整体转置：一行一个控件，从上到下
-        # 依次是"绘图区切换 → 布局 → 分析 → 常用动作"，addStretch 把复制/
-        # 清空/缩放压到最下面。
+        # 依次是"绘图区切换 → 布局 → 分析 → 常用动作"，一路顺排到底，
+        # 不再把复制/清空/缩放甩到最下面（中间一段空白反而更难扫）。
         #
-        # 收窄的关键是"不带文字"：「调整格数」「游标」「书签」「时间点」横排
+        # 收窄的关键是"不带文字"：「调整格数」「游标」「书签」「标记」横排
         # 时只是几个字，竖排后每个都要撑满一列宽度，全换成图标＋悬停说明
-        # （弹出的菜单本身照旧，功能一点没少）。
+        # （弹出的菜单本身照旧，功能一点没少）。绘图区名字则改成竖排窄条。
         h = QVBoxLayout(bar)
         h.setContentsMargins(4, 6, 4, 6)
         h.setSpacing(4)
@@ -2408,34 +2484,23 @@ class PlotArea(QWidget):
             b.setMenu(menu)
             return b
 
-        def twin(a: QToolButton, b: QToolButton) -> QWidget:
-            """两个按钮并成一行：四个导航键各占一行要吃掉近百像素高度。"""
-            w = QWidget()
-            lay = QHBoxLayout(w)
-            lay.setContentsMargins(0, 0, 0, 0)
-            lay.setSpacing(4)
-            lay.addWidget(a)
-            lay.addWidget(b)
-            return w
-
         # —— 绘图区选择：tab 栏已隐藏，切换/新增/关闭/改名都走这组控件 ——
-        self.area_combo = QComboBox()
-        self.area_combo.setFixedSize(80, 22)
-        self.area_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        self.area_combo.setMinimumContentsLength(4)
+        # 名字竖排：横排一条就占 80px，竖过来只占一条窄边。点击照旧弹列表，
+        # 右键菜单（重命名/新建/关闭）也还挂在它上面。
+        self.area_combo = _VertCombo()
         i18n.set_text(self.area_combo, "area.combo_tip", slot="tooltip")
         self.area_combo.setContextMenuPolicy(Qt.CustomContextMenu)
         h.addWidget(self.area_combo, 0, Qt.AlignHCenter)
 
-        self.btn_prev_area = nav("‹", "area.prev", 38, 14)
-        self.btn_next_area = nav("›", "area.next", 38, 14)
-        h.addWidget(twin(self.btn_prev_area, self.btn_next_area),
-                   0, Qt.AlignHCenter)
-
-        self.btn_add_area = nav("+", "area.add", 38, 16)
-        self.btn_close_area = nav("×", "area.close", 38, 15)
-        h.addWidget(twin(self.btn_add_area, self.btn_close_area),
-                   0, Qt.AlignHCenter)
+        # 四个导航键各占一行：并排成一格的话，80px 要挤两个箭头，
+        # 点起来容易点错；竖排后每个都是整列宽，好按也整齐。
+        self.btn_prev_area = nav("‹", "area.prev", 80, 14)
+        self.btn_next_area = nav("›", "area.next", 80, 14)
+        self.btn_add_area = nav("+", "area.add", 80, 16)
+        self.btn_close_area = nav("×", "area.close", 80, 15)
+        for _b in (self.btn_prev_area, self.btn_next_area,
+                   self.btn_add_area, self.btn_close_area):
+            h.addWidget(_b, 0, Qt.AlignHCenter)
 
         def layout_spin(value: int, limit: int, key: str) -> QSpinBox:
             sp = _OneStepSpinBox()
@@ -2549,8 +2614,8 @@ class PlotArea(QWidget):
         self.btn_ev = icon_menu_btn("pin", "area.ev_tip", ev_menu)
         h.addWidget(self.btn_ev, 0, Qt.AlignHCenter)
 
-        h.addStretch(1)
-
+        # 常用动作紧跟其后，一路排到底：原来用 addStretch 把它们压在栏底，
+        # 中间空出一段，扫视时要跨过空白才找到，反而更慢。
         self.btn_copy = self._icon_btn(
             "copy", "area.copy_tip_svg" if HAVE_SVG else "area.copy_tip")
         h.addWidget(self.btn_copy, 0, Qt.AlignHCenter)
@@ -2562,6 +2627,11 @@ class PlotArea(QWidget):
         self.btn_scale = self._icon_btn("fit", "area.scale_tip")
         self.btn_scale.clicked.connect(self._autoscale_all)
         h.addWidget(self.btn_scale, 0, Qt.AlignHCenter)
+
+        # 富余高度全收在末尾：QVBoxLayout 在没有任何可拉伸项时，会把多余
+        # 空间平摊到各项之间（22px 的按钮被拉开成 40px 一格）。一个 stretch
+        # 把空白一次性揣到底部，按钮之间的间距才是设定的 4px。
+        h.addStretch(1)
 
         return bar
 

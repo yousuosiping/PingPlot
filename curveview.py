@@ -1626,6 +1626,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 cb.addItems(names)
             if cb.currentIndex() != cur:
                 cb.setCurrentIndex(cur)
+            # 竖排名字的长度就是控件高度，改名后要让它重算一遍
+            cb.updateGeometry()
             a.btn_close_area.setEnabled(len(areas) > 1)
 
     def _area_menu(self, area: PlotArea, pos) -> None:
