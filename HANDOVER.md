@@ -4,7 +4,7 @@
 > 当前版本：**PingPlot 1.4.13**（**未打包**，产物仍是上次打包的那一版，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `64493ae`）；发布 tag：`v1.2.18`
 > 自测：**1474 条 PASS**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
-> 模块：`curveview.py` 2739 行 + 25 个 `cv*.py` 模块（合计 22250 行，不含自测 10012 行）
+> 模块：`curveview.py` 2745 行 + 25 个 `cv*.py` 模块（合计 22250 行，不含自测 10024 行）
 > 最后更新：**2026-11-28**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
@@ -1237,7 +1237,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 文件 | 行 | 作用 |
 |---|---|---|
-| `curveview.py` | 2739 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/装配、载入与选列、撤销、浮层提示）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
+| `curveview.py` | 2745 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/装配、载入与选列、撤销、浮层提示）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
 | `cvapp.py` | 177 | `APP_NAME` / `APP_VERSION` / `APP_TITLE` 的**唯一来源**（打包脚本从这里读版本） |
 | `cvtheme.py` | 556 | 5 套主题的 token、QSS、`add_refresher()` 跨模块主题传播 |
 | `cvui.py` | 350 | 通用小件：线型表、网格/刻度选项、`_ok_cancel`、预设色板、`GRID_CHOICES`/`TICK_CHOICES` |
@@ -1280,7 +1280,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 文件 | 作用 |
 |---|---|
-| `selftest_curveview.py` | **自测**，88 节 / **1474 条断言**，offscreen 跑（10012 行） |
+| `selftest_curveview.py` | **自测**，88 节 / **1474 条断言**，offscreen 跑（10024 行） |
 | `tools/read_version.py` / `tools/make_zip.py` | 发版辅助：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
 | `tools/export_strings.py` | 把 626 条词表导出成中英对照 CSV，供校对/翻译 |
 | `pyproject.toml` / `requirements.txt` / `requirements-dev.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测（CI lint 覆盖全部 23 个生产模块） |
