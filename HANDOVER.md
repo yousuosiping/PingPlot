@@ -2,7 +2,7 @@
 
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.14**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
-> 分支：**`main`**（已合并 `refactor/optimize`，当前 `ce52c5e`）；发布 tag：`v1.2.18`
+> 分支：**`main`**（已合并 `refactor/optimize`，当前 `f29246e`）；发布 tag：`v1.2.18`
 > 自测：**1478 条 PASS / 88 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` 2804 行 + 25 个 `cv*.py` 模块（合计 22330 行，不含自测 10074 行）
 > 最后更新：**2026-11-28**
