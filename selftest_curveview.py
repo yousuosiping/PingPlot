@@ -9723,6 +9723,21 @@ _win126._hint.setText("")
 QTest.qWait(30)
 check("提示清空后自动隐藏（不占地方）", not _h126t.isVisible(), "")
 
+# 1.4.11：切主题/切语言不再浮提示（菜单勾选与整窗换色已经是反馈）
+_win126.set_theme("dark")
+QTest.qWait(40)
+check("切主题不再弹提示",
+      _win126._hint.text() == "" and not _win126._hint.isVisible(),
+      repr(_win126._hint.text()))
+_win126.set_theme("light")
+_win126.set_language("en")
+QTest.qWait(40)
+check("切语言不再弹提示",
+      _win126._hint.text() == "" and not _win126._hint.isVisible(),
+      repr(_win126._hint.text()))
+_win126.set_language("zh")
+QTest.qWait(40)
+
 _win126.close()
 _win126.deleteLater()
 app.processEvents()

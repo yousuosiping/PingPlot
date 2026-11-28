@@ -782,9 +782,8 @@ _RAW.update({
 _RAW.update({
     # ===== P3-3：语言 / 关于 / A-B 面板 / 绘图区 =====
     "lang.zh": ("中文", "Chinese"), "lang.en": ("English", "English"),
-    "status.lang.zh": ("界面语言：中文", "Interface language: Chinese"),
-    "status.lang.en": ("Interface language: English", "Interface language: English"),
-    "hint.theme": ("界面主题：{name}", "Theme: {name}"),
+    # status.lang.zh/en 与 hint.theme 已删：切主题/切语言不再弹提示——菜单勾选
+    # 与整窗换色本身就是反馈，右下角只留给需要解释的操作结果。
     "ab.title": ("A-B 区间统计", "A-B interval statistics"),
     "btn.truth": ("设置参考值", "Set reference"),
     "tip.truth.button": ("为每条曲线分别设定 RMSE（均方根误差）的参考值：\n"

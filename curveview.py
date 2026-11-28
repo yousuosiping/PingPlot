@@ -1375,11 +1375,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         act = self._theme_acts.get(key)
         if act is not None:
             act.setChecked(True)
-        self._hint.setText(i18n.tr(
-            "hint.theme",
-            name=(i18n.tr(f"theme.{key}")
-                  if i18n.tr(f"theme.{key}") != f"theme.{key}"
-                  else cvtheme.theme_label(key))))
+        # 不再浮一条"已切换到 XX 主题"：菜单里的勾选、以及整窗颜色当场变了，
+        # 本身就是反馈；右下角那块位置只留给真正会出错、需要解释的操作。
 
     def set_language(self, lang: str) -> None:
         """切换界面语言：即时生效（重译当前窗口），写进偏好下次沿用。
@@ -1412,10 +1409,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             if act is not None:
                 act.setText(i18n.tr(label_key))
                 act.setChecked(key == i18n.LANG)
-        # 标题栏与状态栏提示
+        # 标题栏跟着换；不浮"界面语言已切换"这类提示——菜单里的勾选和
+        # 满窗文案的变化已经说明一切，右下角只留给需要解释的操作结果。
         self.setWindowTitle(APP_TITLE)
-        self._hint.setText(i18n.tr("status.lang.zh" if i18n.LANG == "zh"
-                                   else "status.lang.en"))
         # 底部 A-B 面板的顶部提示是动态 setText（没绑 key），retranslate_keys
         # 刷不到；用缓存的统计行重算一遍，参考值计数也一起重译。
         self._retranslate_ab_panel()
