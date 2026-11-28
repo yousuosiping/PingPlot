@@ -419,9 +419,10 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabl
 }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
 /* 绘图区头部的"行/列"微调框：只有一位数，通用规则的 7px 内边距会把数字挤到
-   一根线，这里收到 4px。系统微调按钮压成 0 宽——Fusion 的按钮自带方形 bevel，
-   套在圆角框里会把右边削成直角；三角由 _TinySpin 自己画在输入区右端。 */
-QSpinBox#layoutSpin {{ padding: 1px 4px; }}
+   一根线，这里收到 4px；底部 12px 留给左右箭头（数字占上半，鼠标移到底部
+   就不会变成文字光标）。系统微调按钮压成 0 宽——Fusion 的按钮自带方形
+   bevel，套在圆角框里会把右边削成直角；箭头由 _TinySpin 自己画在底部。 */
+QSpinBox#layoutSpin {{ padding: 1px 4px 12px 4px; }}
 QSpinBox#layoutSpin::up-button, QSpinBox#layoutSpin::down-button {{
     width: 0px; border: none; background: transparent;
 }}
@@ -527,14 +528,8 @@ QToolButton#arrowBtn:hover {{
 }}
 QToolButton#arrowBtn:pressed {{ background: {c['PRESS_BG']}; border-radius: 4px; }}
 QToolButton#arrowBtn:disabled {{ color: {c['FG_FAINT']}; }}
-QToolButton#chipBtn {{
-    border: none; border-radius: 5px; padding: 0 7px;
-    color: {c['FG']}; background: transparent;
-}}
-QToolButton#chipBtn:hover {{ background: {c['HOVER_BG']}; }}
-QToolButton#chipBtn:checked {{ background: {c['SEL_BG']}; color: {c['SEL_FG']}; }}
 QToolButton#chipMuted {{
-    border: none; border-radius: 5px; padding: 0 6px;
+    border: none; border-radius: 5px; padding: 0 2px;
     color: {c['FG']}; background: transparent;
 }}
 QToolButton#chipMuted:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}

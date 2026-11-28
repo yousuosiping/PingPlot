@@ -20,7 +20,8 @@ from PySide6.QtCore import (QEvent, QMimeData, QPoint, QPointF, QRectF,
                               QSize, QTimer, Qt, Signal)
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDrag, QFont,
                               QFontMetrics, QPainter, QPen, QPolygonF)
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox,
+                               QDialog, QFrame,
                                QGridLayout, QHBoxLayout, QInputDialog,
                                QLineEdit, QMenu, QMessageBox, QPushButton,
                                QSizePolicy, QSpinBox, QStackedWidget,
@@ -173,6 +174,12 @@ def _spectrum_compute(x, y, opt: SpectrumOptions):
 # 抽点步长小于它就不抽：几千个点本来就画得动，抽了只会在相邻点之间换序、
 # 白改像素（画面上看不出收益，截图对比却会差几个像素）。
 _MIN_DRAW_STRIDE = 4
+
+# 右侧竖工具条里一个按钮的宽度：图标 14/16px 加上悬停底色的呼吸位。
+# 曾经是 80px（跟横排时的文字按钮一样宽），竖排后每个按钮两边各空 30 多像素，
+# 整条栏看着"虚胖"，绘图区横向也白让出一条；收到 38 之后图标与 ▾ 挨在一起，
+# 看上去才是一条工具条而不是一列空框。
+TOOL_W = 38
 
 
 def _thin_line(x: np.ndarray, y: np.ndarray, ds: int) -> tuple[np.ndarray, np.ndarray]:
@@ -2268,52 +2275,38 @@ class SubPlot(QFrame):
 
 
 class _SpinText(QLineEdit):
-    """微调框内部的输入区：文字照旧，右侧两个小三角叠画在它上面。
+    """微调框里的数字输入区。
 
-    三角只能画在这里——QLineEdit 铺满整个控件，画在 QSpinBox 上会被它盖住。
+    它只占控件上半（底部内边距是给箭头留的），数字照旧由它自己画、可以双击
+    键入；下半个箭头条不属于它，所以鼠标移上去时不会再变成文字光标。
     """
-
-    def paintEvent(self, ev) -> None:           # noqa: N802
-        super().paintEvent(ev)
-        tok = cvtheme.current_tokens()
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(tok["FG_MUTED"]))
-        cx = self.width() - 9.0
-        h = float(self.height())
-        # sgn=-1 是上三角（顶点在上），+1 是下三角
-        for cy, sgn in ((h * 0.29, -1.0), (h * 0.71, 1.0)):
-            p.drawPolygon(QPolygonF([
-                QPointF(cx - 2.4, cy - sgn * 1.1),
-                QPointF(cx + 2.4, cy - sgn * 1.1),
-                QPointF(cx, cy + sgn * 1.7),
-            ]))
 
 
 class _TinySpin(_OneStepSpinBox):
-    """窄框微调（工具条里的行数/列数）。
+    """窄框微调（工具条里的行数/列数）：数字在上，左右箭头在下面一行。
 
     QSS 给 QSpinBox 画了圆角边框，可 Fusion 的微调按钮仍按方形 bevel 画，
-    会越过框边、把右圆角削成直角——框收到 46px 宽时这个毛病特别扎眼。
-    所以按钮宽度在样式表里压成 0（系统三角不画了，但也不再把边框切开），
-    两个小三角自己画在输入区右端；点击、滚轮、上下键照旧，按住仍只走一格
-    （按住不重复由 _OneStepSpinBox 管）。数字双击可以直接键入。
+    会越过框边、把右圆角削成直角——所以系统按钮在样式表里压成 0 宽，箭头
+    自己画。竖排工具条只有 38px 宽，上下两个三角挤在数字右侧会把数字压成
+    一条缝；改成底部一行"◀ ▶"之后，数字有整幅宽度，箭头也更好点。只有
+    一位数，点左半减一格、右半加一格，鼠标在箭头条上是普通箭头。
     """
 
-    _BTN_W = 16        # 右侧留给三角形的一条
+    _ARROW_H = 12       # 底部留给箭头的高度
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setLineEdit(_SpinText(self))
-        # 点右边那条时事件先落到内部输入框，得把它接回来
+        # 数字区被点中时事件先落到内部输入框，得把它接回来
         self.lineEdit().installEventFilter(self)
+        # 底部箭头条不属于输入框，鼠标移上去要保持普通箭头（输入框自己仍是 I 形）
+        self.setCursor(Qt.ArrowCursor)
 
     def _hit_step(self, pos: QPoint) -> int:
-        """落在右侧按钮条上返回 ±1（上半加、下半减），否则 0。"""
-        if pos.x() < self.width() - self._BTN_W:
+        """底部箭头条：左半 −1、右半 +1；其余位置返回 0（交给输入框定位光标）。"""
+        if pos.y() < self.height() - self._ARROW_H:
             return 0
-        return 1 if pos.y() < self.height() / 2 else -1
+        return -1 if pos.x() < self.width() / 2 else 1
 
     def mousePressEvent(self, ev) -> None:      # noqa: N802
         if ev.button() == Qt.LeftButton:
@@ -2332,6 +2325,79 @@ class _TinySpin(_OneStepSpinBox):
                     self.stepBy(step)
                     return True
         return super().eventFilter(obj, ev)
+
+    def paintEvent(self, ev) -> None:           # noqa: N802
+        super().paintEvent(ev)
+        tok = cvtheme.current_tokens()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(tok["FG_MUTED"]))
+        w, h = float(self.width()), float(self.height())
+        cy = h - self._ARROW_H / 2.0 - 1.0
+        lx, rx = w * 0.28, w * 0.72
+        p.drawPolygon(QPolygonF([          # ◀ 尖朝左
+            QPointF(lx - 3.4, cy), QPointF(lx + 1.8, cy - 3.0),
+            QPointF(lx + 1.8, cy + 3.0)]))
+        p.drawPolygon(QPolygonF([          # ▶ 尖朝右
+            QPointF(rx + 3.4, cy), QPointF(rx - 1.8, cy - 3.0),
+            QPointF(rx - 1.8, cy + 3.0)]))
+
+
+class _VertChip(QAbstractButton):
+    """竖排文字的小开关（A-B）。
+
+    工具条整体竖排，横着写 "A-B" 会在一列小图标里显得横插一杠，还比图标宽；
+    转 90° 之后宽度只等于一个字高，跟绘图区名字条一个调子。QSS 画不了旋转
+    文字，所以底和字都自己画（点亮时用主题强调色），文本仍放在 text() 里。
+    """
+
+    _W = 26          # 一条竖签的宽度（与绘图区名字条同宽）
+    _H = 30          # "A-B" 三个字符转过来要的长度
+
+    def __init__(self, text: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setText(text)
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setFixedSize(self._W, self._H)
+        self._hover = False
+
+    def sizeHint(self) -> QSize:                  # noqa: N802
+        return QSize(self._W, self._H)
+
+    def enterEvent(self, ev) -> None:             # noqa: N802
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, ev) -> None:             # noqa: N802
+        self._hover = False
+        self.update()
+
+    def paintEvent(self, ev) -> None:             # noqa: N802
+        tok = cvtheme.current_tokens()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if self.isChecked():
+            bg, fg = QColor(tok["SEL_BG"]), QColor(tok["SEL_FG"])
+        elif self._hover:
+            bg, fg = QColor(tok["HOVER_BG"]), QColor(tok["FG"])
+        else:
+            bg, fg = QColor(Qt.transparent), QColor(tok["FG"])
+        p.setPen(Qt.NoPen)
+        p.setBrush(bg)
+        p.drawRoundedRect(r, 5, 5)
+        p.setPen(fg)
+        font = QFont(self.font())
+        font.setPixelSize(12)
+        p.setFont(font)
+        p.translate(self.width() / 2.0, self.height() / 2.0)
+        p.rotate(-90)                      # 自下而上，跟绘图区名字条一致
+        p.drawText(QRectF(-self.height() / 2.0, -self.width() / 2.0,
+                          float(self.height()), float(self.width())),
+                   int(Qt.AlignCenter), self.text())
 
 
 class _VertCombo(QComboBox):
@@ -2520,7 +2586,7 @@ class PlotArea(QWidget):
         # 时只是几个字，竖排后每个都要撑满一列宽度，全换成图标＋悬停说明
         # （弹出的菜单本身照旧，功能一点没少）。绘图区名字则改成竖排窄条。
         h = QVBoxLayout(bar)
-        h.setContentsMargins(4, 6, 4, 6)
+        h.setContentsMargins(3, 6, 3, 6)
         h.setSpacing(4)
         bar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
@@ -2542,7 +2608,7 @@ class PlotArea(QWidget):
             b.setIcon(_glyph_icon(kind, 14, FG))
             b.setIconSize(QSize(14, 14))
             b.setProperty("glyphKind", kind)     # 切主题时按新前景色重画
-            b.setFixedSize(80, 22)
+            b.setFixedSize(TOOL_W, 22)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
             b.setObjectName("chipMuted")
@@ -2561,10 +2627,10 @@ class PlotArea(QWidget):
 
         # 四个导航键各占一行：并排成一格的话，80px 要挤两个箭头，
         # 点起来容易点错；竖排后每个都是整列宽，好按也整齐。
-        self.btn_prev_area = nav("‹", "area.prev", 80, 14)
-        self.btn_next_area = nav("›", "area.next", 80, 14)
-        self.btn_add_area = nav("+", "area.add", 80, 16)
-        self.btn_close_area = nav("×", "area.close", 80, 15)
+        self.btn_prev_area = nav("‹", "area.prev", TOOL_W, 14)
+        self.btn_next_area = nav("›", "area.next", TOOL_W, 14)
+        self.btn_add_area = nav("+", "area.add", TOOL_W, 16)
+        self.btn_close_area = nav("×", "area.close", TOOL_W, 15)
         for _b in (self.btn_prev_area, self.btn_next_area,
                    self.btn_add_area, self.btn_close_area):
             h.addWidget(_b, 0, Qt.AlignHCenter)
@@ -2576,7 +2642,7 @@ class PlotArea(QWidget):
             # 行列数只有 1 位数（1-8）：跟别的按钮一样占满整列 80px 时，数字孤零零
             # 吊在左边、右边空出一大片，看着像还没填。收到"一位数字 + 两个三角"
             # 刚够的宽度居中放，整列顿时轻一截，点按高度仍是 24px。
-            sp.setFixedSize(46, 24)
+            sp.setFixedSize(TOOL_W, 32)
             sp.setObjectName("layoutSpin")   # QSS 里单独收紧内边距
             sp.setAlignment(Qt.AlignCenter)
             i18n.set_text(sp, key, slot="tooltip")
@@ -2647,18 +2713,13 @@ class PlotArea(QWidget):
         self.btn_cursor = icon_menu_btn("cursor", "area.cursor_tip", _cmenu)
         h.addWidget(self.btn_cursor, 0, Qt.AlignHCenter)
 
-        # 游标只有 A-B 一档（单线 A 已取消）：点一下开启，再点一下关闭
-        self._ab_btns: dict[str, QToolButton] = {}
+        # 游标只有 A-B 一档（单线 A 已取消）：点一下开启，再点一下关闭。
+        # 文字转 90° 竖排后只占一个字高，跟列里其它竖排元素同一个调子。
+        self._ab_btns: dict[str, QAbstractButton] = {}
         for key, glyph in (("two", "A-B"),):
-            b = QToolButton()
-            b.setText(glyph)                 # A-B 是术语缩写，语言无关
-            b.setCheckable(True)
-            b.setAutoRaise(True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setFixedSize(80, 22)
+            b = _VertChip(glyph)
             i18n.set_text(b, "area.ab_tip", slot="tooltip")
             b.clicked.connect(lambda _c=False, k=key: self._toggle_ab_mode(k))
-            b.setObjectName("chipBtn")       # 开关态配色在 QSS 里，跟主题走
             self._ab_btns[key] = b
             h.addWidget(b, 0, Qt.AlignHCenter)
 
@@ -2728,7 +2789,7 @@ class PlotArea(QWidget):
         b.setProperty("glyphKind", kind)    # 切主题时按新前景色重画图标
         b.setIcon(_glyph_icon(kind, 16, FG))
         b.setIconSize(QSize(16, 16))
-        b.setFixedSize(80, 22)
+        b.setFixedSize(TOOL_W, 22)
         b.setCursor(Qt.PointingHandCursor)
         i18n.set_text(b, key, slot="tooltip")
         return b

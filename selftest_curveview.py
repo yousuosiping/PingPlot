@@ -3957,11 +3957,11 @@ try:
     app.processEvents()
     QTest.qWait(200)
     spin45 = a45.spin_rows
-    QTest.mousePress(spin45, Qt.LeftButton, Qt.NoModifier,
-                     QPoint(spin45.width() - 6, 6))
+    # 箭头自 1.4.9 起在数字下方一行：加号在右下，减号在左下
+    _pt45 = QPoint(spin45.width() - 8, spin45.height() - 5)
+    QTest.mousePress(spin45, Qt.LeftButton, Qt.NoModifier, _pt45)
     QTest.qWait(900)          # 按住不放：普通 QSpinBox 会自动重复跳好几格
-    QTest.mouseRelease(spin45, Qt.LeftButton, Qt.NoModifier,
-                       QPoint(spin45.width() - 6, 6))
+    QTest.mouseRelease(spin45, Qt.LeftButton, Qt.NoModifier, _pt45)
     app.processEvents()
     QTest.qWait(300)
     check("按住布局箭头只前进一格（不再跳 2）",
@@ -9604,7 +9604,7 @@ check("标记的说明文案不含飞机专用词",
 
 # —— 1.4.8：行/列微调框收窄成一位数的宽度，系统方角按钮不再切圆角 ——
 check("行/列微调框收窄（不再占满整列 80px）",
-      _a126.spin_rows.width() <= 50 and _a126.spin_rows.height() == 24,
+      _a126.spin_rows.width() <= 50,
       f"{_a126.spin_rows.width()}x{_a126.spin_rows.height()}")
 check("微调框换成自绘三角的窄框",
       isinstance(_a126.spin_rows, cvp._TinySpin)
@@ -9616,18 +9616,48 @@ check("系统微调按钮压成 0 宽（不再把圆角框削成直角）",
       _b126.replace("\n", " ")[:60])
 _sr126 = _a126.spin_rows
 _sr126.setValue(3)
-_w126 = _sr126.width()
-QTest.mouseClick(_sr126, Qt.LeftButton, Qt.NoModifier, QPoint(_w126 - 6, 4))
+_w126, _h126 = _sr126.width(), _sr126.height()
+# 1.4.9 起箭头在数字下方：右下加、左下减，数字区不误触
+QTest.mouseClick(_sr126, Qt.LeftButton, Qt.NoModifier,
+                 QPoint(_w126 - 8, _h126 - 4))
 _up126 = _sr126.value()
-QTest.mouseClick(_sr126, Qt.LeftButton, Qt.NoModifier,
-                 QPoint(_w126 - 6, _sr126.height() - 4))
+QTest.mouseClick(_sr126, Qt.LeftButton, Qt.NoModifier, QPoint(8, _h126 - 4))
 _dn126 = _sr126.value()
-QTest.mouseClick(_sr126, Qt.LeftButton, Qt.NoModifier,
-                 QPoint(_w126 // 2, _sr126.height() // 2))
-check("点右上半加一格、右下半减一格，点中间不误触",
+QTest.mouseClick(_sr126, Qt.LeftButton, Qt.NoModifier, QPoint(_w126 // 2, 6))
+check("点右下加一格、左下减一格，点数字不误触",
       _up126 == 4 and _dn126 == 3 and _sr126.value() == 3,
       f"{_up126}/{_dn126}/{_sr126.value()}")
+
+# —— 1.4.9：箭头改到数字下方（左右各一），输入区不再盖住箭头 ——
+_le126 = _sr126.lineEdit().geometry()
+check("箭头在数字下方（输入区只占上半，底部留出箭头条）",
+      _h126 >= 32 and _le126.bottom() <= _h126 - 10
+      and _sr126.cursor().shape() == Qt.ArrowCursor,
+      f"h={_h126} lineEdit.bottom={_le126.bottom()} "
+      f"cursor={_sr126.cursor().shape()}")
+check("A-B 改成竖排开关（宽约一个字高，比图标按钮窄）",
+      isinstance(_a126._ab_btns["two"], cvp._VertChip)
+      and _a126._ab_btns["two"].height() > _a126._ab_btns["two"].width()
+      and _a126._ab_btns["two"].text() == "A-B",
+      f"{type(_a126._ab_btns['two']).__name__} "
+      f"{_a126._ab_btns['two'].size()}")
 _sr126.setValue(1)
+
+# —— 1.4.9：整条工具条再收窄（88→44），按钮不再占满整列 ——
+check("工具条宽度减半（按钮 38 + 两侧 3px 边距）",
+      _a126.header.width() <= 48,
+      f"header.width={_a126.header.width()}")
+_w126 = {_n: getattr(_a126, _n).width() for _n in
+         ("btn_prev_area", "btn_next_area", "btn_add_area", "btn_close_area",
+          "btn_layout", "btn_cursor", "btn_bm", "btn_ev",
+          "btn_copy", "btn_clear", "btn_scale", "spin_rows", "spin_cols")}
+check("图标/导航/数字框统一收到 38px（不再沿用横排的 80px）",
+      all(_w == cvp.TOOL_W for _w in _w126.values())
+      and _a126._ab_btns["two"].width() < cvp.TOOL_W,
+      str(_w126))
+check("按钮宽于图标本身但不再虚胖（38 = 图标 16 + 三角 + 呼吸位）",
+      cvp.TOOL_W <= 40 and _a126.area_combo.width() < cvp.TOOL_W,
+      f"TOOL_W={cvp.TOOL_W} combo={_a126.area_combo.width()}")
 
 _win126.close()
 _win126.deleteLater()
