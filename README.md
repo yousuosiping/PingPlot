@@ -31,6 +31,11 @@ python curveview.py --csv a.csv --stats-out stats.csv --json
 
 # 带区间：两端写数字或完整日期时间
 python curveview.py --csv a.csv --ab "2026-07-01 10:00:00,2026-07-01 10:05:00" --stats-out ab.json --json
+
+# 工程文件：把布局/样式/A-B/标记/事件整套存下来，下次原样打开
+python curveview.py --csv a.csv --select 高度,温度 --save-project a.cvproj.json
+python curveview.py --project a.cvproj.json                  # 直接开窗看
+python curveview.py --project a.cvproj.json --export-png out.png --stats-out s.csv --json
 ```
 
 - `--json` 把摘要打到 stdout，例如
@@ -42,6 +47,21 @@ python curveview.py --csv a.csv --ab "2026-07-01 10:00:00,2026-07-01 10:05:00" -
 - 出图走的是界面里“导出图片”的同一套渲染，两条路看到的结果一致。
 - 统计列：文件、曲线、横轴类型、起点、终点、点数、跨度、最小、最大、平均、
   中位、标准差、有效值、峰峰值、过零次数、斜率、首值、末值、变化量。
+
+### 工程文件（`--project` / `--save-project`）
+
+`.cvproj.json` 是界面里「文件 → 保存工程」的同一个格式：记的是数据文件清单 +
+绘图区/子图布局 + 每条曲线的颜色线型 + X 轴与标题 + A/B 区间 + 书签标记 + 事件 +
+派生列，不含数据本身（数据仍从原文件读）。
+
+- `--project` 与 `--csv` 二选一：工程里已经记着数据文件清单，再给 `--csv` 说不清
+  用哪份，直接报错退出。
+- `--save-project` 可与 `--project` 合用，即“读入 → 命令行改 → 存回”；也可只配
+  `--csv` 把一次配置固化成工程。
+- 数据文件搬走了：`--relocate 目录` 让程序按文件名到新目录里找。无头模式不会弹
+  “选新目录”的对话框（没人值守的进程里那是死锁），而是把缺失的文件逐个列到
+  stderr 并提示用 `--relocate`。
+- 命令行给的 `--rows/--cols` 优先于工程里记的布局。
 
 ## 自测与 lint
 
@@ -250,6 +270,7 @@ python -m PyInstaller curveview.spec --noconfirm --clean
 - `cvmodel.py`：Annotation / PlotStyle 轻量模型
 - `cvstats.py`：曲线统计纯函数
 - `cvheadless.py`：无头导出（`--export-png` / `--stats-out`），不开窗、跑完即退
+- `cvproject.py`：工程文件（`.cvproj.json`）读写，命令行 `--project/--save-project` 也走这里
 - `cvstream.py`：文本解码/切行/流式解析
 - `cvlog.py`：日志与异常记录
 - `cvprocess.py`：滤波/平滑/重采样

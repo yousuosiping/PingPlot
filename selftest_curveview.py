@@ -9849,8 +9849,161 @@ check("统计 JSON 带机器可读字段（series/n/mean）",
 _win127.deleteLater()
 app.processEvents()
 
+# ------------------------------------------------- 128. 命令行工程文件（1.4.13）
+print("\n== 128. 命令行工程文件 ==")
+
+
+def _mk128():
+    """造一个装好数据、几何已落地的离屏窗口（工程存取要靠窗口状态）。"""
+    w = cv.MainWindow()
+    w.setAttribute(Qt.WA_DontShowOnScreen, True)
+    w.resize(1000, 700)
+    w.show()
+    for _ in range(6):
+        app.processEvents()
+    return w
+
+
+_win128 = _mk128()
+_g128 = cv.load_group(DATE, _win128._next_uid())
+_win128._groups = [_g128]
+_win128._retag_groups()
+_win128._assign_colors()
+for _a in _win128.areas():
+    _a.set_groups(_win128._groups)
+_win128.select_columns({"aaa", "bbb"})
+_a128 = _win128.area()
+_a128.set_ab_mode("two")
+_xs128 = _g128.xy(2, _g128.x_idx)[0]
+_a128.ab_a, _a128.ab_b = float(_xs128[50]), float(_xs128[200])
+_a128._sync_ab_all()
+for _ in range(4):
+    app.processEvents()
+_nvis128 = sum(len(sp.canvas.visible_keys())
+               for a in _win128.areas() for sp in a.subplots)
+
+_proj128 = "_t_cli_proj.json"
+_gone128 = "_t_cli_proj_gone.json"
+_projcopy128 = "_t_cli_proj_copy.json"
+for _p in (_proj128, _gone128, _projcopy128):
+    if os.path.exists(_p):
+        os.remove(_p)
+# 存/取工程都会顺手删掉"崩溃恢复"文件；自测不该动用户真实的那一份
+_real_rm128 = cvj.cvconfig.remove_recovery
+cvj.cvconfig.remove_recovery = lambda: None
+_saved128 = _win128.save_project(_proj128)
+_orig_files128 = list(cvj.project_files(_proj128))
+check("存工程：返回路径且文件落地",
+      bool(_saved128) and os.path.exists(_proj128), str(_saved128))
+check("project_files() 读出工程引用的数据文件",
+      [os.path.basename(p) for p in _orig_files128] == [os.path.basename(DATE)],
+      str(_orig_files128))
+check("project_files() 对非工程文件返回空表（不抛异常）",
+      cvj.project_files(DATE) == [])
+
+# —— 换一个空窗口把工程载回来：布局/曲线/A-B 都得跟着回来 ——
+_win128b = _mk128()
+_ok128 = cv._open_project(_win128b, argparse.Namespace(project=_proj128,
+                                                       relocate=None), True)
+check("_open_project 载入成功（无头，不弹框）", _ok128 is True)
+_vis128b = sum(len(sp.canvas.visible_keys())
+               for a in _win128b.areas() for sp in a.subplots)
+check("载入后可见曲线数与存盘前一致",
+      _vis128b == _nvis128 == 2, f"{_nvis128} → {_vis128b}")
+_a128b = _win128b.area()
+check("A-B 区间随工程还原",
+      _a128b.ab_on and _a128b.ab_mode == "two"
+      and abs(_a128b.ab_a - _a128.ab_a) < 1e-6
+      and abs(_a128b.ab_b - _a128.ab_b) < 1e-6,
+      f"{_a128b.ab_a},{_a128b.ab_b}")
+check("曲线颜色随工程还原（不是按新顺序重排的颜色）",
+      [s.color for g in _win128b._groups for s in g.series]
+      == [s.color for g in _win128._groups for s in g.series],
+      str([s.color for g in _win128b._groups for s in g.series]))
+
+# —— 数据文件搬走：不许弹"选新目录"的模态框，得把缺失的文件名说出来 ——
+_moved128 = tempfile.mkdtemp(prefix="cvproj_move_")
+with open(_proj128, encoding="utf-8") as _f:
+    _d128 = json.load(_f)
+_d128["files"] = [os.path.join(_moved128, "nope", os.path.basename(DATE))]
+with open(_gone128, "w", encoding="utf-8") as _f:
+    json.dump(_d128, _f, ensure_ascii=False)
+_err128 = io.StringIO()
+with contextlib.redirect_stderr(_err128):
+    _ok128c = cv._open_project(_win128b, argparse.Namespace(project=_gone128,
+                                                           relocate=None), True)
+_msg128 = _err128.getvalue()
+check("数据不在：返回 False、列出缺失文件、指向 --relocate",
+      _ok128c is False and os.path.basename(DATE) in _msg128
+      and "--relocate" in _msg128, _msg128.strip().splitlines()[0][:60])
+
+shutil.copy(DATE, os.path.join(_moved128, os.path.basename(DATE)))
+_ok128d = cv._open_project(_win128b, argparse.Namespace(project=_gone128,
+                                                       relocate=_moved128), True)
+check("--relocate 指到新目录后载入成功", _ok128d is True)
+check("重定位只改内存里的路径，不就地改写原工程文件",
+      cvj.project_files(_proj128) == _orig_files128,
+      str(cvj.project_files(_proj128)))
+
+_win128b.save_project(_projcopy128)
+with open(_projcopy128, encoding="utf-8") as _f:
+    _pc128 = json.load(_f)
+check("读入—改—存回：存回的工程指向重定位后的数据",
+      bool(_pc128["files"])
+      and os.path.dirname(_pc128["files"][0]) == os.path.dirname(
+          os.path.abspath(os.path.join(_moved128, os.path.basename(DATE)))),
+      str(_pc128["files"]))
+
+# —— 命令行行列数盖过工程里的布局 ——
+_win128b.area().set_layout(2, 2, confirm=False)
+for _ in range(3):
+    app.processEvents()
+cv._apply_grid(_win128b, 1, 2)
+for _ in range(3):
+    app.processEvents()
+check("命令行行列数盖过工程布局",
+      (_win128b.area().rows, _win128b.area().cols) == (1, 2),
+      f"{_win128b.area().rows}x{_win128b.area().cols}")
+
+# —— --project 与"怎么读数据"的选项互斥（这几条在建模窗口之前就拦下，不开窗）——
+def _main_codes128(argv_list):
+    """跑 main() 里 argparse 之后、建窗之前的那几步，返回 (退出码, stderr)。"""
+    buf = io.StringIO()
+    code = None
+    with contextlib.redirect_stderr(buf):
+        try:
+            cv.main(argv_list)
+        except SystemExit as e:
+            code = e.code
+    return code, buf.getvalue()
+
+
+_real_install128 = cv.cvlog.install
+cv.cvlog.install = lambda *a, **k: ""      # 别在自测里铺日志文件/excepthook
+try:
+    _code128, _msg128x = _main_codes128(["--project", _proj128, "--csv", DATE])
+    check("--project 与 --csv 同时给：退出码 2 并说明原因",
+          _code128 == 2 and "--project" in _msg128x and "--csv" in _msg128x,
+          f"code={_code128}")
+    _code128b, _msg128y = _main_codes128(["--project", _proj128, "--columns", "aaa"])
+    _code128c, _msg128z = _main_codes128(["--project", _proj128, "--x", "date"])
+    check("--project 不与 --columns / --x 合用（列选择与横轴由工程决定）",
+          _code128b == 2 and _code128c == 2
+          and "--columns" in _msg128y and "--x" in _msg128z,
+          f"{_code128b}/{_code128c}")
+finally:
+    cv.cvlog.install = _real_install128
+
+for _w128 in (_win128, _win128b):
+    _w128.close()
+    _w128.deleteLater()
+app.processEvents()
+shutil.rmtree(_moved128, ignore_errors=True)
+cvj.cvconfig.remove_recovery = _real_rm128
+
 # ---------------------------------------------------------------- 收尾
-for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127):
+for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127,
+          _proj128, _gone128, _projcopy128):
     if os.path.exists(p):
         os.remove(p)
 

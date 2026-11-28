@@ -893,6 +893,21 @@ _RAW.update({
     "arg.keep.help": ("保留全零/常量列", "Keep all-zero/constant columns"),
     "arg.list.help": ("列出 CSV 的列名后退出", "List CSV column names and exit"),
     "arg.workdir.help": ("启动时的工作目录", "Working directory at startup"),
+    # —— 工程文件（.cvproj.json）——
+    "arg.project.metavar": ("工程", "PROJECT"),
+    "arg.project.help": ("打开工程文件（.cvproj.json），布局/样式/AB/事件一并还原；"
+                         "与 --csv 二选一",
+                         "Open a project file (.cvproj.json) restoring layout, styles, "
+                         "A-B range and events; mutually exclusive with --csv"),
+    "arg.saveproj.metavar": ("工程", "PROJECT"),
+    "arg.saveproj.help": ("把当前数据与全部绘图设置存成工程文件"
+                          "（与 --project 合用即“读入—改—存回”）",
+                          "Save the current data and all plot settings to a project file "
+                          "(with --project: load, tweak, save back)"),
+    "arg.relocate.metavar": ("目录", "DIR"),
+    "arg.relocate.help": ("工程里的数据文件找不到时，到这个目录按文件名查找",
+                          "Directory to search by filename when the project's data files "
+                          "are missing"),
     "cli.list_needs_csv": ("--list-columns 需要同时给 --csv", "--list-columns requires --csv as well"),
     "cli.error": ("错误：{msg}", "Error: {msg}"),
     "cli.index_word": ("序号", "Number"),
@@ -906,6 +921,25 @@ _RAW.update({
     "cli.err_columns_none": ("错误：--columns 没有匹配到任何列", "Error: --columns matched no columns"),
     "cli.warn_select_none": ("警告：--select 没有匹配到任何列：{names}",
                              "Warning: --select matched no columns: {names}"),
+    # ----- CLI：工程文件（--project / --save-project / --relocate） -----
+    "cli.project_xor_csv": ("--project 与 --csv 不能同时给：工程文件里已经记着数据文件清单",
+                            "--project and --csv cannot be combined: the project already "
+                            "lists its data files"),
+    "cli.project_no_cols": ("--project 不与 --columns / --x 合用：工程里已经存着列选择与横轴，"
+                            "要改请在界面里改完重存一次",
+                            "--project cannot be combined with --columns / --x: the project "
+                            "already stores its column selection and X axis"),
+    "cli.proj_no_file": ("找不到工程文件：{path}", "No such project file: {path}"),
+    "cli.proj_data_missing": ("工程引用的 {n} 个数据文件不存在：",
+                              "{n} data file(s) referenced by the project are missing:"),
+    "cli.proj_relocate_hint": ("  用 --relocate 目录 指到这些文件现在所在的文件夹",
+                               "  Use --relocate DIR to point at the folder they live in now"),
+    "cli.proj_load_failed": ("工程载入失败：{path}（文件可能损坏或不是工程文件）",
+                             "Failed to load project: {path} (corrupt or not a project file)"),
+    "cli.proj_nothing_to_save": ("没有数据可存成工程（先给 --csv 或 --project）",
+                                 "Nothing to save (provide --csv or --project first)"),
+    "cli.proj_save_failed": ("工程存盘失败：{path}", "Failed to save project: {path}"),
+    "cli.saved_proj": ("已保存工程：{path}", "Project saved: {path}"),
     # ----- CLI：无头导出（--export-png / --stats-out） -----
     "arg.export.metavar": ("路径", "PATH"),
     "arg.export.help": ("无头导出绘图区图片后退出（扩展名定格式：png/jpg/webp/bmp/svg/pdf）",
@@ -922,8 +956,8 @@ _RAW.update({
                       "Print the result as JSON on stdout (for programs)"),
     "arg.theme.help": ("主题：light / dark（默认沿用上次设置）",
                        "Theme: light / dark (defaults to the last used)"),
-    "cli.headless_needs_csv": ("--export-png / --stats-out 需要同时给 --csv",
-                               "--export-png / --stats-out require --csv as well"),
+    "cli.headless_needs_data": ("--export-png / --stats-out 需要同时给 --csv 或 --project",
+                                "--export-png / --stats-out require --csv or --project"),
     "cli.bad_size": ("尺寸写法不对：{text}（应为 1600x900 这样的“宽x高”）",
                      "Bad size: {text} (expected WIDTHxHEIGHT such as 1600x900)"),
     "cli.size_too_small": ("尺寸太小：{w}x{h}（最小 {minw}x{minh}）",

@@ -335,7 +335,10 @@ def run(win, args) -> int:
                  for a in win.areas() for sp in a.subplots)
     out: dict = {"ok": True, "ab": list(ab) if ab else None,
                  "auto_selected": auto, "curves": curves,
-                 "images": [], "stats_file": None, "series": 0}
+                 "images": [], "stats_file": None, "series": 0,
+                 # --save-project 在主流程里已经存好了（存盘要在关窗之前），
+                 # 这里只是把路径带进摘要，免得脚本再自己拼一遍
+                 "project": getattr(args, "saved_project", None)}
     try:
         if getattr(args, "export_png", None):
             p = export_image(win, args.export_png, size)

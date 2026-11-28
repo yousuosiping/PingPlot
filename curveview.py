@@ -179,7 +179,7 @@ from cvexport import (  # noqa: F401
 # mixin 的兄弟——self 语义不变，win.remove_group() 等调用点不用改。
 from cvtree import TreeControllerMixin
 # 第十刀：工程存取（.cvproj 序列化/反序列化 + 派生列重建）下沉 cvproject。
-from cvproject import ProjectStoreMixin
+from cvproject import ProjectStoreMixin, project_files
 
 # 主题 token 逐个绑成本模块的全局名：绘制代码直接写 PLOT_BG / DIM_LINE。
 # 切主题时 apply_theme() 用 globals().update() 覆盖这些名字，**之后新建**的图元
@@ -2490,6 +2490,62 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 # ------------------------------------------------------------------ 入口
 
 
+def _say(text: str) -> None:
+    """往 stdout 写一行；pythonw / 绿色版没有 stdout 时静默跳过。
+
+    ``print`` 在 ``sys.stdout is None`` 时会抛 AttributeError——GUI 模式下
+    （--save-project）走的就是这条路径，不能因为"想打一行字"把进程打挂。
+    """
+    if sys.stdout is not None:
+        print(text)
+
+
+def _warn(text: str) -> None:
+    """往 stderr 写一行，同样容忍没有 stderr 的环境。"""
+    if sys.stderr is not None:
+        print(text, file=sys.stderr)
+
+
+def _apply_grid(win, rows: int, cols: int) -> None:
+    """命令行指定了行列数就铺成网格；1×1 是默认值，不碰。"""
+    if rows > 1 or cols > 1:
+        a = win.area()
+        if a is not None:
+            a.set_layout(rows, cols, confirm=False)
+
+
+def _open_project(win, args, headless: bool) -> bool:
+    """按命令行载入工程；失败时把原因写到 stderr（而不是只闪一下浮层）。
+
+    ``relocate_dir`` 的三种取值决定了数据搬走后怎么办：
+      * ``None``——弹"选新目录"的模态框（GUI 模式下用户就在跟前，这是正解）；
+      * 空串  ——不弹框也不自动找（无头模式跑在没人值守的地方，模态框会卡死）；
+      * 目录  ——用户用 ``--relocate`` 指定了数据现在在哪。
+    """
+    path = args.project
+    if not os.path.isfile(path):
+        _warn(i18n.tr("cli.error", msg=i18n.tr("cli.proj_no_file", path=path)))
+        return False
+    reloc = args.relocate or ("" if headless else None)
+    if win.load_project(path, relocate_dir=reloc):
+        return True
+    # 载入失败：把"哪几个数据文件不见了"摊开说。工程文件本身坏了（JSON 解不开）
+    # 时 project_files() 也读不出来，那就只能说"载入失败"。
+    gone = [p for p in project_files(path) if not os.path.exists(p)]
+    if gone:
+        _warn(i18n.tr("cli.error",
+                      msg=i18n.tr("cli.proj_data_missing", n=len(gone))))
+        for p in gone[:10]:
+            _warn(f"  {p}")
+        if len(gone) > 10:
+            _warn("  …")
+        _warn(i18n.tr("cli.proj_relocate_hint"))
+    else:
+        _warn(i18n.tr("cli.error",
+                      msg=i18n.tr("cli.proj_load_failed", path=path)))
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         cvlog.install()
@@ -2512,6 +2568,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep-constant", action="store_true", help=i18n.tr("arg.keep.help"))
     ap.add_argument("--list-columns", action="store_true", help=i18n.tr("arg.list.help"))
     ap.add_argument("--workdir", help=i18n.tr("arg.workdir.help"))
+    # —— 工程文件（.cvproj.json）：把布局/样式/AB/事件整套搬进搬出 ——
+    ap.add_argument("--project", metavar=i18n.tr("arg.project.metavar"),
+                    help=i18n.tr("arg.project.help"))
+    ap.add_argument("--save-project", dest="save_project",
+                    metavar=i18n.tr("arg.saveproj.metavar"),
+                    help=i18n.tr("arg.saveproj.help"))
+    ap.add_argument("--relocate", metavar=i18n.tr("arg.relocate.metavar"),
+                    help=i18n.tr("arg.relocate.help"))
     # —— 无头导出（不开窗口，跑完即退；给脚本与 AI 用）——
     ap.add_argument("--export-png", dest="export_png",
                     metavar=i18n.tr("arg.export.metavar"),
@@ -2534,9 +2598,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{i:3d}  {name}")
         return 0
 
+    # 工程里已经记着数据文件清单，再给 --csv 就说不清"用哪份"了。宁可报错，
+    # 也不要悄悄以其中一个为准——那种歧义最后表现为"图跟我预期的不一样"。
+    if args.project and args.csv:
+        ap.error(i18n.tr("cli.project_xor_csv"))
+    # --columns / --x 是"怎么读数据"的选项，工程里已经存着列选择与横轴。
+    # 合用会让两者互相打脸（被过滤掉的列还挂在工程的可见列表里），直接报错。
+    if args.project and (args.columns or args.x_col):
+        ap.error(i18n.tr("cli.project_no_cols"))
+
+    headless = bool(args.export_png or args.stats_out)
+
     # 无头导出在无显示的 Linux（服务器/CI）上跑：offscreen 插件必须先于
     # QApplication 设好。Windows 不设——离屏窗口 + 系统字体渲染更靠谱。
-    if (args.export_png or args.stats_out) and sys.platform.startswith("linux") \
+    if headless and sys.platform.startswith("linux") \
             and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -2552,15 +2627,16 @@ def main(argv: list[str] | None = None) -> int:
     app.setWindowIcon(_app_icon())
 
     win = MainWindow()
+    if headless:
+        # 工程里存着"上次最大化"时，载入会调 showMaximized()；先把离屏声明好，
+        # 免得无头跑的时候先闪一个窗出来再消失。
+        win.setAttribute(Qt.WA_DontShowOnScreen, True)
     if i18n.LANG != "zh":           # 英文偏好：主窗口骨架也即时重渲染
         i18n.retranslate_keys(win)
     if args.workdir:
         win.set_workdir(args.workdir)
 
-    if args.rows > 1 or args.cols > 1:
-        a = win.area()
-        if a is not None:
-            a.set_layout(args.rows, args.cols, confirm=False)
+    _apply_grid(win, args.rows, args.cols)
 
     if args.csv:
         try:
@@ -2616,22 +2692,48 @@ def main(argv: list[str] | None = None) -> int:
         win.set_workdir(os.path.dirname(os.path.abspath(args.csv[0])))
         win._select_file_in_tree(args.csv[0])
         win.setWindowTitle(os.path.basename(args.csv[0]))
-        if args.select:
-            names = {c.strip().lower() for c in args.select.split(",") if c.strip()}
-            if names and win.select_columns(names) == 0:
-                print(i18n.tr("cli.warn_select_none",
-                              names=", ".join(sorted(names))), file=sys.stderr)
+
+    # 工程文件：布局/样式/AB/区间/书签/事件/派生列整套还原，等价于界面里
+    # "打开工程"。放在 --csv 之后、无头分流之前，所以 --project 同样能配
+    # --export-png / --stats-out；GUI 模式则直接以这个工程的现场开窗。
+    if args.project:
+        if not _open_project(win, args, headless):
+            return 2
+        # 命令行显式给了行列数就盖过工程——用户刚在命令行说的事优先。
+        _apply_grid(win, args.rows, args.cols)
+
+    # --select 对两种数据来源都生效：工程带回了当时的勾选，这里可以再改。
+    if args.select:
+        names = {c.strip().lower() for c in args.select.split(",") if c.strip()}
+        if names and win.select_columns(names) == 0:
+            print(i18n.tr("cli.warn_select_none",
+                          names=", ".join(sorted(names))), file=sys.stderr)
 
     # 数据载入会重建文件树/底栏表/工具条等控件；这些控件创建时已按当前语言
     # tr，稳妥起见再按 key 重渲染一次（有界、幂等）。
     if i18n.LANG != "zh":
         i18n.retranslate_keys(win)
 
+    # 存工程：先存再决定出图还是开窗，"读入→改→存回"一条命令行就能闭环。
+    if args.save_project:
+        if not win._groups:
+            _warn(i18n.tr("cli.error", msg=i18n.tr("cli.proj_nothing_to_save")))
+            return 2
+        saved = win.save_project(args.save_project)
+        if not saved:
+            _warn(i18n.tr("cli.error",
+                          msg=i18n.tr("cli.proj_save_failed",
+                                      path=args.save_project)))
+            return 2
+        args.saved_project = saved      # 让无头摘要的 --json 里也能读到
+        if headless:
+            _say(i18n.tr("cli.saved_proj", path=saved))
+
     # 无头导出：出图/出统计后立刻退出，不进事件循环。放在数据与选列都装好
     # 之后，所以 --x/--columns/--select/--rows 这些参数同样对无头模式生效。
-    if args.export_png or args.stats_out:
-        if not args.csv:
-            ap.error(i18n.tr("cli.headless_needs_csv"))
+    if headless:
+        if not args.csv and not args.project:
+            ap.error(i18n.tr("cli.headless_needs_data"))
         import cvheadless
         return cvheadless.run(win, args)
 

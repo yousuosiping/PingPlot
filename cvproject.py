@@ -35,6 +35,23 @@ if TYPE_CHECKING:      # 只在类型注解里出现，运行时不导入，避�
     from cvplot import PlotArea
 
 
+def project_files(path: str) -> list[str]:
+    """只读工程里记录的数据文件清单（不载入、不弹框、不改任何状态）。
+
+    给命令行报错用：``load_project()`` 只回一个 False，命令行那边分不清是
+    "工程文件本身坏了"还是"工程好着、但它引用的数据搬走了"。后者要能列出
+    具体是哪几个文件，否则用户只知道"载入失败"，无从下手。
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    return [str(p) for p in (data.get("files") or []) if p]
+
+
 class ProjectStoreMixin:
     """工程存取相关方法（由 MainWindow 继承，self 就是主窗口）。"""
 

@@ -1,11 +1,11 @@
 # PingPlot 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**PingPlot 1.2.18**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
+> 当前版本：**PingPlot 1.4.13**（**未打包**，产物仍是上次打包的那一版，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `64493ae`）；发布 tag：`v1.2.18`
-> 自测：**999 条 PASS / 71 节**（`QT_QPA_PLATFORM=offscreen`；旧 i18n 专题测试随旧机制删除）
-> 模块：`curveview.py` 2267 行 + 22 个 `cv*.py` 模块（合计 23105 行，含自测 6257）
-> 最后更新：**2026-11-19**
+> 自测：**1474 条 PASS**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 模块：`curveview.py` 2739 行 + 25 个 `cv*.py` 模块（合计 22250 行，不含自测 10012 行）
+> 最后更新：**2026-11-28**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
 
@@ -979,15 +979,15 @@ commit 数仍 77，tip 的 tree hash 前后一致（`a39ca5d`）——**内容�
 
 | 刀 | 模块 | 行数 | 内容 |
 |---|---|---|---|
-| 1 | `cvformat.py` | 136 | 纯格式化：数值/时间/计数显示、最近点索引。无 Qt |
-| 2 | `cvdata.py` | 444 | 解码/分隔符/表头探测/脏数据清洗/列裁剪。无 Qt |
-| 3 | `cvexpr.py` | 117 | 受限 AST 表达式求值（不执行任意代码） |
-| 4 | `cvmodel.py` | 738 | `Series`/`Group`/横轴解析/时间换算/AB 列/标记常量/建组与流式读取 |
+| 1 | `cvformat.py` | 127 | 纯格式化：数值/时间/计数显示、最近点索引。无 Qt |
+| 2 | `cvdata.py` | 445 | 解码/分隔符/表头探测/脏数据清洗/列裁剪。无 Qt |
+| 3 | `cvexpr.py` | 121 | 受限 AST 表达式求值（不执行任意代码） |
+| 4 | `cvmodel.py` | 830 | `Series`/`Group`/横轴解析/时间换算/AB 列/标记常量/建组与流式读取 |
 | 5 | `cvui.py` + `cvdialogs.py` | 337 + 2706 | 通用小件（线型表/网格选项/确定取消/预设色板）+ **21 个对话框** |
-| 6 | `cvcanvas.py` | 2752 | `PlotCanvas` 及卫星类（各 AxisItem/FrameItem/RubberViewBox/图例样例） |
-| 7 | `cvplot.py` | 3435 | `SubPlot`/`PlotArea`/`Curve3DView`/拖拽柄/频谱/子图 MIME |
-| 8 | `cvexport.py` | 697 | `ExportMixin`（21 方法）：统计报告/A-B 统计/CSV/图片/剪贴板 |
-| 9 | `cvtree.py` | 411 | `TreeControllerMixin`（21 方法）：组增删/配色/树重建/右键菜单 |
+| 6 | `cvcanvas.py` | 3936 | `PlotCanvas` 及卫星类（各 AxisItem/FrameItem/RubberViewBox/图例样例） |
+| 7 | `cvplot.py` | 4886 | `SubPlot`/`PlotArea`/`Curve3DView`/拖拽柄/频谱/子图 MIME |
+| 8 | `cvexport.py` | 773 | `ExportMixin`（21 方法）：统计报告/A-B 统计/CSV/图片/剪贴板 |
+| 9 | `cvtree.py` | 408 | `TreeControllerMixin`（21 方法）：组增删/配色/树重建/右键菜单 |
 | 10 | `cvproject.py` | 485 | `ProjectStoreMixin`（15 方法）：`.cvproj` 存取 |
 | 11 | `cv3dmath.py` | 110 | 3D 纯数学：投影/棱角/刻度/锚点/重叠判定（不碰 Qt，可直接断言） |
 
@@ -1168,6 +1168,7 @@ python curveview.py --csv demo_flight.csv --select Alt,AirSpeed --rows 2 --cols 
 
 CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--select`、
 `--rows`、`--cols`、`--keep-constant`、`--list-columns`、`--workdir`；
+工程文件另有 `--project`、`--save-project`、`--relocate`（见下节）；
 无头导出另有 `--export-png`、`--stats-out`、`--size`、`--ab`、`--json`、`--theme`。
 `run_curveview.bat` 是双击启动器（支持把 CSV 拖上去）。
 
@@ -1195,61 +1196,91 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 一条曲线都没勾时 `_ensure_visible()` 自动全选数值列，避免"看上去成功、其实是
 空图空表"。
 
+### 工程文件进出（`--project` / `--save-project` / `--relocate`，1.4.13）
+
+`cvproject.save_project()` / `load_project()` 本来就带可选 `path`，1.4.13 只是把
+它们接到命令行上（`curveview._open_project()`），并补了三条只有命令才会遇到的
+分支：
+
+1. **`--project` 与 `--csv` 互斥**：工程里已经记着数据文件清单，两份来源同时给
+   说不清以谁为准，`ap.error()` 直接退出码 2。
+2. **不许弹模态框**：`load_project()` 发现数据文件不在时会问"选新目录"
+   （`relocate_dir is None` 时）。无头模式传**空串**——既不弹框也不自动找；
+   给了 `--relocate DIR` 就按文件名到那个目录里找。原因：没人值守的进程里
+   一个模态框就是死锁。
+3. **失败要说清是哪几个文件**：`load_project()` 只回 `False`，`cvproject.
+   project_files(path)` 是只读的旁路（不改状态、不落地），把工程里的 `files`
+   摊出来，逐条打到 stderr 后面再提示 `--relocate`。
+
+另外两处顺序上的讲究：
+
+- `win.setAttribute(Qt.WA_DontShowOnScreen, True)` 提到**载入工程之前**：工程里
+  存着"上次最大化"时，`_apply_window_state()` 会调 `showMaximized()`，晚设一步
+  就会在无头跑的时候先闪一个窗。
+- `--rows/--cols` 在工程载入**之后**再应用一次（`_apply_grid()`）：工程里记的
+  布局是"上次的"，命令行这次说的才是"现在要的"。`set_layout()` 只收起多余
+  子图、不删，所以覆盖布局不会丢曲线。
+
+`--save-project` 在主流程里先存盘、再分流（出图/开窗），所以 `--project A
+--save-project B` 就是"读入—改—存回"。存回的路径也带进无头摘要的 `project`
+字段，脚本不用自己拼。注意存盘会 `cvconfig.remove_recovery()`（认为是用户主动
+保存），自测里把这一步打了桩，别动用户真实的恢复文件。
+
 ---
 
 ## 3. 文件清单
 
-> 行数是 2026-11-19 的实际值（`wc -l`）。架构重构后**一个类一个模块**，
+> 行数是 2026-11-28 的实际值（`wc -l`）。架构重构后**一个类一个模块**，
 > 找代码先按「类名/函数名」搜，不要按行号找。
 
 **入口与界面层**
 
 | 文件 | 行 | 作用 |
 |---|---|---|
-| `curveview.py` | 2315 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/装配、载入与选列、撤销、浮层提示）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
-| `cvapp.py` | 22 | `APP_NAME` / `APP_VERSION` / `APP_TITLE` 的**唯一来源**（打包脚本从这里读版本） |
-| `cvtheme.py` | 513 | 5 套主题的 token、QSS、`add_refresher()` 跨模块主题传播 |
-| `cvui.py` | 337 | 通用小件：线型表、网格/刻度选项、`_ok_cancel`、预设色板、`GRID_CHOICES`/`TICK_CHOICES` |
-| `cvdialogs.py` | 2706 | **21 个对话框**（更改曲线/样式/筛选/真值/频谱/导出/书签/时间点/列选择…） |
-| `cvcanvas.py` | 2752 | `PlotCanvas` 及卫星类（各 AxisItem、`FrameItem`、`RubberViewBox`、图例样例） |
-| `cvplot.py` | 3435 | `SubPlot` / `PlotArea` / `Curve3DView` / 子图拖拽柄 / 频谱生成 |
+| `curveview.py` | 2739 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/装配、载入与选列、撤销、浮层提示）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
+| `cvapp.py` | 177 | `APP_NAME` / `APP_VERSION` / `APP_TITLE` 的**唯一来源**（打包脚本从这里读版本） |
+| `cvtheme.py` | 556 | 5 套主题的 token、QSS、`add_refresher()` 跨模块主题传播 |
+| `cvui.py` | 350 | 通用小件：线型表、网格/刻度选项、`_ok_cancel`、预设色板、`GRID_CHOICES`/`TICK_CHOICES` |
+| `cvdialogs.py` | 3472 | **21 个对话框**（更改曲线/样式/筛选/真值/频谱/导出/书签/时间点/列选择…） |
+| `cvcanvas.py` | 3936 | `PlotCanvas` 及卫星类（各 AxisItem、`FrameItem`、`RubberViewBox`、图例样例） |
+| `cvplot.py` | 4886 | `SubPlot` / `PlotArea` / `Curve3DView` / 子图拖拽柄 / 频谱生成 |
 
 **MainWindow 的三个 mixin**（与 `cvplot` 同层，`self` 语义不变）
 
 | 文件 | 行 | 作用 |
 |---|---|---|
-| `cvexport.py` | 697 | `ExportMixin`（21 方法）：统计报告 / A-B 统计 / 数据 CSV / 图片与矢量 / 剪贴板 |
-| `cvtree.py` | 411 | `TreeControllerMixin`（21 方法）：组增删、配色、树重建、横轴选择、折叠、右键菜单 |
-| `cvproject.py` | 485 | `ProjectStoreMixin`（15 方法）：`.cvproj` 序列化与反序列化 |
-| `cvheadless.py` | 330 | 无头导出：`--export-png` / `--stats-out` 的参数解析、尺寸换算、布局推齐、CSV/JSON 写出 |
+| `cvexport.py` | 773 | `ExportMixin`（21 方法）：统计报告 / A-B 统计 / 数据 CSV / 图片与矢量 / 剪贴板 |
+| `cvtree.py` | 408 | `TreeControllerMixin`（21 方法）：组增删、配色、树重建、横轴选择、折叠、右键菜单 |
+| `cvproject.py` | 641 | `ProjectStoreMixin`（15 方法）：`.cvproj` 序列化与反序列化 + 模块级 `project_files()`（给命令行报"缺哪几个数据文件"） |
+| `cvheadless.py` | 368 | 无头导出：`--export-png` / `--stats-out` 的参数解析、尺寸换算、布局推齐、CSV/JSON 写出 |
 
 **数据层与纯函数**（除 `cvmodel` 外都无 Qt 依赖）
 
 | 文件 | 行 | 作用 |
 |---|---|---|
-| `cvmodel.py` | 738 | `Series` / `Group` / 横轴解析（`x_values`/`resolve_x`）/ 时间换算 / `AB_COLUMNS` / 标记常量 / 建组与流式读取 |
-| `cvformat.py` | 136 | 数值/时间/计数格式化、`_nearest_index` |
-| `cvdata.py` | 444 | 解码、分隔符判定、表头探测与清洗、脏数据、列裁剪 |
-| `cvexpr.py` | 117 | 受限 AST 表达式求值（不执行任意代码） |
+| `cvmodel.py` | 830 | `Series` / `Group` / 横轴解析（`x_values`/`resolve_x`）/ 时间换算 / `AB_COLUMNS` / 标记常量 / 建组与流式读取 |
+| `cvformat.py` | 127 | 数值/时间/计数格式化、`_nearest_index` |
+| `cvdata.py` | 445 | 解码、分隔符判定、表头探测与清洗、脏数据、列裁剪 |
+| `cvexpr.py` | 121 | 受限 AST 表达式求值（不执行任意代码） |
 | `cvstats.py` | 68 | 曲线统计纯函数（均值/中位数/标准差/RMS/峰峰值/斜率） |
-| `cvstream.py` | 94 | 文本解码/切行/分隔符识别、流式读取共用 |
+| `cvstream.py` | 90 | 文本解码/切行/分隔符识别、流式读取共用 |
 | `cvprocess.py` | 87 | 滤波 / 平滑 / 重采样 |
 | `cv3dmath.py` | 110 | 3D 纯数学：投影、棱角、刻度取值、文字锚点、框重叠判定 |
-| `cvxlsx.py` | 87 | 极简 .xlsx 写出（标准库，多工作表） |
-| `cvlog.py` / `cvconfig.py` | 29 / 44 | 运行日志与未捕获异常；配置目录统一读写 |
+| `cvxlsx.py` | 88 | 极简 .xlsx 写出（标准库，多工作表） |
+| `cvlog.py` / `cvconfig.py` | 68 / 44 | 运行日志与未捕获异常；配置目录统一读写 |
 
 **国际化**
 
 | 文件 | 行 | 作用 |
 |---|---|---|
-| `cvstrings.py` | 1055 | **词表**：626 条 key × (zh, en)，`problems()` 自检、`keys()`、`zh()` |
-| `cvi18n.py` | 219 | 旧机制（`t()` / `ZH2EN` 653 条 / show 扫树 / `_PROTECTED`）+ **新通道**（`tr` / `set_text` / `retranslate_keys` / `unbind`）。P4 时只删前者 |
+| `cvstrings.py` | 1209 | **词表**：724 条 key × (zh, en)，`problems()` 自检、`keys()`、`zh()` |
+| `cvi18n.py` | 225 | 旧机制（`t()` / `ZH2EN` 653 条 / show 扫树 / `_PROTECTED`）+ **新通道**（`tr` / `set_text` / `retranslate_keys` / `unbind`）。P4 时只删前者 |
 
 **自测与工具**
 
 | 文件 | 作用 |
 |---|---|
-| `selftest_curveview.py` | **自测**，71 节 / **999 条断言**，offscreen 跑（6257 行） |
+| `selftest_curveview.py` | **自测**，88 节 / **1474 条断言**，offscreen 跑（10012 行） |
 | `tools/read_version.py` / `tools/make_zip.py` | 发版辅助：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
 | `tools/export_strings.py` | 把 626 条词表导出成中英对照 CSV，供校对/翻译 |
 | `pyproject.toml` / `requirements.txt` / `requirements-dev.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测（CI lint 覆盖全部 23 个生产模块） |
