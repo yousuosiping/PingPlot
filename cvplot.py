@@ -22,9 +22,9 @@ from PySide6.QtGui import (QAction, QActionGroup, QColor, QDrag, QFont,
                               QFontMetrics, QPainter, QPen, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame,
                                QGridLayout, QHBoxLayout, QInputDialog,
-                               QMenu, QMessageBox, QPushButton, QSizePolicy,
-                               QSpinBox, QStackedWidget, QToolButton,
-                               QVBoxLayout, QWidget)
+                               QLineEdit, QMenu, QMessageBox, QPushButton,
+                               QSizePolicy, QSpinBox, QStackedWidget,
+                               QToolButton, QVBoxLayout, QWidget)
 
 import cvi18n as i18n
 import cv3dmath
@@ -2267,6 +2267,73 @@ class SubPlot(QFrame):
 # ------------------------------------------------------------------ 绘图区
 
 
+class _SpinText(QLineEdit):
+    """微调框内部的输入区：文字照旧，右侧两个小三角叠画在它上面。
+
+    三角只能画在这里——QLineEdit 铺满整个控件，画在 QSpinBox 上会被它盖住。
+    """
+
+    def paintEvent(self, ev) -> None:           # noqa: N802
+        super().paintEvent(ev)
+        tok = cvtheme.current_tokens()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(tok["FG_MUTED"]))
+        cx = self.width() - 9.0
+        h = float(self.height())
+        # sgn=-1 是上三角（顶点在上），+1 是下三角
+        for cy, sgn in ((h * 0.29, -1.0), (h * 0.71, 1.0)):
+            p.drawPolygon(QPolygonF([
+                QPointF(cx - 2.4, cy - sgn * 1.1),
+                QPointF(cx + 2.4, cy - sgn * 1.1),
+                QPointF(cx, cy + sgn * 1.7),
+            ]))
+
+
+class _TinySpin(_OneStepSpinBox):
+    """窄框微调（工具条里的行数/列数）。
+
+    QSS 给 QSpinBox 画了圆角边框，可 Fusion 的微调按钮仍按方形 bevel 画，
+    会越过框边、把右圆角削成直角——框收到 46px 宽时这个毛病特别扎眼。
+    所以按钮宽度在样式表里压成 0（系统三角不画了，但也不再把边框切开），
+    两个小三角自己画在输入区右端；点击、滚轮、上下键照旧，按住仍只走一格
+    （按住不重复由 _OneStepSpinBox 管）。数字双击可以直接键入。
+    """
+
+    _BTN_W = 16        # 右侧留给三角形的一条
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setLineEdit(_SpinText(self))
+        # 点右边那条时事件先落到内部输入框，得把它接回来
+        self.lineEdit().installEventFilter(self)
+
+    def _hit_step(self, pos: QPoint) -> int:
+        """落在右侧按钮条上返回 ±1（上半加、下半减），否则 0。"""
+        if pos.x() < self.width() - self._BTN_W:
+            return 0
+        return 1 if pos.y() < self.height() / 2 else -1
+
+    def mousePressEvent(self, ev) -> None:      # noqa: N802
+        if ev.button() == Qt.LeftButton:
+            step = self._hit_step(ev.position().toPoint())
+            if step:
+                self.stepBy(step)
+                return
+        super().mousePressEvent(ev)
+
+    def eventFilter(self, obj, ev) -> bool:     # noqa: N802
+        if obj is self.lineEdit() and ev.type() == QEvent.MouseButtonPress:
+            if ev.button() == Qt.LeftButton:
+                step = self._hit_step(
+                    self.mapFromGlobal(ev.globalPosition().toPoint()))
+                if step:
+                    self.stepBy(step)
+                    return True
+        return super().eventFilter(obj, ev)
+
+
 class _VertCombo(QComboBox):
     """绘图区名字竖排（旋转 90°）的窄下拉。
 
@@ -2503,10 +2570,15 @@ class PlotArea(QWidget):
             h.addWidget(_b, 0, Qt.AlignHCenter)
 
         def layout_spin(value: int, limit: int, key: str) -> QSpinBox:
-            sp = _OneStepSpinBox()
+            sp = _TinySpin()
             sp.setRange(1, limit)
             sp.setValue(value)
-            sp.setFixedSize(80, 24)
+            # 行列数只有 1 位数（1-8）：跟别的按钮一样占满整列 80px 时，数字孤零零
+            # 吊在左边、右边空出一大片，看着像还没填。收到"一位数字 + 两个三角"
+            # 刚够的宽度居中放，整列顿时轻一截，点按高度仍是 24px。
+            sp.setFixedSize(46, 24)
+            sp.setObjectName("layoutSpin")   # QSS 里单独收紧内边距
+            sp.setAlignment(Qt.AlignCenter)
             i18n.set_text(sp, key, slot="tooltip")
             sp.setKeyboardTracking(False)
             sp.setAccelerated(False)

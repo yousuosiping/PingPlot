@@ -9601,6 +9601,34 @@ _tip126 = i18n.tr("area.ev_tip")
 check("标记的说明文案不含飞机专用词",
       not any(w in _tip126 for w in ("起飞", "着陆", "拉杆", "抬轮", "跑道")),
       _tip126)
+
+# —— 1.4.8：行/列微调框收窄成一位数的宽度，系统方角按钮不再切圆角 ——
+check("行/列微调框收窄（不再占满整列 80px）",
+      _a126.spin_rows.width() <= 50 and _a126.spin_rows.height() == 24,
+      f"{_a126.spin_rows.width()}x{_a126.spin_rows.height()}")
+check("微调框换成自绘三角的窄框",
+      isinstance(_a126.spin_rows, cvp._TinySpin)
+      and isinstance(_a126.spin_rows.lineEdit(), cvp._SpinText),
+      type(_a126.spin_rows).__name__)
+_b126 = cv.QSS.split("QSpinBox#layoutSpin::up-button")[1][:120]
+check("系统微调按钮压成 0 宽（不再把圆角框削成直角）",
+      "QSpinBox#layoutSpin::up-button" in cv.QSS and "width: 0px" in _b126,
+      _b126.replace("\n", " ")[:60])
+_sr126 = _a126.spin_rows
+_sr126.setValue(3)
+_w126 = _sr126.width()
+QTest.mouseClick(_sr126, Qt.LeftButton, Qt.NoModifier, QPoint(_w126 - 6, 4))
+_up126 = _sr126.value()
+QTest.mouseClick(_sr126, Qt.LeftButton, Qt.NoModifier,
+                 QPoint(_w126 - 6, _sr126.height() - 4))
+_dn126 = _sr126.value()
+QTest.mouseClick(_sr126, Qt.LeftButton, Qt.NoModifier,
+                 QPoint(_w126 // 2, _sr126.height() // 2))
+check("点右上半加一格、右下半减一格，点中间不误触",
+      _up126 == 4 and _dn126 == 3 and _sr126.value() == 3,
+      f"{_up126}/{_dn126}/{_sr126.value()}")
+_sr126.setValue(1)
+
 _win126.close()
 _win126.deleteLater()
 app.processEvents()

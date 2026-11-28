@@ -418,6 +418,13 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabl
     color: {c['FG_FAINT']}; background: {c['DISABLED_BG']}; border-color: {c['DISABLED_BORDER']};
 }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
+/* 绘图区头部的"行/列"微调框：只有一位数，通用规则的 7px 内边距会把数字挤到
+   一根线，这里收到 4px。系统微调按钮压成 0 宽——Fusion 的按钮自带方形 bevel，
+   套在圆角框里会把右边削成直角；三角由 _TinySpin 自己画在输入区右端。 */
+QSpinBox#layoutSpin {{ padding: 1px 4px; }}
+QSpinBox#layoutSpin::up-button, QSpinBox#layoutSpin::down-button {{
+    width: 0px; border: none; background: transparent;
+}}
 QComboBox QAbstractItemView {{
     border: 1px solid {c['BORDER']}; background: {c['PANEL_BG']};
     selection-background-color: {c['SEL_BG']}; selection-color: {c['FG']}; outline: none;
