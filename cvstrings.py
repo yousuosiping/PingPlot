@@ -900,10 +900,10 @@ _RAW.update({
                          "Open a project file (.cvproj.json) restoring layout, styles, "
                          "A-B range and events; mutually exclusive with --csv"),
     "arg.saveproj.metavar": ("工程", "PROJECT"),
-    "arg.saveproj.help": ("把当前数据与全部绘图设置存成工程文件"
-                          "（与 --project 合用即“读入—改—存回”）",
-                          "Save the current data and all plot settings to a project file "
-                          "(with --project: load, tweak, save back)"),
+    "arg.saveproj.help": ("把当前数据与全部绘图设置存成工程文件后退出（与 --project 合用"
+                          "即“读入—改—存回”）",
+                          "Save the current data and all plot settings to a project file and "
+                          "exit (with --project: load, tweak, save back)"),
     "arg.relocate.metavar": ("目录", "DIR"),
     "arg.relocate.help": ("工程里的数据文件找不到时，到这个目录按文件名查找",
                           "Directory to search by filename when the project's data files "

@@ -114,6 +114,9 @@ from PySide6.QtWidgets import QCheckBox, QWidgetAction  # noqa: F401
 
 import cvabout
 import cvtheme
+# 无头导出层：main() 里 --ab 要提前落到绘图区（存工程时得带上 A-B），
+# 所以这里就把它导进来，不再在分支里延迟 import。
+import cvheadless
 import cvmodel
 import cvcanvas as cvc
 from cvmodel import PlotStyle  # noqa: F401  自测按 cv.PlotStyle 建样式
@@ -2607,7 +2610,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.project and (args.columns or args.x_col):
         ap.error(i18n.tr("cli.project_no_cols"))
 
-    headless = bool(args.export_png or args.stats_out)
+    # 只要给了"产出文件"的参数就不开窗：--export-png / --stats-out /
+    # --save-project 都是"跑一趟拿结果"。只给 --project 才是"以这个现场开窗"。
+    headless = bool(args.export_png or args.stats_out or args.save_project)
 
     # 无头导出在无显示的 Linux（服务器/CI）上跑：offscreen 插件必须先于
     # QApplication 设好。Windows 不设——离屏窗口 + 系统字体渲染更靠谱。
@@ -2719,6 +2724,14 @@ def main(argv: list[str] | None = None) -> int:
         if not win._groups:
             _warn(i18n.tr("cli.error", msg=i18n.tr("cli.proj_nothing_to_save")))
             return 2
+        # A-B 也要进工程。平时由 cvheadless 在出图时套上，但存盘发生在它之前，
+        # 不在这里先套一次，存下来的工程就是"没有 A-B"的。
+        if args.ab:
+            try:
+                cvheadless.apply_cli_ab(win, args.ab)
+            except ValueError as exc:
+                _warn(i18n.tr("cli.error", msg=exc))
+                return 2
         saved = win.save_project(args.save_project)
         if not saved:
             _warn(i18n.tr("cli.error",
@@ -2726,15 +2739,13 @@ def main(argv: list[str] | None = None) -> int:
                                       path=args.save_project)))
             return 2
         args.saved_project = saved      # 让无头摘要的 --json 里也能读到
-        if headless:
-            _say(i18n.tr("cli.saved_proj", path=saved))
+        _say(i18n.tr("cli.saved_proj", path=saved))
 
     # 无头导出：出图/出统计后立刻退出，不进事件循环。放在数据与选列都装好
     # 之后，所以 --x/--columns/--select/--rows 这些参数同样对无头模式生效。
     if headless:
         if not args.csv and not args.project:
             ap.error(i18n.tr("cli.headless_needs_data"))
-        import cvheadless
         return cvheadless.run(win, args)
 
     win.show()

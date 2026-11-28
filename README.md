@@ -55,7 +55,10 @@ python curveview.py --project a.cvproj.json --export-png out.png --stats-out s.c
 派生列，不含数据本身（数据仍从原文件读）。
 
 - `--project` 与 `--csv` 二选一：工程里已经记着数据文件清单，再给 `--csv` 说不清
-  用哪份，直接报错退出。
+  用哪份，直接报错退出。同理 `--columns` / `--x` 也不与 `--project` 合用，列选择
+  与横轴由工程决定。
+- 给了任何一个“产出文件”的参数（`--export-png` / `--stats-out` / `--save-project`）
+  就是跑一趟拿结果，不开窗；只给 `--project` 才是“以这个现场开窗”。
 - `--save-project` 可与 `--project` 合用，即“读入 → 命令行改 → 存回”；也可只配
   `--csv` 把一次配置固化成工程。
 - 数据文件搬走了：`--relocate 目录` 让程序按文件名到新目录里找。无头模式不会弹

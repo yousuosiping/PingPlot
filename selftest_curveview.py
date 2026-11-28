@@ -9873,6 +9873,10 @@ for _a in _win128.areas():
     _a.set_groups(_win128._groups)
 _win128.select_columns({"aaa", "bbb"})
 _a128 = _win128.area()
+# --ab 的文本区间要能在存盘之前落到绘图区，否则存下来的工程没有 A-B
+_names128 = cvh.apply_cli_ab(_win128, "2024-01-05,2024-03-05")
+check("apply_cli_ab 把 --ab 文本落到绘图区（存工程前的那一步）",
+      _win128.area().ab_on and bool(_names128), str(_names128))
 _a128.set_ab_mode("two")
 _xs128 = _g128.xy(2, _g128.x_idx)[0]
 _a128.ab_a, _a128.ab_b = float(_xs128[50]), float(_xs128[200])

@@ -224,6 +224,14 @@ def apply_ab(win, ab: tuple[float, float]) -> list[str]:
     return names
 
 
+def apply_cli_ab(win, text: str) -> list[str]:
+    """``--ab`` 的文本 → 落到绘图区。存工程前也要走一遍，否则 A-B 存不进去。
+
+    可重复调用：已经设成 two 且两端相同，再设一次结果不变。
+    """
+    return apply_ab(win, parse_ab(text))
+
+
 def _settle_layout(area) -> None:
     """尺寸定下来之后，把"轴宽"和"刻度"这两件慢半拍的事推到终值。
 

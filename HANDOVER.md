@@ -3,8 +3,8 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.13**（**未打包**，产物仍是上次打包的那一版，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `64493ae`）；发布 tag：`v1.2.18`
-> 自测：**1474 条 PASS**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
-> 模块：`curveview.py` 2745 行 + 25 个 `cv*.py` 模块（合计 22250 行，不含自测 10024 行）
+> 自测：**1475 条 PASS**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 模块：`curveview.py` 2756 行 + 25 个 `cv*.py` 模块（合计 22279 行，不含自测 10028 行）
 > 最后更新：**2026-11-28**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
@@ -1221,10 +1221,12 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
   布局是"上次的"，命令行这次说的才是"现在要的"。`set_layout()` 只收起多余
   子图、不删，所以覆盖布局不会丢曲线。
 
-`--save-project` 在主流程里先存盘、再分流（出图/开窗），所以 `--project A
---save-project B` 就是"读入—改—存回"。存回的路径也带进无头摘要的 `project`
-字段，脚本不用自己拼。注意存盘会 `cvconfig.remove_recovery()`（认为是用户主动
-保存），自测里把这一步打了桩，别动用户真实的恢复文件。
+`--save-project` 在主流程里先存盘、再分流，所以 `--project A --save-project B`
+就是"读入—改—存回"。**判据**：给了任何一个产出文件的参数（`--export-png` /
+`--stats-out` / `--save-project`）就走无头、不开窗；只给 `--project` 才是"以这个
+现场开窗"。存回的路径也带进无头摘要的 `project` 字段，脚本不用自己拼。注意存盘会
+`cvconfig.remove_recovery()`（认为是用户主动保存），自测里把这一步打了桩，别动
+用户真实的恢复文件。
 
 ---
 
@@ -1237,7 +1239,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 文件 | 行 | 作用 |
 |---|---|---|
-| `curveview.py` | 2745 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/装配、载入与选列、撤销、浮层提示）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
+| `curveview.py` | 2756 | **入口**：`main()` + `MainWindow`（菜单/工具栏/左栏/装配、载入与选列、撤销、浮层提示）；顶部把下沉的名字全部原名导回，保住 `cv.X` 命名空间 |
 | `cvapp.py` | 177 | `APP_NAME` / `APP_VERSION` / `APP_TITLE` 的**唯一来源**（打包脚本从这里读版本） |
 | `cvtheme.py` | 556 | 5 套主题的 token、QSS、`add_refresher()` 跨模块主题传播 |
 | `cvui.py` | 350 | 通用小件：线型表、网格/刻度选项、`_ok_cancel`、预设色板、`GRID_CHOICES`/`TICK_CHOICES` |
@@ -1252,7 +1254,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `cvexport.py` | 773 | `ExportMixin`（21 方法）：统计报告 / A-B 统计 / 数据 CSV / 图片与矢量 / 剪贴板 |
 | `cvtree.py` | 408 | `TreeControllerMixin`（21 方法）：组增删、配色、树重建、横轴选择、折叠、右键菜单 |
 | `cvproject.py` | 641 | `ProjectStoreMixin`（15 方法）：`.cvproj` 序列化与反序列化 + 模块级 `project_files()`（给命令行报"缺哪几个数据文件"） |
-| `cvheadless.py` | 368 | 无头导出：`--export-png` / `--stats-out` 的参数解析、尺寸换算、布局推齐、CSV/JSON 写出 |
+| `cvheadless.py` | 376 | 无头导出：`--export-png` / `--stats-out` 的参数解析、尺寸换算、布局推齐、CSV/JSON 写出 |
 
 **数据层与纯函数**（除 `cvmodel` 外都无 Qt 依赖）
 
@@ -1273,14 +1275,14 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 
 | 文件 | 行 | 作用 |
 |---|---|---|
-| `cvstrings.py` | 1209 | **词表**：724 条 key × (zh, en)，`problems()` 自检、`keys()`、`zh()` |
+| `cvstrings.py` | 1213 | **词表**：724 条 key × (zh, en)，`problems()` 自检、`keys()`、`zh()` |
 | `cvi18n.py` | 225 | 旧机制（`t()` / `ZH2EN` 653 条 / show 扫树 / `_PROTECTED`）+ **新通道**（`tr` / `set_text` / `retranslate_keys` / `unbind`）。P4 时只删前者 |
 
 **自测与工具**
 
 | 文件 | 作用 |
 |---|---|
-| `selftest_curveview.py` | **自测**，88 节 / **1474 条断言**，offscreen 跑（10024 行） |
+| `selftest_curveview.py` | **自测**，88 节 / **1475 条断言**，offscreen 跑（10028 行） |
 | `tools/read_version.py` / `tools/make_zip.py` | 发版辅助：向 bat 输出 `应用名\|版本\|四段版本`；把 onedir 产物压成便携 zip |
 | `tools/export_strings.py` | 把 626 条词表导出成中英对照 CSV，供校对/翻译 |
 | `pyproject.toml` / `requirements.txt` / `requirements-dev.txt` / `run_tests.ps1` / `.github/workflows/selftest.yml` | 工程化：依赖、ruff 配置、本地/CI 自测（CI lint 覆盖全部 23 个生产模块） |
