@@ -1167,8 +1167,33 @@ python curveview.py --csv demo_flight.csv --select Alt,AirSpeed --rows 2 --cols 
 ```
 
 CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--select`、
-`--rows`、`--cols`、`--keep-constant`、`--list-columns`、`--workdir`。
+`--rows`、`--cols`、`--keep-constant`、`--list-columns`、`--workdir`；
+无头导出另有 `--export-png`、`--stats-out`、`--size`、`--ab`、`--json`、`--theme`。
 `run_curveview.bat` 是双击启动器（支持把 CSV 拖上去）。
+
+### 无头导出（`cvheadless.py`，1.4.12）
+
+`--export-png` / `--stats-out` 给了任意一个就走无头分支：`main()` 在数据、X 轴、
+选列都装好之后调 `cvheadless.run(win, args)`，它把窗口以
+`WA_DontShowOnScreen` 离屏显示（不弹窗、但布局/字体仍按当前平台算），导出完
+直接返回退出码，不进 `app.exec()`。渲染复用 `cvexport._render_widget`，所以和
+界面里"导出图片"逐像素一致。三处坑，改这块前先看：
+
+1. **画布尺寸**：`--size` 是最终 PNG 的像素。做法是控件缩到 `size - 2*MARGIN`
+   再按 `MARGIN` 渲染，合起来正好 `size`；直接把控件定成 `size` 并 `margin=0`
+   会让刻度贴着图边，像被裁了一刀。
+2. **纵轴宽度**：无头没有事件循环，`AxisItem.setWidth()` 只改约束不落到几何，
+   轴会停在 26px 最小值，刻度数字全被裁掉（图上只剩 "0"）。必须
+   `processEvents()` 推一次，再 `setWidth(left_axis_need())`。见 `_settle_layout()`。
+3. **刻度密度**：`PlotCanvas._sync_ticks()` 按 `(模式, 主刻度, 轴长//2, 刻度线长)`
+   缓存（`_tick_sig`）。窗口刚建时轴很短，算出"每 1000 一格"，轴撑到 600+ 后
+   缓存命中旧值，整根轴只剩 0 和 1000 两个刻度。`_settle_layout()` 里清空
+   `_tick_sig` 再 `_sync_ticks()`，密度才跟上大画布。
+
+出图前还会**预热渲染一次**（丢弃）：刻度文字是画的时候才按当前轴长算出来的，
+不画这一遍，`left_axis_need()` 量到的还是默认视野（0~1）的 "0"/"1"。
+一条曲线都没勾时 `_ensure_visible()` 自动全选数值列，避免"看上去成功、其实是
+空图空表"。
 
 ---
 
@@ -1196,6 +1221,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `cvexport.py` | 697 | `ExportMixin`（21 方法）：统计报告 / A-B 统计 / 数据 CSV / 图片与矢量 / 剪贴板 |
 | `cvtree.py` | 411 | `TreeControllerMixin`（21 方法）：组增删、配色、树重建、横轴选择、折叠、右键菜单 |
 | `cvproject.py` | 485 | `ProjectStoreMixin`（15 方法）：`.cvproj` 序列化与反序列化 |
+| `cvheadless.py` | 330 | 无头导出：`--export-png` / `--stats-out` 的参数解析、尺寸换算、布局推齐、CSV/JSON 写出 |
 
 **数据层与纯函数**（除 `cvmodel` 外都无 Qt 依赖）
 

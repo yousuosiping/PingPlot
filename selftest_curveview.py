@@ -7,6 +7,10 @@
 运行：python selftest_curveview.py
 """
 
+import argparse
+import contextlib
+import csv
+import io
 import json
 import math
 import os
@@ -23,8 +27,8 @@ from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import (QColor, QDropEvent, QKeyEvent, QMouseEvent, QPainter,
-                           QPicture, QWheelEvent, QTextDocument)
+from PySide6.QtGui import (QColor, QDropEvent, QImage, QKeyEvent, QMouseEvent,
+                           QPainter, QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QLabel,
                                QListWidget, QMessageBox, QPushButton,
@@ -34,6 +38,7 @@ import curveview as cv
 import cvi18n as i18n
 import cvdialogs as cvd
 import cvcanvas as cvc
+import cvheadless as cvh
 import cvplot as cvp
 import cvtree as cvt
 import cvexport as cve
@@ -9742,8 +9747,110 @@ _win126.close()
 _win126.deleteLater()
 app.processEvents()
 
+# ------------------------------------------------- 127. 无头导出（1.4.12）
+print("\n== 127. 无头导出 ==")
+
+check("尺寸写法：1600x900 / 800*600 / 800×600 都认",
+      cvh.parse_size("1600x900") == (1600, 900)
+      and cvh.parse_size("800*600") == (800, 600)
+      and cvh.parse_size("800×600") == (800, 600))
+_bad_size127 = True
+for _b127 in ("1600", "0x0", "12x10", "99999x99999"):
+    try:
+        cvh.parse_size(_b127)
+        _bad_size127 = False
+    except ValueError:
+        pass
+check("尺寸写错 / 太小 / 太大都报错", _bad_size127)
+
+check("区间写法：数字与完整日期都认",
+      cvh.parse_ab("0,100") == (0.0, 100.0)
+      and cvh.parse_ab("2024-03-01,2024-06-01")[0] < cvh.parse_ab("2024-03-01,2024-06-01")[1])
+check("区间反着给也按大小排", cvh.parse_ab("100,0") == (0.0, 100.0))
+_bad_ab127 = True
+for _b127 in ("abc,def", "1", "1,2,3", "5,5"):
+    try:
+        cvh.parse_ab(_b127)
+        _bad_ab127 = False
+    except ValueError:
+        pass
+check("区间写错 / 端点相同都报错", _bad_ab127)
+
+_win127 = cv.MainWindow()
+_win127.setAttribute(Qt.WA_DontShowOnScreen, True)
+_win127.resize(1100, 760)
+_win127.show()
+for _ in range(6):
+    app.processEvents()
+_g127 = cv.load_group(DATE, _win127._next_uid())
+_win127._groups = [_g127]
+_win127._retag_groups()
+_win127._assign_colors()
+for _a127 in _win127.areas():
+    _a127.set_groups(_win127._groups)
+_win127.select_columns({"aaa", "bbb"})
+for _ in range(6):
+    app.processEvents()
+
+_png127 = "_t_headless.png"
+_csv127 = "_t_headless.csv"
+for _f127 in (_png127, _csv127):
+    if os.path.exists(_f127):
+        os.remove(_f127)
+_args127 = argparse.Namespace(export_png=_png127, stats_out=_csv127,
+                              size="800x500", ab=None, json=True)
+_buf127 = io.StringIO()
+with contextlib.redirect_stdout(_buf127):
+    _rc127 = cvh.run(_win127, _args127)
+_sum127 = json.loads(_buf127.getvalue() or "{}")
+check("无头导出返回 0，JSON 摘要可解析",
+      _rc127 == 0 and _sum127.get("ok") is True
+      and _sum127.get("series") == 2,
+      f"rc={_rc127} {_sum127}")
+check("PNG 输出尺寸精确等于 --size（含内边距折算）",
+      os.path.exists(_png127) and QImage(_png127).size() == QSize(800, 500),
+      str(QImage(_png127).size()) if os.path.exists(_png127) else "缺文件")
+_img127 = QImage(_png127)
+_uniq127 = len({_img127.pixel(x, y)
+                for x in range(0, _img127.width(), 7)
+                for y in range(0, _img127.height(), 7)})
+check("图不是一片空白（有坐标轴/曲线/文字）", _uniq127 >= 3, f"{_uniq127} 种颜色")
+
+with open(_csv127, encoding="utf-8-sig", newline="") as _f127:
+    _rows127 = list(csv.reader(_f127))
+check("统计 CSV：表头 19 列、两条曲线各一行",
+      len(_rows127) == 3 and len(_rows127[0]) == 19
+      and _rows127[1][0] == os.path.basename(DATE),
+      f"{len(_rows127)} 行 × {len(_rows127[0])} 列")
+
+_full127 = cvh.collect(_win127)
+_clip127 = cvh.collect(_win127, cvh.parse_ab("2024-03-01,2024-06-01"))
+check("A-B 区间把统计裁到区间内",
+      len(_full127) == 2 and len(_clip127) == 2
+      and all(c["n"] < f["n"] for c, f in zip(_clip127, _full127)),
+      f"{[f['n'] for f in _full127]} → {[c['n'] for c in _clip127]}")
+
+_bad_ext127 = False
+try:
+    cvh.export_image(_win127, "_t_headless.xyz", (400, 300))
+except ValueError:
+    _bad_ext127 = True
+check("不认识的图片扩展名报错", _bad_ext127)
+
+_json127 = "_t_headless.json"
+cvh.write_stats(_json127, _full127)
+with open(_json127, encoding="utf-8") as _f127:
+    _payload127 = json.load(_f127)
+check("统计 JSON 带机器可读字段（series/n/mean）",
+      _payload127["ok"] is True and len(_payload127["series"]) == 2
+      and {"label", "n", "mean", "xmin"} <= set(_payload127["series"][0]),
+      str(sorted(_payload127["series"][0]))[:80])
+
+_win127.deleteLater()
+app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
-for p in (NUM, BIG, GBK, DATE, DUP):
+for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127):
     if os.path.exists(p):
         os.remove(p)
 

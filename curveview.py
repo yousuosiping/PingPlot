@@ -2512,6 +2512,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep-constant", action="store_true", help=i18n.tr("arg.keep.help"))
     ap.add_argument("--list-columns", action="store_true", help=i18n.tr("arg.list.help"))
     ap.add_argument("--workdir", help=i18n.tr("arg.workdir.help"))
+    # —— 无头导出（不开窗口，跑完即退；给脚本与 AI 用）——
+    ap.add_argument("--export-png", dest="export_png",
+                    metavar=i18n.tr("arg.export.metavar"),
+                    help=i18n.tr("arg.export.help"))
+    ap.add_argument("--stats-out", dest="stats_out",
+                    metavar=i18n.tr("arg.stats.metavar"),
+                    help=i18n.tr("arg.stats.help"))
+    ap.add_argument("--size", help=i18n.tr("arg.size.help"))
+    ap.add_argument("--ab", metavar=i18n.tr("arg.ab.metavar"),
+                    help=i18n.tr("arg.ab.help"))
+    ap.add_argument("--json", action="store_true", help=i18n.tr("arg.json.help"))
+    ap.add_argument("--theme", choices=("light", "dark"),
+                    help=i18n.tr("arg.theme.help"))
     args = ap.parse_args(argv)
 
     if args.list_columns:
@@ -2521,6 +2534,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{i:3d}  {name}")
         return 0
 
+    # 无头导出在无显示的 Linux（服务器/CI）上跑：offscreen 插件必须先于
+    # QApplication 设好。Windows 不设——离屏窗口 + 系统字体渲染更靠谱。
+    if (args.export_png or args.stats_out) and sys.platform.startswith("linux") \
+            and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
     pg.setConfigOptions(antialias=True, useOpenGL=False)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     # 游标显示效果偏好（竖线/读数/时间块/范围）
@@ -2528,7 +2547,8 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(_saved_cursor, dict):
         cvc.set_cursor_config(**_saved_cursor)
     # 先定主题再建窗口：图元直接用目标配色（语言已在 argparse 前设好）
-    apply_theme(str(load_settings().get("theme") or cvtheme.DEFAULT_THEME), app)
+    apply_theme(args.theme or str(load_settings().get("theme")
+                                  or cvtheme.DEFAULT_THEME), app)
     app.setWindowIcon(_app_icon())
 
     win = MainWindow()
@@ -2606,6 +2626,15 @@ def main(argv: list[str] | None = None) -> int:
     # tr，稳妥起见再按 key 重渲染一次（有界、幂等）。
     if i18n.LANG != "zh":
         i18n.retranslate_keys(win)
+
+    # 无头导出：出图/出统计后立刻退出，不进事件循环。放在数据与选列都装好
+    # 之后，所以 --x/--columns/--select/--rows 这些参数同样对无头模式生效。
+    if args.export_png or args.stats_out:
+        if not args.csv:
+            ap.error(i18n.tr("cli.headless_needs_csv"))
+        import cvheadless
+        return cvheadless.run(win, args)
+
     win.show()
     return app.exec()
 

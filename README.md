@@ -13,6 +13,36 @@ python -m pip install -r requirements.txt
 python curveview.py
 ```
 
+## 命令行与无头导出（给脚本 / AI）
+
+不开窗口、不进事件循环，跑完即退；结果用退出码与 stdout 反馈，适合被脚本或
+AI 直接调用（不需要显示器：Windows 上窗口以隐藏方式离屏存在，Linux 服务器
+自动改用 offscreen 插件）。
+
+```powershell
+# 只列列名后退出（0 日期 / 1 高度 / 2 温度 …）
+python curveview.py --csv a.csv --list-columns
+
+# 出图：扩展名定格式（png/jpg/webp/bmp/svg/pdf），默认 1600x900
+python curveview.py --csv a.csv --select 高度,温度 --export-png out.png --size 1600x900 --theme light
+
+# 出统计：每条可见曲线一行（.csv 给人看，.json 给程序读）
+python curveview.py --csv a.csv --stats-out stats.csv --json
+
+# 带区间：两端写数字或完整日期时间
+python curveview.py --csv a.csv --ab "2026-07-01 10:00:00,2026-07-01 10:05:00" --stats-out ab.json --json
+```
+
+- `--json` 把摘要打到 stdout，例如
+  `{"ok":true,"curves":2,"series":2,"images":["..."],"stats_file":"..."}`；
+  出错时原因走 stderr，退出码 2（列名写错还会给出相近的名字）。
+- 一条曲线都没勾时自动全选全部数值列（摘要里 `auto_selected: true`）；用过
+  `--select` 就不动。
+- `--ab` 同时作用于统计与出图：图上会画出 A / B 两条竖线与区间标注。
+- 出图走的是界面里“导出图片”的同一套渲染，两条路看到的结果一致。
+- 统计列：文件、曲线、横轴类型、起点、终点、点数、跨度、最小、最大、平均、
+  中位、标准差、有效值、峰峰值、过零次数、斜率、首值、末值、变化量。
+
 ## 自测与 lint
 
 ```powershell
@@ -219,6 +249,7 @@ python -m PyInstaller curveview.spec --noconfirm --clean
 - `cvtheme.py`：5 套预设主题（浅色/暗黑/午夜蓝/暖砂/高对比）、颜色派生、QSS 模板
 - `cvmodel.py`：Annotation / PlotStyle 轻量模型
 - `cvstats.py`：曲线统计纯函数
+- `cvheadless.py`：无头导出（`--export-png` / `--stats-out`），不开窗、跑完即退
 - `cvstream.py`：文本解码/切行/流式解析
 - `cvlog.py`：日志与异常记录
 - `cvprocess.py`：滤波/平滑/重采样
