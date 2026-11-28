@@ -82,6 +82,10 @@ _RAW: dict[str, tuple[str, str]] = {
     "cursor.scope.all": ("所有子图", "All subplots"),
     "cursor.scope.sub": ("当前子图", "Current subplot"),
     "menu.about": ("关于", "About"),
+    # 无边框窗口的窗口按钮（标题栏已去掉，这三颗挂在菜单栏右端）
+    "win.min": ("最小化", "Minimize"),
+    "win.max": ("最大化 / 还原", "Maximize / Restore"),
+    "win.close": ("关闭", "Close"),
 
     # ---- P2 公共按钮：_ok_cancel 一套覆盖全部对话框，改这里就等于改 17 处。
     "btn.ok": ("确定", "OK"),

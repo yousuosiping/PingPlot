@@ -95,6 +95,7 @@ from PySide6.QtWidgets import (  # noqa: F401
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QSizeGrip,
     QSpinBox,
     QSplitter,
     QStackedWidget,
@@ -515,6 +516,12 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         super().__init__()
         self.setWindowTitle(APP_TITLE)
         self.setWindowIcon(_app_icon())
+        # 去掉系统标题栏那一行（Windows 上约 32px 高，只写着"PingPlot"）：
+        # 窗口改无边框，品牌缩成左侧「文件」标题左边的一枚小图标；拖动靠
+        # 菜单栏/路径栏的空白处，缩放靠右下角 QSizeGrip，最小化/最大化/
+        # 关闭放在菜单栏右端——都不额外占行。
+        self.setWindowFlag(Qt.FramelessWindowHint, True)
+        self._drag_off: QPoint | None = None
         self._fit_screen()
 
         self._groups: list[Group] = []
@@ -602,6 +609,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._hint.setObjectName("hintLabel")    # 颜色由 QSS 给，切主题自动跟随
         bar.addWidget(self._readout, 1)
         bar.addPermanentWidget(self._hint)
+        # 无边框窗口没有系统边框可拖：右下角留一个抓手调大小
+        grip = QSizeGrip(self)
+        grip.setFixedSize(14, 14)
+        bar.addPermanentWidget(grip)
         self.setStatusBar(bar)
 
         self.add_area()
@@ -617,7 +628,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             QTimer.singleShot(400, self._maybe_recover)
 
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
-        """点绘图区以外的地方就把子图高亮收掉。"""
+        """点绘图区以外的地方就把子图高亮收掉；顺带做无边框窗口的拖动。"""
+        if ev.type() in (QEvent.MouseButtonPress, QEvent.MouseMove,
+                         QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick) \
+                and obj in (self.menuBar(), getattr(self, "_path_bar", None)):
+            self._drag_window(obj, ev)
         if ev.type() == QEvent.MouseButtonPress and isinstance(obj, QWidget) \
                 and obj.window() is self:
             a = self.area()
@@ -627,6 +642,36 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     for ar in self.areas():
                         ar.clear_active_highlight()
         return super().eventFilter(obj, ev)
+
+    def _drag_window(self, obj, ev) -> None:
+        """无边框窗口的拖动：按住菜单栏/路径栏的空白处移动整个窗口。
+
+        菜单项上按下不算空白——那一下是要打开菜单，跟着拖窗会两个动作
+        一起发生。双击空白处切换最大化，和系统标题栏的习惯一致。
+        """
+        et = ev.type()
+        if et == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+            if obj is self.menuBar() and \
+                    self.menuBar().actionAt(ev.position().toPoint()) is not None:
+                return
+            self._drag_off = (ev.globalPosition().toPoint()
+                              - self.frameGeometry().topLeft())
+        elif et == QEvent.MouseMove:
+            if self._drag_off is not None \
+                    and ev.buttons() & Qt.LeftButton \
+                    and not self.isMaximized():
+                self.move(ev.globalPosition().toPoint() - self._drag_off)
+        elif et == QEvent.MouseButtonRelease:
+            self._drag_off = None
+        elif et == QEvent.MouseButtonDblClick and obj is self.menuBar():
+            self._toggle_max()
+
+    def _toggle_max(self) -> None:
+        """最大化 / 还原（无边框窗口没有系统按钮，自己接一个）。"""
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
 
     @staticmethod
     def _group_state(g: Group) -> dict:
@@ -830,8 +875,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         """初始尺寸收敛到屏幕可用区域。"""
         av = QApplication.primaryScreen().availableGeometry()
         w = min(1440, max(560, av.width() - 40))
-        h = min(940, max(440, av.height() - 40))
-        self.setMinimumSize(min(680, w), min(460, h))
+        h = min(940, max(620, av.height() - 40))
+        # 右侧竖向工具条约 540px 高（二十来个控件），窗口再矮就会把按钮
+        # 压到重叠；下限跟着抬到 620。
+        self.setMinimumSize(min(680, w), min(620, h))
         self.resize(w, h)
 
     # -- 顶部工作目录栏（横贯全宽）-------------------------------------
@@ -870,6 +917,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         lay.addWidget(self.btn_browse)
 
         self._path_bar = bar
+        self._path_lay = lay
 
     # -- 左侧面板：文件 + 工作区 ---------------------------------------
     @staticmethod
@@ -957,7 +1005,19 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         i18n.set_text(self.btn_files, "tree.files.title")
         i18n.set_text(self.btn_files, "tree.files.tip", slot="tooltip")
         self.btn_files.toggled.connect(self._toggle_file_section)
-        flay.addWidget(self.btn_files)
+        # 原来是窗口标题栏里那行"PingPlot"，标题栏去掉后缩成一枚图标，
+        # 贴在「文件」标题左边——不占高度，品牌也还在。
+        self._brand = QLabel()
+        self._brand.setPixmap(_app_icon().pixmap(QSize(16, 16)))
+        self._brand.setFixedSize(16, 16)
+        self._brand.setToolTip(APP_NAME)
+        fhead = QWidget()
+        fhl = QHBoxLayout(fhead)
+        fhl.setContentsMargins(0, 0, 0, 0)
+        fhl.setSpacing(6)
+        fhl.addWidget(self._brand)
+        fhl.addWidget(self.btn_files, 1)
+        flay.addWidget(fhead)
 
         self.file_tree = QTreeWidget()
         self.file_tree.setHeaderLabels([i18n.tr("tree.files.title"), i18n.tr("tree.size"), i18n.tr("tree.modified")])
@@ -1213,6 +1273,40 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         i18n.set_text(act_about, "menu.about")
         act_about.triggered.connect(self._show_about)
         self.menuBar().addAction(act_about)
+        self._build_window_buttons()
+
+    def _build_window_buttons(self) -> None:
+        """最小化/最大化/关闭放在路径栏右端（无边框窗口没有系统按钮）。
+
+        不额外占一行——这正是这次去掉标题栏的目的：那一行只写了程序名，
+        却和菜单栏一样高。
+        """
+        box = QWidget()
+        box.setObjectName("winBox")
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(8, 0, 4, 0)
+        lay.setSpacing(2)
+
+        def btn(glyph: str, key: str, slot, close: bool = False) -> QToolButton:
+            b = QToolButton()
+            b.setText(glyph)
+            b.setFixedSize(28, 20)
+            b.setAutoRaise(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setObjectName("winBtnClose" if close else "winBtn")
+            i18n.set_text(b, key, slot="tooltip")
+            b.clicked.connect(slot)
+            lay.addWidget(b)
+            return b
+
+        self.btn_min = btn("−", "win.min", self.showMinimized)
+        self.btn_max = btn("□", "win.max", self._toggle_max)
+        self.btn_close = btn("×", "win.close", self.close, True)
+        # 挂在路径栏右端而不是菜单栏 cornerWidget：非原生菜单栏下
+        # setCornerWidget 不接管父对象，控件会被回收（实测 cornerWidget 为 None）。
+        if getattr(self, "_path_lay", None) is not None:
+            self._path_lay.addSpacing(6)
+            self._path_lay.addWidget(box)
 
     def _show_about(self) -> None:
         """打开功能介绍窗口（内嵌 HTML，版本取自 APP_VERSION）。"""
@@ -1312,6 +1406,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 canvas = getattr(sp, "canvas", None)
                 if canvas is not None and hasattr(canvas, "apply_cursor_config"):
                     canvas.apply_cursor_config()
+                # 三维页的移动点也归游标开关管：全关时把它一起收掉，
+                # 否则切回三维还留着上一个位置的点
+                if hasattr(sp, "sync_3d_marks"):
+                    sp.sync_3d_marks()
             # 每个绘图区顶部各有一份「游标」菜单，勾选状态要全部跟上
             acts = getattr(area, "_cursor_acts", {})
             if key in acts:

@@ -7568,9 +7568,12 @@ check("时间点读数取的是该时刻那一行（带名字）",
       _ev99["readings"][0].toPlainText()
       == f"T {_c99._fmt_xy(float(_m99[15]), float(_y99[15]))}",
       _ev99["readings"][0].toPlainText())
-check("时间点读数用时间点自己的颜色",
-      _ev99["readings"][0].border.color().name() == "#8b5cf6",
-      _ev99["readings"][0].border.color().name())
+_curve99 = str(_c99._color.get(_c99.visible_keys()[0], "")).lower()
+check("时间点读数跟对应曲线同色（不再是时间点的紫）",
+      _ev99["readings"][0].border.color().name().lower() == _curve99
+      and getattr(_ev99["readings"][0], "_cv_text_ink", "").lower() == _curve99
+      and _curve99 != "#8b5cf6",
+      f"读数 {_ev99['readings'][0].border.color().name()} / 曲线 {_curve99}")
 
 # 三维图例：按住图例拖走，按住别处仍然旋转
 _v99 = cvp.Curve3DView()
@@ -9476,6 +9479,70 @@ check("列表收到退格也删输入框的字",
       _pick125.lineEdit().text() == "delt", _pick125.lineEdit().text())
 _dlg125.close()
 _dlg125.deleteLater()
+app.processEvents()
+
+# ---------------------------------------------------------------- 126
+print("\n=== 126. v145：读数同曲线色 / 3D 圆点随游标 / 右侧竖工具条 / 无边框 ===")
+
+
+class _V3Stub:
+    """只记调用参数的 3D 视图替身：验证 _sync_3d_marks 下发了什么。"""
+
+    def __init__(self) -> None:
+        self.calls = []
+
+    def set_marks(self, *a) -> None:
+        self.calls.append(a)
+
+
+class _SubStub:
+    def __init__(self) -> None:
+        self._ab3d = None
+        self._ab3d_b = None
+        self._hover3d = 5.0
+        self.owner_area = None
+        self.view3d = _V3Stub()
+
+    def _3d_marks_at(self, t):
+        return [(1.0, 2.0, 3.0, "#123456")]
+
+
+_stub126 = _SubStub()
+cvc.set_cursor_config(vline=True, readout=True, timeblock=True)
+cvp.SubPlot._sync_3d_marks(_stub126)
+_hover_on = _stub126.view3d.calls[-1][3]
+cvc.set_cursor_config(vline=False, readout=False, timeblock=False)
+cvp.SubPlot._sync_3d_marks(_stub126)
+_hover_off = _stub126.view3d.calls[-1][3]
+check("游标三项全关时 3D 不画移动点",
+      len(_hover_on) == 1 and _hover_off == [],
+      f"开={len(_hover_on)} 关={_hover_off}")
+cvc.set_cursor_config(vline=True, readout=True, timeblock=True)
+
+_win126 = cv.MainWindow()
+_win126.resize(1200, 800)
+_win126.show()
+for _ in range(6):
+    app.processEvents()
+_a126 = _win126.area()
+check("绘图区工具条挪到右侧",
+      _a126.header.x() > _a126.body.x() + _a126.body.width() - 40,
+      f"header.x={_a126.header.x()} body={_a126.body.geometry()}")
+check("工具条改为竖向排列",
+      isinstance(_a126.header.layout(), cv.QVBoxLayout),
+      type(_a126.header.layout()).__name__)
+check("窗口无边框（不再有标题栏那行）",
+      bool(_win126.windowFlags() & Qt.FramelessWindowHint), "")
+check("窗口按钮齐全（最小化/最大化/关闭）",
+      all(w.isVisible() for w in (_win126.btn_min, _win126.btn_max,
+                                  _win126.btn_close)), "")
+check("品牌缩成「文件」左边的小图标",
+      _win126._brand.isVisible()
+      and _win126._brand.pixmap().width() == 16
+      and _win126._brand.mapTo(_win126, QPoint(0, 0)).x()
+      < _win126.btn_files.mapTo(_win126, QPoint(0, 0)).x(), "")
+_win126.close()
+_win126.deleteLater()
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

@@ -321,12 +321,12 @@ def qss(name: str = DEFAULT_THEME) -> str:
     """整套控件样式表。所有颜色都从 token 来，模板结构与浅色版逐条对应。"""
     c = tokens(name)
     return f"""
-QMainWindow {{ background: {c['UI_BG']}; }}
+QMainWindow {{ background: {c['UI_BG']}; border: 1px solid {c['BORDER']}; }}
 QWidget#sidePanel {{ background: {c['UI_BG']}; }}
 QWidget#pathBar {{ background: {c['UI_BG']}; }}
 /* 绘图区头部：画布底色 + 一条发丝线。按钮一律无边框（QPushButton#flatBtn）：
    带圆角的描边按钮贴在分隔线旁边，总要留出几像素空隙，看着像"没对齐"。 */
-QWidget#areaHeader {{ background: {c['PLOT_BG']}; border-bottom: 1px solid {c['BORDER']}; }}
+QWidget#areaHeader {{ background: {c['PLOT_BG']}; border-left: 1px solid {c['BORDER']}; }}
 QWidget#areaBody {{ background: {c['PLOT_BG']}; }}
 /* 活动子图：整格描一道 2px 强调色外框。
    非活动态用"2px 透明边"占位，切换时布局不动，子图不会跳一下。 */
@@ -359,6 +359,14 @@ QMenuBar {{
 QMenuBar::item {{ padding: 4px 10px; border-radius: 5px; background: transparent; }}
 QMenuBar::item:selected {{ background: {c['HOVER_BG']}; }}
 QMenuBar::item:pressed {{ background: {c['PRESS_BG']}; }}
+/* 无边框窗口：菜单栏右端的窗口按钮。关闭键 hover 用系统红，形状不变， */
+/* 免得和普通按钮混在一起认不出来。 */
+QToolButton#winBtn, QToolButton#winBtnClose {{
+    border: none; background: transparent; color: {c['FG_MUTED']};
+    font-size: 13px; padding: 0; border-radius: 4px;
+}}
+QToolButton#winBtn:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}
+QToolButton#winBtnClose:hover {{ background: #C42B1C; color: #FFFFFF; }}
 QMenu {{
     background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']};
     border-radius: 8px; padding: 4px;

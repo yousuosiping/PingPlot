@@ -20,8 +20,9 @@ from PySide6.QtCore import QEvent, QMimeData, QPoint, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDrag, QFont, QFontMetrics
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame,
                                QGridLayout, QHBoxLayout, QInputDialog, QLabel,
-                               QMenu, QMessageBox, QPushButton, QSpinBox,
-                               QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+                               QMenu, QMessageBox, QPushButton, QSizePolicy,
+                               QSpinBox, QStackedWidget, QToolButton,
+                               QVBoxLayout, QWidget)
 
 import cvi18n as i18n
 import cv3dmath
@@ -29,7 +30,7 @@ import cvlog
 import cvstats
 import cvtheme
 from cvcanvas import (PlotCanvas, _OneStepSpinBox, cursor_cfg,
-                      set_cursor_config)
+                      cursor_effects_on, set_cursor_config)
 from cvdialogs import (AddEventDialog, BookmarkDialog, CurveConfigDialog,
                        EventDialog, FilterDialog, FilterRule,
                        SpectrumDialog, SpectrumOptions, TitleDialog,
@@ -1750,7 +1751,12 @@ class SubPlot(QFrame):
                 events.append((str(e.get("name", "")),
                                str(e.get("color") or EVENT_COLOR), pts))
         t = getattr(self, "_hover3d", None)
-        hover = self._3d_marks_at(float(t)) if t is not None else []
+        # 游标三项效果全关时，二维那边连圆点都收了；三维页要是还留着这个
+        # 移动点，就成了"什么都没开、唯独三维上有个光点跟着鼠标"。
+        if t is not None and cursor_effects_on():
+            hover = self._3d_marks_at(float(t))
+        else:
+            hover = []
         self.view3d.set_marks(pa, pb, events, hover)
 
     def _copy_to_new_area(self) -> None:
@@ -2340,12 +2346,9 @@ class PlotArea(QWidget):
         # 目标要留着——勾选复选框始终作用于它。
         self._glow = True
 
-        outer = QVBoxLayout(self)
+        outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-
-        self.header = self._build_header()
-        outer.addWidget(self.header)
 
         body = QWidget()
         body.setObjectName("areaBody")
@@ -2355,17 +2358,23 @@ class PlotArea(QWidget):
         self.body = body
         outer.addWidget(body, 1)
 
+        # 工具条竖在右侧：横向那一排要吃掉整个绘图区的顶部高度，竖过来
+        # 只占右边一条，图和表的纵向空间能多出一行按钮的高度。
+        self.header = self._build_header()
+        outer.addWidget(self.header)
+
         self.set_layout(self.rows, self.cols)
 
     # -- 头部工具条 ----------------------------------------------------
     def _build_header(self) -> QWidget:
         bar = QWidget()
         bar.setObjectName("areaHeader")
-        h = QHBoxLayout(bar)
-        # 上下只留 3px：按钮做成无边框的平铺样式（objectName=flatBtn），
-        # 圆角贴着分隔线也不会出现"按钮和线之间夹一条白缝"的观感。
-        h.setContentsMargins(10, 5, 10, 5)
-        h.setSpacing(6)
+        # 竖向工具条：从上到下依次是"绘图区切换 → 布局 → 分析 → 右侧常用"，
+        # 中间那个 addStretch 把复制/清空/缩放压到最下面。
+        h = QVBoxLayout(bar)
+        h.setContentsMargins(6, 8, 6, 8)
+        h.setSpacing(5)
+        bar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
         def cap(key: str) -> QLabel:
             lb = QLabel()

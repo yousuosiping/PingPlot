@@ -2768,12 +2768,13 @@ class PlotCanvas(pg.PlotWidget):
 
     def _event_reading_item(self, key: str, simple: bool = False,
                             color: str = "") -> pg.TextItem:
-        """时间点处的读数小框：底色/边框/字都用时间点自己的颜色。
+        """时间点处的读数小框：字与边框都用**这条曲线自己的颜色**。
 
-        原先字跟着曲线颜色走，一条紫线旁边冒出绿字，看着像另一个标记；
-        现在整块跟竖线、名字块同色，一眼能认出"这是同一个时间点"。
+        竖线和名字块仍是时间点的颜色（那是"这是同一个时刻"的标识），
+        读数框则要跟曲线对上——两条线同时过这个时刻时，同色的两个框分不
+        清谁是谁，读数就没法看了。
         """
-        ink = color or self._color.get(key, PALETTE[0])
+        ink = self._color.get(key, PALETTE[0]) or color
         size = max(7, self.eff_font_pt() - 1)
         t = pg.TextItem(
             html=f"<span style='font-size:{size}pt; color:{ink}'></span>",
@@ -2824,6 +2825,14 @@ class PlotCanvas(pg.PlotWidget):
             dy = self.disp_y(key, px, py, row)
             fy = (dy - y0) / vspan
             fx = (px - x0) / span
+            # 读数框跟曲线同色：框线也要跟着换，否则字是紫的、框是绿的，
+            # 还是两拨颜色。时间点的身份靠竖线与顶部名字块维持。
+            c_ink = self._color.get(key, PALETTE[0]) or ink
+            if getattr(item, "_cv_ink", None) != c_ink:
+                # TextItem 没有 setBorder()，边框就是 border 属性本身
+                item.border = pg.mkPen(c_ink, width=1.0)
+                item.update()
+                item._cv_ink = c_ink
             if simple:
                 head = name or self._meta.get(key, (key, ""))[0]
                 # 自定义横轴下把 X 换成"这一行的横轴值"，和常规读数 (x, y) 对齐
@@ -2835,10 +2844,12 @@ class PlotCanvas(pg.PlotWidget):
                 # 和三维页的 "时间点 (x, y, z)" 一个写法
                 lines = [f"{name} {xy}" if (name and entry.get("point")) else xy]
             # 文本没变就不重设 HTML：平移/缩放时每帧重建 QTextDocument 太费
-            if item.toPlainText() != "\n".join(lines):
+            if (item.toPlainText() != "\n".join(lines)
+                    or getattr(item, "_cv_text_ink", None) != c_ink):
                 item.setHtml("<br>".join(
-                    f"<span style='font-size:{size}pt; color:{ink}'>"
+                    f"<span style='font-size:{size}pt; color:{c_ink}'>"
                     f"{_html_escape(t)}</span>" for t in lines))
+                item._cv_text_ink = c_ink
             if simple:
                 # 贴点右侧；靠右边缘翻到左边，靠上下边缘时让框挂在点另一侧
                 side = 1.0 if fx > 0.9 else 0.0
