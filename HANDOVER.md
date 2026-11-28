@@ -1,7 +1,7 @@
 # PingPlot 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**PingPlot 1.4.15**（**未打包**；产物仍是 1.4.14，见 §9）
+> 当前版本：**PingPlot 1.4.15**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `f29246e`）；发布 tag：`v1.2.18`
 > 自测：**1483 条 PASS / 88 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` 2804 行 + 25 个 `cv*.py` 模块（合计 22381 行，不含自测 10110 行）
@@ -19,8 +19,8 @@
 - 自测基线：**999 PASS / 71 节 / 0 FAIL**（`QT_QPA_PLATFORM=offscreen`，约 40 秒）。
 - 语言/依赖：Python 3.13.12、PySide6、pyqtgraph、numpy；无 OpenGL / pandas / openpyxl。
 - 工程化：`pyproject.toml`、`requirements.txt`、`requirements-dev.txt`、`ruff`、CI、`cvlog` 都在；CI lint 已覆盖**全部 23 个生产模块**。
-- **已打包 1.4.14**：`dist/PingPlot/`（绿色目录，155 MB / 313 文件）、
-  `PingPlot_portable_v1.4.14.zip`（61.5 MB）、`dist_installer/PingPlot_setup_1.4.14.exe`
+- **已打包 1.4.15**：`dist/PingPlot/`（绿色目录，155 MB / 313 文件）、
+  `PingPlot_portable_v1.4.15.zip`（61.5 MB）、`dist_installer/PingPlot_setup_1.4.15.exe`
   （43 MB）。产物不入 git。
 - 1.4.12～1.4.14 的主线是**给脚本/AI 用的命令行**：无头出图与统计、工程文件进出，
   以及打包后才暴露的两个流问题（`sys.stdout is None`、管道编码 cp936）。
@@ -1740,8 +1740,7 @@ python -c "import cvstrings; print(len(cvstrings.TEXT), 'keys;', cvstrings.probl
 - **撤销**：快照式，覆盖可见性/布局/筛选/样式/标注/AB/文件增删/派生/处理/绘图区增删；
   曲线数据本身（大数组）不做深拷贝，不要在撤销栈里放会修改原数组的操作。
 - **两文件对比**：尚未实现（用户之前明确说暂不需要）。
-- **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip + Inno Setup 安装包，**1.4.14 已生成**
-  （1.4.15 只改了 3D 字体，需重新打包才会带进 exe）。
+- **打包**：绿色 exe（`dist/PingPlot/`）+ 便携 zip + Inno Setup 安装包，**1.4.15 已生成**。
   发版流程：`build_exe.bat` → `build_installer.bat`；版本号只改 `cvapp.py` 的 `APP_VERSION`，
   三个产物自动跟随。`curveview.spec` 已修正为从 `cvapp.py` 读版本（阶段 D 后不能再读 curveview.py）。产物都不入 git。
 - **UI 核心拆分**：已拆到「一个类一个模块」（`cvcanvas` / `cvplot`），不再按 mixin 细拆
@@ -2080,4 +2079,21 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 图元存在）。另用离屏窗口渲染两张 1200×780 对比图（默认 vs 宋体/160%/加粗），
 刻度与轴名确实换族、变大、加粗，且没有裁切或叠字。
 
-> 注意：`dist/` 与安装包仍是 1.4.14；要让绿色版带上这个修复需重新打包。
+> 已随 1.4.15 重新打包：三件产物均含此修复（exe 属性 1.4.15，zip 解压实跑通过）。
+
+#### 1.4.15 打包（2026-11-28）
+
+按用户要求重打三件产物，命令与 1.4.14 完全一致：
+
+`python -m PyInstaller curveview.spec --noconfirm --clean`（1 分 47 秒）→
+`python tools/make_zip.py dist/PingPlot PingPlot_portable_v1.4.15.zip`（313 文件 / 61.5 MB）→
+`MSYS2_ARG_CONV_EXCL='*' ISCC.exe /DMyAppVersion=1.4.15 /DMyAppVersion4=1.4.15.0 installer/pingplot.iss`（61 秒）。
+
+校验：exe 属性 `1.4.15`（313 文件 / 155 MB）；绿色版 `--list-columns` 输出三列中文正常；
+`--export-png --stats-out --size 1200x700 --json` 返回 `rc=0`、图 1200×700、中文图例与轴标签无裁切；
+`--size 0x0` → `rc=2` 且提示为中文；便携包解压后实跑同样通过；安装包版本资源
+`1.4.15.0` / `1.4.15`，ISCC 编译成功。
+
+同时清掉了被取代的 `PingPlot_portable_v1.4.14.zip`、`PingPlot_setup_1.4.14.exe`，
+以及本次打包 `mv` 出去的 `%TEMP%\PingPlot_old_1414_before_1415`。仓库与 `%TEMP%`
+现在只留 1.4.15 的三件产物。
