@@ -349,8 +349,16 @@ def flatten_skewed(text: str) -> tuple[str, int]:
         a, b, c, d = mt
         # 旋转组也要打平：时间点竖线是 matrix(0,-0.0137,-38.375,0,…)，按
         # a/d 判断会除零并被跳过，Word 会把 1.7px 的线按 38 倍画成色带。
-        if _singular_ratio(a, b, c, d) < _SKEW_RATIO:
-            continue                                  # 接近等比，Word 也不会错
+        #
+        # 虚线组是另一条要打平的路子：横纵量程接近时（如纵轴 -150~150、横轴
+        # 0~4500 的秒数），旋转组的两个缩放只差 1.2 倍，达不到 _SKEW_RATIO，
+        # 原来会放过；但组上的 stroke-dasharray 留在旋转组里，expand_dashes
+        # 只认纯平移组也跟着跳过 Word 就把这段 dash 按自己的预设画成又粗又
+        # 稀疏的虚线（PNG 走 Qt 渲染则正常）。dasharray 的值本来就是像素，
+        # 打平后坐标成了最终像素、组变纯平移，正好交给 expand_dashes 切段。
+        _has_dash = bool(_DASHARRAY.search(tag))
+        if _singular_ratio(a, b, c, d) < _SKEW_RATIO and not _has_dash:
+            continue                                  # 接近等比且无虚线，Word 也不会错
         # 找本组的闭合位置
         depth = 0
         close_at = -1

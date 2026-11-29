@@ -8530,6 +8530,24 @@ _rect107 = (
 check("组里有 rect/text 就不碰（改坐标的风险比重画大）",
       cvsvgfix.flatten_skewed(_rect107)[1] == 0, "")
 
+# 横纵量程接近时竖线组是「近等比旋转」(matrix(0,-4.45,-3.66,0,…))：
+# 光看缩放比会放过，但组上的 dasharray 留在旋转组里，expand_dashes 只认
+# 纯平移组也跳过 → Word 把虚线画成又粗又稀疏（PNG 走 Qt 则正常）。
+# 带 dash 的组即使接近等比也要打平，打平后坐标成像素、组变纯平移。
+_near107 = (
+    '<svg><g fill="none" stroke="#8b5cf6" stroke-dasharray="13.3,8.9"'
+    ' stroke-width="1.479" transform="matrix(0,-4.45,-3.66,0,283,575)">'
+    '<polyline stroke-width="0.4044" fill="none" points="-4.76,0 123.76,0"/>'
+    '</g></svg>')
+_near107s = cvsvgfix.flatten_skewed(_near107)[0]
+check("近等比旋转的虚线组也要打平（dash 才能被切成实体段）",
+      'transform="matrix(1,0,0,1,' in _near107s
+      and cvsvgfix.flatten_skewed(_near107)[1] == 1, _near107s[:200])
+_near107s2 = cvsvgfix.expand_dashes(_near107s)[0]
+check("打平后的虚线被切成实体短段（不再留 dasharray）",
+      "stroke-dasharray" not in _near107s2 and _near107s2.count(" M") >= 5,
+      _near107s2[:240])
+
 # 真导出一份 SVG（三维子图 + 二维子图），看文件本身
 _root107 = tempfile.mkdtemp(prefix="cv_svg107_")
 try:
