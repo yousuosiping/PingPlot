@@ -69,8 +69,13 @@ def split_text_rows_ex(text: str) -> tuple[list[list[str]], str | None]:
         w = max(widths)
         frac = sum(1 for x in widths if x == w) / len(widths)
         bad = set(";|\t") - ({delim} if delim else set())
-        dirty = sum(1 for r in rows for c in r if any(ch in c for ch in bad))
-        return (-dirty, round(frac, 3), w)
+        # 残留其他分隔符的「行数占比」：表头里偶尔出现一次 `KOL<<4|开关量输入`
+        # 不该把整个逗号分隔文件误判成竖线分隔；反之若每行都残留分号，
+        # 说明分号才是真分隔符（欧洲式小数逗号场景）。
+        dirty_rows = sum(1 for r in rows
+                         if r and any(any(ch in c for ch in bad) for c in r))
+        # 第三位必须是列数 w：下面的 wide 过滤用 c[0][2] >= 2
+        return (round(frac - dirty_rows / len(widths), 3), -dirty_rows, w)
 
     sample = lines[:120]
     cands: list[tuple[tuple[float, int, int], str | None, list[list[str]]]] = []

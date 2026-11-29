@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import time
+import cvprof
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
@@ -270,6 +271,7 @@ class TreeControllerMixin:
                 shown += 0 if hide else 1
             top.setHidden(shown == 0)
 
+    @cvprof.timed('_on_tree_changed')
     def _on_tree_changed(self, item: QTreeWidgetItem, _col: int) -> None:
         if self._syncing:
             return

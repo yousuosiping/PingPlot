@@ -3,9 +3,9 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.15**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `8362856`）；发布 tag：`v1.2.18`
-> 自测：**1483 条 PASS / 88 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
-> 模块：`curveview.py` 2804 行 + 25 个 `cv*.py` 模块（合计 22381 行，不含自测 10110 行）
-> 最后更新：**2026-11-28**
+> 自测：**1558 条 PASS / 99 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 模块：`curveview.py` 2869 行 + 26 个 `cv*.py` 模块（合计 23515 行，不含自测 10713 行）
+> 最后更新：**2026-11-29**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
 
@@ -2119,3 +2119,67 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 同时清掉了被取代的 `PingPlot_portable_v1.4.14.zip`、`PingPlot_setup_1.4.14.exe`，
 以及本次打包 `mv` 出去的 `%TEMP%\PingPlot_old_1414_before_1415`。仓库与 `%TEMP%`
 现在只留 1.4.15 的三件产物。
+
+---
+
+### 1.4.15 打包之后：一批未升号的改动（2026-11-28 ~ 11-29，**源码未升号、未重新打包**）
+
+打包 1.4.15 之后又做了八轮修复/功能，全部只进源码。逐条记在这里，接手时先把这段读完，
+再决定是升号补包还是继续改。**当前 `APP_VERSION` 仍是 1.4.15**（`cvapp.py:182`），
+三件产物是 10:09 那次打的，**不含下面任何一条**。
+
+1. **CSV 分隔符误判**（`cvstream.split_text_rows_ex`）：`score()` 原先把「含其他分隔符的
+   单元格数」当首要惩罚，表头偶尔出现一次 `KOL<<4|开关量输入` 就把逗号分隔文件判成竖线
+   分隔，只剩 2 列。改成按「残留其他分隔符的**行数占比**」惩罚（偶发一次不罚、每行都残留
+   仍判分号），第三位保持列数 `w`。1483 → 1487 PASS。
+2. **交互耗时埋点 `cvprof.py`**（新增模块，无 Qt 依赖）：`CVPROFILE=1` 或 `--profile` 开启，
+   `@cvprof.timed()` 挂在 `paintEvent` / `wheelEvent` / `_on_tree_changed` /
+   `_rejudge_window_aa` 等处，退出时打印嵌套 span 汇总。修过两处自身 bug（嵌套 span
+   记账错、无 numpy 环境 import 失败）。用户真机抓数字用它，**生产路径零开销**。
+3. **卡顿真凶是抗锯齿光栅化**（`cvcanvas`）：航向角这类每步都跳变的曲线，`aa=True` 时
+   单帧 1 秒级。先做成全局关，用户指出误伤后半平滑段 → 改成**按窗口重判**
+   （`_no_aa` / `_jumpy_keys`，缩放停下后算一次）。判据最后换成
+   **路径像素长度** `_aa_path_px()` > `_AA_PATH_PX_LIMIT = 6000px`：
+   实测同样 1500 点，平稳段 6ms、密集跳变段 1030ms（差 170 倍），耗时与路径长度成正比、
+   与点数无关，所以**点数少时本来就该开锯齿**（原先按点数判会误关）。
+4. **航向角自适应降采样**：`factor 2` 固定降采样对极端跳变无效，改为按可见窗口的
+   跳变密度激进降采样。
+5. **新增子图曲线不再重置兄弟子图横轴**（`cvplot.SubPlot.refresh`）：`_auto_x()` 前后
+   临时置 `owner_area._link_guard = True`（finally 恢复），程序性 `setXRange` 不再广播给
+   同横轴兄弟格；用户主动缩放仍联动，新开格子仍由 `sync_link_now()` 继承。
+6. **标记竖线导出/粘进 Word 变成色带**（`cvsvgfix`）：pyqtgraph 的 `InfiniteLine` 导出成
+   **旋转 90° 的组** `matrix(0,-0.0137,-38.375,0,…)`，`_ink_scale` 只认横/竖轴、`d=0` 时
+   退化成 `sqrt|det|=0.725`，而真实法向缩放是 `|c|=38.375`，线宽少除约 53 倍。
+   修法：`_normal_scale` 用 `hypot` 把 `b/c` 算进法向缩放；`flatten_skewed` 改用
+   `_singular_ratio` 判极端不等比，坐标按完整 2×2 矩阵打平。导出最大 `stroke-width`
+   从 23.4 降到 1.71。
+7. **SVG 文字转矢量轮廓**（`cvsvgfix.text_to_path`，`cvexport.render_svg` 里最先调用）：
+   `QSvgGenerator` 写的是 `<text font-family="Arial,SimSun" x=".." y="..">`，族列表 + 单
+   起点，Office 只认第一个族名（Arial 无中文字形）→ 换字体、整串重排、字距看着错；
+   事件标签更糟，族名是 Qt 通用名 `Sans Serif`（系统里根本没有）。
+   现在用本机 `QFont` 生成 `QPainterPath` 轮廓，`Sans Serif` 换成
+   `QApplication.font().families()`；**无字体库环境（offscreen）用
+   `QFontInfo(font).family()` 判空后原样保留 `<text>`**，否则 `addText` 会给每个字符
+   一个 em 黑方块。代价：Word 里不能再改文字（matplotlib 同做法）。
+8. **一批五项交互需求 + 边界反向布局**：
+   - `EventDialog` 三列 → 五列（启用 / 名称 / 时刻 / 读数 / 简化），时刻可直接改（数字或
+     `YYYY-MM-DD HH:MM:SS`），非法回填原值；新增 `"on"` 标志，**没勾选就完全不生效**
+     （竖线/名字块/时刻块/读数框全隐藏），但仍留在表里可再勾回。
+   - `cvplot.SharedMarkStore` + `PlotArea.use_shared_store()`：筛选条件 / 标记 / 书签
+     **全绘图区共享同一份 list**（属性代理）。工程往返只让第一个区回写
+     （`write_shared=(idx == 0)`），套用设置只写筛选规则（`write_shared="rules"`），
+     否则两区各写一遍会叠成两份。
+   - `MainWindow.copy_area_to_new_area()`：走 `_area_dict` 快照 → `add_area()` →
+     `_apply_area_dict(..., write_shared=False)`，布局/子图/勾选曲线/可视范围/A-B/标记整套
+     照搬，名字带「副本」后缀，副本与原区互相独立。入口：底部「+」右键、标签右键。
+   - 贴边不越界：`_clamp_label_x` / `_clamp_chip_x` 把名字块与轴下时刻块夹在
+     `vb.sceneBoundingRect()` 内，含三道跳过（宽度不可信 / 画布 < 80px / 竖线不在视野）。
+   - **朝边界反方向长**：名字块右侧余量 < `w*1.15` 时翻左；常规读数框 `fx < 0.18` 翻右
+     （否则压 y 轴刻度）、简化读数 `fx > 0.85` 翻左；上下同理
+     （`fy > 0.9` 下移 / `fy < 0.16` 上移）。
+
+自测：1483 → **1558 PASS / 99 节**（新增第 130/131/132 节，101 节补抗锯齿路径判据，
+62 节改写读数框断言）。生产模块 ruff 全绿，`tools/preflight.py source` 13/13。
+
+> 打包前记得先升号：`cvapp.APP_VERSION`、`pyproject.toml`、`version_info.txt`（四段）、
+> `README.md`、`HANDOVER.md` 五处由 `preflight.py source` 强制一致。

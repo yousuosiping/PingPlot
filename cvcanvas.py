@@ -12,8 +12,9 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from functools import lru_cache
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import time
+import cvprof
 
 import numpy as np
 import cvi18n as i18n
@@ -36,10 +37,169 @@ from cvmodel import (Annotation, MARK_POINT_MAX, PlotStyle, _MARK_CYCLE,
 from cvui import (BOX_OUT, INDEP_INSET, _LS2QT, _alpha_brush, _label_brush,
                   _readable_ink, _sel_brush)
 
+_PAINT_PROBES_INSTALLED = False
+
+
+def _install_paint_probes() -> None:
+    """profile 时给真正画曲线的类方法包计时（只装一次）。
+
+    之前的埋点只包了 ViewBox.paint —— 那个方法在 pyqtgraph 里只画边框；
+    PlotDataItem.paint 也是空的（曲线实际由子项 PlotCurveItem 画）。
+    所以 1.4s 的 paintEvent 里两者都显示 0.0ms，真凶一直没被看见。
+    """
+    global _PAINT_PROBES_INSTALLED
+    if not cvprof.is_enabled() or _PAINT_PROBES_INSTALLED:
+        return
+    _PAINT_PROBES_INSTALLED = True
+    from pyqtgraph.graphicsItems.AxisItem import AxisItem as _AxisItem
+    from pyqtgraph.graphicsItems.LegendItem import LegendItem as _LegendItem
+    from pyqtgraph.graphicsItems.PlotCurveItem import PlotCurveItem as _PlotCurveItem
+    from pyqtgraph.graphicsItems.ScatterPlotItem import ScatterPlotItem as _ScatterPlotItem
+
+    for cls, label in ((_PlotCurveItem, "PlotCurveItem.paint"),
+                       (_ScatterPlotItem, "ScatterPlotItem.paint"),
+                       (_AxisItem, "AxisItem.paint"),
+                       (_LegendItem, "LegendItem.paint")):
+        orig = cls.paint
+
+        def _timed_paint(self, p, opt, widget, _orig=orig, _label=label):
+            detail = ""
+            if _label == "PlotCurveItem.paint":
+                xs = getattr(self, "xData", None)
+                detail = "n=%d aa=%s seg=%s" % (
+                    len(xs) if xs is not None else -1,
+                    self.opts.get("antialias"),
+                    self.opts.get("segmentedLineMode"))
+            with cvprof.span(_label, detail):
+                return _orig(self, p, opt, widget)
+
+        cls.paint = _timed_paint
+
+    # 再拆一层：取数据（含裁剪/降采样）与构造 QPainterPath 各占多少
+    for name, label in (("getData", "PlotCurveItem.getData"),
+                        ("generatePath", "PlotCurveItem.generatePath")):
+        orig = getattr(_PlotCurveItem, name)
+
+        def _timed_inner(self, *a, _orig=orig, _label=label, **k):
+            with cvprof.span(_label):
+                return _orig(self, *a, **k)
+
+        setattr(_PlotCurveItem, name, _timed_inner)
+
+
 # 默认字体：英文 Arial、中文宋体。用户没在样式里指定字体时走这一对；
 # 指定了字体时仍把宋体放作中文回退（Qt 遇缺字会按 families 顺序找）。
 _DEFAULT_FONT = "Arial"
 _CJK_FALLBACK = "SimSun"
+
+# pyqtgraph 默认每像素画 5 个采样（peak 模式再 ×2 → 每像素 10 点）。
+# 航向角这类在 0/360 间反复跳变的曲线，降采样后仍有近万点、每段都在满幅
+# 来回横跳，QPainter 逐段画线的开销随点数线性放大，滚动/缩放就发卡。
+# 压到每像素 2 个采样（peak 后 4 点）：0/360 的极值仍被 peak 保住，锯齿
+# 形状不变，但绘制点数砍掉一半以上。见 set_curve 建 item 处。
+_DOWNSAMPLE_FACTOR = 2.0
+
+# 对"高频二值跳变"曲线（航向角 0↔360、开关量这类）用更激进的因子。
+# peak 降采样每个 bucket 取 min/max：跳变数据每个 bucket 内几乎必然同时
+# 有 0 和 360，所以因子再小也丢不了极值，色块外观完全不变，但绘制点数
+# 能再砍一个数量级（实测 factor 2.0→0.25：2348→280 点、17→7.6ms）。
+# 平滑曲线不能用这个值（会漏尖峰），故按"大跳变占比"自适应，见
+# _jumpy_factor()。缩放中走 subsample 快速路径，不受此影响。
+_JUMPY_DOWNSAMPLE_FACTOR = 0.25
+_JUMPY_BIG_STEP_RATIO = 0.02   # |Δy| > 10% 量程 的样本占比阈值
+_JUMPY_MIN_POINTS = 2000       # 点数少于此值不 bother 检测
+
+# 窗口重判抗锯齿的判据：窗口内曲线的"锯齿总长度"（按像素算）。
+# 抗锯齿光栅化的开销正比于路径长度，不是点数——实测同一份航向角数据：
+#   起点 0    +1500 点（平稳段）→ 6ms
+#   起点 10000 +1500 点（密集跳变）→ 1030ms
+# 点数完全一样。所以用 sum|Δy|/量程 × 绘图区高度 估路径像素长度，
+# 低于此值就开抗锯齿（放大到只剩几次跳变时线不会再发硬）。
+_AA_PATH_PX_LIMIT = 6000.0
+
+
+def _clamp_label_x(x: float, w: float, left: float, right: float,
+                   pad: float = 3.0) -> float:
+    """左对齐文字块的 x 夹取：整块要落在 [left+pad, right-pad] 内。
+
+    标记竖线贴到右侧时，名字块 ``p.x + 9`` 会伸出子图、压到隔壁格上。
+    ``w`` 是 TextItem 的宽度；无字体环境（offscreen 无头）里量出来的宽度
+    不可信（可能比整格还宽），这时只夹起点、不按宽度回推，否则会把本来
+    在中间的块硬拉到角上。
+    """
+    lo, hi = left + pad, right - pad
+    if right - left < 80.0:      # 还没布局（画布被压扁）：夹了反而全挤到角上
+        return x
+    if x < left - 1.0 or x > right + 1.0:
+        return x                 # 竖线本身不在视野内（视图未对齐），别硬拽进来
+    if w <= 0 or w > 0.5 * max(1.0, right - left):
+        return min(max(x, lo), hi)
+    return min(max(x, lo), hi - w)
+
+
+def _clamp_chip_x(x: float, w: float, left: float, right: float,
+                  pad: float = 3.0) -> float:
+    """居中文字块（anchor=(0.5,0)）的 x 夹取，保证整块不出界。"""
+    lo, hi = left + pad, right - pad
+    if right - left < 80.0:
+        return x
+    if x < left - 1.0 or x > right + 1.0:
+        return x
+    if w <= 0 or w > 0.5 * max(1.0, right - left):
+        return min(max(x, lo), hi)
+    return min(max(x, lo + w / 2.0), hi - w / 2.0)
+
+
+def _is_jumpy(y: np.ndarray, min_points: int = 0) -> bool:
+    """曲线是否"高频大幅跳变"，纯函数便于单测。
+
+    用"大跳变占比"而非"符号翻转率"作判据：连续平滑摆动（横滚角）翻转率
+    也高，但没有大幅跳变，不能被误判。min_points 给全量判定用（点数太少
+    不 bother）；窗口重判传 0，因为放大后窗口点数天然就少。
+    """
+    try:
+        a = np.asarray(y, dtype=float)
+        if a.size < min_points:
+            return False
+        a = a[np.isfinite(a)]
+        if a.size < max(min_points, 2):
+            return False
+        span = float(np.nanmax(a) - np.nanmin(a))
+        if not np.isfinite(span) or span <= 0:
+            return False
+        big = float(np.mean(np.abs(np.diff(a)) > 0.1 * span))
+        return bool(big > _JUMPY_BIG_STEP_RATIO)
+    except (ValueError, TypeError, FloatingPointError):
+        return False
+
+
+def _aa_path_px(y: np.ndarray, height: float) -> float:
+    """窗口内曲线在屏幕上的"锯齿总长度"（像素），用于判抗锯齿划不划算。
+
+    等于 path 纵向总跨度的像素值：sum|Δy| / 量程 × 绘图区高度。不点数、
+    不看占比，因为抗锯齿开销跟路径长度走。数据越稀、跨幅越小，值越小。
+    """
+    try:
+        a = np.asarray(y, dtype=float)
+        a = a[np.isfinite(a)]
+        if a.size < 2:
+            return 0.0
+        span = float(np.nanmax(a) - np.nanmin(a))
+        if not np.isfinite(span) or span <= 0:
+            return 0.0
+        return float(np.sum(np.abs(np.diff(a)))) / span * max(200.0, float(height))
+    except (ValueError, TypeError, FloatingPointError):
+        return 0.0
+
+
+def _jumpy_factor(y: np.ndarray) -> float:
+    """按曲线是否"高频大幅跳变"选降采样因子。
+
+    返回的因子只影响 peak 每像素取几个点；peak 本身保极值，所以跳变
+    曲线的锯齿外观不变。
+    """
+    return (_JUMPY_DOWNSAMPLE_FACTOR if _is_jumpy(y, _JUMPY_MIN_POINTS)
+            else _DOWNSAMPLE_FACTOR)
 
 # ---- 游标显示效果（全局，绘图区顶部「游标」菜单可调；存进 settings.json）----
 # vline     : 是否画竖直游标线
@@ -425,7 +585,29 @@ class _ClockAxisItem(_NoZeroTicksMixin, pg.AxisItem):
 
 
 class _DateAxisItem(_NoZeroTicksMixin, pg.DateAxisItem):
-    """日期轴：只多一件事——关掉刻度线时不要留零长度的小方块。"""
+    """日期轴：关掉刻度线时不留零长度小方块；月末日号不与月份标签贴字。"""
+
+    def tickStrings(self, values, scale, spacing):      # noqa: N802 (pyqtgraph 接口)
+        texts = super().tickStrings(values, scale, spacing)
+        # pyqtgraph 的 MONTH_DAY_ZOOM_LEVEL 用两级刻度：月初画 "%b"（Aug），
+        # 每天画 "%d"。月末那天（如 31）紧挨着下月初的 "Aug"，小图上就粘成
+        # "3Aug"。把紧邻月初的日号留空——月份标签本身已经标出了这一天。
+        spec = next((s for s in getattr(self.zoomLevel, "tickSpecs", ())
+                     if s.spacing == spacing), None)
+        if spec is None or getattr(spec, "format", "") != "%d":
+            return texts
+        out = []
+        for v, text in zip(values, texts):
+            try:
+                d = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(
+                    seconds=float(v))
+                nxt = d + timedelta(days=1)
+            except (ValueError, OverflowError, OSError):
+                out.append(text)
+                continue
+            # 次日跨月 ⇒ 这是月末，日号让位给下月初的月份标签
+            out.append("" if (nxt.month != d.month) else text)
+        return out
 
 
 class RubberViewBox(pg.ViewBox):
@@ -491,6 +673,19 @@ class PlotCanvas(pg.PlotWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setBackground(PLOT_BG)
         self._plot = self.getPlotItem()
+        # 埋点：开着 profile 时给真正的绘制入口包计时；关着时零开销。
+        # ViewBox.paint 只画边框，曲线在 PlotDataItem.paint，见
+        # _install_paint_probes()。实例级这层只统计本画布的边框绘制。
+        if cvprof.is_enabled():
+            _install_paint_probes()
+            _vb = self._plot.vb
+            _orig_paint = _vb.paint
+
+            def _timed_vb_paint(p, *a, _orig=_orig_paint, **k):
+                with cvprof.span("ViewBox.paint"):
+                    return _orig(p, *a, **k)
+
+            _vb.paint = _timed_vb_paint
         self._plot.setMenuEnabled(False)
         self._plot.vb.setZValue(10)
         self._plot.vb.setMouseEnabled(x=True, y=True)
@@ -529,6 +724,12 @@ class PlotCanvas(pg.PlotWidget):
         self._xrange: dict[str, tuple[float, float]] = {}
         self._drawn: dict[str, tuple] = {}   # key -> 上次喂进来的 (横轴, 颜色, 名, 组名)
         self._xsorted: dict[str, bool] = {}  # x 是否单调递增（决定能否用 searchsorted）
+        # 高频跳变曲线（航向角 0↔360）走 QPainter 的抗锯齿路径实测
+        # 500~700ms/帧，关掉后 3~7ms/帧。_jumpy_keys 是加载时按全量数据
+        # 标记的候选列；_no_aa 是"当前窗口下是否关锯齿"，缩放停下后对候选
+        # 列按窗口重判（可能一条曲线前半跳变、后半平滑，逐区段开/关）。
+        self._jumpy_keys: set[str] = set()
+        self._no_aa: dict[str, bool] = {}
         self._legend_sig: tuple = ()
         self._highlight: str | None = None
         self._log_on = False
@@ -723,6 +924,7 @@ class PlotCanvas(pg.PlotWidget):
         self.apply_style(self._style)
 
     # -- 交互态（缩放/拖动） -------------------------------------------
+    @cvprof.timed('_on_x_range')
     def _on_x_range(self, _vb, rng) -> None:
         self.range_changed.emit(self, "x", float(rng[0]), float(rng[1]))
         self._sync_ticks("x")
@@ -732,6 +934,7 @@ class PlotCanvas(pg.PlotWidget):
         # 时间点那一列（名字/读数/时刻块）跟着竖线的像素位置走，X 缩放后重排
         self._refresh_event_label_y()
 
+    @cvprof.timed('_on_y_range')
     def _on_y_range(self, _vb, rng) -> None:
         self.range_changed.emit(self, "y", float(rng[0]), float(rng[1]))
         self._sync_ticks("y")
@@ -749,6 +952,7 @@ class PlotCanvas(pg.PlotWidget):
         if self._extremes_on:
             self.mark_extremes()
 
+    @cvprof.timed('_mark_busy')
     def _mark_busy(self) -> None:
         """进入"正在缩放"状态：关抗锯齿（渲染快 3~4 倍），停掉参考线广播。"""
         self._busy_timer.start()
@@ -758,6 +962,7 @@ class PlotCanvas(pg.PlotWidget):
         self._set_curves_antialias(False)
         self._set_curves_downsample(False)
 
+    @cvprof.timed('wheelEvent')
     def wheelEvent(self, ev) -> None:          # noqa: N802 (Qt 命名)
         self._mark_busy()
         super().wheelEvent(ev)
@@ -841,33 +1046,101 @@ class PlotCanvas(pg.PlotWidget):
         else:
             self._update_grids()
 
+    @cvprof.timed('_end_busy')
     def _end_busy(self) -> None:
         if not self._busy:
             return
         self._busy = False
+        self._rejudge_window_aa()
         self._set_curves_antialias(True)
         self._set_curves_downsample(True)
         if getattr(self, "_grid_dirty", False):
             self._grid_dirty = False
             self._update_grids()
 
+    @cvprof.timed('_rejudge_window_aa')
+    def _rejudge_window_aa(self) -> None:
+        """缩放停下后，对全量标记的跳变候选列按当前窗口重判抗锯齿。
+
+        航向角这类曲线可能前半满幅跳变、后半平滑：全量判跳变让整条线永久
+        关锯齿，后半段本可平滑显示也被牺牲。这里只取窗口内数据重判，跳变
+        段保持关（避免 500ms/帧的 drawPath），平滑段放开（恢复平滑观感）。
+        非候选列不参与——它们全量就不跳变，没必要每次缩放都扫一遍。
+        """
+        if not self._jumpy_keys:
+            return
+        try:
+            xr = self._plot.vb.viewRange()[0]
+            x0, x1 = float(xr[0]), float(xr[1])
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return
+        for key in self._jumpy_keys:
+            pair = self._data.get(key)
+            if pair is None:
+                continue
+            xs = np.asarray(pair[0], dtype=float)
+            ys = np.asarray(self._disp.get(key, pair[1]), dtype=float)
+            n = min(xs.size, ys.size)
+            if n == 0:
+                continue
+            xs, ys = xs[:n], ys[:n]
+            if self._xsorted.get(key, False):
+                i0 = int(np.searchsorted(xs, x0, side="left"))
+                i1 = int(np.searchsorted(xs, x1, side="right"))
+                wy = ys[i0:i1]
+            else:
+                win = (xs >= x0) & (xs <= x1)
+                wy = ys[win]
+            # 判据是"窗口内锯齿路径有多长"，不是点数也不是跳变占比：
+            # 放大后只剩几次 0↔360 跨越时路径很短，抗锯齿随便开（实测
+            # 6~30ms）；密集跳变段路径长，才需要关掉省下 500ms/帧。
+            try:
+                h = float(self._plot.vb.height())
+            except (AttributeError, TypeError, ValueError):
+                h = 400.0
+            self._no_aa[key] = _aa_path_px(wy, h) > _AA_PATH_PX_LIMIT
+
     def is_busy(self) -> bool:
         return self._busy
 
+    @cvprof.timed('_set_curves_antialias')
     def _set_curves_antialias(self, on: bool) -> None:
         """on=True 恢复成全局默认（通常开着），False 走快速路径。"""
         want = bool(pg.getConfigOption("antialias")) if on else False
-        for item in self._curves.values():
-            item.opts["antialias"] = want
+        for key, item in self._curves.items():
+            # _no_aa 由 _rejudge_window_aa 按当前窗口维护：跳变段保持关
+            # （满幅锯齿抗锯齿光栅化 500~700ms/帧），平滑段放开恢复观感。
+            aa = False if self._no_aa.get(key, False) else want
+            item.opts["antialias"] = aa
             curve = getattr(item, "curve", None)
             if curve is not None:
-                curve.opts["antialias"] = want
+                curve.opts["antialias"] = aa
                 curve.update()
             sc = getattr(item, "scatter", None)
             if sc is not None:
-                sc.opts["antialias"] = want
+                sc.opts["antialias"] = aa
                 sc.update()
 
+    def _enforce_aa(self, key: str) -> None:
+        """setData 会重置 pyqtgraph 的 opts；喂完数据后按 _no_aa 补回关锯齿。
+
+        加载/切数据时 _no_aa 还是全量判定值；缩放后的窗口重判走
+        _set_curves_antialias，不经这里。
+        """
+        if not self._no_aa.get(key, False):
+            return
+        item = self._curves.get(key)
+        if item is None:
+            return
+        item.opts["antialias"] = False
+        curve = getattr(item, "curve", None)
+        if curve is not None:
+            curve.opts["antialias"] = False
+        sc = getattr(item, "scatter", None)
+        if sc is not None:
+            sc.opts["antialias"] = False
+
+    @cvprof.timed('_set_curves_downsample')
     def _set_curves_downsample(self, full: bool) -> None:
         """缩放中用 subsample（快），停下恢复 peak（保住尖峰）。
 
@@ -966,8 +1239,10 @@ class PlotCanvas(pg.PlotWidget):
         n = len(self._visible_indep_keys()) if hasattr(self, "_curves") else 0
         return self._base_left_need() + (56 * n + 6 if n else 0)
 
+    @cvprof.timed('paintEvent')
     def paintEvent(self, ev) -> None:        # noqa: N802
         super().paintEvent(ev)
+        cvprof.checkpoint('after super.paintEvent')
         self._paint_indep_strips()
 
     def _indep_ticks(self, rlo: float, rhi: float) -> tuple[np.ndarray, str]:
@@ -1376,6 +1651,7 @@ class PlotCanvas(pg.PlotWidget):
                 break
         return step
 
+    @cvprof.timed('_sync_ticks')
     def _sync_ticks(self, axis: str | None = None) -> None:
         """按样式设置刻度线级别：无 / 主 / 主+次。"""
         mode = getattr(self._style, "ticks", "major")
@@ -1759,6 +2035,7 @@ class PlotCanvas(pg.PlotWidget):
                 total += int(np.count_nonzero(win & np.isfinite(ys)))
         return total
 
+    @cvprof.timed('set_curve')
     def set_curve(
         self, key: str, x: np.ndarray, y: np.ndarray, color: str,
         name: str, tag: str = "", sig: tuple | None = None,
@@ -1786,6 +2063,9 @@ class PlotCanvas(pg.PlotWidget):
             # 返回 PlotWidget，而它没有 autoRangeEnabled，直接 AttributeError。
             item = pg.PlotDataItem()
             self.addItem(item)
+            # 每像素少画点：密集锯齿曲线（航向角 0↔360）降采样后点数直接
+            # 决定 drawLines 的耗时，默认 5 会让近万点的满幅折线拖垮滚动。
+            item.opts["autoDownsampleFactor"] = _DOWNSAMPLE_FACTOR
             item.setDownsampling(auto=True, method="peak")
             item.setClipToView(True)
             self._curves[key] = item
@@ -1794,6 +2074,17 @@ class PlotCanvas(pg.PlotWidget):
                 self._set_curves_antialias(False)
                 self._set_curves_downsample(False)
         yd_src = np.asarray(y if disp is None else disp, dtype=float)
+        # 按数据形态选降采样因子：高频二值跳变曲线（航向角 0↔360）用激进
+        # 因子压点数，平滑曲线维持默认保尖峰。peak 保极值，锯齿外观不变。
+        fac = _jumpy_factor(yd_src)
+        item.opts["autoDownsampleFactor"] = fac
+        # 全量判定只用来登记"候选列"和初始状态；缩放停下后 _rejudge_window_aa
+        # 会按当前窗口重判 _no_aa（同一列可能前半跳变、后半平滑）。
+        if fac < 1.0:
+            self._jumpy_keys.add(key)
+        else:
+            self._jumpy_keys.discard(key)
+        self._no_aa[key] = fac < 1.0
         self._base_disp[key] = yd_src
         self._breaks[key] = breaks
         if breaks is not None and len(breaks) and x.size:
@@ -1805,6 +2096,8 @@ class PlotCanvas(pg.PlotWidget):
             xd, yd = x, yd_src
         item.setData(xd, yd, pen=self._pen(key))
         item.setVisible(True)
+        # setData 会重置 pyqtgraph 的 opts，跳变曲线的关锯齿要补回来
+        self._enforce_aa(key)
         if self._busy:
             # setData 会拿 PlotDataItem 自己的 opts 覆盖 curve.opts，
             # 缩放中刷新曲线就得补一刀，否则抗锯齿又开回来了。
@@ -1902,6 +2195,7 @@ class PlotCanvas(pg.PlotWidget):
         else:
             xd, yd = x, disp
         item.setData(xd, yd, pen=self._pen(key))
+        self._enforce_aa(key)
         self._disp[key] = np.asarray(disp, dtype=float)
         self._apply_symbol(key)
         finite = disp[np.isfinite(disp)]
@@ -2018,6 +2312,8 @@ class PlotCanvas(pg.PlotWidget):
             self._data.pop(k, None)
             self._disp.pop(k, None)
             self._base_disp.pop(k, None)
+            self._jumpy_keys.discard(k)
+            self._no_aa.pop(k, None)
             self._breaks.pop(k, None)
             self._yrange.pop(k, None)
             self._xrange.pop(k, None)
@@ -2109,6 +2405,7 @@ class PlotCanvas(pg.PlotWidget):
         if self._visible_items():
             self._yfit_timer.start()
 
+    @cvprof.timed('fit_y_to_view')
     def fit_y_to_view(self) -> None:
         """把纵轴对到"当前横轴窗口里真的有数据"的那一段。"""
         if not self._visible_items():
@@ -2687,6 +2984,9 @@ class PlotCanvas(pg.PlotWidget):
                 continue
             if not np.isfinite(x):
                 continue
+            # 「启用」开关：没勾选的标记照样建 item（保持索引与标记表一一对应，
+            # 拖动/删除才不会错位），但整套竖线、圆点、读数、字块都不显示。
+            enabled = bool(d.get("on", True))
             name = str(d.get("name", ""))
             color = str(d.get("color") or EVENT_COLOR)
             simple = bool(d.get("simple", False))
@@ -2759,7 +3059,15 @@ class PlotCanvas(pg.PlotWidget):
             entry = {"line": line, "dots": dots, "label": txt, "axis": ax,
                      "readings": readings, "name": name, "x": x, "color": color,
                      "simple": simple, "show_readings": show_readings, "t": t,
-                     "point": point_mode}
+                     "point": point_mode, "on": enabled}
+            if not enabled:
+                line.setVisible(False)
+                line.setMovable(False)
+                txt.setVisible(False)
+                if ax is not None:
+                    ax.setVisible(False)
+                for _r in readings:
+                    _r.setVisible(False)
             self._event_items.append(entry)
             self._refresh_event_readings(entry)
             self._place_event_column(entry)
@@ -2793,6 +3101,13 @@ class PlotCanvas(pg.PlotWidget):
         单独画轴下的时刻块。
         """
         x = float(entry.get("x", 0.0))
+        if not entry.get("on", True):
+            dots = entry.get("dots")
+            if dots is not None:
+                dots.setVisible(False)
+            for _it in entry.get("readings") or []:
+                _it.setVisible(False)
+            return
         pairs = self.ab_points_at(x, entry.get("t"))
         (x0, x1), (y0, y1) = self._plot.vb.viewRange()
         span = max(1e-12, x1 - x0)
@@ -2851,16 +3166,19 @@ class PlotCanvas(pg.PlotWidget):
                     f"{_html_escape(t)}</span>" for t in lines))
                 item._cv_text_ink = c_ink
             if simple:
-                # 贴点右侧；靠右边缘翻到左边，靠上下边缘时让框挂在点另一侧
-                side = 1.0 if fx > 0.9 else 0.0
+                # 贴点右侧；靠近右边界时朝左（反方向），上下同理
+                side = 1.0 if fx > 0.85 else 0.0
                 ay = 0.0 if fy > 0.88 else (1.0 if fy < 0.12 else 0.5)
                 item.setAnchor((side, ay))
                 item.setPos(px + (-span * 0.008 if side else span * 0.008),
                             dy + (-vspan * 0.02 if fy > 0.88 else 0.0))
             else:
                 ay = 0.0 if fy > 0.9 else (1.0 if fy < 0.16 else 0.5)
-                item.setAnchor((1.0, ay))
-                item.setPos(px - span * 0.006,
+                # 读数框默认挂在点的左侧；点已经贴到左边界时翻到右侧，
+                # 否则框会伸到 y 轴刻度上去（与名字块"贴边朝反方向"一致）
+                flip = fx < 0.18
+                item.setAnchor((0.0 if flip else 1.0, ay))
+                item.setPos(px + (span * 0.006 if flip else -span * 0.006),
                             dy + (vspan * 0.05 if fy < 0.16 else 0.0))
             item.setVisible(True)
 
@@ -2884,13 +3202,25 @@ class PlotCanvas(pg.PlotWidget):
         if label is None:
             return
         show = (bool(entry.get("name")) and not entry.get("simple")
-                and not entry.get("point"))
+                and not entry.get("point") and entry.get("on", True))
         label.setVisible(show)
         if not show:
             return
         rect = self._plot.vb.sceneBoundingRect()
         p = self._plot.vb.mapViewToScene(QPointF(float(entry.get("x", 0.0)), 0.0))
-        label.setPos(p.x() + 9, rect.top() + 3)
+        # 默认贴竖线右侧；右边放不下就翻到左侧，再夹一次保证整块不出界
+        try:
+            w = float(label.boundingRect().width())
+        except (AttributeError, TypeError, ValueError):
+            w = 0.0
+        trust = 0.0 < w <= 0.5 * max(1.0, rect.width())
+        x = p.x() + 9
+        # 贴到右边界（右侧余量不够放下整块 + 一点空隙）就翻到竖线左边：
+        # 名字始终朝"边界反方向"长，不会挤在角上盖住刻度线。
+        if trust and (rect.right() - 3 - x) < w * 1.15:
+            x = p.x() - 9 - w
+        x = _clamp_label_x(x, w, rect.left(), rect.right())
+        label.setPos(x, rect.top() + 3)
 
     def apply_cursor_config(self) -> None:
         """把全局游标显示效果应用到本画布。
@@ -2907,7 +3237,7 @@ class PlotCanvas(pg.PlotWidget):
         for entry in self._event_items:
             ax = entry.get("axis")
             if ax is not None:
-                ax.setVisible(True)
+                ax.setVisible(bool(entry.get("on", True)))
         if not bool(CURSOR_CONFIG.get("readout", True)):
             for lab in self._hover_labels.values():
                 lab.setVisible(False)
@@ -2986,8 +3316,15 @@ class PlotCanvas(pg.PlotWidget):
         (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
         p = self._plot.vb.mapViewToScene(
             QPointF(float(entry.get("x", 0.0)), float(y0)))
-        ax.setPos(p.x(), p.y() + 2)
-        ax.setVisible(True)      # 时间点功能自己的时刻块，不受游标开关影响
+        rect = self._plot.vb.sceneBoundingRect()
+        try:
+            w = float(ax.boundingRect().width())
+        except (AttributeError, TypeError, ValueError):
+            w = 0.0
+        ax.setPos(_clamp_chip_x(p.x(), w, rect.left(), rect.right()),
+                  p.y() + 2)
+        # 时间点功能自己的时刻块，不受游标开关影响；但「启用」没勾就不显示
+        ax.setVisible(bool(entry.get("on", True)))
 
     def _place_event_columns(self) -> None:
         for entry in self._event_items:
@@ -3187,6 +3524,7 @@ class PlotCanvas(pg.PlotWidget):
         self._select_annotation(None)
         super().mousePressEvent(ev)
 
+    @cvprof.timed('mouseMoveEvent')
     def mouseMoveEvent(self, ev) -> None:     # noqa: N802
         if self._arrow_move(ev):
             return
@@ -3607,9 +3945,15 @@ class PlotCanvas(pg.PlotWidget):
         if not getattr(self, "_ab_axis_pos", None):
             return
         (_x0, _x1), (y0, _y1) = self._plot.vb.viewRange()
+        rect = self._plot.vb.sceneBoundingRect()
         for t, xv in self._ab_axis_pos:
             p = self._plot.vb.mapViewToScene(QPointF(float(xv), float(y0)))
-            t.setPos(p.x(), p.y() + 2)
+            try:
+                w = float(t.boundingRect().width())
+            except (AttributeError, TypeError, ValueError):
+                w = 0.0
+            t.setPos(_clamp_chip_x(p.x(), w, rect.left(), rect.right()),
+                     p.y() + 2)
             t.setVisible(True)   # A-B 自己的时刻块，不受游标开关影响
 
     def _clear_ab_texts(self) -> None:
@@ -3752,6 +4096,7 @@ class PlotCanvas(pg.PlotWidget):
             return
         self._ab_view_timer.start()
 
+    @cvprof.timed('_on_mouse_moved')
     def _on_mouse_moved(self, pos) -> None:
         """十字光标与读数。鼠标事件本身走 viewport 的事件过滤器。"""
         now = time.monotonic()

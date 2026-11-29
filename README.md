@@ -8,6 +8,21 @@ AB 游标统计、频谱、3D 正交投影、标记与书签。
 
 ## 运行
 
+Windows（PowerShell）下优先用项目自带的启动器，它指向已装好依赖的解释器；
+CSV 文件也可以直接拖到 `run_curveview.bat` 上：
+
+```powershell
+.\run_curveview.bat
+.\run_curveview.bat --csv a.csv
+```
+
+若要用自己的 Python，先确认 `python -c "import numpy, PySide6, pyqtgraph"` 能跑通。
+PowerShell 里的 `python` 若指向 `%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe`
+（微软商店的占位别名），里面没有依赖；要么先 `python -m pip install -r requirements.txt`，
+要么改用上面的启动器。
+
+通用写法（已装好依赖的 Python）：
+
 ```powershell
 python -m pip install -r requirements.txt
 python curveview.py
@@ -45,6 +60,10 @@ python curveview.py --project a.cvproj.json --export-png out.png --stats-out s.c
   `--select` 就不动。
 - `--ab` 同时作用于统计与出图：图上会画出 A / B 两条竖线与区间标注。
 - 出图走的是界面里“导出图片”的同一套渲染，两条路看到的结果一致。
+- SVG 导出（以及复制到 Word 用的矢量）会把文字转成矢量轮廓：Qt 只写
+  `font-family="Arial,SimSun"` 这种族列表和一个起点，Office 找不到就换默认
+  字体、字距跟着重排。转轮廓后字形和位置由本机字体算出，任何渲染器都一致；
+  代价是 Word/Illustrator 里不能再改文字内容。环境没有字体库时自动保留原文。
 - 统计列：文件、曲线、横轴类型、起点、终点、点数、跨度、最小、最大、平均、
   中位、标准差、有效值、峰峰值、过零次数、斜率、首值、末值、变化量。
 
@@ -74,6 +93,26 @@ python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py c
 ```
 
 `selftest_curveview.py` 为离屏自测（`QT_QPA_PLATFORM=offscreen`），CI 也在 Windows 上跑同一脚本。
+
+## 交互耗时埋点（排查卡顿）
+
+界面操作慢/卡死时，开埋点抓每个环节的耗时：
+
+```powershell
+.\run_curveview.bat --profile
+# 或：设环境变量后正常启动（PowerShell 写法）
+$env:CVPROFILE = "1"; .\run_curveview.bat
+```
+
+日志写到 `%LOCALAPPDATA%\curveview\logs\curveview-profile-<日期>.log`：
+
+- 每个环节一行，**逐条落盘**，卡死也留得住卡之前的数据；
+- 某环节超过 500ms，看门狗自动把当时的主线程调用栈写进日志，直接指出卡在哪；
+- 退出时（或在 profile 日志末尾）有汇总：各环节的 次数 / 总耗时 / 最大 / 平均。
+
+埋点默认关闭、关闭时零开销。要改卡死阈值用 `CVPROFILE_WARN_MS`（默认 500），
+要指定日志路径用 `CVPROFILE_LOG`。自测里的源码文本检查会对带埋点的方法 `inspect.unwrap`，
+所以给生产方法加埋点装饰器时不必担心破坏这类断言。
 
 ## 标记（时刻竖线）
 

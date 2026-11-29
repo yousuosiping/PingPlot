@@ -41,13 +41,37 @@ def _det_scale(a: float, b: float, c: float, d: float) -> float:
     return math.sqrt(det) if det > 1e-12 else 1.0
 
 
+def _normal_scale(pts: list[tuple[float, float]],
+                  a: float, b: float, c: float, d: float) -> float | None:
+    """轴对齐的线在屏幕上实际被放大多少（沿法向）。
+
+    老写法只看 |a|（竖线）/|d|（横线），遇到旋转 90° 的组就退化：时间点竖线
+    是 ``matrix(0,-0.0137,-38.375,0,…)`` 里的**本地横线**，d=0、真正的粗细
+    由 |c| 决定。用 hypot 把 b/c 也算进来，横线/竖线/旋转后的线都换算得准。
+
+    斜线仍返回 None（交给 sqrt|det|）：非等比变换下斜线的描边粗细沿走向
+    变化，没有单一标量，保持原有近似。
+    """
+    if not pts or len(pts) < 2:
+        return None
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    if max(ys) - min(ys) <= 1e-9:              # 本地横线：法向是 y
+        s = math.hypot(c, d)
+    elif max(xs) - min(xs) <= 1e-9:            # 本地竖线：法向是 x
+        s = math.hypot(a, b)
+    else:
+        return None
+    return s if s > 1e-12 else None
+
+
 def _ink_scale(tag: str, a: float, b: float, c: float, d: float) -> float:
     """这条线该按哪个缩放折算线宽。
 
     等比矩阵用几何平均（sqrt|ad-bc|）就够准；但 pyqtgraph 在二维视图里会写出
     ``matrix(0.6, 0, 0, -266, …)`` 这种极端不等比的变换（x 是时间轴、y 只有
-    0~1 一个量程），几何平均会让横线的粗细差 12 倍，成了一条灰带。横线的
-    视觉粗细只由 y 缩放决定、竖线只由 x 缩放决定，认得走向就换算得准。
+    0~1 一个量程），几何平均会让横线的粗细差 12 倍，成了一条灰带。共线的
+    折线按法向缩放换算（横线只由 y、竖线只由 x 决定，旋转后的线也认得）。
     """
     m = _POINTS.search(tag)
     if m:
@@ -55,11 +79,11 @@ def _ink_scale(tag: str, a: float, b: float, c: float, d: float) -> float:
     else:
         dm = _D_ATTR.search(tag)
         nums = [float(v) for v in _NUM.findall(dm.group(2))] if dm else []
-    xs, ys = nums[0::2], nums[1::2]
-    if xs and max(xs) - min(xs) < 1e-9 and abs(a) > 1e-9:      # 竖线
-        return abs(a)
-    if ys and max(ys) - min(ys) < 1e-9 and abs(d) > 1e-9:      # 横线
-        return abs(d)
+    pts = list(zip(nums[0::2], nums[1::2]))
+    if pts:
+        s = _normal_scale(pts, a, b, c, d)
+        if s is not None:
+            return s
     return _det_scale(a, b, c, d)
 
 
@@ -181,6 +205,27 @@ def _num_pair_list(nums: list[float]) -> list[tuple[float, float]]:
     return list(zip(nums[0::2], nums[1::2]))
 
 
+def _singular_ratio(a: float, b: float, c: float, d: float) -> float:
+    """2×2 矩阵的最大/最小奇异值之比，判断"极端不等比"。
+
+    不能用 max(|a|,|d|)/min(|a|,|d|)：时间点竖线的矩阵是
+    ``matrix(0,-0.0137,-38.375,0)``，a=d=0 会直接除零，而它恰恰是最需要
+    打平的那种（两个方向差 2800 倍）。
+    """
+    s11 = a * a + b * b
+    s22 = c * c + d * d
+    s12 = a * c + b * d
+    tr = s11 + s22
+    det = s11 * s22 - s12 * s12
+    disc = max(0.0, tr * tr / 4.0 - det)
+    r = math.sqrt(disc)
+    hi = tr / 2.0 + r
+    lo = tr / 2.0 - r
+    if lo <= 1e-18:
+        return float("inf") if hi > 1e-18 else 1.0
+    return math.sqrt(hi / lo)
+
+
 def _path_points(d: str) -> list[tuple[float, float]] | None:
     """只认得 M/L/H/V/Z 组成的折线；带曲线命令就返回 None（不动它）。"""
     if not _LINE_PATH.match(d):
@@ -213,15 +258,16 @@ def _path_points(d: str) -> list[tuple[float, float]] | None:
     return pts or None
 
 
-def _seg_scale(pts: list[tuple[float, float]], a: float, d: float) -> float:
-    """一条折线该按哪个轴缩放线宽：竖线看 x、横线看 y、其余取几何平均。"""
-    xs = [p[0] for p in pts]
-    ys = [p[1] for p in pts]
-    if max(xs) - min(xs) < 1e-9 and abs(a) > 1e-9:
-        return abs(a)
-    if max(ys) - min(ys) < 1e-9 and abs(d) > 1e-9:
-        return abs(d)
-    det = abs(a * d)
+def _seg_scale(pts: list[tuple[float, float]],
+               a: float, b: float, c: float, d: float) -> float:
+    """一条折线该按哪个缩放换算线宽：共线时按法向，其余取几何平均。
+
+    法向算法同时覆盖横线、竖线和旋转 90° 的组（时间点竖线就是后者）。
+    """
+    s = _normal_scale(pts, a, b, c, d)
+    if s is not None:
+        return s
+    det = abs(a * d - b * c)
     return math.sqrt(det) if det > 1e-12 else 1.0
 
 
@@ -229,9 +275,13 @@ def _fmt(v: float) -> str:
     return f"{v:.6g}"
 
 
-def _flatten_element(tok: str, a: float, d: float,
+def _flatten_element(tok: str, a: float, b: float, c: float, d: float,
                      sw: float | None) -> str | None:
-    """把一个 path/polyline 的坐标乘进矩阵；改不了就返回 None。"""
+    """把一个 path/polyline 的坐标乘进矩阵；改不了就返回 None。
+
+    用完整 2×2 矩阵（含旋转）：时间点竖线是 ``matrix(0,-0.0137,-38.375,0,…)``
+    的旋转组，只乘 a/d 会把线画横。
+    """
     m = _ELEM.match(tok)
     if not m:
         return None
@@ -247,8 +297,9 @@ def _flatten_element(tok: str, a: float, d: float,
         pts = _num_pair_list(nums)
         if not pts:
             return None
-        scale = _seg_scale(pts, a, d)
-        new_pts = " ".join(f"{_fmt(x * a)},{_fmt(y * d)}" for x, y in pts)
+        scale = _seg_scale(pts, a, b, c, d)
+        new_pts = " ".join(
+            f"{_fmt(a * x + c * y)},{_fmt(b * x + d * y)}" for x, y in pts)
         body = tok.replace(pm.group(0), f'points="{new_pts}"')
     else:
         dm = _PATH_D.search(tok)
@@ -257,9 +308,11 @@ def _flatten_element(tok: str, a: float, d: float,
         pts = _path_points(dm.group(2))
         if pts is None:
             return None
-        scale = _seg_scale(pts, a, d)
-        new_d = ("M" + _fmt(pts[0][0] * a) + "," + _fmt(pts[0][1] * d)
-                 + "".join(" L" + _fmt(x * a) + "," + _fmt(y * d) for x, y in pts[1:]))
+        scale = _seg_scale(pts, a, b, c, d)
+        new_d = ("M" + _fmt(a * pts[0][0] + c * pts[0][1]) + ","
+                 + _fmt(b * pts[0][0] + d * pts[0][1])
+                 + "".join(" L" + _fmt(a * x + c * y) + ","
+                           + _fmt(b * x + d * y) for x, y in pts[1:]))
         body = _PATH_D.sub(lambda _mm: f' d="{new_d}"', tok, count=1)
 
     if width is None:
@@ -294,11 +347,10 @@ def flatten_skewed(text: str) -> tuple[str, int]:
     for o_s, o_e, tag, _close_tok in groups:
         mt = _matrix(tag)
         a, b, c, d = mt
-        if abs(b) > 1e-9 or abs(c) > 1e-9:          # 带旋转/斜切，别碰
-            continue
-        lo, hi = min(abs(a), abs(d)), max(abs(a), abs(d))
-        if lo < 1e-9 or hi / lo < _SKEW_RATIO:       # 接近等比，Word 也不会错
-            continue
+        # 旋转组也要打平：时间点竖线是 matrix(0,-0.0137,-38.375,0,…)，按
+        # a/d 判断会除零并被跳过，Word 会把 1.7px 的线按 38 倍画成色带。
+        if _singular_ratio(a, b, c, d) < _SKEW_RATIO:
+            continue                                  # 接近等比，Word 也不会错
         # 找本组的闭合位置
         depth = 0
         close_at = -1
@@ -325,7 +377,7 @@ def flatten_skewed(text: str) -> tuple[str, int]:
         changed = 0
         ok = True
         for m in _ELEM.finditer(inner):
-            new = _flatten_element(m.group(0), a, d, sw)
+            new = _flatten_element(m.group(0), a, b, c, d, sw)
             if new is None:
                 ok = False      # 有一个改不了，整组放弃
                 break
@@ -361,3 +413,151 @@ def _matrix_offsets(tag: str) -> tuple[float, float]:
         return float(nums[4]), float(nums[5])
     except (IndexError, ValueError):
         return 0.0, 0.0
+
+
+# ---------------------------------------------------------------- 文字转轮廓
+# Qt 的 SVG 写出器把文字存成 <text font-family="...">串</text>：字体名是一个
+# 族列表（``Arial,SimSun``），有的干脆是 Qt 内部通用名（``Sans Serif``），
+# 位置只有一个起点 x/y。浏览器按 CSS 规则逐字回退还能看对，Office / WPS 的
+# 渲染器只认第一个族名、找不到就换成自己的默认字体，于是"汉字字体被换了"；
+# 换字体后字符宽度变了，起点又只有一个，整串字就按新字体重新排版，字距看着
+# 不对。屏幕上的位置是 Qt 用真实字体逐字量出来的，SVG 里没留下这个信息。
+#
+# 唯一的可靠办法是导出前把文字转成矢量轮廓：字形由本机同一套 QFont 生成，
+# 位置写死在坐标里，任何渲染器都只能照画。代价是 Word 里不能再改文字内容——
+# matplotlib 的 SVG 默认也是 path，工程图普遍这么做。
+_TEXT_TAG = re.compile(r"<text\b([^>]*)>(.*?)</text>", re.S)
+_XML_ENT = re.compile(r"&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);")
+
+
+def _unescape(s: str) -> str:
+    """XML 实体还原；Qt 会转义 & < > 和引号。"""
+    import html
+    return html.unescape(s) if "&" in s else s
+
+
+def _attr(attrs: str, name: str, default: str | None = None) -> str | None:
+    m = re.search(r'(?:^|\s)' + re.escape(name) + r'="([^"]*)"', attrs)
+    return m.group(1) if m else default
+
+
+def _family_list(value: str) -> list[str]:
+    """"Arial,SimSun" / "'Arial', 'SimSun'" -> ['Arial', 'SimSun']。"""
+    out = []
+    for part in value.split(","):
+        fam = part.strip().strip("\"'").strip()
+        if fam:
+            out.append(fam)
+    return out
+
+
+_GENERIC = {"sans serif", "sans-serif", "serif", "monospace", "cursive",
+            "fantasy", "system-ui"}
+
+
+def _num(v: float) -> str:
+    s = f"{v:.3f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
+def _path_d(path, sx: float, tx: float, ty: float) -> str:
+    """QPainterPath -> SVG 的 d，顺便把缩放和平移乘进去。"""
+    from PySide6.QtGui import QPainterPath
+    E = QPainterPath.ElementType
+    parts: list[str] = []
+    i, n = 0, path.elementCount()
+    while i < n:
+        e = path.elementAt(i)
+        if e.type == E.MoveToElement:
+            parts.append("M%s %s" % (_num(e.x * sx + tx), _num(e.y * sx + ty)))
+            i += 1
+        elif e.type == E.LineToElement:
+            parts.append("L%s %s" % (_num(e.x * sx + tx), _num(e.y * sx + ty)))
+            i += 1
+        elif e.type == E.CurveToElement and i + 2 < n:
+            c1, c2, c3 = e, path.elementAt(i + 1), path.elementAt(i + 2)
+            parts.append("C%s %s %s %s %s %s" % (
+                _num(c1.x * sx + tx), _num(c1.y * sx + ty),
+                _num(c2.x * sx + tx), _num(c2.y * sx + ty),
+                _num(c3.x * sx + tx), _num(c3.y * sx + ty)))
+            i += 3
+        else:
+            i += 1
+    return "".join(parts)
+
+
+# 生成轮廓用的基准像素：QFont 的 setPixelSize 只收整数，先按大字号取轮廓再
+# 缩放到真正的 font-size，精度足够（1000px 上的一个量化步是千分之一）。
+_GLYPH_BASE = 1000.0
+
+
+def text_to_path(text: str,
+                 fallback_families: list[str] | None = None) -> tuple[str, int]:
+    """把 SVG 里的 <text> 全部换成 <path>，返回 (新文本, 转换个数)。
+
+    ``fallback_families`` 用来接管 Qt 的通用族名（``Sans Serif`` 之类）——
+    那个名字在系统里不存在，屏幕上的文字用的是 QApplication 的默认字体，
+    导出时必须换成同一族，否则中文字形和屏幕上不是一套。
+    """
+    if "<text" not in text:
+        return text, 0
+    from PySide6.QtGui import QFont, QFontInfo, QPainterPath
+
+    if not fallback_families:
+        from PySide6.QtWidgets import QApplication
+        f = QApplication.font()
+        fallback_families = list(f.families()) or ([f.family()] if f.family() else [])
+
+    done = 0
+
+    def repl(m: "re.Match[str]") -> str:
+        nonlocal done
+        attrs, body = m.group(1), m.group(2)
+        if "<" in body:            # 有 tspan 之类的嵌套，保持原样不冒险
+            return m.group(0)
+        txt = _unescape(body)
+        if not txt.strip():
+            return m.group(0)
+        try:
+            x = float(_attr(attrs, "x", "0") or 0)
+            y = float(_attr(attrs, "y", "0") or 0)
+            size = float(_attr(attrs, "font-size", "12") or 12)
+        except ValueError:
+            return m.group(0)
+
+        fams = _family_list(_attr(attrs, "font-family", "") or "")
+        if (not fams or fams[0].lower() in _GENERIC) and fallback_families:
+            fams = list(fallback_families)
+
+        font = QFont()
+        if fams:
+            font.setFamilies(fams)
+        font.setPixelSize(int(_GLYPH_BASE))
+        weight = _attr(attrs, "font-weight", "400") or "400"
+        try:
+            font.setBold(int(float(weight)) >= 600)
+        except ValueError:
+            font.setBold(weight.lower() in ("bold", "bolder"))
+        font.setItalic((_attr(attrs, "font-style", "") or "").lower() == "italic")
+
+        # 没有字体数据库的环境（offscreen 无头平台）里 QFont 解析不到任何族，
+        # addText 会给每个字符一个 em 方块——转出来全是黑块，比不转更糟。
+        # 这种情况原样保留 <text>，交给渲染器自己找字体。
+        if not QFontInfo(font).family():
+            return m.group(0)
+
+        path = QPainterPath()
+        path.addText(0.0, 0.0, font, txt)
+        if path.elementCount() == 0:      # 字体缺字或不可用，退回原样
+            return m.group(0)
+
+        d = _path_d(path, size / _GLYPH_BASE, x, y)
+        fill = _attr(attrs, "fill", "#000000")
+        op = _attr(attrs, "fill-opacity")
+        sw = ' stroke="none"'
+        fo = f' fill-opacity="{op}"' if op is not None else ""
+        done += 1
+        return f'<path fill="{fill}"{fo}{sw} d="{d}"/>'
+
+    out = _TEXT_TAG.sub(repl, text)
+    return out, done

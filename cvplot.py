@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import time
+import cvprof
 from dataclasses import fields, replace
 
 import numpy as np
@@ -264,6 +265,8 @@ class Curve3DView(pg.PlotWidget):
         # 放大到点够少时自动恢复。图例样例不受这条限制。
         self._mark_budget_ok = True
         self._real_ranges: list[tuple[float, float]] = []
+        # X 轴是不是时间列：是的话刻度显示日期而不是 epoch 秒（2D 早已按日期画）
+        self._x_is_time = False
         # A/B 对应的三维点：[(x, y, z, 颜色)]，两条线各一组
         self._ab_pts: tuple[list, list] = ([], [])
         # 鼠标移动点（同区别的格子移动时带过来）：[(x, y, z, 颜色)]
@@ -349,11 +352,12 @@ class Curve3DView(pg.PlotWidget):
 
     # -- 数据 ----------------------------------------------------------
     def set_data(self, x_name: str, y_name: str, z_name: str,
-                 curves: list[tuple]) -> None:
+                 curves: list[tuple], x_is_time: bool = False) -> None:
         """curves: [(显示名, x, y, z, 颜色[, 时间列])]，共用一套归一化尺度。"""
         self._curves = []
         self._ranges = []
         self._times = []
+        self._x_is_time = bool(x_is_time)
         if not curves:
             self._redraw()
             return
@@ -921,7 +925,21 @@ class Curve3DView(pg.PlotWidget):
     def _axis_ticks(self, axis: int) -> list[float]:
         """该轴这一屏要标的刻度值（网格线与刻度数字共用同一份）。"""
         lo, hi = self._real_ranges[axis]
+        if axis == 0 and self._x_is_time:
+            # 时间列的 X 轴按日历边界取刻度，不能再走数值的 nice_ticks——
+            # 后者会把 1711152000 这种 epoch 秒标成 1.7e9 的整数。
+            vals, _step = cv3dmath.date_ticks(lo, hi, self._tick_target())
+            return vals
         return self._nice_ticks(lo, hi, self._tick_target())
+
+    def _axis_step(self, axis: int) -> float:
+        """该轴刻度步长：日期轴返回日历单位秒，供刻度文本选格式。"""
+        if axis == 0 and self._x_is_time:
+            lo, hi = self._real_ranges[axis]
+            return cv3dmath.date_ticks(lo, hi, self._tick_target())[1]
+        lo, hi = self._real_ranges[axis]
+        ticks = self._nice_ticks(lo, hi, self._tick_target())
+        return (ticks[1] - ticks[0]) if len(ticks) > 1 else (hi - lo)
 
     def _edge_ticks(self) -> list[tuple[int, str, float, float, float, float]]:
         """每条刻度：(轴, 数字, 屏幕x, 屏幕y, 朝外dx, 朝外dy)。"""
@@ -934,7 +952,7 @@ class Curve3DView(pg.PlotWidget):
             ticks = self._axis_ticks(axis)
             if not ticks:
                 continue
-            step = (ticks[1] - ticks[0]) if len(ticks) > 1 else (hi - lo)
+            step = self._axis_step(axis)
             p0, p1 = edges[axis]
             _d, perp = self._edge_frame(p0, p1)
             sx, sy2, _dd = self._project(np.array([p0, p1], dtype=float))
@@ -942,7 +960,12 @@ class Curve3DView(pg.PlotWidget):
                 u = (self._norm_t(axis, v) + 1.0) / 2.0
                 px = float(sx[0] + (sx[1] - sx[0]) * u)
                 py = float(sy2[0] + (sy2[1] - sy2[0]) * u)
-                out.append((axis, self._tick_text(v, step), px, py,
+                if axis == 0 and self._x_is_time:
+                    text = cv3dmath.date_tick_text(
+                        v, step, bj=_is_bj_time_col(self._axis_names[0]))
+                else:
+                    text = self._tick_text(v, step)
+                out.append((axis, text, px, py,
                             float(perp[0]), float(perp[1])))
         return out
 
@@ -1439,6 +1462,7 @@ class SubPlot(QFrame):
         if not self._refresh_timer.isActive():
             self._refresh_timer.start()
 
+    @cvprof.timed('_do_delayed_refresh')
     def _do_delayed_refresh(self) -> None:
         if self._refresh_pending:
             self._refresh_pending = False
@@ -1652,6 +1676,18 @@ class SubPlot(QFrame):
             return first
         return ("X", "Y", "Z")
 
+    def _3d_x_is_time(self, rows: list[Curve3DRow]) -> bool:
+        """3D 的 X 列是不是时间列：是的话刻度画日期，不是就画普通数值。"""
+        for r in rows:
+            g = self._group_by_path(r.group)
+            if g is None:
+                continue
+            xi = self._col_index(g, r.x)
+            if xi is None:
+                continue
+            return g.x_arr(xi)[1] == "time"
+        return False
+
     def _apply_3d_config(self, rows: list[Curve3DRow],
                          switch: bool = True) -> bool:
         """一次性落地逐行配置；rows 空或列号全失效才算失败。
@@ -1674,7 +1710,8 @@ class SubPlot(QFrame):
         self._3d_curves = curves
         # 全部取消勾选：留一张空 3D 页，别把"全关"当成选数据失败
         if curves:
-            self.view3d.set_data(names[0], names[1], names[2], curves)
+            self.view3d.set_data(names[0], names[1], names[2], curves,
+                                 x_is_time=self._3d_x_is_time(rows))
         else:
             self.view3d.clear_data()
         if not switch:
@@ -2045,6 +2082,7 @@ class SubPlot(QFrame):
         mixed = "/".join(dict.fromkeys(words.get(k, k) for k in kinds))
         return "value", i18n.tr("x.mixed", kinds=mixed)
 
+    @cvprof.timed('SubPlot.refresh')
     # -- 刷新 ----------------------------------------------------------
     def refresh(self) -> None:
         """按当前可见集合与横轴重建画布内容。"""
@@ -2110,7 +2148,18 @@ class SubPlot(QFrame):
         # 换轴时单位可能从"秒"跳到"epoch 秒"（北京时间列），不重设的话
         # 曲线和 A/B 竖线全都落在视野外——看着就是"AB 失效了"。
         if self.canvas.visible_keys() and (was_empty or axis_changed):
-            self.canvas._auto_x()
+            # 新增第一根曲线/换横轴时的自动量程只作用于本格。这里走的是
+            # 程序性 setXRange，若照常广播，兄弟子图里手工缩放好的窗口会被
+            # 一把拉回全量。用户主动缩放仍由 _on_canvas_range 正常联动。
+            area = getattr(self, "owner_area", None)
+            old_guard = getattr(area, "_link_guard", False) if area is not None else False
+            if area is not None:
+                area._link_guard = True
+            try:
+                self.canvas._auto_x()
+            finally:
+                if area is not None:
+                    area._link_guard = old_guard
         if self.canvas._ab_on:
             # 换轴/换筛选后横轴单位变了，竖线标签（时间/序号）要重新格式化
             self.canvas._refresh_ab_marks()
@@ -2120,7 +2169,8 @@ class SubPlot(QFrame):
             if cur:
                 self._3d_curves = cur
                 names = self._3d_axis_names(self._3d_rows)
-                self.view3d.set_data(*names, cur)
+                self.view3d.set_data(*names, cur,
+                                     x_is_time=self._3d_x_is_time(self._3d_rows))
                 self.set_ab3d(self._ab3d, self._ab3d_b)
         self._sync_events_here()
         self.axes_dirty.emit()      # 刻度位数变了，同列子图要重新取齐
@@ -2505,11 +2555,60 @@ class _VertCombo(QComboBox):
         p.restore()
 
 
+class SharedMarkStore:
+    """跨绘图区共享的三样东西：筛选规则、时间点标记、A-B 书签。
+
+    这三样都不绑死数据源（规则只记列名+阈值，作用在哪个文件由各绘图区自己
+    的 ``_filter_source_path`` 决定），所以全区一份最省事：在任何一区新建、
+    改名、删除，切到别的绘图区立刻就能在对话框和下拉里选到。A-B 的两条线
+    和书签是同一件事，书签跟着共享，位置本身仍按区独立。
+    """
+
+    __slots__ = ("filter_rules", "events", "bookmarks")
+
+    def __init__(self) -> None:
+        self.filter_rules: list = []
+        self.events: list = []
+        self.bookmarks: list = []
+
+
 class PlotArea(QWidget):
     """一个绘图区（一个 tab）：格状子图布局 + 自己的工具条。"""
 
     changed = Signal()
     ab_stats = Signal(object)          # AB 区间统计行（列表），发给主窗口底栏
+
+    # -- 跨绘图区共享：筛选规则 / 时间点标记 / A-B 书签 ---------------------
+    # 三项都只是"列表"，读写都不用改；换成指向共享库的属性后，任何一区新建
+    # 的东西全区立即可见。每个 PlotArea 默认各有一份（单测/无窗口时照常工作），
+    # 主窗口建区时用 use_shared_store() 把它们接到同一份上。
+    def use_shared_store(self, store: "SharedMarkStore") -> None:
+        if store is not None:
+            self._shared = store
+
+    @property
+    def filter_rules(self) -> list["FilterRule"]:
+        return self._shared.filter_rules
+
+    @filter_rules.setter
+    def filter_rules(self, rules) -> None:
+        self._shared.filter_rules = list(rules or [])
+
+    @property
+    def event_marks(self) -> list[dict]:
+        return self._shared.events
+
+    @event_marks.setter
+    def event_marks(self, marks) -> None:
+        self._shared.events = list(marks or [])
+
+    @property
+    def ab_bookmarks(self) -> list[dict]:
+        return self._shared.bookmarks
+
+    @ab_bookmarks.setter
+    def ab_bookmarks(self, marks) -> None:
+        self._shared.bookmarks = list(marks or [])
 
     def __init__(self, name: str = "", rows: int = 1, cols: int = 1,
                  parent: QWidget | None = None) -> None:
@@ -2533,7 +2632,8 @@ class PlotArea(QWidget):
 
         # 数据筛选：**按数据源各存一套规则**（列名跟着各自的文件走）。
         # v56：整区一套跨数据源规则，作用在"筛选依据数据源"上，再转成横轴区间
-        self.filter_rules: list[FilterRule] = []
+        # 规则本身、时间点标记、A-B 书签走跨绘图区共享库（见 SharedMarkStore）
+        self._shared = SharedMarkStore()
         self._filter_source_path: str = ""
         self._filter_x_sel: str = X_AUTO
         self._filter_ver = 0
@@ -2541,9 +2641,7 @@ class PlotArea(QWidget):
 
         # AB 区间分析：全区共享一对位置，每格各画一对标记
         self.ab_mode = "off"       # off | two（单线 A 已取消）
-        self.ab_bookmarks: list[dict] = []
         # 标记：全区共享一批时刻点，每格画一条竖线（任意业务节点都可用）
-        self.event_marks: list[dict] = []
         self.ab_on = False
         self.ab_a, self.ab_b = 0.0, 1.0
         # 均方根误差的参考值：**每条曲线各一套**（key -> ("const", 数值) /
@@ -3909,7 +4007,8 @@ class PlotArea(QWidget):
         mark = {"name": name, "x": x,
                 "color": str(color) or EVENT_COLOR,
                 "readings": bool(readings),
-                "simple": bool(simple)}
+                "simple": bool(simple),
+                "on": True}
         if t is not None:
             mark["t"] = t
         self.event_marks.append(mark)
@@ -4014,11 +4113,37 @@ class PlotArea(QWidget):
             self.changed.emit()
 
     def set_event_flag(self, index: int, key: str, on: bool) -> None:
-        """切换某条时间点的显示开关（readings / simple）。"""
-        if 0 <= index < len(self.event_marks) and key in ("readings", "simple"):
+        """切换某条时间点的开关（on 启用 / readings 读数 / simple 简化）。"""
+        if (0 <= index < len(self.event_marks)
+                and key in ("readings", "simple", "on")):
             self.event_marks[index][key] = bool(on)
             self._sync_events_all()
             self.changed.emit()
+
+    def set_event_x(self, index: int, x: float) -> bool:
+        """改某条时间点的定位（时刻）。返回是否真的改了。
+
+        时间轴上的 x 就是时刻；其它横轴用当前格反查时刻，让这条标记在全区
+        仍然对齐同一行数据（各格横轴不同，只改 x 会让别的格落到别处）。
+        """
+        try:
+            xv = float(x)
+        except (TypeError, ValueError):
+            return False
+        if not np.isfinite(xv) or not (0 <= index < len(self.event_marks)):
+            return False
+        ev = self.event_marks[index]
+        if float(ev.get("x", 0.0)) == xv:
+            return False
+        ev["x"] = xv
+        got = self._event_time_at(xv)
+        if got is not None:
+            ev["t"] = float(got)
+        else:
+            ev.pop("t", None)
+        self._sync_events_all()
+        self.changed.emit()
+        return True
 
     # -- 时间点定位：按筛选规则取第一个满足条件的采样点 -------------------
     def event_source(self) -> tuple[list[str], Group | None]:

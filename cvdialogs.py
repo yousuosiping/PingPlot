@@ -31,7 +31,7 @@ import cvi18n as i18n
 import cvtheme
 import cvstrings
 from cvexpr import _eval_derived
-from cvdata import COLUMN_PICK_THRESHOLD
+from cvdata import COLUMN_PICK_THRESHOLD, _parse_time
 from cvformat import _fmt_value
 from cvmodel import (MARK_POINT_MAX, MARK_UNSET, MARKER_STYLES, X_AUTO,
                      X_INDEX, Curve3DRow, Group, PlotStyle, Series,
@@ -1268,28 +1268,28 @@ class AddEventDialog(QDialog):
 
 
 class EventDialog(QDialog):
-    """时间点管理：切换到时刻，改名字，删除。"""
+    """时间点管理：启用/停用、改名字、改定位、切换时刻、删除。"""
 
     def __init__(self, area, parent=None) -> None:
         super().__init__(parent)
         self.area = area
         i18n.set_text(self, "dlg.event.window", slot="window_title")
-        self.resize(560, 320)
+        self.resize(640, 320)
         self._filling = False
         lay = QVBoxLayout(self)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["", "", "", ""])
-        for _i, _k in enumerate(("lbl.name", "lbl.moment",
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["", "", "", "", ""])
+        for _i, _k in enumerate(("lbl.event.on", "lbl.name", "lbl.moment",
                                  "lbl.event.readout", "lbl.event.simple")):
             i18n.set_text(self.table, _k, slot=f"header:{_i}")
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        # 名称那一格双击才改名；读数/简化是勾选框，不进入文字编辑
+        # 名称和时刻双击才编辑；开关列只勾选，不进入文字编辑
         self.table.setEditTriggers(QTableWidget.DoubleClicked
                                    | QTableWidget.EditKeyPressed)
         hh = self.table.horizontalHeader()
         hh.setStretchLastSection(False)
-        hh.setSectionResizeMode(0, QHeaderView.Stretch)
-        for _c in (1, 2, 3):
+        hh.setSectionResizeMode(1, QHeaderView.Stretch)
+        for _c in (0, 2, 3, 4):
             hh.setSectionResizeMode(_c, QHeaderView.ResizeToContents)
         self.table.doubleClicked.connect(self._on_double)
         self.table.itemChanged.connect(self._on_item_changed)
@@ -1316,20 +1316,32 @@ class EventDialog(QDialog):
         lay.addLayout(row)
         self._fill()
 
+    def _moment_text(self, x: float) -> str:
+        """时刻列的显示文本：时间轴按刻度格式，其它轴按数字。"""
+        sp = self.area.active if self.area.active in self.area.subplots else None
+        if sp is None and self.area.subplots:
+            sp = self.area.subplots[0]
+        try:
+            return sp.canvas._ab_fmt_x(float(x))
+        except (AttributeError, TypeError, ValueError):
+            return _fmt_value(float(x), 2)
+
     def _fill(self) -> None:
         self._filling = True
         try:
             self.table.setRowCount(len(self.area.event_marks))
             for i, ev in enumerate(self.area.event_marks):
-                name_item = QTableWidgetItem(str(ev.get("name", "")))
-                self.table.setItem(i, 0, name_item)
-                x_item = QTableWidgetItem(_fmt_value(float(ev.get("x", 0.0)), 2))
-                x_item.setFlags(x_item.flags() & ~Qt.ItemIsEditable)
-                self.table.setItem(i, 1, x_item)
                 self.table.setItem(
-                    i, 2, self._flag_item(bool(ev.get("readings", True))))
+                    i, 0, self._flag_item(bool(ev.get("on", True))))
                 self.table.setItem(
-                    i, 3, self._flag_item(bool(ev.get("simple", False))))
+                    i, 1, QTableWidgetItem(str(ev.get("name", ""))))
+                # 定位条件（时刻）直接可改：改完按新位置重排全区竖线
+                self.table.setItem(
+                    i, 2, QTableWidgetItem(self._moment_text(ev.get("x", 0.0))))
+                self.table.setItem(
+                    i, 3, self._flag_item(bool(ev.get("readings", True))))
+                self.table.setItem(
+                    i, 4, self._flag_item(bool(ev.get("simple", False))))
         finally:
             self._filling = False
 
@@ -1338,7 +1350,7 @@ class EventDialog(QDialog):
         return rows[0].row() if rows else -1
 
     def _on_double(self, index) -> None:
-        if index.column() == 0:
+        if index.column() in (1, 2):
             return
         self._goto()
 
@@ -1350,6 +1362,20 @@ class EventDialog(QDialog):
         it.setCheckState(Qt.Checked if on else Qt.Unchecked)
         return it
 
+    @staticmethod
+    def _parse_moment(text: str) -> float | None:
+        """接受纯数字，也接受 2026-07-01 10:00:00 这类日期时间。"""
+        s = (text or "").strip()
+        if not s:
+            return None
+        try:
+            v = float(s)
+        except ValueError:
+            v = None
+        if v is not None:
+            return v if np.isfinite(v) else None
+        return _parse_time(s)
+
     def _on_item_changed(self, item) -> None:
         if self._filling:
             return
@@ -1357,16 +1383,30 @@ class EventDialog(QDialog):
         if not (0 <= i < len(self.area.event_marks)):
             return
         ev = self.area.event_marks[i]
-        if item.column() == 0:
+        col = item.column()
+        if col == 0:
+            on = item.checkState() == Qt.Checked
+            if on != bool(ev.get("on", True)):
+                self.area.set_event_flag(i, "on", on)
+        elif col == 1:
             # 允许清空：空名只是"竖线旁不写名字"，时间点本身还在
             name = item.text().strip()
             if name != str(ev.get("name", "")):
                 self.area.rename_event(i, name)
-        elif item.column() == 2:
+        elif col == 2:
+            want = self._parse_moment(item.text())
+            if want is None or not self.area.set_event_x(i, want):
+                # 改不动（写错/没变）：把格子恢复成实际值，别留个假数字
+                self._filling = True
+                try:
+                    item.setText(self._moment_text(ev.get("x", 0.0)))
+                finally:
+                    self._filling = False
+        elif col == 3:
             on = item.checkState() == Qt.Checked
             if on != bool(ev.get("readings", True)):
                 self.area.set_event_flag(i, "readings", on)
-        elif item.column() == 3:
+        elif col == 4:
             on = item.checkState() == Qt.Checked
             if on != bool(ev.get("simple", False)):
                 self.area.set_event_flag(i, "simple", on)
@@ -1383,8 +1423,8 @@ class EventDialog(QDialog):
     def _rename(self) -> None:
         i = self._index()
         if i >= 0:
-            self.table.setCurrentCell(i, 0)
-            self.table.editItem(self.table.item(i, 0))
+            self.table.setCurrentCell(i, 1)
+            self.table.editItem(self.table.item(i, 1))
 
     def _delete(self) -> None:
         i = self._index()

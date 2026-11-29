@@ -298,7 +298,17 @@ class ProjectStoreMixin:
         except (TypeError, ValueError):
             pass
 
-    def _apply_area_dict(self, a, idx: int, ad: dict) -> None:
+    def _apply_area_dict(self, a, idx: int, ad: dict,
+                         write_shared: bool | str = True) -> None:
+        """把一份 area 快照落到 ``a`` 上。
+
+        ``write_shared`` 管筛选规则 / 时间点标记 / A-B 书签这三样**全区共享**
+        的列表：共享后它们只该被写一次（第一个绘图区），否则撤销重放、载入
+        多区工程时会拿每区的旧内容反复覆盖同一份共享表。传 ``"rules"`` 表示
+        只写筛选规则（「套用设置到另一个数据源」要改写列名，但不该动标记）。
+        """
+        write_rules = write_shared is True or write_shared == "rules"
+        write_marks = write_shared is True or write_shared == "marks"
         if ad.get("name"):
             a.area_name = ad["name"]
             self.tabs.setTabText(idx, a.area_name)
@@ -343,7 +353,8 @@ class ProjectStoreMixin:
                  for r in recs if r.get("col")]
         if not src_path and a._groups:
             src_path = os.path.abspath(a._groups[0].path)
-        a.filter_rules = _dedupe_rules(rules)
+        if write_rules:
+            a.filter_rules = _dedupe_rules(rules)
         a._filter_source_path = src_path
         a._filter_x_sel = str(ad.get("filter_x") or
                               (a.subplots[0].x_sel if a.subplots else X_AUTO))
@@ -351,19 +362,20 @@ class ProjectStoreMixin:
         a._push_filter(a._compute_filter_masks())
         a._sync_filter_btn()
 
-        a.ab_bookmarks = [dict(b) for b in (ad.get("bookmarks") or [])
-                          if b.get("name")]
-        # 空名字的时间点也要留：名字现在只是"可选标签"，位置才是时间点本体
-        a.event_marks = []
-        for _e in (ad.get("events") or []):
-            try:
-                _x = float(_e.get("x", 0.0))
-            except (TypeError, ValueError):
-                continue
-            if np.isfinite(_x):
-                _d = dict(_e)
-                _d["x"] = _x
-                a.event_marks.append(_d)
+        if write_marks:
+            a.ab_bookmarks = [dict(b) for b in (ad.get("bookmarks") or [])
+                              if b.get("name")]
+            # 空名字的时间点也要留：名字现在只是"可选标签"，位置才是时间点本体
+            a.event_marks = []
+            for _e in (ad.get("events") or []):
+                try:
+                    _x = float(_e.get("x", 0.0))
+                except (TypeError, ValueError):
+                    continue
+                if np.isfinite(_x):
+                    _d = dict(_e)
+                    _d["x"] = _x
+                    a.event_marks.append(_d)
         a._sync_events_all()
         ab = ad.get("ab") or {}
         if ab.get("on"):
@@ -371,6 +383,13 @@ class ProjectStoreMixin:
             a.set_ab(float(ab.get("a", a.ab_a)), float(ab.get("b", a.ab_b)))
         else:
             a.set_ab_mode("off")
+            # A-B 关着也要留住 A/B 的位置：复制绘图区、重开工程后打开 A-B
+            # 应该回到同一段，不该跳回 0/1。
+            try:
+                a.ab_a = float(ab.get("a", a.ab_a))
+                a.ab_b = float(ab.get("b", a.ab_b))
+            except (TypeError, ValueError):
+                pass
         tm = {}
         for ref, mode in (ad.get("truth") or []):
             k = self._key_for_ref(ref)
@@ -431,7 +450,9 @@ class ProjectStoreMixin:
         while len(self.areas()) < len(normal):
             self.add_area()
         for idx, ad in enumerate(normal):
-            self._apply_area_dict(self.areas()[idx], idx, ad)
+            # 共享项只按第一个绘图区恢复一次
+            self._apply_area_dict(self.areas()[idx], idx, ad,
+                                  write_shared=(idx == 0))
         for target_idx, ad in derived:
             self._rebuild_derived_area(target_idx, ad)
         cur = int(data.get("current", 0) or 0)
@@ -637,5 +658,7 @@ class ProjectStoreMixin:
         ad.pop("derived", None)
 
         self._record_undo()
-        self._apply_area_dict(target, target_idx, ad)
+        # 这是"把版式/曲线设置套到另一个数据源"：筛选规则要跟着列名改写，
+        # 标记和书签是时刻/区间，不跨数据源搬
+        self._apply_area_dict(target, target_idx, ad, write_shared="rules")
         self._mark_dirty()

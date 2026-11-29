@@ -18,6 +18,7 @@ import itertools
 import cvprocess
 import cvconfig
 import cvlog
+import cvprof
 import cvi18n as i18n
 # cvexpr：自定义表达式求值（阶段 D 拆分第三刀）。
 from cvexpr import _EXPR_NODES, _eval_derived  # noqa: F401
@@ -169,8 +170,8 @@ from cvui import (  # noqa: F401
     _restyle_glyph_buttons,
 )
 from cvplot import (  # noqa: F401
-    Curve3DView, PlotArea, SubPlot, _DragGrip, _spectrum_compute,
-    _spectrum_window, _SUBPLOT_MIME,
+    Curve3DView, PlotArea, SharedMarkStore, SubPlot, _DragGrip,
+    _spectrum_compute, _spectrum_window, _SUBPLOT_MIME,
 )
 # 第八刀：导出层（统计报告/AB表/数据CSV/图片/剪贴板）下沉 cvexport，以 export
 # mixin 的形式挂回 MainWindow——方法体里仍是 self，调用点一个都不用改。
@@ -569,6 +570,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._last_export_dir = self._workdir
         self._color_of: dict[str, str] = {}   # 列名 -> 颜色，跨文件保持稳定
         self._area_seq = 0
+        # 筛选规则 / 时间点标记 / A-B 书签全区共享：在任何一区建好，切到别的
+        # 绘图区就能直接选（用户要的是"一次配置，处处可用"）。
+        self._shared_marks = SharedMarkStore()
         # 绘图样式的全局默认：整区/全局改样式时更新，新增绘图区用它初始化，
         # 否则新建的区/子图会退回出厂样式（第14条）
         self._global_style = PlotStyle()
@@ -806,7 +810,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             for a in self.areas():
                 a.set_groups(self._groups)
             for idx, ad in enumerate(snap.get("areas") or []):
-                self._apply_area_dict(self.areas()[idx], idx, ad)
+                # 共享项（筛选/标记/书签）只认第一份，避免逐区覆盖
+                self._apply_area_dict(self.areas()[idx], idx, ad,
+                                      write_shared=(idx == 0))
             for rec in snap.get("series") or []:
                 ap = os.path.abspath(str(rec.get("group", "")))
                 for g in self._groups:
@@ -1631,6 +1637,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._area_seq += 1
         area = PlotArea(name or i18n.tr("name.area", n=self._area_seq),
                         rows, cols)
+        # 先把共享库接上再放数据：后续 push_filter / sync_events 都读写共享项
+        area.use_shared_store(self._shared_marks)
         area.changed.connect(self._on_area_changed)
         area.ab_stats.connect(self._on_ab_stats)
         # 新绘图区沿用全局样式（整区/全局改过字体等设置后要继承）
@@ -1644,6 +1652,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         area.btn_prev_area.clicked.connect(lambda: self._cycle_area(-1))
         area.btn_next_area.clicked.connect(lambda: self._cycle_area(1))
         area.btn_add_area.clicked.connect(lambda: self.add_area())
+        # "+" 右键：新建 / 复制当前绘图区（复制整页也从这里进，不用先找下拉）
+        area.btn_add_area.setContextMenuPolicy(Qt.CustomContextMenu)
+        area.btn_add_area.customContextMenuRequested.connect(
+            lambda pos, a=area: self._add_area_button_menu(a, pos))
         self._mark_dirty()
         area.btn_copy.clicked.connect(lambda: self.copy_area_image())
         area.btn_close_area.clicked.connect(
@@ -1698,10 +1710,49 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         m.addAction(i18n.tr("area.rename"),
                     lambda: self._rename_area(self.tabs.indexOf(area)))
         m.addAction(i18n.tr("area.add"), lambda: self.add_area())
+        m.addAction(i18n.tr("area.copy"),
+                    lambda: self.copy_area_to_new_area(area))
         act = m.addAction(i18n.tr("area.close_short"),
                           lambda: self._close_area(self.tabs.indexOf(area)))
         act.setEnabled(self.tabs.count() > 1)
         return m
+
+    def _add_area_button_menu(self, area: "PlotArea", pos) -> None:
+        """绘图区头部 "+" 的右键菜单：新建，或把当前这页复制一份。"""
+        m = QMenu(self)
+        m.addAction(i18n.tr("area.add"), lambda: self.add_area())
+        m.addAction(i18n.tr("area.copy"),
+                    lambda: self.copy_area_to_new_area(area))
+        m.exec(area.btn_add_area.mapToGlobal(pos))
+
+    def copy_area_to_new_area(self, src=None) -> "PlotArea | None":
+        """把整个绘图区（布局 + 每格内容 + 样式 + 筛选 + A-B）复制成新绘图区。
+
+        走工程里那套 area 快照往返（``_area_dict`` → ``_apply_area_dict``），
+        所以子图布局、行列拆分、收起的子图、逐条曲线勾选、横轴、3D 配置、
+        A-B、书签、标记、筛选、可视范围全都一处不漏。复制出来的是独立的一份，
+        改它不会动到原来那页。
+        """
+        src = src if src is not None else self.area()
+        if src is None:
+            return None
+        if getattr(src, "derived", None):
+            # 频谱这类派生区的数据是按来源参数现算的，复制快照只会得到空图
+            self._flash(i18n.tr("area.copy_no_derived"), 5000)
+            return None
+        snapshot = self._area_dict(src)
+        suffix = i18n.tr("area.copy_suffix")
+        new = self.add_area(src.area_name + suffix, src.rows, src.cols)
+        snapshot["name"] = src.area_name + suffix
+        idx = self.tabs.indexOf(new)
+        # 共享项已经在库里，副本只复制本区自己的状态
+        self._apply_area_dict(new, idx, snapshot, write_shared=False)
+        self.tabs.setTabText(idx, snapshot["name"])
+        self.tabs.setCurrentWidget(new)
+        self._sync_area_selectors()
+        self._mark_dirty()
+        self._flash(i18n.tr("area.copied", name=new.area_name), 5000)
+        return new
 
     def copy_subplot_to_new_area(self, sp) -> "PlotArea":
         """把某个子图（含勾选、横轴、样式、数据范围、筛选、游标、3D）复制成新绘图区。"""
@@ -2640,7 +2691,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true", help=i18n.tr("arg.json.help"))
     ap.add_argument("--theme", choices=("light", "dark"),
                     help=i18n.tr("arg.theme.help"))
+    ap.add_argument("--profile", action="store_true",
+                    help="record interaction timings to a profile log (debug)")
     args = ap.parse_args(argv)
+
+    # 交互耗时埋点：默认关，--profile 或 CVPROFILE=1 开。必须在建窗口前
+    # 启动看门狗，卡死时才抓得到当前环节的调用栈。
+    if getattr(args, "profile", False):
+        profile_path = cvprof.enable()
+    elif cvprof.is_enabled():
+        profile_path = cvprof.log_path() or cvprof.enable()
+    else:
+        profile_path = ""
+    if profile_path:
+        cvprof.start()
+        print(f"[profile] log: {profile_path}", file=sys.stderr)
 
     if args.list_columns:
         if not args.csv:

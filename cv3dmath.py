@@ -11,6 +11,7 @@ Curve3DView 保留同名方法作为薄委托（self 状态 → 参数），所�
 from __future__ import annotations
 
 import math
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
@@ -89,6 +90,86 @@ def tick_text(value: float, step: float) -> str:
     if step >= 0.01:
         return f"{value:.2f}"
     return f"{value:.3g}"
+
+
+# UTC 纪元起点：Windows 上 datetime.fromtimestamp(负数) 会抛错，用 timedelta 推
+_EPOCH0 = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_BJ_TZ = timezone(timedelta(hours=8))
+
+
+def date_ticks(lo: float, hi: float, target: int = 6) -> tuple[list[float], float]:
+    """给 epoch 秒轴取日历对齐的刻度：返回 (刻度值列表, 步长秒)。
+
+    和数值轴的 nice_ticks 不同，日期刻度要落在整点/整日/月初/年初这类
+    人能读懂的边界上（否则 1711152000 这种秒数就算格式化成日期也是歪的）。
+    步长取 1/2/5×10^n 标准序列；月级以上按日历月初对齐（月份天数不等，
+    按固定秒数推会漂到月中）。
+    """
+    span = float(hi) - float(lo)
+    if not np.isfinite(span) or span <= 0:
+        return [], 0.0
+    target = max(2, int(target))
+    ideal = span / target
+    # 1/2/5×10^n 秒；再补上月、季度、年、两年
+    steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800,
+             3600, 7200, 10800, 21600, 43200,
+             86400, 2 * 86400, 5 * 86400, 10 * 86400,
+             30 * 86400, 60 * 86400, 90 * 86400,
+             365 * 86400, 2 * 365 * 86400]
+    step = next((s for s in steps if s >= ideal), steps[-1])
+    if step >= 30 * 86400:
+        months = max(1, int(round(step / (30 * 86400))))
+        return _calendar_ticks(lo, hi, months, step)
+    first = math.ceil(lo / step) * step
+    vals: list[float] = []
+    v = first
+    while v <= hi + step * 1e-6 and len(vals) <= 128:
+        if v >= lo - step * 1e-6:
+            vals.append(round(v, 6))
+        v += step
+    return vals, float(step)
+
+
+def _calendar_ticks(lo: float, hi: float, months: int,
+                    step: float) -> tuple[list[float], float]:
+    """按月初对齐的刻度（months 个月一个）。"""
+    months = max(1, int(months))
+    start = _EPOCH0 + timedelta(seconds=float(lo))
+    idx = start.year * 12 + (start.month - 1)
+    idx = (idx // months + 1) * months       # 严格大于 lo 的第一个月初
+    vals: list[float] = []
+    for _ in range(256):
+        yy, mm0 = divmod(idx, 12)
+        if yy > 9999:
+            break
+        dt = datetime(yy, mm0 + 1, 1, tzinfo=timezone.utc)
+        v = (dt - _EPOCH0).total_seconds()
+        if v > hi + 1e-6:
+            break
+        vals.append(v)
+        idx += months
+    return vals, float(step)
+
+
+def date_tick_text(value: float, step: float, *, bj: bool = False) -> str:
+    """epoch 秒刻度 → 可读日期。粒度随步长走：秒→时刻，天→月日，月/年→年月/年。"""
+    try:
+        dt = _EPOCH0 + timedelta(seconds=float(value))
+    except (OverflowError, ValueError):
+        return ""
+    if bj:
+        dt = dt.astimezone(_BJ_TZ)
+    if step >= 365 * 86400:
+        return dt.strftime("%Y")
+    if step >= 30 * 86400:
+        return dt.strftime("%Y-%m")
+    if step >= 86400:
+        return dt.strftime("%m-%d")
+    if step >= 3600:
+        return dt.strftime("%d %H:%M")
+    if step >= 60:
+        return dt.strftime("%H:%M")
+    return dt.strftime("%H:%M:%S")
 
 
 def norm_t(value: float, lo: float, hi: float) -> float:

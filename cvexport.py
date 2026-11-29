@@ -66,6 +66,10 @@ def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
        不等比，形状只能有一个标量线宽，Word 取几何平均（12 倍）画网格线，
        一片灰条。把这类组的坐标乘进矩阵、线宽换成最终像素值，三个渲染器
        就一致了。
+    3. ``cvsvgfix.text_to_path``：文字转矢量轮廓。``<text font-family="Arial,
+       SimSun">`` 这种族列表 + 单起点坐标，Office 只认第一个族名、找不到就换
+       默认字体，字距也跟着重新排版，导出的汉字和屏幕上不是一套。轮廓由本机
+       同一套 QFont 生成，任何渲染器都只能照画。
     """
     if not HAVE_SVG:
         return QByteArray()
@@ -94,7 +98,8 @@ def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return QByteArray(raw)
-    text, _n = cvsvgfix.sanitize_svg(text)
+    text, _n = cvsvgfix.text_to_path(text)
+    text, _k = cvsvgfix.sanitize_svg(text)
     text, _m = cvsvgfix.flatten_skewed(text)
     return QByteArray(text.encode("utf-8"))
 

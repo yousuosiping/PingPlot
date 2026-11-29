@@ -151,8 +151,37 @@ def _fmt_num(v) -> str:
     return f"{v:.10g}"
 
 
+def _xkind_text(d: dict) -> str:
+    return (i18n.tr("cli.xkind.time") if d["xkind"] == "time"
+            else i18n.tr("cli.xkind.value") if d["xkind"] == "value"
+            else i18n.tr("cli.xkind.index"))
+
+
+def _stats_table(rows: list[dict], *, keep_numbers: bool = False) -> list[list]:
+    """统计行 → 二维表。keep_numbers 时数值列留原类型（给真 xlsx 用），
+    否则统一转字符串（CSV 路径，Excel 双击直接可读）。两条路径共用列顺序。"""
+    from cvexport import ExportMixin
+
+    out = [[i18n.tr("cli.col.file"), i18n.tr("cli.col.label"),
+            i18n.tr("cli.col.xkind")] + [i18n.tr(k) for k, _ in _STAT_COLS]]
+    for d in rows:
+        line = [d["file"], d["label"], _xkind_text(d)]
+        for _k, key in _STAT_COLS:
+            v = d.get(key)
+            if key in ("xmin", "xmax") and d["xkind"] == "time" and v is not None:
+                # 时间列的起止点是日期文本，不是秒数（与 A/B 表同一口径）
+                line.append(ExportMixin._fmt_export_x(float(v), "time"))
+            elif keep_numbers:
+                line.append(v if v is None or isinstance(v, str)
+                            else float(v))
+            else:
+                line.append(_fmt_num(v))
+        out.append(line)
+    return out
+
+
 def write_stats(path: str, rows: list[dict]) -> str:
-    """写统计表：扩展名 .json 出 JSON，其余一律 CSV（带 BOM，Excel 双击可读）。"""
+    """写统计表：.json 出 JSON，.xlsx 出真正的 xlsx，其余写 CSV（带 BOM）。"""
     ext = os.path.splitext(path)[1].lower()
     if ext == ".json":
         payload = {
@@ -163,27 +192,17 @@ def write_stats(path: str, rows: list[dict]) -> str:
         with open(path, "w", encoding="utf-8", newline="") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
         return path
+    if ext in (".xlsx", ".xlsm"):
+        import cvxlsx
+        cvxlsx.write_xlsx(path, [(i18n.tr("cli.stats.sheet"),
+                                  _stats_table(rows, keep_numbers=True))])
+        return path
 
     import csv as csvmod
-    from cvexport import ExportMixin
-
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         w = csvmod.writer(f)
-        w.writerow([i18n.tr("cli.col.file"), i18n.tr("cli.col.label"),
-                    i18n.tr("cli.col.xkind")]
-                   + [i18n.tr(k) for k, _ in _STAT_COLS])
-        for d in rows:
-            head = [d["file"], d["label"],
-                    i18n.tr("cli.xkind.time") if d["xkind"] == "time"
-                    else i18n.tr("cli.xkind.value") if d["xkind"] == "value"
-                    else i18n.tr("cli.xkind.index")]
-            for _k, key in _STAT_COLS:
-                v = d.get(key)
-                if key in ("xmin", "xmax") and d["xkind"] == "time" and v is not None:
-                    head.append(ExportMixin._fmt_export_x(float(v), "time"))
-                else:
-                    head.append(_fmt_num(v))
-            w.writerow(head)
+        for line in _stats_table(rows):
+            w.writerow(line)
     return path
 
 

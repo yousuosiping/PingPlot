@@ -27,7 +27,8 @@ from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import (QColor, QDropEvent, QImage, QKeyEvent, QMouseEvent,
+from PySide6.QtGui import (QColor, QDropEvent, QFont, QFontInfo, QImage,
+                           QKeyEvent, QMouseEvent,
                            QPainter, QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QLabel,
@@ -2535,6 +2536,39 @@ try:
           str([ac.text() for ac in menu22.actions()]))
     check("3D 视图接了右键转发", hasattr(v3d, "_on_context_menu"), "")
 
+    # 3D 的 X 轴取时间列时，刻度要显示日期而不是 epoch 秒（2D 早按日期画）。
+    # 先测纯函数：刻度落在日历边界、文本不是 1.7e9 那种整数。
+    _d3 = lambda s: cv.datetime.fromisoformat(s).replace(
+        tzinfo=cv.timezone.utc).timestamp()
+    _dv22, _ds22 = cvp.cv3dmath.date_ticks(
+        _d3("2024-01-01T00:00:00"), _d3("2024-03-01T00:00:00"), 6)
+    check("日期刻度落在日/月边界、步长是标准序列",
+          len(_dv22) >= 2 and _ds22 in (86400, 2 * 86400, 5 * 86400, 10 * 86400,
+                                       30 * 86400, 60 * 86400),
+          f"step={_ds22} n={len(_dv22)}")
+    check("日期刻度文本是可读日期（不是 epoch 整数）",
+          all(re.search(r"\d{2}-\d{2}|\d{4}-\d{2}", cvp.cv3dmath.date_tick_text(v, _ds22))
+              for v in _dv22),
+          str([cvp.cv3dmath.date_tick_text(v, _ds22) for v in _dv22][:3]))
+    # 再测视图：时间标记打开后，X 轴刻度走日期；关掉仍走数值。
+    _xv22 = np.array([_d3(f"2024-01-{i + 1:02d}T00:00:00") for i in range(20)])
+    _v3d22 = cvp.Curve3DView(sp22)
+    _v3d22.set_data("时间", "Alt", "Roll",
+                    [("t", _xv22, np.arange(20.0), np.arange(20.0) ** 2,
+                      "#c04040")], x_is_time=True)
+    _xt22 = [t[1] for t in _v3d22._edge_ticks() if t[0] == 0]
+    check("3D 时间轴刻度显示日期而非 epoch 秒",
+          bool(_xt22) and all(re.search(r"\d{2}-\d{2}", s) for s in _xt22),
+          str(_xt22))
+    _v3d22.set_data("序号", "Alt", "Roll",
+                    [("t", np.arange(20.0), np.arange(20.0),
+                      np.arange(20.0) ** 2, "#c04040")])
+    _xv22b = [t[1] for t in _v3d22._edge_ticks() if t[0] == 0]
+    check("3D 数值轴刻度仍是普通数字（不被日期格式带偏）",
+          bool(_xv22b) and all(re.fullmatch(r"-?\d+", s) for s in _xv22b),
+          str(_xv22b))
+    _v3d22.deleteLater()
+
     # 3D 页的字是自绘 TextItem：改「绘图样式」里的字体/字号/粗细/斜体也得跟。
     # 以前只把样式交给 canvas（2D 刻度）与线宽，3D 的字要等下次缩放才顺带更新。
     _vis22 = lambda: [t for t in v3d._pool.get("text", []) if t.isVisible()]
@@ -3762,6 +3796,35 @@ try:
         w42.close()
         w42.deleteLater()
         app.processEvents()
+
+    # 9) 表头里偶尔出现一次别的分隔符，不能把整张表带偏
+    #    回归：飞控 CSV 表头含 "KOL<<4|开关量输入"，旧评分把 131 列误切成 2 列
+    p_pipe = os.path.join(root42, "pipe_header.csv")
+    hdr9 = ["系统时间(秒)", "KOL<<4|开关量输入", "高度(米)", "备用", "备用"]
+    with open(p_pipe, "w", encoding="utf-8") as fh:
+        fh.write(",".join(hdr9) + "\n")
+        for i in range(32):
+            fh.write(f"{i * 0.05},0,{1000 + i},0,0\n")
+    g_pipe = cv.load_group(p_pipe, "u_pipe")
+    check("表头含竖线仍按逗号分隔", len(g_pipe.header) == 5
+          and g_pipe.header[1] == "KOL<<4|开关量输入"
+          and g_pipe.header[4] == "备用_2", str(g_pipe.header))
+    check("表头含竖线仍能读到数据行", g_pipe.rows == 32
+          and abs(g_pipe.num[2][0] - 1000.0) < 1e-9,
+          f"{g_pipe.rows}/{g_pipe.num[2][:2]}")
+    check("表头含竖线 peek_columns 与全量一致",
+          cv.peek_columns(p_pipe) == g_pipe.header, str(cv.peek_columns(p_pipe)))
+
+    # 10) 反向确认：真竖线分隔文件不能被上面的修正带偏
+    p_real_pipe = os.path.join(root42, "real_pipe.csv")
+    with open(p_real_pipe, "w", encoding="utf-8") as fh:
+        fh.write("时间|高度|速度\n")
+        for i in range(32):
+            fh.write(f"{i}|{100 + i}|{20 + i * 0.1:.1f}\n")
+    g_real_pipe = cv.load_group(p_real_pipe, "u_real_pipe")
+    check("真竖线分隔仍正确识别", g_real_pipe.header == ["时间", "高度", "速度"]
+          and g_real_pipe.rows == 32,
+          f"{g_real_pipe.header}/{g_real_pipe.rows}")
 finally:
     shutil.rmtree(root42, ignore_errors=True)
 
@@ -3805,6 +3868,19 @@ try:
         pt.end()
         texts = [t[2] for t in specs[2]] if specs else []
         check("日期轴真的画出刻度文字（不是空白轴）", bool(texts), str(texts[:4]))
+
+        # 月末 "31" 与下月初 "Aug" 贴字：日号级刻度遇到月末那格要留空。
+        _ax43 = cv._DateAxisItem()
+        # 造一个假 zoomLevel 让 spec 命中 day 级 "%d"（pyqtgraph 的
+        # MONTH_DAY_ZOOM_LEVEL 正是这个组合，月末贴字就出在这一级）。
+        class _L43:
+            tickSpecs = [type("S", (), {"spacing": 86400.0, "format": "%d"})()]
+        _ax43.zoomLevel = _L43()
+        _aug31 = cv.datetime(2026, 8, 31, tzinfo=cv.timezone.utc).timestamp()
+        _aug30 = cv.datetime(2026, 8, 30, tzinfo=cv.timezone.utc).timestamp()
+        _txt43 = _ax43.tickStrings([_aug31, _aug30], 1, 86400.0)
+        check("月末日号留空、不与下月月份标签贴字",
+              _txt43[0] == "" and _txt43[1] != "", str(_txt43))
 
         ts = cv.datetime(2026, 8, 5, tzinfo=cv.timezone.utc).timestamp()
         check("纯日期 A/B 显示 YYYY-MM-DD",
@@ -5153,7 +5229,7 @@ try:
     a62.event_marks[1]["x"] = 90.0
     a62._sync_events_all()
     _ev_dlg = cv.EventDialog(a62, w62)
-    _ev_dlg.table.item(1, 0).setText("接地")
+    _ev_dlg.table.item(1, 1).setText("接地")
     check("事件管理窗可改名", a62.event_marks[1]["name"] == "接地",
           a62.event_marks[1]["name"])
     _ev_dlg.deleteLater()
@@ -5227,7 +5303,8 @@ try:
           and _s_rd.anchor.x() in (0.0, 1.0),
           f"pos=({_s_rd.pos().x():.3f},{_s_rd.pos().y():.3f}) "
           f"pt=({_px:.3f},{_dy:.3f}) anchor={_s_rd.anchor.x():.1f}")
-    # 常规形态：读数框贴点、在交点左侧（与 A-B 的 A 的 A 读数同一条规则）
+    # 常规形态：读数框贴点，默认挂在交点左侧（与 A-B 的 A 读数同一条规则）；
+    # 点已经贴住左边界时朝反方向（右侧）长，不去压 y 轴刻度
     _ev1 = sp62.canvas._event_items[_ev_empty_i]
     _pair1 = sp62.canvas.ab_points_at(float(_ev1["x"]))
     _rd1 = (_ev1["readings"] or [None])[0]
@@ -5237,15 +5314,32 @@ try:
         _pair1[0][0], _pair1[0][1], _pair1[0][2])
     _f1 = (_p1y - _vy0) / _vspan1
     _want_y = _p1y + (_vspan1 * 0.05 if _f1 < 0.16 else 0.0)
-    check("常规读数框贴曲线交点（左侧，与 A-B 的 A 一致）",
+    _fx1 = (_p1x - _vx0) / _span1
+    _flip1 = _fx1 < 0.18
+    _want_x = _p1x + (_span1 * 0.006 if _flip1 else -_span1 * 0.006)
+    _want_ax = 0.0 if _flip1 else 1.0
+    check("常规读数框贴曲线交点（默认左侧、贴左边界翻右侧）",
           _rd1 is not None and len(_pair1) == 1
-          and abs(_rd1.anchor.x() - 1.0) < 1e-6
-          and abs(_rd1.pos().x() - (_p1x - _span1 * 0.006)) < 1e-9
+          and abs(_rd1.anchor.x() - _want_ax) < 1e-6
+          and abs(_rd1.pos().x() - _want_x) < 1e-9
           and abs(_rd1.pos().y() - _want_y) < 1e-9
           and _rd1.toPlainText() not in ("", "—"),
           f"pos=({_rd1.pos().x():.3f},{_rd1.pos().y():.3f}) "
-          f"want=({_p1x - _span1 * 0.006:.3f},{_want_y:.3f}) "
-          f"anchor={_rd1.anchor.x():.1f}")
+          f"want=({_want_x:.3f},{_want_y:.3f}) "
+          f"anchor={_rd1.anchor.x():.1f} fx={_fx1:.2f}")
+    # 同一个读数框：把视野挪到以该点为中心（不贴边）时回到左侧
+    _vb1 = sp62.canvas.getPlotItem().vb
+    _vb1.setXRange(_p1x - _span1 * 0.5, _p1x + _span1 * 0.5, padding=0)
+    sp62.canvas._refresh_event_readings(_ev1)
+    app.processEvents()
+    check("同一读数框在视野中间时回到左侧",
+          abs(_rd1.anchor.x() - 1.0) < 1e-6
+          and abs(_rd1.pos().x() - (_p1x - _span1 * 0.006)) < 1e-6,
+          f"pos.x={_rd1.pos().x():.3f} anchor={_rd1.anchor.x():.1f}")
+    # 视野复原，后续断言仍按原来的 67.7..90 走
+    _vb1.setXRange(_vx0, _vx1, padding=0)
+    sp62.canvas._refresh_event_readings(_ev1)
+    app.processEvents()
     _dots1 = _ev1["dots"]
     _dd = _dots1.getData()
     check("事件在曲线上打了交点圆点",
@@ -5282,10 +5376,11 @@ try:
           "第一个满足条件的点" in _add_dlg.hint.text(), _add_dlg.hint.text())
     _add_dlg.deleteLater()
     _ev_dlg = cv.EventDialog(a62, w62)
-    check("事件管理表有读数/简化两列",
-          _ev_dlg.table.columnCount() == 4
-          and _ev_dlg.table.horizontalHeaderItem(2).text() == "读数"
-          and _ev_dlg.table.horizontalHeaderItem(3).text() == "简化", "")
+    check("事件管理表有启用/读数/简化三列",
+          _ev_dlg.table.columnCount() == 5
+          and _ev_dlg.table.horizontalHeaderItem(0).text() == "启用"
+          and _ev_dlg.table.horizontalHeaderItem(3).text() == "读数"
+          and _ev_dlg.table.horizontalHeaderItem(4).text() == "简化", "")
     _ev_dlg.deleteLater()
     _vis_bak = set(sp62.visible)
     sp62.visible = {s.key for s in g62.series if s.name in ("Alt", "Roll")}
@@ -6660,7 +6755,7 @@ check("边框与轴线都固定1px（同粗）",
 # 单数据源没有第二个名字可区分，tag 为空是既有设计（A-B 统计表也读同一 tag，
 # 强行给单文件加前缀会污染统计表）。这里验证多文件开关链路仍完整。
 check("图例数据名开关链路完整（多文件时tag非空、单文件时空）",
-      "tag = (g.tag or g.short) if multi else \"\"" in inspect.getsource(cvp.SubPlot.refresh), "")
+      "tag = (g.tag or g.short) if multi else \"\"" in inspect.getsource(inspect.unwrap(cvp.SubPlot.refresh)), "")
 
 # 19：频谱强制要求先开 A-B，只分析 A-B 区间（不再有视野兜底）
 _srcspec90 = inspect.getsource(cvp.PlotArea.make_spectrum)
@@ -6856,7 +6951,7 @@ check("刻度最小间距随字号",
 check("min_gap 下限 48px + 系数 5.5（小图不再过疏）",
       "max(48.0, self.eff_font_pt() * 5.5)" in _srcmajor, "")
 check("刻度签名量化细化（//2 而非 //8）",
-      "length // 2" in inspect.getsource(cvc.PlotCanvas._sync_ticks), "")
+      "length // 2" in inspect.getsource(inspect.unwrap(cvc.PlotCanvas._sync_ticks)), "")
 # 刻度纯计算：大字号 → 主刻度更疏（步长大或相等）
 _sp92 = cv.SubPlot()
 try:
@@ -6967,9 +7062,9 @@ _d93.deleteLater()
 
 # 6/11：缩放中切快速下采样，停下恢复
 check("缩放中降为subsample、停下恢复peak",
-      "_set_curves_downsample(False)" in inspect.getsource(cvc.PlotCanvas._mark_busy)
-      and "_set_curves_downsample(True)" in inspect.getsource(cvc.PlotCanvas._end_busy), "")
-_src_ds = inspect.getsource(cvc.PlotCanvas._set_curves_downsample)
+      "_set_curves_downsample(False)" in inspect.getsource(inspect.unwrap(cvc.PlotCanvas._mark_busy))
+      and "_set_curves_downsample(True)" in inspect.getsource(inspect.unwrap(cvc.PlotCanvas._end_busy)), "")
+_src_ds = inspect.getsource(inspect.unwrap(cvc.PlotCanvas._set_curves_downsample))
 check("下采样方法两态正确",
       '"peak" if full else "subsample"' in _src_ds, "")
 # 实测：busy 切换真的改了 item 的 downsampleMethod
@@ -7809,11 +7904,141 @@ check("单调横轴仍然开启裁剪与自动降采样",
       _it101m.opts.get("clipToView") is True
       and _it101m.opts.get("autoDownsample") is True,
       f"clip={_it101m.opts.get('clipToView')} ds={_it101m.opts.get('autoDownsample')}")
+# 密集锯齿曲线（航向角 0↔360 反复跳变）：压低每像素采样数，避免近万点
+# 满幅折线把 drawLines 拖垮、滚动/缩放发卡。因子必须远小于 pg 默认 5。
+check("新曲线设了降采样因子（默认 5 → 每像素 2，锯齿曲线缩放不卡）",
+      _it101m.opts.get("autoDownsampleFactor") == cvc._DOWNSAMPLE_FACTOR
+      and cvc._DOWNSAMPLE_FACTOR < 5.0,
+      str(_it101m.opts.get("autoDownsampleFactor")))
+# 高频二值跳变曲线（航向角 0↔360）自适应降采样：peak 保极值，
+# 因子可以激进压低（点数砍一个数量级、外观不变）；平滑曲线不能压，漏尖峰。
+_jf = cvc._jumpy_factor
+_tj = np.arange(5000)
+check("跳变曲线选激进降采样因子",
+      _jf(np.where(_tj % 7 < 3, 0.0, 360.0)) == cvc._JUMPY_DOWNSAMPLE_FACTOR,
+      str(_jf(np.where(_tj % 7 < 3, 0.0, 360.0))))
+check("平滑曲线维持默认因子（保尖峰）",
+      _jf(np.sin(_tj / 10.0) * 100 + np.sin(_tj / 3.0) * 2)
+      == cvc._DOWNSAMPLE_FACTOR)
+check("常量曲线不误判为跳变",
+      _jf(np.ones(5000) * 50) == cvc._DOWNSAMPLE_FACTOR)
+check("小数据不做跳变检测",
+      _jf(np.where(_tj[:100] % 7 < 3, 0.0, 360.0)) == cvc._DOWNSAMPLE_FACTOR)
+# 真实 set_curve 路径：同一画布上两条曲线拿到各自因子
+_c101.set_curve("k101jump", _tj.astype(float),
+                np.where(_tj % 7 < 3, 0.0, 360.0), "#33aa66", "Jump")
+app.processEvents()
+check("跳变曲线 set_curve 拿到激进因子",
+      _c101._curves["k101jump"].opts.get("autoDownsampleFactor")
+      == cvc._JUMPY_DOWNSAMPLE_FACTOR,
+      str(_c101._curves["k101jump"].opts.get("autoDownsampleFactor")))
+check("同画布平滑曲线仍是默认因子",
+      _c101._curves["k101m"].opts.get("autoDownsampleFactor")
+      == cvc._DOWNSAMPLE_FACTOR,
+      str(_c101._curves["k101m"].opts.get("autoDownsampleFactor")))
+# 抗锯齿是真凶：满幅锯齿曲线开着 aa 时 QPainter 走抗锯齿路径，
+# 实测 500~700ms/帧（关掉后 3~7ms）。跳变曲线必须永久关，平滑曲线照旧。
+check("跳变曲线关抗锯齿（含内部 curve 子项）",
+      _c101._curves["k101jump"].opts.get("antialias") is False
+      and _c101._curves["k101jump"].curve.opts.get("antialias") is False,
+      str(_c101._curves["k101jump"].opts.get("antialias")))
+_c101._set_curves_antialias(True)
+check("缩放收尾恢复抗锯齿时跳变曲线仍保持关",
+      _c101._curves["k101jump"].opts.get("antialias") is False,
+      str(_c101._curves["k101jump"].opts.get("antialias")))
+check("平滑曲线照常恢复全局抗锯齿",
+      _c101._curves["k101m"].opts.get("antialias")
+      == cv.pg.getConfigOption("antialias"),
+      str(_c101._curves["k101m"].opts.get("antialias")))
+# setData / _set_display 都会重置 pyqtgraph 的 opts，两条补刀路径都要验
+_c101.set_curve("k101jump", _tj.astype(float),
+                np.where(_tj % 7 < 3, 0.0, 360.0), "#33aa66", "Jump")
+check("重复 setData 后跳变曲线仍关抗锯齿",
+      _c101._curves["k101jump"].opts.get("antialias") is False
+      and _c101._curves["k101jump"].curve.opts.get("antialias") is False,
+      str(_c101._curves["k101jump"].opts.get("antialias")))
+_c101._set_display("k101jump", np.where(_tj % 7 < 3, 0.0, 360.0).astype(float))
+check("切换显示数据后跳变曲线仍关抗锯齿",
+      _c101._curves["k101jump"].curve.opts.get("antialias") is False,
+      str(_c101._curves["k101jump"].curve.opts.get("antialias")))
 # 缩放收尾不能把折返曲线的策略改回自动（_end_busy 会统一恢复 peak）
 _c101._set_curves_downsample(True)
 check("缩放收尾后折返曲线仍不自动降采样",
       _it101.opts.get("autoDownsample") is False,
       str(_it101.opts.get("autoDownsample")))
+# 窗口重判：一条曲线前半满幅跳变、后半平滑，按窗口分别开/关抗锯齿。
+# 这是真实航向角数据的形态（前 5 万点跳变、后 4 万点平滑）。
+_half_t = np.arange(6000, dtype=float)
+_half_y = np.where(_half_t < 3000,
+                   np.where(_half_t.astype(int) % 7 < 3, 0.0, 360.0),
+                   np.sin(_half_t / 30.0) * 5.0 + 180.0)
+check("_is_jumpy 前半跳变段判 True", cvc._is_jumpy(_half_y[:3000], 0))
+check("_is_jumpy 后半平滑段判 False",
+      not cvc._is_jumpy(_half_y[3000:], 0))
+_c101.set_curve("k101half", _half_t, _half_y, "#aa33cc", "Half")
+app.processEvents()
+check("混合曲线全量标记进候选集合", "k101half" in _c101._jumpy_keys,
+      str(_c101._jumpy_keys))
+_c101._plot.vb.setXRange(0, 3000, padding=0)
+app.processEvents()
+_c101._rejudge_window_aa()
+_c101._set_curves_antialias(True)
+check("窗口落在跳变段时关抗锯齿",
+      _c101._curves["k101half"].opts.get("antialias") is False,
+      str(_c101._curves["k101half"].opts.get("antialias")))
+_c101._plot.vb.setXRange(3001, 6000, padding=0)
+app.processEvents()
+_c101._rejudge_window_aa()
+_c101._set_curves_antialias(True)
+check("窗口落在平滑段时恢复抗锯齿",
+      _c101._curves["k101half"].opts.get("antialias")
+      == cv.pg.getConfigOption("antialias"),
+      str(_c101._curves["k101half"].opts.get("antialias")))
+check("平滑段恢复不影响另一条纯跳变曲线",
+      _c101._curves["k101jump"].opts.get("antialias") is False,
+      str(_c101._curves["k101jump"].opts.get("antialias")))
+
+# 判据升级：从"跳变占比"改成"锯齿路径长度"。点数一样时两段开销能差 100 倍，
+# 只看点数或占比会把"放大后只剩几次跳变"也判成卡顿，线条白白发硬。
+_dense = np.array([0.0, 360.0] * 500)
+_sparse = np.full(500, 180.0)
+_sparse[100] = 0.0
+_sparse[300] = 360.0
+check("密集跳变的路径像素远大于稀疏跳变（同点数）",
+      cvc._aa_path_px(_dense, 400.0) > 20 * cvc._aa_path_px(_sparse, 400.0),
+      "%.0f vs %.0f" % (cvc._aa_path_px(_dense, 400.0),
+                        cvc._aa_path_px(_sparse, 400.0)))
+check("平滑数据的路径像素接近 0",
+      cvc._aa_path_px(np.full(500, 7.0), 400.0) == 0.0, "")
+
+# 前段密集跳变（进候选集合）+ 后段稀疏跳变：放大到后段应开抗锯齿——
+# 这正是"子图点数不多时即使是跳变曲线也该平滑"的场景。
+_t101b = np.arange(6000, dtype=float)
+_y101b = np.where(_t101b < 3000,
+                  np.where(_t101b.astype(int) % 7 < 3, 0.0, 360.0), 180.0)
+_y101b[3300] = 0.0
+_y101b[3600] = 360.0
+_y101b[3900] = 0.0
+_c101.set_curve("k101sparse", _t101b, _y101b, "#33aa88", "Sparse")
+app.processEvents()
+check("含密集段的曲线仍进候选集合", "k101sparse" in _c101._jumpy_keys,
+      str(_c101._jumpy_keys))
+_c101._plot.vb.setXRange(3100, 4200, padding=0)
+app.processEvents()
+_c101._rejudge_window_aa()
+_c101._set_curves_antialias(True)
+check("窗口内只有几次跳变时开抗锯齿（点数少不再一刀切关掉）",
+      not _c101._no_aa.get("k101sparse", True),
+      str(_c101._no_aa.get("k101sparse")))
+_c101._plot.vb.setXRange(0, 2000, padding=0)
+app.processEvents()
+_c101._rejudge_window_aa()
+_c101._set_curves_antialias(True)
+check("回到密集跳变段仍关抗锯齿",
+      _c101._curves["k101sparse"].opts.get("antialias") is False,
+      str(_c101._curves["k101sparse"].opts.get("antialias")))
+_c101._plot.vb.setXRange(0, 6000, padding=0)
+app.processEvents()
 _c101.deleteLater()
 
 print("\n102. 纵轴自动跟随开关 / 「更改曲线」统一设置面与 3D 标记")
@@ -8228,6 +8453,27 @@ check("不等比矩阵下一张 path 的横竖线拆成两条、各按自己的�
 check("清洗是幂等的（第二遍没有可改的东西）",
       cvsvgfix.sanitize_svg(_out107b)[1] == 0, "")
 
+# 旋转 90° 的组：pyqtgraph 的时间点竖线就是 local 横线 + matrix(0,…,-c,0,…)。
+# 旧算法在这里退化（d=0 → sqrt|det|），线宽被少除约 53 倍，Word 里成一条色带。
+_rot107 = (
+    '<svg><g stroke-width="1.70756" '
+    'transform="matrix(0,-0.0137483,-38.375,0,248.5,741.053)">'
+    '<polyline vector-effect="non-scaling-stroke" fill="none" '
+    'points="4208,0 52592,0" /></g></svg>')
+_out_rot107, _n_rot107 = cvsvgfix.sanitize_svg(_rot107)
+_sw_rot107 = float(re.search(r'<polyline stroke-width="([0-9.]+)"',
+                             _out_rot107).group(1))
+check("旋转 90° 的竖线按 |c| 折算线宽（不再按 sqrt|det| 放大几十倍）",
+      _n_rot107 == 1 and abs(_sw_rot107 * 38.375 - 1.70756) < 0.01
+      and _sw_rot107 < 0.1, _out_rot107)
+_flat_rot107, _nf_rot107 = cvsvgfix.flatten_skewed(_out_rot107)
+check("旋转组也被打平成纯平移，坐标换成最终像素、线宽回到 1.7px",
+      _nf_rot107 == 1
+      and 'transform="matrix(1,0,0,1,248.5,741.053)"' in _flat_rot107
+      and abs(float(re.search(r'stroke-width="([0-9.]+)"',
+                              _flat_rot107).group(1)) - 1.70756) < 0.01,
+      _flat_rot107)
+
 # —— 不等比变换打平：Word 只有一个标量线宽，会按几何平均放大网格线
 _skew107 = (
     '<svg><g stroke-width="1.6" transform="matrix(0.55,0,0,-279.2,400,300)">'
@@ -8287,11 +8533,25 @@ try:
         x="Lon", y="Lat", z="Alt", legend="nav")])
     _a107.set_layout(1, 2, confirm=False)
     app.processEvents()
+    _a107.add_event("t0", 150.0)          # 时间点竖线：旋转 90° 的组
+    app.processEvents()
     _svg107 = os.path.join(_root107, "out.svg")
     check("矢量导出成功", _w107._render_vector(_a107.body, _svg107, "svg"), "")
     _txt107 = open(_svg107, encoding="utf-8").read()
     check("导出的 SVG 里没有 Office 不认的 vector-effect",
           "non-scaling-stroke" not in _txt107, "")
+    # 时间点虚线是「本地横线 + 90° 旋转」，必须打平，否则 Word 按 38 倍放大
+    _dash107 = re.findall(r'<g[^>]*stroke-dasharray="[^"]*"[^>]*>', _txt107)
+    check("时间点虚线所在的组已打平（只剩平移，不再有 38 倍旋转缩放）",
+          bool(_dash107) and all(
+              re.search(r'transform="matrix\(1,0,0,1,', _g107) is not None
+              for _g107 in _dash107),
+          str(_dash107[:2]))
+    _sw107 = [float(_w107d) for _w107d in
+              re.findall(r'stroke-width="([0-9.]+)"', _txt107)]
+    check("导出 SVG 没有异常粗的描边（色带的直接来源）",
+          not _sw107 or max(_sw107) <= 6.0,
+          str(sorted(_sw107, reverse=True)[:3]))
     _bad107 = 0
     for _m in re.finditer(
             r'transform="matrix\(([-0-9.eE+]+),0,0,([-0-9.eE+]+),'
@@ -8309,6 +8569,44 @@ try:
           abs(float(re.search(r'width="([0-9.]+)mm"', _txt107).group(1))
               - (_a107.body.width() + 28) * 25.4 / 96) < 1.5,
           re.search(r'width="([0-9.]+)mm"', _txt107).group(1))
+
+    # 文字：<text font-family="Arial,SimSun"> 这种族列表 Office 只认第一个，
+    # 找不到就换默认字体，字距也跟着重排。能拿到字体就转成轮廓，拿不到就
+    # 原样保留（不能把每个字转成 em 方块）。
+    _hasfont107 = bool(QFontInfo(QFont("Arial")).family())
+    _left107 = [re.sub(r"<[^>]*>", "", _t).strip()
+                for _t in re.findall(r'<text\b[^>]*>.*?</text>', _txt107, re.S)]
+    if _hasfont107:
+        check("有字体时导出 SVG 不含非空白的 <text>（已转矢量轮廓）",
+              all(not _s for _s in _left107), str(_left107[:2]))
+    else:
+        check("没有字体数据库时保留原文 <text>（不产出黑方块）",
+              bool([_s for _s in _left107 if _s]), str(_left107[:2]))
+    _fam107 = cvsvgfix._family_list("Arial,SimSun")
+    check("font-family 族列表能按逗号拆开（不能把整串当一个字体名）",
+          _fam107 == ["Arial", "SimSun"], str(_fam107))
+    check("带引号、带空格的族名也能拆",
+          cvsvgfix._family_list("'Microsoft YaHei', \"SimSun\"")
+          == ["Microsoft YaHei", "SimSun"],
+          str(cvsvgfix._family_list("'Microsoft YaHei', \"SimSun\"")))
+    check("轮廓坐标格式化不留尾零和 -0",
+          cvsvgfix._num(4.0) == "4" and cvsvgfix._num(-0.0001) == "0"
+          and cvsvgfix._num(1.5) == "1.5",
+          "%s / %s / %s" % (cvsvgfix._num(4.0), cvsvgfix._num(-0.0001),
+                            cvsvgfix._num(1.5)))
+    _t2p107 = ('<svg><text x="10" y="20" font-family="Arial,SimSun" '
+               'font-size="12" font-weight="400" fill="#8b5cf6" '
+               'fill-opacity="1">发动机</text></svg>')
+    _out2p107, _n2p107 = cvsvgfix.text_to_path(_t2p107)
+    if _n2p107:
+        check("有字体时 <text> 变成 <path>，填充色保留",
+              "<text" not in _out2p107 and _out2p107.count("<path") == 1
+              and 'fill="#8b5cf6"' in _out2p107, _out2p107[:160])
+        check("轮廓里有曲线命令（不是方块占位）",
+              "C" in _out2p107, _out2p107[:160])
+    else:
+        check("没有字体数据库时原样保留 <text>（不产出黑方块）",
+              _out2p107 == _t2p107, _out2p107[:160])
     if cv.HAVE_SVG:
         from PySide6.QtSvg import QSvgRenderer
         check("导出的 SVG 仍能被 Qt 正常解析",
@@ -9882,6 +10180,25 @@ check("统计 JSON 带机器可读字段（series/n/mean）",
       and {"label", "n", "mean", "xmin"} <= set(_payload127["series"][0]),
       str(sorted(_payload127["series"][0]))[:80])
 
+# --stats-out *.xlsx 必须写出真 xlsx（不是披着 xlsx 扩展名的 CSV）
+_xlsx127 = "_t_headless.xlsx"
+cvh.write_stats(_xlsx127, _full127)
+try:
+    import zipfile as _zf127
+    _is_zip127 = _zf127.is_zipfile(_xlsx127)
+    with _zf127.ZipFile(_xlsx127) as _z127:
+        _names127 = set(_z127.namelist())
+    _has_parts127 = {"[Content_Types].xml", "xl/workbook.xml",
+                     "xl/_rels/workbook.xml.rels", "xl/worksheets/sheet1.xml"} <= _names127
+    # 复用产品自身读取器，表头与数值都能读回
+    _back127 = cv.available_columns(_xlsx127)
+except Exception:
+    _is_zip127, _has_parts127, _back127 = False, False, []
+check("统计 .xlsx 是真 xlsx（zip 部件齐全）", _is_zip127 and _has_parts127,
+      str(_names127) if _is_zip127 else "非 zip")
+check("统计 .xlsx 表头能被自身读取器读回（19 列）",
+      len(_back127) == 19 and _back127[0] == "文件", str(_back127)[:100])
+
 _win127.deleteLater()
 app.processEvents()
 
@@ -10087,8 +10404,294 @@ app.processEvents()
 shutil.rmtree(_moved128, ignore_errors=True)
 cvj.cvconfig.remove_recovery = _real_rm128
 
+print("\n=== 129. 新增子图曲线不重置兄弟子图的横轴范围 ===")
+_w129 = cv.MainWindow()
+_w129.resize(1200, 800)
+_w129.show()
+app.processEvents()
+try:
+    _w129.load_paths([NUM])
+    app.processEvents()
+    _a129 = _w129.area()
+    _a129.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    QTest.qWait(150)
+    _g129 = _w129._groups[0]
+    _sp129a, _sp129b = _a129.subplots[0], _a129.subplots[1]
+    _sp129a.visible = {_g129.series[0].key}
+    _sp129a.refresh()
+    app.processEvents()
+    _sp129a.canvas._plot.vb.setXRange(210.0, 250.0, padding=0)
+    settle(_a129)
+    _before129 = _sp129a.canvas._plot.vb.viewRange()[0]
+    # 给另一格加第一根曲线：它自己会按全量数据自动量程，但兄弟格的手工
+    # 缩放窗口必须原样保留（以前这里会把整排子图一起拉回全量）。
+    _sp129b.visible = {_g129.series[1].key}
+    _sp129b.refresh()
+    app.processEvents()
+    settle(_a129)
+    _after129 = _sp129a.canvas._plot.vb.viewRange()[0]
+    check("新增子图曲线不重置兄弟子图横轴范围",
+          abs(_after129[0] - 210.0) < 1e-6 and abs(_after129[1] - 250.0) < 1e-6,
+          f"{_before129} -> {_after129}")
+    check("新加曲线的子图自己仍按数据自动量程",
+          _sp129b.canvas.visible_keys()
+          and abs(_sp129b.canvas._plot.vb.viewRange()[0][1]
+                  - _sp129a.canvas._plot.vb.viewRange()[0][1]) > 1.0,
+          str([round(v, 2) for v in
+               _sp129b.canvas._plot.vb.viewRange()[0]]))
+    # 用户主动缩放依然联动，别把正常联动一起挡掉
+    _sp129b.canvas._plot.vb.setXRange(230.0, 260.0, padding=0)
+    settle(_a129)
+    _linked129 = _sp129a.canvas._plot.vb.viewRange()[0]
+    check("手工缩放仍联动兄弟子图",
+          abs(_linked129[0] - 230.0) < 1.0 and abs(_linked129[1] - 260.0) < 1.0,
+          str([round(v, 2) for v in _linked129]))
+finally:
+    _w129.close()
+    _w129.deleteLater()
+app.processEvents()
+
+# ---------------------------------------------------------------- 130. 标记竖线的名字/时刻块不出界
+print("\n130. 标记竖线贴边时名字与时刻块不出子图")
+check("左对齐名字块右溢时被拉回区内",
+      cvc._clamp_label_x(760.0, 120.0, 0.0, 800.0) == 800.0 - 3.0 - 120.0,
+      str(cvc._clamp_label_x(760.0, 120.0, 0.0, 800.0)))
+check("左对齐名字块正常位置不改动",
+      cvc._clamp_label_x(100.0, 50.0, 0.0, 800.0) == 100.0,
+      str(cvc._clamp_label_x(100.0, 50.0, 0.0, 800.0)))
+check("名字块宽度不可信时只夹起点、不把中间位置推到角上",
+      cvc._clamp_label_x(300.0, 2000.0, 0.0, 800.0) == 300.0,
+      str(cvc._clamp_label_x(300.0, 2000.0, 0.0, 800.0)))
+check("居中时刻块贴右边界时整块仍在区内",
+      abs(cvc._clamp_chip_x(799.0, 90.0, 0.0, 800.0) - (797.0 - 45.0)) < 1e-6,
+      str(cvc._clamp_chip_x(799.0, 90.0, 0.0, 800.0)))
+check("居中时刻块贴左边界时整块仍在区内",
+      abs(cvc._clamp_chip_x(1.0, 90.0, 0.0, 800.0) - (3.0 + 45.0)) < 1e-6,
+      str(cvc._clamp_chip_x(1.0, 90.0, 0.0, 800.0)))
+
+_w130 = cv.MainWindow()
+_w130.resize(1000, 700)
+_w130.show()
+app.processEvents()
+_root130 = tempfile.mkdtemp(prefix="cv130_")
+try:
+    _p130 = os.path.join(_root130, "edge.csv")
+    with open(_p130, "w", encoding="utf-8", newline="") as _f:
+        _f.write("T,V\n")
+        for _i in range(200):
+            _f.write("%d,%.1f\n" % (_i, 10 + (_i % 7)))
+    _w130.load_paths([_p130])
+    app.processEvents()
+    _a130 = _w130.area()
+    _sp130 = _a130.active
+    _sp130.x_sel = "T"
+    _sp130.visible = {s.key for s in _w130._groups[0].series if s.name == "V"}
+    _sp130.refresh()
+    app.processEvents()
+    _a130.add_event("贴右边界", 195.0)
+    app.processEvents()
+    _sp130.canvas._place_event_columns()
+    _rect130 = _sp130.canvas._plot.vb.sceneBoundingRect()
+    _entry130 = _sp130.canvas._event_items[-1]
+    _lab130 = _entry130["label"]
+    _lb = _lab130.sceneBoundingRect()
+    check("竖线贴右边界时名字块整块在子图内",
+          _lb.right() <= _rect130.right() + 0.5 and _lb.left() >= _rect130.left() - 0.5,
+          "label=%.1f..%.1f vb=%.1f..%.1f" % (
+              _lb.left(), _lb.right(), _rect130.left(), _rect130.right()))
+    _ab130 = _entry130.get("axis")
+    if _ab130 is not None:
+        _abr = _ab130.sceneBoundingRect()
+        check("竖线贴右边界时轴下时刻块整块在子图内",
+              _abr.right() <= _rect130.right() + 0.5
+              and _abr.left() >= _rect130.left() - 0.5,
+              "chip=%.1f..%.1f vb=%.1f..%.1f" % (
+                  _abr.left(), _abr.right(), _rect130.left(), _rect130.right()))
+
+    # 标记管理：定位条件（时刻）可直接改，启用勾选决定是否生效
+    _dlg130 = cv.EventDialog(_a130, _w130)
+    _dlg130.table.item(0, 2).setText("150")
+    app.processEvents()
+    check("标记管理里可直接改定位条件（时刻）",
+          abs(float(_a130.event_marks[0]["x"]) - 150.0) < 1e-9,
+          str(_a130.event_marks[0].get("x")))
+    check("改成非法时刻时回填原值、标记不动",
+          _dlg130._parse_moment("不是时间") is None, "")
+    _dlg130.table.item(0, 0).setCheckState(Qt.Unchecked)
+    app.processEvents()
+    _e130 = _sp130.canvas._event_items[0]
+    check("取消启用后竖线不显示",
+          not _e130["line"].isVisible(), str(_e130["line"].isVisible()))
+    check("取消启用后名字块与轴下时刻块都不显示",
+          not _e130["label"].isVisible()
+          and (_e130["axis"] is None or not _e130["axis"].isVisible()), "")
+    check("取消启用后仍留在标记表里（只是不生效）",
+          len(_a130.event_marks) == 1
+          and _a130.event_marks[0].get("on") is False, "")
+    _dlg130.table.item(0, 0).setCheckState(Qt.Checked)
+    app.processEvents()
+    _e130b = _sp130.canvas._event_items[0]
+    check("重新勾选后竖线恢复显示",
+          _e130b["line"].isVisible(), str(_e130b["line"].isVisible()))
+    _dlg130.deleteLater()
+    app.processEvents()
+    _w130._dirty = False
+    _w130.close()
+    _w130.deleteLater()
+finally:
+    shutil.rmtree(_root130, ignore_errors=True)
+app.processEvents()
+
+# ---------------------------------------------------------------- 131. 整区复制到新绘图区
+print("\n131. 复制整个绘图区到新绘图区")
+_w131 = cv.MainWindow()
+_w131.resize(1100, 740)
+_w131.show()
+app.processEvents()
+_root131 = tempfile.mkdtemp(prefix="cv131_")
+try:
+    _p131 = os.path.join(_root131, "cp.csv")
+    with open(_p131, "w", encoding="utf-8", newline="") as _f:
+        _f.write("T,A,B,C\n")
+        for _i in range(300):
+            _f.write("%d,%.2f,%.2f,%.1f\n"
+                     % (_i, np.sin(_i / 20) * 30, np.cos(_i / 30) * 8, 1400 + _i))
+    _w131.load_paths([_p131])
+    app.processEvents()
+    _a131 = _w131.area()
+    _a131.set_layout(1, 2, confirm=False)
+    app.processEvents()
+    _g131 = _w131._groups[0]
+    _s0, _s1 = _a131.subplots
+    _s0.x_sel = "T"
+    _s0.visible = {s.key for s in _g131.series if s.name in ("A", "B")}
+    _s0.refresh()
+    _s1.x_sel = "T"
+    _s1.visible = {s.key for s in _g131.series if s.name == "C"}
+    _s1.refresh()
+    _a131.set_ab(120.0, 180.0)
+    _a131.add_event("起飞", 60.0)
+    app.processEvents()
+    _s0.canvas._plot.vb.setXRange(130, 170, padding=0)
+    app.processEvents()
+    QTest.qWait(60)
+
+    _n131 = _w131.copy_area_to_new_area(_a131)
+    app.processEvents()
+    QTest.qWait(60)
+    check("复制出新的绘图区（名字带副本后缀）",
+          _n131 is not None and _n131 is not _a131
+          and _n131.area_name == _a131.area_name + " 副本",
+          getattr(_n131, "area_name", "None"))
+    check("选项卡多了一个", _w131.tabs.count() == 2, str(_w131.tabs.count()))
+    check("布局与子图数一致",
+          (_n131.rows, _n131.cols) == (_a131.rows, _a131.cols)
+          and len(_n131.subplots) == len(_a131.subplots),
+          "%sx%s/%d" % (_n131.rows, _n131.cols, len(_n131.subplots)))
+    check("每格的横轴与勾选曲线数一致",
+          [sp.x_sel for sp in _n131.subplots] == [sp.x_sel for sp in _a131.subplots]
+          and [len(sp.visible) for sp in _n131.subplots]
+          == [len(sp.visible) for sp in _a131.subplots],
+          str([(sp.x_sel, len(sp.visible)) for sp in _n131.subplots]))
+    check("可视范围照搬",
+          abs(_n131.subplots[0].canvas._plot.vb.viewRange()[0][0] - 130.0) < 1e-6
+          and abs(_n131.subplots[0].canvas._plot.vb.viewRange()[0][1] - 170.0) < 1e-6,
+          str([round(v, 1) for v in
+               _n131.subplots[0].canvas._plot.vb.viewRange()[0]]))
+    check("A-B 位置与标记一起复制",
+          abs(_n131.ab_a - 120.0) < 1e-9 and abs(_n131.ab_b - 180.0) < 1e-9
+          and len(_n131.event_marks) == len(_a131.event_marks),
+          "ab=%s/%s ev=%d" % (_n131.ab_a, _n131.ab_b,
+                              len(_n131.event_marks)))
+    # 独立性：改副本不该动原区
+    _n131.subplots[1].visible = set()
+    _n131.subplots[1].refresh()
+    app.processEvents()
+    check("副本是独立一份（改它不影响原区）",
+          len(_a131.subplots[1].visible) == 1, str(len(_a131.subplots[1].visible)))
+    _w131._dirty = False
+    _w131.close()
+    _w131.deleteLater()
+finally:
+    shutil.rmtree(_root131, ignore_errors=True)
+app.processEvents()
+
+# ---------------------------------------------------------------- 132. 筛选/标记/书签跨绘图区共享
+print("\n132. 筛选条件、标记点、书签在所有绘图区共享")
+_w132 = cv.MainWindow()
+_w132.resize(1000, 700)
+_w132.show()
+app.processEvents()
+_root132 = tempfile.mkdtemp(prefix="cv132_")
+try:
+    _p132 = os.path.join(_root132, "sh.csv")
+    with open(_p132, "w", encoding="utf-8", newline="") as _f:
+        _f.write("T,V,W\n")
+        for _i in range(200):
+            _f.write("%d,%.1f,%.1f\n" % (_i, 10 + (_i % 9), 20 + (_i % 5)))
+    _w132.load_paths([_p132])
+    app.processEvents()
+    _a1 = _w132.area()
+    _a2 = _w132.add_area("二区", 1, 1)
+    app.processEvents()
+    _a1.add_event("共享标记", 50.0)
+    _a1.set_ab(10.0, 20.0)
+    _a1.save_ab_bookmark("共享书签")
+    _a1.apply_filter_rules([cv.FilterRule("V", "gt", 0.0)])
+    app.processEvents()
+    check("另一绘图区立刻能用到标记",
+          len(_a2.event_marks) == 1
+          and _a2.event_marks[0].get("name") == "共享标记",
+          str(len(_a2.event_marks)))
+    check("另一绘图区立刻能用到书签",
+          [b.get("name") for b in _a2.ab_bookmarks] == ["共享书签"],
+          str(_a2.ab_bookmarks))
+    check("另一绘图区立刻能用到筛选条件",
+          len(_a2.filter_rules) == 1
+          and _a2.filter_rules[0].col == "V",
+          str([r.col for r in _a2.filter_rules]))
+    check("两区指向同一份列表（不是各存一份副本）",
+          _a1.event_marks is _a2.event_marks
+          and _a1.ab_bookmarks is _a2.ab_bookmarks
+          and _a1.filter_rules is _a2.filter_rules, "")
+    # 在二区改名，一区同步（说明共享是双向的）
+    _a2.rename_event(0, "改过的名字")
+    app.processEvents()
+    check("在任何一区改名/删除，其它区同步",
+          _a1.event_marks[0].get("name") == "改过的名字", "")
+    _a3 = _w132.add_area("三区", 1, 1)
+    app.processEvents()
+    check("后新建的绘图区也带着这些内容",
+          len(_a3.event_marks) == 1 and len(_a3.ab_bookmarks) == 1
+          and len(_a3.filter_rules) == 1, "")
+    # 工程往返：共享项只恢复一份，不该每个区各叠一次
+    _proj132 = os.path.join(_root132, "p132.json")
+    _w132.save_project(_proj132)
+    _w132b = cv.MainWindow()
+    _w132b.show()
+    app.processEvents()
+    _w132b.load_project(_proj132)
+    _ab132 = _w132b.area()
+    check("工程里两个绘图区的标记不会叠成两条",
+          len(_ab132.event_marks) == 1
+          and _ab132.event_marks[0].get("name") == "改过的名字",
+          "%d 条: %s" % (len(_ab132.event_marks),
+                         [e.get("name") for e in _ab132.event_marks]))
+    check("工程里筛选条件也不重复",
+          len(_ab132.filter_rules) == 1, str(len(_ab132.filter_rules)))
+    _w132b._dirty = False
+    _w132b.close()
+    _w132b.deleteLater()
+    _w132._dirty = False
+    _w132.close()
+    _w132.deleteLater()
+finally:
+    shutil.rmtree(_root132, ignore_errors=True)
+app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
-for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127,
+for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127, _xlsx127,
           _proj128, _gone128, _projcopy128):
     if os.path.exists(p):
         os.remove(p)
