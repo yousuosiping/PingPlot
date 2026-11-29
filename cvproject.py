@@ -105,7 +105,8 @@ class ProjectStoreMixin:
             "row_counts": a.row_counts, "col_counts": a.col_counts,
             "style": asdict(a.default_style),
             # v56：整区一套跨源规则 + 依据数据源 + 计算时的横轴
-            "filter": [{"col": r.col, "op": r.op, "v1": r.v1, "v2": r.v2}
+            "filter": [{"col": r.col, "op": r.op, "v1": r.v1, "v2": r.v2,
+                        "on": bool(getattr(r, "on", True))}
                        for r in a.filter_rules],
             "filter_source": a._filter_source_path,
             "filter_x": a._filter_x_sel,
@@ -144,13 +145,18 @@ class ProjectStoreMixin:
             "app": "curveview", "version": 3,
             "files": [os.path.abspath(g.path) for g in self._groups],
             # M2：宽表（>200 列）用户选过的列要随工程存下来，否则重新载入时
-            # 既弹选择框又丢列选择。g.header 已是裁剪后的列名，原样记录。
+            # 既弹选择框又丢列选择。列名按**文件里的原名**写（g.header 可能
+            # 被用户改过名），否则重新载入时一列都对不上，整份数据会被裁空。
             # 用 list of dict 而非 dict，让 _replace_paths 能随文件搬迁改 path。
             "column_keeps": [
-                {"path": os.path.abspath(g.path), "cols": list(g.header)}
+                {"path": os.path.abspath(g.path),
+                 "cols": [g.orig_of(c) for c in g.header]}
                 for g in self._groups if getattr(g, "kept_columns", None)
             ],
             "series": series,
+            # 组名/列名的手改记录：改的只是界面显示，原始文件不动。
+            # 工程换台机器打开时名字也跟着走，所以必须存进工程而不是只存偏好。
+            "renames": self._rename_records(),
             "derived_exprs": [
                 {"group": os.path.abspath(g.path), "name": name, "expr": expr}
                 for g in self._groups for name, expr in g.exprs],
@@ -203,6 +209,33 @@ class ProjectStoreMixin:
             self.set_workdir(st["workdir"])
         if st.get("max"):
             self.showMaximized()
+
+    def _apply_project_renames(self, data: dict) -> None:
+        """套用工程里记的组名/列名。
+
+        先把工作区里各组恢复成文件原名，再按工程记录重放——否则上次留在
+        偏好里的改名会渗进这个工程（工程没提到某列，就该显示原列名）。
+        """
+        recs = {}
+        for rec in data.get("renames") or []:
+            if isinstance(rec, dict) and rec.get("path"):
+                recs[os.path.normcase(os.path.abspath(str(rec["path"])))] = rec
+        changed = False
+        for g in self._groups:
+            cvmodel.reset_renames(g)
+            g.tag_custom = ""
+            rec = recs.get(os.path.normcase(os.path.abspath(g.path))) or {}
+            cols = rec.get("columns")
+            if isinstance(cols, dict) and cols:
+                want = [str(cols.get(h, h)) for h in g.header]
+                changed = cvmodel.apply_headers(g, want) or changed
+            name = str(rec.get("group") or "").strip()
+            if name:
+                g.tag_custom = name
+                changed = True
+        if changed:
+            self._retag_groups()
+            self._rebuild_tree()
 
     def _apply_series_styles(self, data: dict) -> None:
         for rec in (data.get("series") or []):
@@ -349,7 +382,8 @@ class ProjectStoreMixin:
                     recs, src_path = rs, path
                     break
         rules = [FilterRule(r.get("col", ""), r.get("op", "between"),
-                            float(r.get("v1", 0.0)), float(r.get("v2", 0.0)))
+                            float(r.get("v1", 0.0)), float(r.get("v2", 0.0)),
+                            on=bool(r.get("on", True)))
                  for r in recs if r.get("col")]
         if not src_path and a._groups:
             src_path = os.path.abspath(a._groups[0].path)
@@ -520,6 +554,7 @@ class ProjectStoreMixin:
                 if isinstance(rec, dict) and rec.get("path")
             }
             self.load_paths(files, keeps=keeps)
+            self._apply_project_renames(data)
             self._apply_derived_exprs(data)
             self._apply_processed(data)
             self._apply_series_styles(data)

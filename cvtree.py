@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 import cvprof
 
@@ -23,9 +24,11 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QDialog, QMenu, QMessageBox, QTreeWidgetItem
 
 import cvi18n as i18n
+import cvmodel
 import cvtheme
 from cvapp import APP_TITLE
-from cvdialogs import AxisDialog, CurveStyleDialog
+from cvdialogs import (AxisDialog, CurveStyleDialog, RenameColumnsDialog,
+                       RenameDialog)
 from cvmodel import (X_AUTO, X_INDEX, _MARK_CYCLE, _is_bj_time_col,
                      group_x_choices, group_x_label, set_group_x)
 
@@ -73,11 +76,17 @@ class TreeControllerMixin:
         以前会先剥掉所有文件名的公共前缀（"2026-05-12_flight" 之类），
         省了宽度却把名字弄成了半截；现在照原名显示，只有真重名
         （a/d/x.csv 与 b/d/x.csv）才加"（父目录）"和后缀编号。
+
+        用户手改过的名字（``tag_custom``）原样保留，并先占位——自动名
+        绕开它们，否则新加一个同名文件就把用户的名字挤成"x 2"。
         """
         base = [g.short for g in self._groups]
         dup = {b for b in base if base.count(b) > 1}
-        used: set[str] = set()
+        used: set[str] = {g.tag_custom for g in self._groups if g.tag_custom}
         for g, b in zip(self._groups, base):
+            if g.tag_custom:
+                g.tag = g.tag_custom
+                continue
             tag = b
             if b in dup:
                 parent = os.path.basename(os.path.dirname(g.path)) or "?"
@@ -89,6 +98,111 @@ class TreeControllerMixin:
                 tag = f"{tag} {i}"
             used.add(tag)
             g.tag = tag
+
+    # -- 重命名（只改显示名，不动原始文件）-----------------------------
+    def _ask_rename_group(self, uid: str) -> None:
+        """改数据组的显示名。文件名、路径、数据都不动。"""
+        g = self._group_by_uid(uid)
+        if g is None:
+            return
+        dlg = RenameDialog(g.tag_custom or g.tag, "dlg.rename.window",
+                           "dlg.rename.label", self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.rename_group(g, dlg.value())
+
+    def rename_group(self, g, name: str) -> bool:
+        """落地组改名：清成空串等于恢复自动命名。"""
+        name = (name or "").strip()
+        if not name or name == (g.tag_custom or g.tag):
+            return False
+        self._record_undo()
+        g.tag_custom = "" if name == g.short else name
+        self._retag_groups()
+        for a in self.areas():
+            for sp in a.subplots:
+                sp.refresh()          # 图例里带组名（多数据源叠图时）
+        self._rebuild_tree()
+        self._refresh_files()
+        self._mark_dirty()
+        self._remember_renames()
+        self._flash(i18n.tr("status.rename_group", name=g.tag), 6000)
+        return True
+
+    def _ask_rename_columns(self, uid: str) -> None:
+        g = self._group_by_uid(uid)
+        if g is None:
+            return
+        if not g.header:
+            return
+        dlg = RenameColumnsDialog(g, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.rename_columns(g, dlg.names())
+
+    def rename_columns(self, g, names: list[str]) -> bool:
+        """落地列改名：先改数据组，再把窗口层按列名存的东西一起搬过去。"""
+        old = list(g.header)
+        want = [re.sub(r"\s+", " ", str(n or "")).strip() for n in names]
+        if not cvmodel.can_rename(g, want):
+            return False
+        self._record_undo()          # 撤销点必须记在改之前，否则撤销回去还是新名
+        cvmodel.apply_headers(g, want)
+        mapping = {o: n for o, n in zip(old, g.header) if o != n}
+        self._sweep_rename_refs(g, mapping)
+        for a in self.areas():
+            a.set_groups(self._groups)
+            for sp in a.subplots:
+                sp.refresh()
+        self._rebuild_tree()
+        self._refresh_files()
+        self._mark_dirty()
+        self._remember_renames()
+        self._flash(i18n.tr("status.rename_cols", n=len(mapping)), 6000)
+        return True
+
+    def _sweep_rename_refs(self, g, mapping: dict[str, str]) -> None:
+        """把"窗口层按列名存"的引用一起搬到新名字上。
+
+        数据组内部（header/series/统一横轴/表达式/候选轴）由
+        ``cvmodel.apply_headers`` 负责；这里管子图的横轴选择、3D 行配置、
+        派生绘图区的来源列、筛选规则，以及自动配色按列名记的那本账——
+        漏一处就是"改完名颜色变了 / 3D 曲线空了 / 筛选没在筛"。
+        """
+        if not mapping:
+            return
+
+        def conv(name: str) -> str:
+            return mapping.get(name, name)
+
+        # 1) 自动配色按"列名小写"记账：不搬的话改名后颜色会重抽一遍
+        for o, n in mapping.items():
+            if o.lower() in self._color_of:
+                self._color_of[n.lower()] = self._color_of.pop(o.lower())
+        # 2) 各子图的横轴选择、3D 行配置、派生绘图区来源列
+        for a in self.areas():
+            if isinstance(getattr(a, "derived", None), dict):
+                a.derived["x"] = conv(a.derived.get("x") or "")
+            for sp in a.subplots:
+                sp.x_sel = conv(sp.x_sel)
+                for r in getattr(sp, "_3d_rows", []) or []:
+                    r.x, r.y, r.z = conv(r.x), conv(r.y), conv(r.z)
+                if getattr(sp, "_3d_cols", None):
+                    sp._3d_cols = tuple(conv(c) for c in sp._3d_cols)
+        # 3) 筛选规则（跨绘图区共享，改一次就够）。规则是 FilterRule 数据类，
+        #    但工程/自测里也见过 dict 形态，两种都认。
+        _ap = os.path.abspath(g.path)
+        for rule in self._shared_marks.filter_rules:
+            col = getattr(rule, "col", None)
+            if isinstance(col, str):
+                rule.col = conv(col)
+            elif isinstance(rule, dict) and isinstance(rule.get("col"), str):
+                rule["col"] = conv(rule["col"])
+            by_group = getattr(rule, "by_group", None)
+            if isinstance(by_group, dict):
+                for key, val in list(by_group.items()):
+                    if os.path.abspath(str(key)) == _ap:
+                        by_group[key] = conv(str(val))
 
     def remove_group(self, uid: str) -> None:
         self._record_undo()
@@ -338,6 +452,11 @@ class TreeControllerMixin:
             return menu
         if data and data[0] == "group":
             g = self._group_by_uid(data[1])
+            menu.addAction(i18n.tr("tree.menu.rename_group"),
+                           lambda: self._ask_rename_group(data[1]))
+            menu.addAction(i18n.tr("tree.menu.rename_cols"),
+                           lambda: self._ask_rename_columns(data[1]))
+            menu.addSeparator()
             menu.addAction(i18n.tr("tree.menu.reload"), lambda: self.reload_group(g))
             menu.addAction(i18n.tr("tree.menu.apply_settings"),
                            lambda: self.apply_settings_to_group(g))

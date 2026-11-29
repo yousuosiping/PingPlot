@@ -13,6 +13,7 @@ curveview.py 以原名 import 回来，cv.Series / cv.X_AUTO / cv.x_values 等
 from __future__ import annotations
 
 import os
+import re
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -431,6 +432,118 @@ def apply_series_record(s: "Series", rec: dict) -> None:
         s.xsel = rec["xsel"]
 
 
+def _relabel(label: str, old: str, new: str) -> str:
+    """候选横轴标签里的旧列名换成新列名，保留"（日期）"这类后缀。"""
+    if label == old:
+        return new
+    suf = i18n.tr("lbl.date_suffix")
+    if suf and label == old + suf:
+        return new + suf
+    return label
+
+
+def _rename_in_expr(expr: str, mapping: dict[str, str]) -> str:
+    """把表达式里对旧列名的引用换成新名（一次可换多列）。
+
+    自定义数据有两种引用写法，都要认：裸标识符（``Alt * 2``）和
+    ``col("带空格的列名")``。只换整词（``Alt`` 不误伤 ``Alt2``）；
+    多列同时改名时先换成占位符再落新名，A→B、B→A 这种互换不会串。
+    """
+    if not expr or not mapping:
+        return expr
+    slots: dict[str, str] = {}
+    for i, (old, new) in enumerate(mapping.items()):
+        tok = f"\x01{i}\x02"
+        slots[tok] = new
+        for q in ('"', "'"):
+            expr = expr.replace(f"col({q}{old}{q})", f"col({tok})")
+        if old.isidentifier():
+            expr = re.sub(rf"(?<![A-Za-z0-9_.]){re.escape(old)}(?![A-Za-z0-9_])",
+                          tok, expr)
+    for tok, new in slots.items():
+        expr = expr.replace(tok, new)
+    return expr
+
+
+def can_rename(g: "Group", names: list[str]) -> bool:
+    """校验一套新列名是否可用（改过名的那些非空、且不与别的列重名）。
+
+    单独拆出来是给窗口层"先校验、再记撤销点"用的：校验不过就不该在
+    撤销栈里留一步什么都没改的空记录。
+    """
+    if len(names) != len(g.header) or list(names) == list(g.header):
+        return False
+    change = {o: n for o, n in zip(g.header, names) if o != n}
+    if not change or not all(change.values()):
+        return False
+    return len(set(names)) == len(names)
+
+
+def apply_headers(g: "Group", names: list[str]) -> bool:
+    """按整表把列名改成 names。**只改内存里的显示名，原始文件一字不动。**
+
+    一次改多列也安全：拆成"旧名→新名"的映射后统一搬引用，互换
+    （A→B、B→A）不会互相覆盖。一并搬走所有"按列名存"的东西：统一横轴、
+    逐条曲线的横轴、候选轴标签、自定义数据表达式、改名记录。
+    子图 x_sel、3D 行配置、筛选规则不在数据组里，由窗口层另行搬。
+    """
+    cur = list(g.header)
+    names = [re.sub(r"\s+", " ", str(n or "")).strip() for n in names]
+    if not can_rename(g, names):
+        return False
+    mapping = {o: n for o, n in zip(cur, names) if o != n}
+    moved = {cur.index(o): n for o, n in mapping.items()}
+    g.header = list(names)
+    for s in g.series:
+        if s.idx in moved:
+            s.name = moved[s.idx]
+        if isinstance(s.xsel, str) and s.xsel in mapping:
+            s.xsel = mapping[s.xsel]
+
+    def relabel(label: str) -> str:
+        for o, n in mapping.items():
+            hit = _relabel(label, o, n)
+            if hit != label:
+                return hit
+        return label
+
+    g.candidates = [(i, relabel(n)) for i, n in g.candidates]
+    g.x_any = [(i, relabel(n)) for i, n in g.x_any]
+    g.x_col = relabel(g.x_col)
+    if g.x_label in mapping:
+        g.x_label = mapping[g.x_label]
+    g.exprs = [(mapping.get(name, name), _rename_in_expr(expr, mapping))
+               for name, expr in g.exprs]
+    # 改名记录整表重建：改回原名的那条自然消失，不会越积越脏
+    g.renames = {}
+    for i, name in enumerate(names):
+        orig = g.orig_header[i] if i < len(g.orig_header) else cur[i]
+        if name != orig:
+            g.renames[orig] = name
+    g._xcache.clear()
+    return True
+
+
+def apply_rename(g: "Group", old: str, new: str) -> bool:
+    """改一列的显示名（apply_headers 的单列版）。"""
+    old = str(old or "")
+    if old not in g.header:
+        return False
+    return apply_headers(g, [new if h == old else h for h in g.header])
+
+
+def reset_renames(g: "Group") -> int:
+    """把所有列名恢复成文件里的原名，返回恢复了几列。"""
+    want = [g.orig_header[i] if i < len(g.orig_header) else h
+            for i, h in enumerate(g.header)]
+    n = sum(1 for a, b in zip(want, g.header) if a != b)
+    if n and apply_headers(g, want):
+        g.renames.clear()
+        return n
+    return 0
+
+
+
 @dataclass
 class Group:
     """一个数据文件对应的曲线组。"""
@@ -439,8 +552,16 @@ class Group:
     path: str
     short: str                          # 文件名（去扩展名）
     rows: int = 0                       # 数据行数（首列可能是文本，不能靠 num[0] 取长度）
-    tag: str = ""                       # 界面显示名（剥掉公共前缀后）
+    tag: str = ""                       # 界面显示名（自动算出来的，见 _retag_groups）
+    # 用户手改的显示名（"" = 用自动名）。自动命名每次增删组都会重算，
+    # 所以手改的必须单独存一份，否则一加文件就被冲掉。
+    tag_custom: str = ""
     header: list[str] = field(default_factory=list)
+    # 文件里的原列名（改名前）。重载文件、宽表列选择、写工程都按它对齐——
+    # 改名只改界面，原文件和这串名字始终是同一份。
+    orig_header: list[str] = field(default_factory=list)
+    # 列改名记录：原列名 → 当前显示名。随工程/偏好保存，载入时按它重放。
+    renames: dict[str, str] = field(default_factory=dict)
     num: list[np.ndarray | None] = field(default_factory=list)
     times: dict[int, np.ndarray] = field(default_factory=dict)   # 日期列解析缓存
     candidates: list[tuple[int, str]] = field(default_factory=list)   # 单调列：自动挑轴的候选
@@ -463,6 +584,22 @@ class Group:
     # 且列选择不丢（优化项 M2）。保存时可据此判断该组是否曾做过列裁剪。
     kept_columns: list[str] | None = None
     _xcache: dict = field(default_factory=dict, repr=False)
+
+    def __post_init__(self) -> None:
+        # 原列名只记一次：任何构造路径（文本/流式/xlsx/自定义列组）都给得上，
+        # 省得每个 new Group(...) 各写一遍还容易漏。
+        if not self.orig_header and self.header:
+            self.orig_header = list(self.header)
+
+    def orig_of(self, col: str) -> str:
+        """当前显示名 → 文件里的原列名（没改过名的原样返回）。
+
+        写工程、重载文件都要用原名对齐，改过名的列在这里换回去。
+        """
+        for old, new in self.renames.items():
+            if new == col:
+                return old
+        return col
 
     def _valid_mask(self, col: int, x: np.ndarray, kind: str,
                     mask: np.ndarray | None) -> np.ndarray:

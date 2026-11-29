@@ -205,6 +205,7 @@ _RAW: dict[str, tuple[str, str]] = {
     # ---- P2 EventDialog
     "dlg.event.window": ("标记管理", "Marks"),
     "lbl.event.on": ("启用", "On"),
+    "lbl.event.moment": ("定位条件", "Position"),
     "lbl.event.readout": ("读数", "Readout"),
     "lbl.event.simple": ("简化", "Simple"),
     "btn.event.add": ("添加…", "Add…"),
@@ -265,14 +266,17 @@ _RAW: dict[str, tuple[str, str]] = {
         "Rules are evaluated on the selected source, converted to X ranges, then "
         "applied to the whole plot area; sources without that X column are skipped."),
     "lbl.filter.source": ("筛选依据数据源：", "Filter reference source: "),
-    "hdr.filter.pick": ("选", "Pick"),
+    "hdr.filter.pick": ("启用", "On"),
     "hdr.filter.col": ("列", "Column"),
     "hdr.filter.op": ("条件", "Condition"),
     "hdr.filter.v1": ("值 1", "Value 1"),
     "hdr.filter.v2": ("值 2", "Value 2"),
     "btn.filter.add": ("添加条件", "Add condition"),
     "btn.filter.del": ("删除所选", "Delete selected"),
-    "tip.filter.pick": ("勾选后可点「删除所选」", "Check rows, then 'Delete selected'"),
+    "tip.filter.pick": ("勾选=条件生效；取消勾选只是暂时停用。"
+                        "删除请先点行，再按「删除所选」",
+                        "Checked = condition active; uncheck to pause it. "
+                        "Select a row before 'Delete selected'"),
     # v2 是有值/无值两种说法，各占一条；不要用 f-string 拼，切语言时拼不回来
     "tip.filter.v2": ("介于/不介于的第二个值",
                       "Second value for between/not-between"),
@@ -1083,8 +1087,36 @@ _RAW.update({
     "tree.menu.set_x": ("设置 X 轴数据列…", "Set X-axis column…"),
     "tree.menu.remove": ("从工作区移除该文件", "Remove file from workspace"),
     "tree.menu.auto_x": ("恢复为自动时间列", "Restore auto time column"),
+    "tree.menu.rename_group": ("重命名数据组…", "Rename data set…"),
+    "tree.menu.rename_cols": ("重命名列…", "Rename columns…"),
     "tree.clear_title": ("清空工作区", "Clear workspace"),
     "tree.clear_ask": ("移除全部已载入的数据？", "Remove all loaded data?"),
+    # ---- 重命名（只改显示，不动原始文件） ----
+    "dlg.rename.window": ("重命名数据组", "Rename data set"),
+    "dlg.rename.label": ("显示名", "Display name"),
+    "dlg.rename.hint": ("只改工作区和图例上显示的名字，原始文件名与数据不变；"
+                        "设置会随程序保存，下次打开沿用。",
+                        "Only the name shown in the workspace and legend changes; "
+                        "the source file and its data stay untouched. The setting is "
+                        "saved and reused next time."),
+    "dlg.rename_cols.window": ("重命名列 — {tag}", "Rename columns — {tag}"),
+    "dlg.rename_cols.hint": ("左边是文件里的原列名，右边改成你想看到的名字："
+                             "只影响界面显示（树、图例、轴标题、导出表头），"
+                             "原始文件一个字节都不改。",
+                             "Left is the original column name in the file, right is "
+                             "the name you want to see. Only the interface changes "
+                             "(tree, legend, axis titles, exported headers); the "
+                             "source file is left byte-for-byte untouched."),
+    "dlg.rename_cols.col_orig": ("原列名", "Original"),
+    "dlg.rename_cols.col_new": ("显示名", "Display name"),
+    "dlg.rename_cols.reset": ("全部恢复原名", "Reset all names"),
+    "err.rename.empty": ("名字不能为空。", "Name cannot be empty."),
+    "err.rename.dup": ("已经有同名的列：{name}", "A column with this name exists: {name}"),
+    "status.rename_group": ("数据组已改名为 {name}（原始文件未改）",
+                            "Data set renamed to {name} (source file untouched)"),
+    "status.rename_cols": ("已改 {n} 个列名（原始文件未改）",
+                           "Renamed {n} columns (source file untouched)"),
+    "status.rename_reset": ("列名已全部恢复原名", "All column names reset"),
 })
 _RAW.update({
     "exp.filter.png": ("PNG 图片 (*.png)", "PNG image (*.png)"),

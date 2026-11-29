@@ -150,6 +150,44 @@ def _clamp_chip_x(x: float, w: float, left: float, right: float,
     return min(max(x, lo + w / 2.0), hi - w / 2.0)
 
 
+def _clamp_anchored_x(x: float, w: float, left: float, right: float,
+                      anchor: float = 0.0, pad: float = 3.0) -> float:
+    """任意 anchor 的文字块夹取：整块（而不只是起点）落在绘图区内。
+
+    anchor=0 左对齐、1 右对齐、0.5 居中。A/B 读数默认 A 左 B 右，贴边时
+    可能翻到另一侧，所以不能只按左对齐处理。
+    """
+    lo, hi = left + pad, right - pad
+    if right - left < 80.0:
+        return x
+    if x < left - 1.0 or x > right + 1.0:
+        return x
+    a = min(max(float(anchor), 0.0), 1.0)
+    if w <= 0 or w > 0.5 * max(1.0, right - left):
+        return min(max(x, lo), hi)
+    # 文字左边界 = x - a*w；要 lo <= x - a*w 且 x + (1-a)*w <= hi
+    return min(max(x, lo + a * w), hi - (1.0 - a) * w)
+
+
+def _side_for_readout(x: float, w: float, left: float, right: float,
+                      want: float, pad: float = 3.0) -> float:
+    """读数框默认挂一侧；那一侧放不下且另一侧放得下时就翻过去。
+
+    A/B 读数平时 A 左 B 右（用户习惯），但贴到子图边缘时整块会伸出绘图区。
+    只在空间真的不够时才翻，避免中间位置反复跳边。
+    """
+    # 宽度不可信（无字体环境下量出来往往是一串 em 方块）时别翻边，
+    # 否则本来居中的读数也会左右乱跳；0.25 个画布宽远超正常读数框。
+    if w <= 0 or w > 0.25 * max(1.0, right - left):
+        return want
+    if want >= 0.5:
+        if x - w < left + pad and right - x > w + pad:
+            return 0.0
+    elif x + w > right - pad and x - left > w + pad:
+        return 1.0
+    return want
+
+
 def _is_jumpy(y: np.ndarray, min_points: int = 0) -> bool:
     """曲线是否"高频大幅跳变"，纯函数便于单测。
 
@@ -4023,8 +4061,10 @@ class PlotCanvas(pg.PlotWidget):
         if time_axis:
             self._ab_marks.setVisible(False)
             dots: list[tuple[float, float, str]] = []
-            # A 的读数在线左侧、B 的在线右侧（按用户要求固定，不再自动翻边）
-            for x, side in ((a, 1.0), (b, 0.0)):
+            rect = self._plot.vb.sceneBoundingRect()
+            # A 的读数默认在线左侧、B 的默认在线右侧；贴到子图边缘时按实际
+            # 文字宽度翻到另一侧并夹住整块，不再伸出绘图区压到隔壁格。
+            for x, want_side in ((a, 1.0), (b, 0.0)):
                 for key, px, py, row in self.ab_points_at(x):
                     color = self._color.get(key, PALETTE[0])
                     dy = self.disp_y(key, px, py, row)
@@ -4032,11 +4072,22 @@ class PlotCanvas(pg.PlotWidget):
                     fy = (dy - y0) / vspan
                     ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.16 else 0.5)
                     r = self._ab_text_item(
-                        _fmt_label(py), color, anchor=(side, ax_y),
+                        _fmt_label(py), color, anchor=(want_side, ax_y),
                         fill=_label_brush(235),
                         border=pg.mkPen(color, width=1.0), z=27)
+                    try:
+                        w = float(r.boundingRect().width())
+                    except (AttributeError, TypeError, ValueError):
+                        w = 0.0
+                    pxs = self._plot.vb.mapViewToScene(QPointF(px, dy)).x()
+                    side = _side_for_readout(
+                        pxs, w, rect.left(), rect.right(), want_side)
+                    if side != want_side:
+                        r.setAnchor((side, ax_y))
                     off = -span * 0.006 if side else span * 0.006
-                    r.setPos(px + off, dy + (vspan * 0.05 if fy < 0.16 else 0.0))
+                    r.setPos(_clamp_anchored_x(
+                        px + off, w, rect.left(), rect.right(), side),
+                        dy + (vspan * 0.05 if fy < 0.16 else 0.0))
             if dots:
                 self._ab_dots.setData(
                     x=[d[0] for d in dots], y=[d[1] for d in dots],
@@ -4074,15 +4125,27 @@ class PlotCanvas(pg.PlotWidget):
                 tag = str(pt[3]) if len(pt) > 3 and pt[3] else ""
                 fy = (py - y0) / vspan
                 fx = (px - x0) / span
-                ax = 1.0 if fx > 0.9 else 0.0
+                want_ax = 1.0 if fx > 0.9 else 0.0
                 ay = 0.0 if fy > 0.9 else (1.0 if fy < 0.1 else 0.5)
                 text = f"{tag} {self._fmt_xy(px, py)}" if tag else self._fmt_xy(px, py)
                 r = self._ab_text_item(
-                    text, color, anchor=(ax, ay),
+                    text, color, anchor=(want_ax, ay),
                     fill=_label_brush(235),
                     border=pg.mkPen(color, width=1.0), z=27)
-                r.setPos(px + (-span * 0.008 if ax else span * 0.008),
-                         py + (vspan * 0.03 if fy < 0.1 else 0.0))
+                try:
+                    w = float(r.boundingRect().width())
+                except (AttributeError, TypeError, ValueError):
+                    w = 0.0
+                rect = self._plot.vb.sceneBoundingRect()
+                pxs = self._plot.vb.mapViewToScene(QPointF(px, py)).x()
+                ax = _side_for_readout(
+                    pxs, w, rect.left(), rect.right(), want_ax)
+                if ax != want_ax:
+                    r.setAnchor((ax, ay))
+                r.setPos(_clamp_anchored_x(
+                    px + (-span * 0.008 if ax else span * 0.008),
+                    w, rect.left(), rect.right(), ax),
+                    py + (vspan * 0.03 if fy < 0.1 else 0.0))
 
     def _on_ab_view_change(self, *_a) -> None:
         """纵轴范围变了：轴下的时间标签要跟着贴到新的轴线上。"""

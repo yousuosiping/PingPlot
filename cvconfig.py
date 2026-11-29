@@ -17,7 +17,14 @@ APP_DIR_NAME = "curveview"
 
 
 def app_dir() -> str:
-    """应用数据目录：优先 LOCALAPPDATA，退化到系统临时目录。"""
+    """应用数据目录：优先 LOCALAPPDATA，退化到系统临时目录。
+
+    环境变量 ``CURVEVIEW_CONFIG_DIR`` 可以整体改到这里（自测、便携运行用）：
+    自测会开关窗口并把偏好写盘，指到临时目录才不会动开发机上的真实设置。
+    """
+    ov = os.environ.get("CURVEVIEW_CONFIG_DIR")
+    if ov:
+        return ov
     base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
     return os.path.join(base, APP_DIR_NAME)
 

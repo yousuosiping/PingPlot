@@ -3649,6 +3649,8 @@ class PlotArea(QWidget):
         hit = np.ones(src.rows, dtype=bool)
         used = 0
         for r in self.filter_rules:
+            if not bool(getattr(r, "on", True)):
+                continue                  # 停用的条件留在表里，但不参与计算
             idx = next((i for i, n in enumerate(src.header) if n == r.col), None)
             if idx is None or src.num[idx] is None:
                 continue
@@ -3767,10 +3769,11 @@ class PlotArea(QWidget):
         masks = self._compute_filter_masks()
         self._push_filter(masks)
         self._sync_filter_btn()
-        if src is not None and rules:
+        live = [r for r in rules if bool(getattr(r, "on", True))]
+        if src is not None and live:
             kept = int(masks.get(src.uid, np.array([], dtype=bool)).sum())
             self._notify(i18n.tr("hint.filter.applied", src=src.tag,
-                                 n=len(rules), kept=kept, rows=src.rows))
+                                 n=len(live), kept=kept, rows=src.rows))
         elif src is not None:
             self._notify(i18n.tr("hint.filter.cleared"))
         self.changed.emit()
@@ -3783,7 +3786,8 @@ class PlotArea(QWidget):
     def _sync_filter_btn(self) -> None:
         src = next((g for g in self._groups
                     if os.path.abspath(g.path) == self._filter_source_path), None)
-        n = len(self.filter_rules)
+        live = [r for r in self.filter_rules if bool(getattr(r, "on", True))]
+        n = len(live)
         tip = i18n.tr("hint.filter.tip")
         if n:
             tip = (i18n.tr("hint.filter.set", n=n) + "\n" + tip
@@ -3793,7 +3797,7 @@ class PlotArea(QWidget):
                                     x=self._filter_x_sel
                                     or i18n.tr("hint.filter.auto_time"))
                    + "\n" + i18n.tr("hint.filter.conds") + "\n"
-                   + "\n".join("· " + r.describe() for r in self.filter_rules))
+                   + "\n".join("· " + r.describe() for r in live))
         self.btn_filter.setToolTip(tip)
 
     def retranslate_dynamic(self) -> None:

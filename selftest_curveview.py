@@ -21,6 +21,9 @@ import tempfile
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# 偏好/崩溃恢复文件落到临时目录：自测会开关窗口、改名、存设置，
+# 绝不能碰开发机上真实的 settings.json（否则测试之间互相污染）
+os.environ["CURVEVIEW_CONFIG_DIR"] = tempfile.mkdtemp(prefix="curveview_cfg_")
 
 import inspect
 from dataclasses import replace
@@ -31,8 +34,8 @@ from PySide6.QtGui import (QColor, QDropEvent, QFont, QFontInfo, QImage,
                            QKeyEvent, QMouseEvent,
                            QPainter, QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QLabel,
-                               QListWidget, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHeaderView,
+                               QLabel, QListWidget, QMessageBox, QPushButton,
                                QStatusBar, QVBoxLayout)
 
 import curveview as cv
@@ -2172,11 +2175,20 @@ try:
 
     # 筛选对话框：勾选列 + 小数位收敛到 3
     fd18b = cv.FilterDialog(["Alt", "Band"], [cv.FilterRule("Band", "between", 1.0, 2.0)])
-    check("筛选条件行有勾选框（多条件时好选）",
+    check("筛选条件行有「启用」勾选框且生效条件默认勾上",
           fd18b.table.columnCount() == 5
+          and fd18b.table.horizontalHeaderItem(0).text() == "启用"
           and fd18b.table.item(0, 0) is not None
+          and fd18b.table.item(0, 0).checkState() == Qt.Checked
           and bool(fd18b.table.item(0, 0).flags() & Qt.ItemIsUserCheckable),
           str(fd18b.table.columnCount()))
+    # 取消勾选只是停用：条件仍在表里，读回的 on=False，恢复勾选可再用
+    fd18b.table.item(0, 0).setCheckState(Qt.Unchecked)
+    check("停用筛选条件后读回 on=False（规则仍保留）",
+          len(fd18b.rules()) == 1 and fd18b.rules()[0].on is False
+          and fd18b.table.rowCount() == 1,
+          str(fd18b.rules()))
+    fd18b.table.item(0, 0).setCheckState(Qt.Checked)
     sp1_18 = fd18b.table.cellWidget(0, 3)
     check("值1/值2 默认显示 2 位小数",
           sp1_18.text().count(".") == 1 and sp1_18.text().endswith("00")
@@ -2188,10 +2200,10 @@ try:
           and cv.FilterDialog(["Band"], [cv.FilterRule("Band", "between", 12.345, 13.0)]
                               ).rules()[0].v1 == 12.345,
           f"{cvd.ValueSpinBox(12.345).text()!r}")
-    fd18b.table.item(0, 0).setCheckState(Qt.Checked)
+    fd18b.table.selectRow(0)
     fd18b._del_selected()
-    check("勾选后「删除所选」能删掉该条件", fd18b.table.rowCount() == 0,
-          str(fd18b.table.rowCount()))
+    check("选中行后「删除所选」能删掉该条件（与启用勾选无关）",
+          fd18b.table.rowCount() == 0, str(fd18b.table.rowCount()))
 
     # AB 视觉：实线 + 交点圆点 + 主频列
     w18.tabs.setCurrentWidget(a18)          # 上面刚做频谱，活动页要切回来
@@ -3017,6 +3029,17 @@ try:
     check("筛选依据数据源可切换",
           a27b._filter_source_path.endswith(os.path.basename(OTH))
           and [r.col for r in a27b.filter_rules] == ["Pitch"], "")
+    # 停用的条件留在规则表里，但不参与掩码计算
+    a27b.apply_filter_rules([cv.FilterRule("Pitch", "gt", 999.0, on=False)],
+                            source=g_oth2)
+    app.processEvents()
+    check("停用条件不筛选（但在规则表里保留）",
+          all(m.all() for m in a27b._masks.values())
+          and len(a27b.filter_rules) == 1
+          and a27b.filter_rules[0].on is False,
+          str([int(m.sum()) for m in a27b._masks.values()]))
+    a27b.apply_filter_rules([cv.FilterRule("Pitch", "gt", 0.0)], source=g_oth2)
+    app.processEvents()
     # 筛选对话框里可直接选依据数据源
     _fd27b = cv.FilterDialog(
         ["Alt", "Mach"], [],
@@ -10688,6 +10711,171 @@ try:
     _w132.deleteLater()
 finally:
     shutil.rmtree(_root132, ignore_errors=True)
+app.processEvents()
+
+# ---------------------------------------------------------------- 133. 重命名持久化 / 偏好 / 界面细节
+print("\n133. 组名列名重命名、偏好落盘、筛选启用与复制范围")
+_cfg_old = os.environ.get("CURVEVIEW_CONFIG_DIR")
+_cfg133 = tempfile.mkdtemp(prefix="cv133_cfg_")
+os.environ["CURVEVIEW_CONFIG_DIR"] = _cfg133
+_root133 = tempfile.mkdtemp(prefix="cv133_")
+_w133 = cv.MainWindow()
+_w133.resize(1180, 760)
+_w133.show()
+app.processEvents()
+try:
+    _p133 = os.path.join(_root133, "d.csv")
+    _raw133 = "Time,Alt,Roll\n" + "".join(
+        f"{i},{1000 + i * 3},{i % 7}\n" for i in range(60))
+    with open(_p133, "w", encoding="utf-8", newline="") as _f:
+        _f.write(_raw133)
+    _mtime133 = os.stat(_p133).st_mtime_ns
+    _w133.load_paths([_p133])
+    app.processEvents()
+    _g133 = _w133._groups[0]
+    _sp133 = _w133.area().active
+    _sp133.visible = {s.key for s in _g133.series}
+    _sp133.refresh()
+    app.processEvents()
+
+    # 组名/列名只改显示：文件字节与修改时间都不动
+    check("重命名数据组生效", _w133.rename_group(_g133, "试飞数据")
+          and _g133.tag == "试飞数据", str(_g133.tag))
+    check("重命名列生效且改的是显示名",
+          _w133.rename_columns(_g133, ["时间", "高度", "滚转"])
+          and _g133.header == ["时间", "高度", "滚转"]
+          and _g133.orig_header == ["Time", "Alt", "Roll"],
+          str(_g133.header))
+    with open(_p133, "rb") as _f:
+        _after133 = _f.read()
+    check("改名不写原始文件（内容与 mtime 都不变）",
+          _after133 == _raw133.encode("utf-8")
+          and os.stat(_p133).st_mtime_ns == _mtime133, "")
+
+    # 停用的筛选条件：留着、但掩码不筛
+    _w133.area().apply_filter_rules(
+        [cv.FilterRule("滚转", "gt", 999.0, on=False)], source=_g133)
+    app.processEvents()
+    check("停用条件留在规则表但不生效",
+          len(_w133.area().filter_rules) == 1
+          and _w133.area().filter_rules[0].on is False
+          and all(m.all() for m in _w133.area()._masks.values()), "")
+
+    # 标记管理：定位条件列可改、启用列定宽、没有重命名按钮
+    _w133.area().add_event("测试点", 40.0)
+    app.processEvents()
+    _dlg133 = cv.EventDialog(_w133.area(), _w133)
+    _btn_texts133 = [b.text() for b in _dlg133.findChildren(QPushButton)]
+    check("标记管理没有重命名按钮",
+          not any(t in ("重命名", "Rename") for t in _btn_texts133),
+          str(_btn_texts133))
+    check("启用列固定宽度（不再出现细长矩形）",
+          _dlg133.table.horizontalHeader().sectionResizeMode(0)
+          == QHeaderView.Fixed and _dlg133.table.columnWidth(0) >= 48,
+          str(_dlg133.table.columnWidth(0)))
+    check("定位条件列显示并可双击修改",
+          _dlg133.table.horizontalHeaderItem(2).text() == "定位条件"
+          and bool(_dlg133.table.item(0, 2).flags() & Qt.ItemIsEditable), "")
+    _dlg133.table.item(0, 2).setText("20")
+    app.processEvents()
+    check("直接改定位条件会移动标记",
+          abs(_w133.area().event_marks[0]["x"] - 20.0) < 1e-9,
+          str(_w133.area().event_marks[0]["x"]))
+    _dlg133.deleteLater()
+
+    # 复制子图到新绘图区：x 轴范围照搬，不再被自动拟合
+    _a133 = _w133.area()
+    _vb133 = _sp133.canvas.getPlotItem().vb
+    _vb133.setXRange(12.0, 38.0, padding=0)
+    app.processEvents()
+    _copy133 = _w133.copy_subplot_to_new_area(_sp133)
+    app.processEvents()
+    _got133 = _copy133.subplots[0].canvas.getPlotItem().vb.viewRange()[0]
+    check("复制子图到新绘图区时 x 轴范围照搬",
+          abs(_got133[0] - 12.0) < 1e-6 and abs(_got133[1] - 38.0) < 1e-6,
+          str(_got133))
+
+    # A/B 竖线贴左右边界时，读数整块仍应在子图内
+    _w133.tabs.setCurrentWidget(_a133)
+    app.processEvents()
+    _vb133.setXRange(0.0, 59.0, padding=0)
+    _a133.set_ab_mode("two")
+    _a133.set_ab(0.0, 59.0)
+    app.processEvents()
+    _sp133.canvas._refresh_ab_marks()
+    app.processEvents()
+    _abrect133 = _sp133.canvas.getPlotItem().vb.sceneBoundingRect()
+    _abmarks133 = [t.sceneBoundingRect() for t in _sp133.canvas._ab_texts]
+    check("A/B 竖线贴边时读数不越出子图",
+          bool(_abmarks133)
+          and all(r.left() >= _abrect133.left() - 1.5
+                  and r.right() <= _abrect133.right() + 1.5
+                  for r in _abmarks133),
+          "reads=%d vb=%.1f..%.1f items=%s" % (
+              len(_abmarks133), _abrect133.left(), _abrect133.right(),
+              [(round(r.left(), 1), round(r.right(), 1)) for r in _abmarks133]))
+
+    # 工程往返：改名与条件启用状态都随工程走
+    _proj133 = os.path.join(_root133, "p.json")
+    check("工程保存成功", bool(_w133.save_project(_proj133)), "")
+    _w133b = cv.MainWindow()
+    _w133b.show()
+    app.processEvents()
+    _w133b.load_project(_proj133)
+    app.processEvents()
+    _g133b = _w133b._groups[0]
+    check("工程载入后组名与列名恢复",
+          _g133b.tag == "试飞数据"
+          and _g133b.header == ["时间", "高度", "滚转"],
+          f"{_g133b.tag}/{_g133b.header}")
+    check("工程载入后停用条件仍停用",
+          len(_w133b.area().filter_rules) == 1
+          and _w133b.area().filter_rules[0].on is False
+          and all(m.all() for m in _w133b.area()._masks.values()),
+          str(_w133b.area().filter_rules))
+    _w133b._dirty = False
+    _w133b.close()
+    _w133b.deleteLater()
+
+    # 偏好：关窗落盘、启动还原（窗口 + 全局绘图样式）
+    _style133 = cv.PlotStyle(font_size=137, line_width=4.5)
+    _w133._global_style = _style133
+    _w133._dirty = False
+    _w133.close()
+    _saved133 = cv.load_settings()
+    check("关窗时把窗口和绘图样式写进偏好",
+          isinstance(_saved133.get("window"), dict)
+          and int(_saved133["window"].get("w", 0)) == 1180
+          and int(_saved133.get("style", {}).get("font_size", 0)) == 137,
+          str({k: _saved133.get(k) for k in ("window", "style")})[:120])
+    _w133c = cv.MainWindow()
+    _w133c._restore_app_settings(geometry=True)
+    check("下次启动还原上次设置",
+          _w133c._global_style.font_size == 137
+          and _w133c.width() == 1180,
+          f"{_w133c._global_style.font_size}/{_w133c.width()}")
+    # 按文件记忆的改名：新建窗口载入同一文件仍显示上次的名字
+    _w133c.load_paths([_p133])
+    app.processEvents()
+    _g133c = _w133c._groups[0]
+    check("按文件记住的组名列名在下次打开时仍在",
+          _g133c.tag == "试飞数据"
+          and _g133c.header == ["时间", "高度", "滚转"]
+          and _after133 == _raw133.encode("utf-8"),
+          f"{_g133c.tag}/{_g133c.header}")
+    _w133c._dirty = False
+    _w133c.close()
+    _w133c.deleteLater()
+finally:
+    _w133._dirty = False
+    _w133.close()
+    _w133.deleteLater()
+    shutil.rmtree(_root133, ignore_errors=True)
+    shutil.rmtree(_cfg133, ignore_errors=True)
+    if _cfg_old is None:
+        os.environ.pop("CURVEVIEW_CONFIG_DIR", None)
+    else:
+        os.environ["CURVEVIEW_CONFIG_DIR"] = _cfg_old
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

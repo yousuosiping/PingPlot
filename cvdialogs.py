@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -557,6 +558,9 @@ class FilterRule:
     v1: float = 0.0
     v2: float = 0.0
     by_group: dict[str, str] = field(default_factory=dict)
+    # 关掉的条件仍留在筛选表里，方便再勾回来；计算掩码时直接跳过。
+    # 排在最后，老代码按位置传前四个参数的行为不受影响。
+    on: bool = True
 
     # 值不是成品文案而是词表 key：这里只回答"哪个运算符"，显示名由 i18n 决定。
     # 逻辑与工程文件读写的都是键（self.op），所以译文怎么改都不影响筛选结果。
@@ -812,7 +816,8 @@ def _dedupe_rules(rules: list[FilterRule]) -> list[FilterRule]:
     out: list[FilterRule] = []
     seen: set[tuple] = set()
     for r in rules:
-        k = (r.col, r.op, round(r.v1, 12), round(r.v2, 12), tuple(sorted(r.by_group.items())))
+        k = (r.col, r.op, round(r.v1, 12), round(r.v2, 12),
+             tuple(sorted(r.by_group.items())), bool(getattr(r, "on", True)))
         if k in seen:
             continue
         seen.add(k)
@@ -1279,8 +1284,9 @@ class EventDialog(QDialog):
         lay = QVBoxLayout(self)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["", "", "", "", ""])
-        for _i, _k in enumerate(("lbl.event.on", "lbl.name", "lbl.moment",
-                                 "lbl.event.readout", "lbl.event.simple")):
+        for _i, _k in enumerate(("lbl.event.on", "lbl.name",
+                                 "lbl.event.moment", "lbl.event.readout",
+                                 "lbl.event.simple")):
             i18n.set_text(self.table, _k, slot=f"header:{_i}")
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         # 名称和时刻双击才编辑；开关列只勾选，不进入文字编辑
@@ -1289,27 +1295,30 @@ class EventDialog(QDialog):
         hh = self.table.horizontalHeader()
         hh.setStretchLastSection(False)
         hh.setSectionResizeMode(1, QHeaderView.Stretch)
-        for _c in (0, 2, 3, 4):
-            hh.setSectionResizeMode(_c, QHeaderView.ResizeToContents)
+        # 勾选列给定宽：ResizeToContents 在空文本 + 只有勾选框时会算出很窄的
+        # 格子（Qt 版本/主题不同会画出一个细长矩形），固定宽度后稳定显示。
+        for _c in (0, 3, 4):
+            hh.setSectionResizeMode(_c, QHeaderView.Fixed)
+            hh.resizeSection(_c, 56)
+        hh.setSectionResizeMode(2, QHeaderView.Interactive)
+        hh.resizeSection(2, 120)
         self.table.doubleClicked.connect(self._on_double)
         self.table.itemChanged.connect(self._on_item_changed)
         lay.addWidget(self.table, 1)
         row = QHBoxLayout()
         b_add = QPushButton()
         b_goto = QPushButton()
-        b_rename = QPushButton()
         b_del = QPushButton()
         b_close = QPushButton()
         for _b, _k in ((b_add, "btn.event.add"), (b_goto, "btn.event.goto"),
-                       (b_rename, "btn.rename"), (b_del, "btn.delete"),
-                       (b_close, "btn.close")):
+                       (b_del, "btn.delete"), (b_close, "btn.close")):
             i18n.set_text(_b, _k)
         b_add.clicked.connect(self._add)
         b_goto.clicked.connect(self._goto)
-        b_rename.clicked.connect(self._rename)
         b_del.clicked.connect(self._delete)
         b_close.clicked.connect(self.reject)
-        for b in (b_add, b_goto, b_rename, b_del):
+        # 名字和定位条件都能在表里双击直接改，不需要单独的「重命名」按钮
+        for b in (b_add, b_goto, b_del):
             row.addWidget(b)
         row.addStretch(1)
         row.addWidget(b_close)
@@ -1419,12 +1428,6 @@ class EventDialog(QDialog):
         i = self._index()
         if i >= 0:
             self.area.goto_event(i)
-
-    def _rename(self) -> None:
-        i = self._index()
-        if i >= 0:
-            self.table.setCurrentCell(i, 1)
-            self.table.editItem(self.table.item(i, 1))
 
     def _delete(self) -> None:
         i = self._index()
@@ -1563,7 +1566,7 @@ class FilterDialog(QDialog):
         hh.setSectionResizeMode(2, QHeaderView.Fixed)
         hh.setSectionResizeMode(3, QHeaderView.Stretch)
         hh.setSectionResizeMode(4, QHeaderView.Stretch)
-        hh.resizeSection(0, 34)
+        hh.resizeSection(0, 46)
         hh.resizeSection(1, 190)
         hh.resizeSection(2, 110)
         lay.addWidget(self.table, 1)
@@ -1614,11 +1617,12 @@ class FilterDialog(QDialog):
         r = self.table.rowCount()
         self.table.insertRow(r)
 
-        # 第一列是"选"：格子里全是下拉框/数字框，点行选中很容易点到控件上，
-        # 想删某一条条件得先能勾上它。勾选只用于删除，不影响规则本身是否生效。
+        # 第一列是"启用"：勾选 = 这条条件生效，取消勾选只是暂时停用，
+        # 条件本身留在表里，再勾回来就恢复。删除按"选中行"处理，不再借用勾选框。
         pick = QTableWidgetItem()
         pick.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-        pick.setCheckState(Qt.Unchecked)
+        pick.setCheckState(Qt.Checked if bool(getattr(rule, "on", True))
+                           else Qt.Unchecked)
         self.table.setItem(r, 0, pick)
         # 必须等 item 进了表格再绑：cell_tip 槽是靠 table.item(r,c) 找到它的
         i18n.set_text(self.table, "tip.filter.pick", slot=f"cell_tip:{r}:0")
@@ -1668,13 +1672,9 @@ class FilterDialog(QDialog):
                       slot="tooltip")
 
     def _del_selected(self) -> None:
-        """删掉勾选的条件；一个都没勾时退回"当前行"的选择。"""
-        rows = [r for r in range(self.table.rowCount())
-                if (it := self.table.item(r, 0)) is not None
-                and it.checkState() == Qt.Checked]
-        if not rows:
-            rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
-        for r in sorted(rows, reverse=True):
+        """删掉选中的行（第一列的勾现在表示"启用"，不能拿来当删除标记）。"""
+        rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
+        for r in rows:
             self.table.removeRow(r)
 
     def rules(self) -> list[FilterRule]:
@@ -1693,8 +1693,11 @@ class FilterDialog(QDialog):
             op = op_w.currentData() if op_w else "between"
             if not col:
                 continue
+            pick = self.table.item(r, 0)
+            on = pick is None or pick.checkState() == Qt.Checked
             out.append(FilterRule(col=col, op=op,
-                                  v1=float(v1.value()), v2=float(v2.value())))
+                                  v1=float(v1.value()), v2=float(v2.value()),
+                                  on=on))
         return out
 
 
@@ -3510,3 +3513,132 @@ class ApplySettingsDialog(QDialog):
             out.append((idx, src_name, dst_name))
         return out
 
+
+
+# ---------------------------------------------------------------- 重命名
+class RenameDialog(QDialog):
+    """单行改名（数据组名）。
+
+    改的是软件里显示的名字，**原始文件名/路径一律不动**，所以这里只回一句话，
+    由调用方决定写到哪儿（Group.tag_custom + 工程/偏好）。
+    """
+
+    def __init__(self, text: str, title_key: str, label_key: str,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        i18n.set_text(self, title_key, slot="window_title")
+        self.resize(400, 0)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
+
+        cap = QLabel(self)
+        i18n.set_text(cap, label_key)
+        lay.addWidget(cap)
+
+        self.edit = QLineEdit(self)
+        self.edit.setText(str(text or ""))
+        self.edit.selectAll()
+        self.edit.returnPressed.connect(self.accept)
+        lay.addWidget(self.edit)
+
+        hint = QLabel(self)
+        i18n.set_text(hint, "dlg.rename.hint")
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(hint)
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def value(self) -> str:
+        return re.sub(r"\s+", " ", self.edit.text()).strip()
+
+    def accept(self) -> None:
+        if not self.value():
+            QMessageBox.warning(self, self.windowTitle(),
+                                i18n.tr("err.rename.empty"))
+            return
+        super().accept()
+
+
+class RenameColumnsDialog(QDialog):
+    """整表改列名：左列是文件里的原名（只读），右列是界面显示名（可改）。
+
+    一次能改多列；确定时校验空名与重名，不合法就停在窗口里。
+    """
+
+    def __init__(self, group: Group, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        i18n.set_text(self, "dlg.rename_cols.window", slot="window_title",
+                      tag=group.tag or group.short)
+        self._group = group
+        self.resize(560, 480)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
+
+        hint = QLabel(self)
+        i18n.set_text(hint, "dlg.rename_cols.hint")
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        lay.addWidget(hint)
+
+        self.table = QTableWidget(len(group.header), 2, self)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        i18n.set_text(self.table, "dlg.rename_cols.col_orig", slot="header:0")
+        i18n.set_text(self.table, "dlg.rename_cols.col_new", slot="header:1")
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.Stretch)
+        for r, name in enumerate(group.header):
+            orig = group.orig_header[r] if r < len(group.orig_header) else name
+            it0 = QTableWidgetItem(orig)
+            it0.setFlags(it0.flags() & ~Qt.ItemIsEditable)
+            self.table.setItem(r, 0, it0)
+            self.table.setItem(r, 1, QTableWidgetItem(name))
+        lay.addWidget(self.table, 1)
+
+        row = QHBoxLayout()
+        self.btn_reset = QPushButton(self)
+        i18n.set_text(self.btn_reset, "dlg.rename_cols.reset")
+        self.btn_reset.clicked.connect(self._reset_all)
+        row.addWidget(self.btn_reset)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        box = _ok_cancel(self)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def _reset_all(self) -> None:
+        """右列全部填回原列名（还没确定，等于"改回原名"）。"""
+        for r in range(self.table.rowCount()):
+            orig = self.table.item(r, 0)
+            cell = self.table.item(r, 1)
+            if orig is not None and cell is not None:
+                cell.setText(orig.text())
+
+    def names(self) -> list[str]:
+        out: list[str] = []
+        for r in range(self.table.rowCount()):
+            cell = self.table.item(r, 1)
+            out.append(re.sub(r"\s+", " ", cell.text() if cell else "").strip())
+        return out
+
+    def accept(self) -> None:
+        names = self.names()
+        if any(not n for n in names):
+            QMessageBox.warning(self, self.windowTitle(),
+                                i18n.tr("err.rename.empty"))
+            return
+        dup = next((n for n in names if names.count(n) > 1), "")
+        if dup:
+            QMessageBox.warning(self, self.windowTitle(),
+                                i18n.tr("err.rename.dup", name=dup))
+            return
+        super().accept()

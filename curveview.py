@@ -45,7 +45,7 @@ import difflib
 import os
 import re
 import sys
-from dataclasses import replace
+from dataclasses import asdict, fields, replace
 # timedelta 本模块内已不直接用，自测按 cv.timedelta 引用（历史写法），保留原名导出。
 from datetime import datetime, timedelta, timezone  # noqa: F401
 
@@ -742,7 +742,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 "processed": list(g.processed), "times": dict(g.times),
                 "candidates": list(g.candidates), "x_any": list(g.x_any),
                 "x_idx": g.x_idx, "x_kind": g.x_kind, "x_label": g.x_label,
-                "x_col": g.x_col}
+                "x_col": g.x_col,
+                # 改名相关的三样也要进撤销快照：不然改完名撤销，header 回去了
+                # 而改名记录还留着，下次重载文件会把旧名字又套一遍
+                "tag_custom": g.tag_custom, "renames": dict(g.renames),
+                "orig_header": list(g.orig_header)}
 
     def _ui_snapshot(self) -> dict:
         """只存界面/布局/筛选等状态，不重读数据；用于撤销。"""
@@ -799,9 +803,20 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     g.x_idx, g.x_kind = rec.get("x_idx"), rec.get("x_kind", "index")
                     g.x_label = rec.get("x_label", i18n.tr("x.index_label"))
                     g.x_col = rec.get("x_col", X_AUTO)
+                    g.tag_custom = rec.get("tag_custom", g.tag_custom)
+                    g.renames = dict(rec.get("renames") or {})
+                    g.orig_header = list(rec.get("orig_header") or g.orig_header)
                     g._xcache.clear()
                     groups.append(g)
                 self._groups = groups
+                # 组名是算出来的（文件名 + 手改名），恢复快照后要重算一遍：
+                # 否则撤销一次组改名，tag 还挂着新名字。
+                self._retag_groups()
+                # 配色按"列名小写"记账，列名随撤销回滚后把这本账对齐回
+                # 当前名字，免得下次分配颜色时以为这些列还没配色
+                for g in groups:
+                    for s in g.series:
+                        self._color_of[s.name.lower()] = s.color
             narea = len(snap.get("areas") or [])
             while len(self.areas()) < narea:
                 self.add_area()
@@ -930,6 +945,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             if r == QMessageBox.Save and not self.save_project():
                 ev.ignore()
                 return
+        self._save_app_settings()      # 关窗即存：下次打开沿用上次的设置
         _remove_recovery()
         super().closeEvent(ev)
 
@@ -942,6 +958,43 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 压到重叠；下限跟着抬到 620。
         self.setMinimumSize(min(680, w), min(620, h))
         self.resize(w, h)
+
+    # -- 界面偏好：关闭即存、启动即还原 --------------------------------
+    def _save_app_settings(self) -> None:
+        """退出时把"软件设置"落盘：窗口/面板/分栏/全局绘图样式/工作目录。
+
+        只存与**具体数据无关**的东西。数据、标记、筛选、A-B 属于工程文件，
+        混进偏好会在下次打开别的数据时带出一个莫名其妙的现场。
+        """
+        try:
+            save_settings(window=self._window_state(),
+                          style=asdict(self._global_style))
+        except (OSError, TypeError, ValueError):
+            pass        # 偏好文件写不进去不能拦住关窗
+
+    def _restore_app_settings(self, geometry: bool = True) -> dict:
+        """启动时套用上次的设置，返回读到的偏好（调用方还要用可以拿走）。
+
+        ``geometry=False``（无头跑）只还原绘图样式，不碰窗口几何——
+        命令行出图不该被上次的最大化状态牵着走。
+        """
+        st = load_settings()
+        saved = st.get("style")
+        if isinstance(saved, dict):
+            known = {f.name for f in fields(PlotStyle)}
+            try:
+                self._global_style = PlotStyle(
+                    **{k: v for k, v in saved.items() if k in known})
+            except TypeError:
+                pass
+            for a in self.areas():
+                a.default_style = replace(self._global_style)
+                a.apply_style(self._global_style)
+        if geometry:
+            win = st.get("window")
+            if isinstance(win, dict):
+                self._apply_window_state(win)
+        return st
 
     # -- 顶部工作目录栏（横贯全宽）-------------------------------------
     def _build_path_bar(self) -> None:
@@ -1773,10 +1826,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         new_sp.indep_keys = set(sp.indep_keys)
         new_sp.refresh()
         new_sp.canvas.set_annotations(sp.canvas.annotation_state())
-        # 纵向范围照搬，放大后一眼就是同一段数据
+        # 横纵范围都照搬：放大后一眼就是同一段数据。以前只搬纵轴，
+        # `refresh()` 会把横轴自动拟合成全量，用户放大好的窗口一复制就丢。
         (_x0, _x1), (y0, y1) = sp.canvas.getPlotItem().vb.viewRange()
         try:
-            new_sp.canvas.getPlotItem().vb.setYRange(y0, y1, padding=0)
+            vb_new = new_sp.canvas.getPlotItem().vb
+            vb_new.setXRange(float(_x0), float(_x1), padding=0)
+            vb_new.setYRange(y0, y1, padding=0)
         except (TypeError, ValueError):
             pass
         if sp._in_3d and sp._3d_rows:
@@ -2196,6 +2252,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     g = load_group(p, self._next_uid(), keep)
                     if keep is not None:
                         g.kept_columns = [c for c in hdr if c in keep]
+                    # 上次给这个文件改过的组名/列名（存在偏好里）：载入即还原。
+                    # 放在派生列之前，表达式才认得改名后的列。
+                    self._apply_saved_renames(g)
                     for dname, dexpr in old_exprs.get(os.path.abspath(p), []):
                         try:
                             self._append_derived(g, dname, dexpr)
@@ -2213,7 +2272,50 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 ok += 1
         finally:
             QApplication.restoreOverrideCursor()
+        self._finish_load_paths(ok, failed)
 
+    # -- 重命名的记忆（按文件绝对路径存进偏好）-------------------------
+    @staticmethod
+    def _rename_key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    def _apply_saved_renames(self, g: Group) -> None:
+        """把偏好里给这个文件记的组名/列名套上（没有就什么都不做）。"""
+        mem = load_settings().get("renames")
+        rec = mem.get(self._rename_key(g.path)) if isinstance(mem, dict) else None
+        if not isinstance(rec, dict):
+            return
+        cols = rec.get("columns")
+        if isinstance(cols, dict) and cols:
+            want = [str(cols.get(h, h)) for h in g.header]
+            cvmodel.apply_headers(g, want)
+        name = str(rec.get("group") or "").strip()
+        if name:
+            g.tag_custom = name
+
+    def _remember_renames(self) -> None:
+        """把当前各组的改名写进偏好：关掉再开、重开同一文件都还叫这个名字。
+
+        只增改本会话里载入过的文件，别的手动改名的文件记录原样留着。
+        """
+        mem = load_settings().get("renames")
+        mem = dict(mem) if isinstance(mem, dict) else {}
+        for g in self._groups:
+            key = self._rename_key(g.path)
+            if g.renames or g.tag_custom:
+                mem[key] = {"group": g.tag_custom, "columns": dict(g.renames)}
+            else:
+                mem.pop(key, None)
+        save_settings(renames=mem)
+
+    def _rename_records(self) -> list[dict]:
+        """工程文件里的改名记录（相对路径由 _replace_paths 统一处理）。"""
+        return [{"path": os.path.abspath(g.path), "group": g.tag_custom,
+                 "columns": dict(g.renames)}
+                for g in self._groups if g.renames or g.tag_custom]
+
+    def _finish_load_paths(self, ok: int, failed: list[str]) -> None:
+        """load_paths 收尾（数据装好之后统一刷新界面）。"""
         if ok:
             self._retag_groups()
             self._assign_colors()
@@ -2245,16 +2347,27 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         if g is None or not os.path.exists(g.path):
             self._flash(i18n.tr("err.data_missing_reload"), 6000)
             return
-        keep = {n for n in g.header if n}
+        # 列选择必须按文件里的原列名去对：界面上的列名可能被用户改过，
+        # 拿改过的名字去 keep，重载会一列都匹配不上（整个文件被裁成空）。
+        keep = {n for n in (g.orig_header or g.header) if n}
         old_style = {s.name: (s.color, s.lstyle, s.mark, s.xsel, s.legend)
                      for s in g.series}
         exprs = list(g.exprs)
         processed = list(g.processed)
+        renames = dict(g.renames)
+        tag_custom = g.tag_custom
         try:
             ng = load_group(g.path, g.uid, keep)
         except (ValueError, OSError) as exc:
             self._flash(i18n.tr("err.reload_failed", exc=exc), 8000)
             return
+        # 重读回来的是原列名：先把改名重新套上，颜色/表达式才对得上号
+        if renames:
+            want = [renames.get(h, h) for h in ng.header]
+            cvmodel.apply_headers(ng, want)
+            self._sweep_rename_refs(ng, {o: n for o, n in
+                                         zip(ng.orig_header, ng.header) if o != n})
+        ng.tag_custom = tag_custom
         for s in ng.series:
             if s.name in old_style:
                 s.color, s.lstyle, s.mark, s.xsel, s.legend = old_style[s.name]
@@ -2312,6 +2425,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             uniq = f"{base}_{k}"
             k += 1
         g.header.append(uniq)
+        # 原列名表要和 header 保持同下标：派生列没进原文件，它自己就是原名
+        if len(g.orig_header) == len(g.header) - 1:
+            g.orig_header.append(uniq)
         g.num.append(arr)
         g.exprs.append((uniq, expr))
         # 自定义列也是数值列，同样能当横轴：加进 x_any 才会出现在
@@ -2749,6 +2865,9 @@ def main(argv: list[str] | None = None) -> int:
         # 工程里存着"上次最大化"时，载入会调 showMaximized()；先把离屏声明好，
         # 免得无头跑的时候先闪一个窗出来再消失。
         win.setAttribute(Qt.WA_DontShowOnScreen, True)
+    # 上次关窗时存下的设置（窗口/分栏/面板/绘图样式/工作目录）。
+    # 无头出图不还原窗口几何；后面的 --workdir / --project 仍会盖过这里。
+    win._restore_app_settings(geometry=not headless)
     if i18n.LANG != "zh":           # 英文偏好：主窗口骨架也即时重渲染
         i18n.retranslate_keys(win)
     if args.workdir:
