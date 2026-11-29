@@ -1091,15 +1091,17 @@ class AddEventDialog(QDialog):
     只在命中行里取第一行的横轴值当时间点的时刻。
     """
 
-    def __init__(self, area, x0: float, parent=None) -> None:
+    def __init__(self, area, x0: float, parent=None, edit: bool = False) -> None:
         super().__init__(parent)
         self.area = area
         self.x_value = float(x0)
+        # 管理表里改定位条件时复用这个对话框；只有标题不同
+        i18n.set_text(self, "dlg.addevent.edit.window" if edit
+                      else "dlg.addevent.window", slot="window_title")
         # 按条件定位时顺带记下命中行的"时刻"：自定义横轴下同一个 x 会对应
         # 好几行，只有时刻能把读数对回用户选中的那一行。
         self.t_value: float | None = None
         self._col = ""
-        i18n.set_text(self, "dlg.addevent.window", slot="window_title")
         self.resize(470, 260)
 
         lay = QVBoxLayout(self)
@@ -1271,6 +1273,34 @@ class AddEventDialog(QDialog):
     def simple_on(self) -> bool:
         return self.chk_simple.isChecked()
 
+    def set_condition(self, cond: dict | None) -> None:
+        """把已有条件装回对话框（管理表里编辑时用）。"""
+        if not cond:
+            self.chk_cond.setChecked(False)
+            return
+        col = str(cond.get("col") or "")
+        i = self.col_combo.findData(col)
+        if i >= 0:
+            self.col_combo.setCurrentIndex(i)
+        self._col = col or self._col
+        op = str(cond.get("op") or "gt")
+        i = self.op_combo.findData(op)
+        if i >= 0:
+            self.op_combo.setCurrentIndex(i)
+        self.v1.setValue(float(cond.get("v1", 0.0)))
+        self.v2.setValue(float(cond.get("v2", 0.0)))
+        self.chk_cond.setChecked(True)
+        self._sync_cond_enabled(True)
+        self._update_preview()
+
+    def condition(self) -> dict | None:
+        """当前条件（没勾「按条件定位」就是 None）。存进标记里供管理表显示。"""
+        if not self.chk_cond.isChecked() or not self._col:
+            return None
+        return {"col": self._col,
+                "op": str(self.op_combo.currentData() or "gt"),
+                "v1": float(self.v1.value()), "v2": float(self.v2.value())}
+
 
 class EventDialog(QDialog):
     """时间点管理：启用/停用、改名字、改定位、切换时刻、删除。"""
@@ -1335,6 +1365,17 @@ class EventDialog(QDialog):
         except (AttributeError, TypeError, ValueError):
             return _fmt_value(float(x), 2)
 
+    @staticmethod
+    def _condition_text(ev: dict) -> str:
+        """定位条件列：按条件建的标记显示"列 + 逻辑 + 阈值"，手动的显示时刻。"""
+        cond = ev.get("cond")
+        if not isinstance(cond, dict) or not cond.get("col"):
+            return ""
+        return FilterRule(str(cond.get("col", "")),
+                          str(cond.get("op", "gt")),
+                          float(cond.get("v1", 0.0)),
+                          float(cond.get("v2", 0.0))).describe()
+
     def _fill(self) -> None:
         self._filling = True
         try:
@@ -1344,9 +1385,14 @@ class EventDialog(QDialog):
                     i, 0, self._flag_item(bool(ev.get("on", True))))
                 self.table.setItem(
                     i, 1, QTableWidgetItem(str(ev.get("name", ""))))
-                # 定位条件（时刻）直接可改：改完按新位置重排全区竖线
-                self.table.setItem(
-                    i, 2, QTableWidgetItem(self._moment_text(ev.get("x", 0.0))))
+                # 按条件建的标记显示条件本身（列/逻辑/值），双击重开条件框；
+                # 手动定位的仍直接改时刻文本。
+                txt = self._condition_text(ev) or self._moment_text(ev.get("x", 0.0))
+                it = QTableWidgetItem(txt)
+                if self._condition_text(ev):
+                    it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+                    it.setToolTip(i18n.tr("tip.event.cond"))
+                self.table.setItem(i, 2, it)
                 self.table.setItem(
                     i, 3, self._flag_item(bool(ev.get("readings", True))))
                 self.table.setItem(
@@ -1359,9 +1405,29 @@ class EventDialog(QDialog):
         return rows[0].row() if rows else -1
 
     def _on_double(self, index) -> None:
-        if index.column() in (1, 2):
+        if index.column() == 2:
+            # 条件建的标记：定位条件那格不可直接输入，双击重开条件框
+            if 0 <= index.row() < len(self.area.event_marks) \
+                    and self.area.event_marks[index.row()].get("cond"):
+                self._edit_condition(index.row())
+            return
+        if index.column() == 1:
             return
         self._goto()
+
+    def _edit_condition(self, i: int) -> None:
+        ev = self.area.event_marks[i]
+        dlg = AddEventDialog(self.area, float(ev.get("x", 0.0)), self, edit=True)
+        dlg.name_edit.setText(str(ev.get("name", "")))
+        dlg.set_condition(ev.get("cond"))
+        if dlg.exec() != QDialog.Accepted:
+            return
+        cond = dlg.condition()
+        if cond is None:
+            return
+        self.area.set_event_cond(i, cond, dlg.x_value,
+                                 getattr(dlg, "t_value", None))
+        self._fill()
 
     @staticmethod
     def _flag_item(on: bool) -> QTableWidgetItem:
@@ -1403,6 +1469,9 @@ class EventDialog(QDialog):
             if name != str(ev.get("name", "")):
                 self.area.rename_event(i, name)
         elif col == 2:
+            # 条件定位的格子只读，位置由条件框重算，不接受手输时刻
+            if ev.get("cond"):
+                return
             want = self._parse_moment(item.text())
             if want is None or not self.area.set_event_x(i, want):
                 # 改不动（写错/没变）：把格子恢复成实际值，别留个假数字

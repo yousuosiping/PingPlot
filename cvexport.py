@@ -26,7 +26,8 @@ from PySide6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QMarginsF,
 from PySide6.QtGui import (QColor, QImage, QImageWriter, QPainter, QPageSize,
                            QPdfWriter)
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
-                               QInputDialog, QTableWidgetItem, QWidget)
+                               QGraphicsView, QInputDialog, QTableWidgetItem,
+                               QWidget)
 
 import csv as csvmod
 
@@ -54,8 +55,30 @@ _TOKEN_KEYS = ("PLOT_BG",)
 cvtheme.watch_tokens(globals(), _TOKEN_KEYS)
 
 
+def _vectorize_scatters(target: QWidget) -> list:
+    """导出期间让 ScatterPlotItem 走矢量路径，不用预渲染的位图图集。
+
+    pyqtgraph 默认把符号画进一张 SymbolAtlas 位图，再按格子贴出来；QSvgGenerator
+    只能写成 ``<image>``，Word 不按格子裁切，于是峰谷处一个点会显出好几个
+    红蓝三角（图集里所有符号都露出来了）。开导出模式后 pyqtgraph 直接
+    ``drawPath``，每个三角都是独立矢量路径，几家渲染器看到的是同一件事。
+    """
+    saved: list = []
+    for view in target.findChildren(QGraphicsView):
+        scene = view.scene()
+        if scene is None:
+            continue
+        for item in scene.items():
+            if (type(item).__name__ == "ScatterPlotItem"
+                    and hasattr(item, "setExportMode")
+                    and getattr(item, "_exportOpts", False) is False):
+                item.setExportMode(True, {})
+                saved.append(item)
+    return saved
+
+
 def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
-    """把 widget 画成 SVG 字节，并做两处"让 Office 也能看对"的折算。
+    """把 widget 画成 SVG 字节，并做几处"让 Office 也能看对"的折算。
 
     导出的 .svg 和剪贴板里的矢量都走这里，保证两条路看到的是同一份东西：
 
@@ -70,6 +93,11 @@ def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
        SimSun">`` 这种族列表 + 单起点坐标，Office 只认第一个族名、找不到就换
        默认字体，字距也跟着重新排版，导出的汉字和屏幕上不是一套。轮廓由本机
        同一套 QFont 生成，任何渲染器都只能照画。
+    4. ``cvsvgfix.expand_dashes``：标记虚线的 ``stroke-dasharray`` 在 Word 里
+       被换算成很稀的预设虚线；打平后坐标已是像素，直接切成一段段短路径，
+       三家渲染器看到的都是同样的实线/空白长度。
+    5. ``_vectorize_scatters``：峰谷三角等符号默认是预渲染位图图集，Word 不会
+       按格子裁切，一个点会显出好几个红蓝三角；导出时切到 drawPath。
     """
     if not HAVE_SVG:
         return QByteArray()
@@ -84,12 +112,15 @@ def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
     dev.setSize(QSize(w + margin * 2, h + margin * 2))
     dev.setViewBox(QRect(0, 0, w + margin * 2, h + margin * 2))
     dev.setTitle("curveview")
+    _scatters = _vectorize_scatters(target)
     p = QPainter(dev)
     try:
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         target.render(p, QPoint(margin, margin))
     finally:
         p.end()
+        for item in _scatters:
+            item.setExportMode(False)
     buf.close()
     raw = bytes(buf.data())
     if not raw:
@@ -101,6 +132,7 @@ def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
     text, _n = cvsvgfix.text_to_path(text)
     text, _k = cvsvgfix.sanitize_svg(text)
     text, _m = cvsvgfix.flatten_skewed(text)
+    text, _p = cvsvgfix.expand_dashes(text)
     return QByteArray(text.encode("utf-8"))
 
 # ---------------------------------------------------------------- 导出参数

@@ -8563,13 +8563,19 @@ try:
     _txt107 = open(_svg107, encoding="utf-8").read()
     check("导出的 SVG 里没有 Office 不认的 vector-effect",
           "non-scaling-stroke" not in _txt107, "")
-    # 时间点虚线是「本地横线 + 90° 旋转」，必须打平，否则 Word 按 38 倍放大
-    _dash107 = re.findall(r'<g[^>]*stroke-dasharray="[^"]*"[^>]*>', _txt107)
-    check("时间点虚线所在的组已打平（只剩平移，不再有 38 倍旋转缩放）",
-          bool(_dash107) and all(
-              re.search(r'transform="matrix\(1,0,0,1,', _g107) is not None
-              for _g107 in _dash107),
-          str(_dash107[:2]))
+    # 时间点虚线是「本地横线 + 90° 旋转」，必须打平，否则 Word 按 38 倍放大；
+    # 打平后 dasharray 又被切成实体短段（Word 会把 dasharray 画得很稀疏）
+    _seg107 = [m for m in re.finditer(r'<path[^>]*\sd="([^"]*)"', _txt107)
+               if m.group(1).count("M") >= 10]
+    _gpos107 = _txt107.rfind("<g", 0, _seg107[0].start()) if _seg107 else -1
+    _gtag107 = (_txt107[_gpos107:_txt107.find(">", _gpos107) + 1]
+                if _gpos107 >= 0 else "")
+    check("时间点虚线所在组已打平（只剩平移，不再有 38 倍旋转缩放）",
+          bool(_seg107) and 'transform="matrix(1,0,0,1,' in _gtag107,
+          _gtag107[:180])
+    check("虚线切成实体短段（导出里不再留 dasharray）",
+          "stroke-dasharray" not in _txt107 and bool(_seg107),
+          "segments=%d" % (len(_seg107)))
     _sw107 = [float(_w107d) for _w107d in
               re.findall(r'stroke-width="([0-9.]+)"', _txt107)]
     check("导出 SVG 没有异常粗的描边（色带的直接来源）",
@@ -10783,6 +10789,79 @@ try:
           str(_w133.area().event_marks[0]["x"]))
     _dlg133.deleteLater()
 
+    # 按条件建的标记：管理表显示"列 + 逻辑 + 值"，不再拿时刻顶着
+    _cond133 = {"col": "高度", "op": "gt", "v1": 1020.0, "v2": 0.0}
+    _x133 = _w133.area().first_x_where("高度", "gt", 1020.0, 0.0)
+    _w133.area().add_event("条件点", _x133, cond=_cond133)
+    app.processEvents()
+    _w133.rename_columns(_g133, ["时间", "高度二", "滚转"])
+    check("列改名时标记定位条件里的列名跟着搬",
+          _w133.area().event_marks[1]["cond"]["col"] == "高度二",
+          str(_w133.area().event_marks[1].get("cond")))
+    _w133.rename_columns(_g133, ["时间", "高度", "滚转"])
+    app.processEvents()
+    _dlg133b = cv.EventDialog(_w133.area(), _w133)
+    _cell133 = _dlg133b.table.item(1, 2)
+    check("标记管理显示逻辑条件而不是时刻",
+          "高度" in _cell133.text() and "1020" in _cell133.text()
+          and not (_cell133.flags() & Qt.ItemIsEditable), _cell133.text())
+    _editdlg133 = cv.AddEventDialog(_w133.area(), _x133, _w133, edit=True)
+    _editdlg133.set_condition(_cond133)
+    check("定位条件能回装到条件框并原样读出",
+          _editdlg133.condition() == _cond133, str(_editdlg133.condition()))
+    _editdlg133.deleteLater()
+    _cond2_133 = {"col": "高度", "op": "gt", "v1": 1030.0, "v2": 0.0}
+    _x2_133 = _w133.area().first_x_where("高度", "gt", 1030.0, 0.0)
+    _w133.area().set_event_cond(1, _cond2_133, _x2_133, None)
+    app.processEvents()
+    _dlg133b._fill()
+    check("改定位条件后位置与管理表同步",
+          abs(_w133.area().event_marks[1]["x"] - _x2_133) < 1e-9
+          and "1030" in _dlg133b.table.item(1, 2).text(),
+          "%s / %s" % (_w133.area().event_marks[1]["x"],
+                       _dlg133b.table.item(1, 2).text()))
+    # 简化 + 空名：读数框不再拿曲线名补第一行
+    _w133.area().add_event("", _x2_133, simple=True)
+    app.processEvents()
+    _rds133 = [it.toPlainText() for it in
+               _sp133.canvas._event_items[-1]["readings"]]
+    check("空名标记的简化读数不显示曲线名",
+          bool(_rds133) and all(t.split("\n")[0].startswith("X:")
+                                for t in _rds133),
+          str(_rds133[:1]))
+    # 双击条件格： reopen 条件框、按新条件重新定位（无头下把模态框直接接受）
+    _exec133 = cv.AddEventDialog.exec
+    cv.AddEventDialog.exec = lambda self: QDialog.Accepted
+    try:
+        _dlg133b.table.doubleClicked.emit(_dlg133b.table.model().index(1, 2))
+    finally:
+        cv.AddEventDialog.exec = _exec133
+    check("双击定位条件会重开条件框并重算位置",
+          abs(_w133.area().event_marks[1]["x"] - _x2_133) < 1e-9
+          and _w133.area().event_marks[1].get("cond") == _cond2_133,
+          str(_w133.area().event_marks[1]))
+    _dlg133b.deleteLater()
+
+    # 峰谷三角：pyqtgraph 默认画进符号图集位图，Word 不按格子裁切会把整张
+    # 图集显出来（一个峰点旁边冒出红蓝好几个箭头）；导出时必须走矢量路径
+    _svg133e = os.path.join(_root133, "ext.svg")
+    _w133.area().body.resize(900, 600)
+    app.processEvents()
+    _sp133.canvas.toggle_extremes()
+    app.processEvents()
+    check("峰谷标记已生成",
+          len(_sp133.canvas._extreme_items) >= 3,
+          str(len(_sp133.canvas._extreme_items)))
+    _w133._render_vector(_w133.area().body, _svg133e, "svg")
+    _txt133e = open(_svg133e, encoding="utf-8").read()
+    _tri133 = re.findall(r'd="M-0\.5,-0\.5 L0,0\.5 L0\.5,-0\.5', _txt133e)
+    check("峰谷三角走矢量路径，不再导出符号图集位图",
+          len(_tri133) >= 2 and 'fill="#d93b3b"' in _txt133e
+          and 'fill="#1f6fd0"' in _txt133e,
+          "triangles=%d images=%d" % (len(_tri133), _txt133e.count("<image")))
+    _sp133.canvas.toggle_extremes()
+    app.processEvents()
+
     # 复制子图到新绘图区：x 轴范围照搬，不再被自动拟合
     _a133 = _w133.area()
     _vb133 = _sp133.canvas.getPlotItem().vb
@@ -10833,6 +10912,9 @@ try:
           and _w133b.area().filter_rules[0].on is False
           and all(m.all() for m in _w133b.area()._masks.values()),
           str(_w133b.area().filter_rules))
+    _conds133b = [e.get("cond") for e in _w133b.area().event_marks]
+    check("标记的逻辑条件随工程保存",
+          _cond2_133 in _conds133b, str(_conds133b))
     _w133b._dirty = False
     _w133b.close()
     _w133b.deleteLater()

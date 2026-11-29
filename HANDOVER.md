@@ -3,7 +3,7 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.15**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `1038ce4`）；发布 tag：`v1.2.18`
-> 自测：**1576 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 自测：**1586 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` 2988 行 + 26 个 `cv*.py` 模块（合计 24163 行，不含自测 10901 行）
 > 最后更新：**2026-11-29**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
@@ -2225,3 +2225,31 @@ v10~v13 界面与性能打磨（轴宽取齐、抗锯齿按需、深色刻度）
 
 自测新增第 133 节（16 条），改写第 62/18/27 节相关断言：**1576 PASS / 100 节**。
 生产模块 ruff 全绿，`preflight source` 13/13。
+
+---
+
+### 简化读数、条件定位与 Word 矢量导出（2026-11-29，**源码未升号、未重新打包**）
+
+接着上一批，用户提了三项：空名简化读数去掉列名、管理标记显示逻辑条件、
+标记虚线粘进 Word 后很稀疏；随后又补了一项：峰谷箭头在 Word 里变成红蓝两个。
+
+1. **空名 + 简化 = 不显示列名**：`cvcanvas._refresh_event_readings()` 以前拿曲线名
+   补第一行，现在空名只留 `X: … / Y: …` 两行；有名字仍是三行。
+2. **管理标记显示逻辑条件**：`FilterRule` 的条件（列 / 运算符 / 阈值）在添加标记时
+   由 `AddEventDialog.condition()` 存进标记的 `cond` 字段；`EventDialog` 的「定位条件」
+   列优先显示这段条件文本（不可直接输入，双击重开条件框编辑），手动定位的标记仍显示
+   时刻且可直接改。`PlotArea.set_event_cond()` 负责落点；拖动/方向键/手改时刻会清掉
+   `cond`（不再假装按条件定位）。列改名时 `_sweep_rename_refs()` 同步搬 `cond.col`；
+   工程往返与整区复制都保留。
+3. **虚线稀疏**：Word 把 `stroke-dasharray` 转成 DrawingML 预设虚线时长度不对。
+   `cvsvgfix.expand_dashes()` 在打平后（坐标已是像素）把虚线切成一段段独立短路径，
+   彻底不靠 dasharray；只对纯平移组做，带缩放的组留给浏览器/Qt 自己解释。
+4. **峰谷处红蓝两个箭头**：根因是 pyqtgraph 的 `ScatterPlotItem` 默认走 SymbolAtlas
+   预渲染位图，`QSvgGenerator` 只能写成 `<image>`，Word 不按格子裁切就把整张图集
+   （红蓝四个三角）都显出来。`cvexport._vectorize_scatters()` 导出期间临时给所有
+   `ScatterPlotItem` 开 `setExportMode(True, {})`，pyqtgraph 改走 `drawPath`，
+   每个三角成为独立矢量路径；导出结束恢复。顺带让事件圆点、A/B 圆点也矢量。
+
+自测：1576 → **1586 PASS / 100 节**（第 107/133 节补 10 条：条件显示与回装、
+双击重开条件框、列改名联动、空名简化读数、虚线实体化、峰谷三角矢量）。
+生产模块 ruff 全绿，`preflight source` 13/13。**版本仍是 1.4.15，产物仍是旧包。**

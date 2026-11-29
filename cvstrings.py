@@ -206,6 +206,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "dlg.event.window": ("标记管理", "Marks"),
     "lbl.event.on": ("启用", "On"),
     "lbl.event.moment": ("定位条件", "Position"),
+    "tip.event.cond": ("双击可修改定位条件", "Double-click to edit the condition"),
     "lbl.event.readout": ("读数", "Readout"),
     "lbl.event.simple": ("简化", "Simple"),
     "btn.event.add": ("添加…", "Add…"),
@@ -213,6 +214,7 @@ _RAW: dict[str, tuple[str, str]] = {
 
     # ---- P2 AddEventDialog
     "dlg.addevent.window": ("添加标记", "Add mark"),
+    "dlg.addevent.edit.window": ("编辑定位条件", "Edit condition"),
     "dlg.addevent.name_ph": ("可留空：竖线旁不显示名字",
                              "May be blank: no name shown by the line"),
     "tip.addevent.moment": ("标记在横轴上的位置；勾选条件时以条件算出的点为准",
@@ -228,9 +230,10 @@ _RAW: dict[str, tuple[str, str]] = {
         "Readout box at the curve crossing, time block at the X tick row "
         "(like A-B's A)"),
     "tip.addevent.readout_simple": (
-        "简化形态：读数框换成三行（名称 / X / Y）；关掉后只剩交点圆点",
-        "Simplified: readout becomes three lines (name / X / Y); "
-        "turning it off leaves just the crossing dot"),
+        "简化形态：读数框有名字时三行（名称 / X / Y）、没名字时两行（X / Y）；"
+        "关掉后只剩交点圆点",
+        "Simplified: readout has three lines with a name (name / X / Y), two "
+        "without (X / Y); turning it off leaves just the crossing dot"),
     "chk.addevent.simple": ("简化显示（不画竖线）", "Simplified (no vertical line)"),
     "tip.addevent.simple": (
         "不画竖线与轴下时刻块，读数框换成三行：名称 / X: … / Y: …",

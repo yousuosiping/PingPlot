@@ -3005,11 +3005,11 @@ class PlotCanvas(pg.PlotWidget):
         - 常规（默认）：虚线 + 曲线交点圆点 + 贴点读数框 + 轴刻度行时刻块 +
           顶部名字块；读数关掉时只留线、圆点与时刻块。
         - `simple=True`（简化）：不画整条线、不画轴下时刻块与顶部名字块，只在
-          曲线交点留圆点，读数框换成三行——名称 / X: … / Y: …。简化形态也能
-          关读数，关掉后就只剩交点圆点。
+          曲线交点留圆点，读数框是有名字时三行（名称 / X: … / Y: …）、没名字时
+          两行（X: … / Y: …）。简化形态也能关读数，关掉后就只剩交点圆点。
 
-        每条时间点的开关缺省都按"显示"处理，旧工程不需要迁移；`name` 为空时不
-        写名字（简化形态里退成曲线名，免得第一行空着）。
+        每条时间点的开关缺省都按"显示"处理，旧工程不需要迁移；`name` 为空时
+        一律不写名字（简化形态也不拿曲线名补位）。
 
         拖动走 sigPositionChanged → event_dragged 广播到全区；_event_sync
         防止广播回来时再次触发（与 A/B 竖线同一套路）。
@@ -3135,8 +3135,8 @@ class PlotCanvas(pg.PlotWidget):
         """重算时间点处的交点圆点与读数框（文本与位置都随视野/数据走）。
 
         常规形态照抄 A-B 的 A：读数框贴在曲线交点旁，靠边时自动翻到另一侧；
-        简化形态换成三行——名称 / X: … / Y: …，框里自带时刻，所以不再
-        单独画轴下的时刻块。
+        简化形态是有名字时三行（名称 / X: … / Y: …）、没名字时两行
+        （X: … / Y: …），框里自带时刻，所以不再单独画轴下的时刻块。
         """
         x = float(entry.get("x", 0.0))
         if not entry.get("on", True):
@@ -3187,10 +3187,11 @@ class PlotCanvas(pg.PlotWidget):
                 item.update()
                 item._cv_ink = c_ink
             if simple:
-                head = name or self._meta.get(key, (key, ""))[0]
-                # 自定义横轴下把 X 换成"这一行的横轴值"，和常规读数 (x, y) 对齐
-                lines = [head, f"X: {_fmt_label(px) if pair else x_txt}",
-                         f"Y: {_fmt_label(py)}"]
+                # 没起名字就别拿曲线名顶上：简化形态本来就是"只要一个数"，
+                # 再挂一列曲线名会挤成四行，和用户看到的那一片读数框对不上。
+                lines = ([name] if name else []) + [
+                    f"X: {_fmt_label(px) if pair else x_txt}",
+                    f"Y: {_fmt_label(py)}"]
             else:
                 xy = self._fmt_xy(px, py) if pair else _fmt_label(py)
                 # 点模式（自定义横轴）没有竖线与名字块，名字并入读数框，

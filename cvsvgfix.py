@@ -561,3 +561,193 @@ def text_to_path(text: str,
 
     out = _TEXT_TAG.sub(repl, text)
     return out, done
+
+
+# ---------------------------------------------------------------- 虚线实体化
+#
+# Word 把 SVG 的 stroke-dasharray 转成 DrawingML 预设虚线时并不按用户坐标的
+# 长度画：标记竖线打平后明明是 15px 实 + 10px 空，粘进 Word 却成了很长一段
+# 才有一小截线（"虚线变得很稀疏"）。与其猜各家的换算规则，不如直接把虚线
+# 切成一段段独立的路径——没有 dasharray，谁都只能照坐标画。
+#
+# 只在"纯平移"的组里做：这时元素坐标就是最终像素，算出来的虚线长度才准。
+# 带缩放的组留给浏览器/Qt（它们本来就能正确解释 dasharray）。
+
+_DASHARRAY = re.compile(r'\s*stroke-dasharray="([^"]*)"')
+_DASHOFFSET = re.compile(r'\s*stroke-dashoffset="[^"]*"')
+
+
+def _dash_pattern(tag: str) -> tuple[list[float], float] | None:
+    m = _DASHARRAY.search(tag)
+    if not m:
+        return None
+    pat = []
+    for v in re.split(r"[\s,]+", m.group(1).strip()):
+        if not v:
+            continue
+        try:
+            pat.append(max(0.0, float(v)))
+        except ValueError:
+            return None
+    if not pat or sum(pat) <= 1e-9:
+        return None
+    om = _DASHOFFSET.search(tag)
+    off = 0.0
+    if om:
+        try:
+            off = float(om.group(1))
+        except (ValueError, IndexError):
+            off = 0.0
+    return pat, off
+
+
+def _clip_line(pts: list[tuple[float, float]], lens: list[float],
+               a: float, b: float) -> list[tuple[tuple[float, float],
+                                               tuple[float, float]]]:
+    out: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    for i in range(len(pts) - 1):
+        s, e = lens[i], lens[i + 1]
+        if e <= a or s >= b:
+            continue
+        t0, t1 = max(a, s), min(b, e)
+        if t1 - t0 <= 1e-9:
+            continue
+        x0, y0 = pts[i]
+        x1, y1 = pts[i + 1]
+        d = e - s
+        u0, u1 = (t0 - s) / d, (t1 - s) / d
+        out.append(((x0 + (x1 - x0) * u0, y0 + (y1 - y0) * u0),
+                    (x0 + (x1 - x0) * u1, y0 + (y1 - y0) * u1)))
+    return out
+
+
+def _dash_segments(pts: list[tuple[float, float]], pat: list[float],
+                   off: float) -> list[tuple[tuple[float, float],
+                                             tuple[float, float]]]:
+    lens = [0.0]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        lens.append(lens[-1] + math.hypot(x1 - x0, y1 - y0))
+    total = lens[-1]
+    if total <= 1e-9:
+        return []
+    if len(pat) % 2:                    # SVG 规则：奇数项重复一遍凑成实/空对
+        pat = pat + pat
+    period = sum(pat)
+    pos = -off
+    out: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    limit = min(20000, int((total + abs(off)) / period + 3) * len(pat))
+    for k in range(limit):
+        if pos >= total:
+            break
+        end = pos + pat[k % len(pat)]
+        if k % 2 == 0 and end > 0:      # 偶数项是"画"，奇数项是"空"
+            a, b = max(pos, 0.0), min(end, total)
+            if b > a + 1e-6:
+                out.extend(_clip_line(pts, lens, a, b))
+        pos = end
+    return out
+
+
+def _expand_dash_element(tok: str, pat: list[float],
+                         off: float) -> str | None:
+    m = _ELEM.match(tok)
+    if not m:
+        return None
+    kind = m.group(1)
+    if kind == "polyline":
+        pm = _POINTS.search(tok)
+        if not pm:
+            return None
+        nums = [float(v) for v in _NUM.findall(pm.group(1))]
+        pts = _num_pair_list(nums)
+        attr = pm.group(0)
+    else:
+        dm = _PATH_D.search(tok)
+        if not dm:
+            return None
+        pts = _path_points(dm.group(2))
+        attr = dm.group(0)
+    if not pts or len(pts) < 2:
+        return None
+    segs = _dash_segments(pts, pat, off)
+    if not segs or len(segs) > 4000:
+        return None
+    d = " ".join(f"M{_fmt(x0)},{_fmt(y0)} L{_fmt(x1)},{_fmt(y1)}"
+                 for (x0, y0), (x1, y1) in segs)
+    body = tok.replace(attr, f'd="{d}"', 1)
+    if kind == "polyline":
+        body = body.replace("<polyline", "<path", 1)
+    body = _DASHARRAY.sub("", body)
+    body = _DASHOFFSET.sub("", body)
+    return body
+
+
+def expand_dashes(text: str) -> tuple[str, int]:
+    """把纯平移组里的 dasharray 换成一条条实体短线段。返回 (新文本, 元素数)。"""
+    events: list[tuple[int, int, str]] = []
+    for m in _G_OPEN.finditer(text):
+        events.append((m.start(), 0, m.group(0)))
+    for m in _G_CLOSE.finditer(text):
+        events.append((m.start(), 1, m.group(0)))
+    events.sort(key=lambda e: e[0])
+    groups: list[tuple[int, int, str]] = []
+    stack2: list[tuple[int, int, str]] = []
+    for pos, kind, tok in events:
+        if kind == 0:
+            stack2.append((pos, pos + len(tok), tok))
+        elif stack2:
+            s, o_e, tag = stack2.pop()
+            groups.append((s, o_e, tag))
+
+    edits: list[tuple[int, int, str]] = []
+    done = 0
+    for o_s, o_e, tag in groups:
+        got = _dash_pattern(tag)
+        if got is None:
+            continue
+        pat, off = got
+        a, b, c, d = _matrix(tag)
+        if (abs(a - 1.0) > 1e-6 or abs(b) > 1e-6
+                or abs(c) > 1e-6 or abs(d - 1.0) > 1e-6):
+            continue
+        depth = 0
+        close_at = -1
+        close_len = 0
+        for m in _TAG.finditer(text, o_e):
+            t = m.group(0)
+            if _G_OPEN.match(t):
+                depth += 1
+            elif _G_CLOSE.match(t):
+                if depth == 0:
+                    close_at, close_len = m.start(), len(t)
+                    break
+                depth -= 1
+        if close_at < 0:
+            continue
+        inner = text[o_e:close_at]
+        if _G_OPEN.search(inner):       # 嵌套组可能还有变换，别算错长度
+            continue
+        parts: list[str] = []
+        last = 0
+        ok = True
+        changed = 0
+        for m in _ELEM.finditer(inner):
+            new = _expand_dash_element(m.group(0), pat, off)
+            if new is None:
+                ok = False
+                break
+            parts.append(inner[last:m.start()])
+            parts.append(new)
+            last = m.end()
+            changed += 1
+        if not ok or not changed:
+            continue
+        new_tag = _DASHARRAY.sub("", tag)
+        new_tag = _DASHOFFSET.sub("", new_tag)
+        edits.append((o_s, close_at + close_len,
+                      new_tag + "".join(parts) + inner[last:]
+                      + text[close_at:close_at + close_len]))
+        done += changed
+    for s, e, rep in sorted(edits, key=lambda x: x[0], reverse=True):
+        text = text[:s] + rep + text[e:]
+    return text, done

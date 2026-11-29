@@ -3896,6 +3896,8 @@ class PlotArea(QWidget):
             return
         x = float(self._snap_event_x(x))
         self.event_marks[index]["x"] = x
+        # 手动拖过就不再"按条件定位"，否则管理表还显示旧条件、下次重算又跳回去
+        self.event_marks[index].pop("cond", None)
         # 拖到新的横轴位置后，时刻也要跟着重算：自定义横轴下它就是读数
         # 对齐整行的唯一依据，不更新的话拖完读数还停在拖之前那一行。
         t = canvas.time_at_x(x) if hasattr(canvas, "time_at_x") else None
@@ -3960,6 +3962,7 @@ class PlotArea(QWidget):
         if ni == i:
             return False
         self.event_marks[index]["x"] = float(xs[ni])
+        self.event_marks[index].pop("cond", None)
         t = self._event_time_at(float(xs[ni]))
         if t is not None:
             self.event_marks[index]["t"] = t
@@ -3969,7 +3972,7 @@ class PlotArea(QWidget):
 
     def add_event(self, name: str, x: float, color: str = "",
                   readings: bool = True, simple: bool = False,
-                  t: float | None = None) -> None:
+                  t: float | None = None, cond: dict | None = None) -> None:
         """加一个时间点。名字可以留空（竖线旁就不写名字）。
 
         `readings` 控制是否在竖线旁列各曲线读数；`simple` 控制是否不画竖线、
@@ -3978,6 +3981,9 @@ class PlotArea(QWidget):
         `t` 是这条竖线对应的时刻（时间列值）。自定义横轴下同一个 x 会对应
         好几行，只有时刻能把读数对回用户选中的那一行；没有（手输 x、旧工程）
         就按 x 取最近点。
+
+        `cond` 是定位用的逻辑条件（列/运算符/阈值），存下来给标记管理表显示；
+        手动定位的标记没有这个字段。
         """
         if self.is_spectrum_area():     # 频谱横轴是频率，没有时间点
             return
@@ -4005,6 +4011,10 @@ class PlotArea(QWidget):
                         e["color"] = str(color)
                     e["readings"] = bool(readings)
                     e["simple"] = bool(simple)
+                    if cond is None:
+                        e.pop("cond", None)
+                    else:
+                        e["cond"] = dict(cond)
                     self._sync_events_all()
                     self.changed.emit()
                     return
@@ -4015,6 +4025,8 @@ class PlotArea(QWidget):
                 "on": True}
         if t is not None:
             mark["t"] = t
+        if cond is not None:
+            mark["cond"] = dict(cond)
         self.event_marks.append(mark)
         self._sync_events_all()
         self.changed.emit()
@@ -4140,9 +4152,38 @@ class PlotArea(QWidget):
         if float(ev.get("x", 0.0)) == xv:
             return False
         ev["x"] = xv
+        ev.pop("cond", None)          # 手改时刻后不再按旧条件定位
         got = self._event_time_at(xv)
         if got is not None:
             ev["t"] = float(got)
+        else:
+            ev.pop("t", None)
+        self._sync_events_all()
+        self.changed.emit()
+        return True
+
+    def set_event_cond(self, index: int, cond: dict, x: float,
+                       t: float | None = None) -> bool:
+        """把某条标记改成"按条件定位"，并记下条件供管理表显示。
+
+        x / t 由条件对话框已经算好（同一套 first_x_where），这里不再重算，
+        避免对话框的预览与最终落点因为活动格变化而对不上。
+        """
+        try:
+            xv = float(x)
+        except (TypeError, ValueError):
+            return False
+        if not np.isfinite(xv) or not (0 <= index < len(self.event_marks)):
+            return False
+        ev = self.event_marks[index]
+        ev["cond"] = dict(cond)
+        ev["x"] = xv
+        try:
+            tv = float(t) if t is not None else None
+        except (TypeError, ValueError):
+            tv = None
+        if tv is not None and np.isfinite(tv):
+            ev["t"] = tv
         else:
             ev.pop("t", None)
         self._sync_events_all()
@@ -4244,7 +4285,8 @@ class PlotArea(QWidget):
         if dlg.exec() == QDialog.Accepted:
             self.add_event(dlg.event_name(), dlg.x_value,
                            readings=dlg.readings_on(), simple=dlg.simple_on(),
-                           t=getattr(dlg, "t_value", None))
+                           t=getattr(dlg, "t_value", None),
+                           cond=dlg.condition())
 
     def _fill_event_menu(self, menu: QMenu) -> None:
         """时间点下拉：保留前 4 项（添加/管理/清空/分隔），其后填各时间点。"""

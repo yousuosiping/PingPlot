@@ -203,6 +203,12 @@ class TreeControllerMixin:
                 for key, val in list(by_group.items()):
                     if os.path.abspath(str(key)) == _ap:
                         by_group[key] = conv(str(val))
+        # 4) 标记的定位条件也是按列名引用的，漏掉的话改名后仍指向旧列名，
+        #    重开条件框就找不到那一列了
+        for ev in self._shared_marks.events:
+            cond = ev.get("cond") if isinstance(ev, dict) else None
+            if isinstance(cond, dict) and isinstance(cond.get("col"), str):
+                cond["col"] = conv(cond["col"])
 
     def remove_group(self, uid: str) -> None:
         self._record_undo()
