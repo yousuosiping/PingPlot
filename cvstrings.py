@@ -630,14 +630,14 @@ _RAW: dict[str, tuple[str, str]] = {
     "area.ev.manage": ("管理标记…", "Manage marks…"),
     "area.ev.clear": ("清空标记", "Clear marks"),
     "area.copy_tip": (
-        "复制整个绘图区到剪贴板：96dpi 位图，可直接粘贴进 Word/WPS",
-        "Copy the whole plot area to the clipboard: 96dpi bitmap, "
+        "复制整个绘图区到剪贴板：2 倍分辨率位图，可直接粘贴进 Word/WPS",
+        "Copy the whole plot area to the clipboard: 2x bitmap, "
         "ready to paste into Word/WPS"),
     # 有 SVG 时换用这条，而不是把译文当参数拼进去——参数不会跟着切语言
     "area.copy_tip_svg": (
-        "复制整个绘图区到剪贴板：96dpi 位图＋SVG 矢量，两种粘贴外观一致",
-        "Copy the whole plot area to the clipboard: 96dpi bitmap + SVG vector, "
-        "both look the same when pasted"),
+        "复制整个绘图区到剪贴板：2 倍分辨率位图＋SVG 矢量，可直接粘贴进 Word/WPS",
+        "Copy the whole plot area to the clipboard: 2x bitmap + SVG vector, "
+        "ready to paste into Word/WPS"),
     "area.clear_tip": ("清空本绘图区所有子图的曲线（数据仍留在工作区）",
                        "Remove every curve in this plot area "
                        "(data stays in the workspace)"),

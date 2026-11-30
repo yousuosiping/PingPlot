@@ -54,15 +54,6 @@ _TOKEN_KEYS = ("PLOT_BG",)
 
 cvtheme.watch_tokens(globals(), _TOKEN_KEYS)
 
-# Word 粘贴统一基准：SVG 的 viewBox 1 单位 = 1 逻辑像素、分辨率 96dpi；
-# 剪贴板位图也按 1× 逻辑像素 + 96dpi 导出，Word 才会 1:1 画。
-# 以前位图是 2× 超采样 + 192dpi，Word 按物理尺寸插回文档时要 2:1 降采样，
-# 1.99px 的细线被插值冲淡成浅色（实测彩色墨量只剩 SVG 的 14%），于是
-# "粘 SVG 深粗、粘图片浅细"。两条路统一到同一物理尺寸后外观一致。
-# 注意：这只管剪贴板。文件导出的位图仍是 2× 超采样（存档/打印要清晰）。
-EXPORT_DPI = 96
-CLIPBOARD_BITMAP_SCALE = 1.0
-
 
 def _vectorize_scatters(target: QWidget) -> list:
     """导出期间让 ScatterPlotItem 走矢量路径，不用预渲染的位图图集。
@@ -116,9 +107,8 @@ def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
     dev = QSvgGenerator()
     dev.setOutputDevice(buf)
     # 96dpi 才和 viewBox 的像素对得上；默认 90 会让 mm 尺寸凭空大约 25%，
-    # 插进 Word 后整张图被放大、还跟页面对不上。剪贴板位图也用 EXPORT_DPI，
-    # 两条路物理尺寸相同，粘进 Word 才外观一致。
-    dev.setResolution(EXPORT_DPI)
+    # 插进 Word 后整张图被放大、还跟页面对不上。
+    dev.setResolution(96)
     dev.setSize(QSize(w + margin * 2, h + margin * 2))
     dev.setViewBox(QRect(0, 0, w + margin * 2, h + margin * 2))
     dev.setTitle("curveview")
@@ -673,7 +663,7 @@ class ExportMixin:
                 return False
         else:
             dev = QPdfWriter(path)
-            dev.setResolution(EXPORT_DPI)  # 1 设备像素 = 1 逻辑像素
+            dev.setResolution(96)          # 1 设备像素 = 1 逻辑像素
             dev.setPageMargins(QMarginsF(0, 0, 0, 0))
             # 页面尺寸单位是磅（1/72 英寸）：96dpi 下 像素 × 0.75 = 磅
             dev.setPageSize(QPageSize(
@@ -749,7 +739,7 @@ class ExportMixin:
                 return
             # 渲染子图这个 QFrame 而不是里面的 canvas：
             # PlotWidget 是 QGraphicsView，它的 render 只收 QRectF 目标矩形，
-            # 走 QWidget 的 (QPainter, QPoint) 重载才能吃到 scale 倍放大。
+            # 走 QWidget 的 (QPainter, QPoint) 重载才能吃到 2 倍放大。
             img = self._render_widget(sp)
             if img is None:
                 return
@@ -758,11 +748,11 @@ class ExportMixin:
             sp.set_active(was_active)
 
     def copy_area_image(self) -> None:
-        """整个绘图区一键进剪贴板：1× 位图＋SVG 矢量（有 QtSvg 时）。"""
+        """整个绘图区一键进剪贴板：2 倍位图＋SVG 矢量（有 QtSvg 时）。"""
         a = self.area()
         if a is None:
             return
-        img = self._render_plot(scale=CLIPBOARD_BITMAP_SCALE)
+        img = self._render_plot()
         if img is None:
             return
         # 矢量那份也要在导出态下画：光标、活动蓝框不该进图
@@ -780,7 +770,7 @@ class ExportMixin:
         was_active = bool(sp.property("active"))
         sp.set_active(False)
         try:
-            img = self._render_widget(sp, scale=CLIPBOARD_BITMAP_SCALE)
+            img = self._render_widget(sp)
             if img is None:
                 return
             self._put_clipboard(img, sp)
@@ -788,13 +778,7 @@ class ExportMixin:
             sp.set_active(was_active)
 
     def _put_clipboard(self, img: QImage, vector_src: QWidget) -> None:
-        """一份内容两种格式进剪贴板：1× 位图 ＋ SVG 矢量。
-
-        位图与 SVG 都用 ``EXPORT_DPI``、1 逻辑像素对 1 像素：Vector 那份 viewBox
-        是像素尺寸，位图这份 DPM 也是 96dpi，Office 按物理尺寸插进文档时两者
-        同为 1:1，不会出现"矢量深粗、位图浅细"。位图若用 2× 超采样再标 192dpi，
-        Word 插回时要做 2:1 降采样，1.99px 的细线被插值冲淡（实测彩色墨量只剩
-        SVG 的 14%）。文件导出的位图不受此限，仍用 2× 超采样保清晰。
+        """一份内容两种格式进剪贴板：2 倍位图 ＋ SVG 矢量。
 
         Office 会优先取矢量，所以那份 SVG 必须先过 ``render_svg`` 的折算：
         Qt 写的 ``vector-effect="non-scaling-stroke"`` 它不认，三维视图那张
@@ -802,7 +786,7 @@ class ExportMixin:
         的"一块红一块绿"）。折算成绝对 ``stroke-width`` 后两边渲染一致，
         粘贴过去仍是可取消组合、可改线宽的矢量图。
         """
-        dpm = round(EXPORT_DPI / 0.0254)
+        dpm = round(2 * 96 / 0.0254)
         img.setDotsPerMeterX(dpm)
         img.setDotsPerMeterY(dpm)
         md = QMimeData()
