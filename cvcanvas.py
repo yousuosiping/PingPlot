@@ -116,6 +116,28 @@ _JUMPY_MIN_POINTS = 2000       # 点数少于此值不 bother 检测
 _DS_SMOOTH_STEP = 0.02
 _DS_SMOOTH_RATIO = 0.0005
 
+# 到底要不要降采样，按"当前可见窗口里的点数"判断（不是全量点数）。
+#
+# 注意：判据必须在本应用的真实画布上量——本应用曲线线宽约 2.1px，粗笔描边
+# 的代价随段数走，同样的点在裸 pyqtgraph（线宽 1）上快一个数量级，结论会
+# 反过来。以下为 `PlotCanvas` 1400×800、抗锯齿关、单曲线、5 次取中位：
+#
+#   类型/点数      画全量      peak       mean
+#   平滑 1 万      9.2ms       9.1ms      9.1ms
+#   平滑 2 万      17.1ms      7.9ms      7.9ms
+#   平滑 8.9 万    47.6ms      12.8ms     9.1ms
+#   阶跃 8.9 万    59.7ms      32.1ms     20.5ms
+#   跳变 8.9 万    119.7ms     77.5ms     65.3ms
+#
+# 交叉点在 1~2 万：到这个规模才有必要压点；以下画全量只要几毫秒，而降采样
+# 本身有损（peak 出竖棒、mean 抹台阶），不如老老实实画。跳变曲线例外——
+# 它全量画只是更慢、视觉上同样是色块，所以永远采降采样（见 _ds_method）。
+#
+# 一并记下两个反直觉的实测：抗锯齿对这类满幅跳变曲线是灾难级（关 119.7ms
+# vs 开 8.0s/帧），所以 _no_aa 那套判据不能省；而"线宽"比"点数"更能决定
+# 单帧开销——同样的 8.9 万点，线宽 1 只要 21ms、线宽 2.1 要 120ms。
+_DS_MIN_POINTS = 10_000
+
 # 窗口重判抗锯齿的判据：窗口内曲线的"锯齿总长度"（按像素算）。
 # 抗锯齿光栅化的开销正比于路径长度，不是点数——实测同一份航向角数据：
 #   起点 0    +1500 点（平稳段）→ 6ms
@@ -797,6 +819,12 @@ class PlotCanvas(pg.PlotWidget):
         self._jumpy_keys: set[str] = set()
         # 只有噪声型平滑的曲线才用 mean 降采样；其余（含跳变、方波）用 peak。
         self._mean_ds: set[str] = set()
+        # key -> 当前可见窗口内的点数：降采样的开关按它判（见 _DS_MIN_POINTS）。
+        # 加载/换数据时先填全量点数，缩放停下后由 _rejudge_window_ds 刷新。
+        self._ds_win_pts: dict[str, int] = {}
+        # 视图是否已经定过范围（首次自动量程之后才为 True）。没定的画布
+        # viewRange 还是 (0,1) 的默认值，按它数点数会数出一个假的小数目。
+        self._range_ready = False
         self._no_aa: dict[str, bool] = {}
         self._legend_sig: tuple = ()
         self._highlight: str | None = None
@@ -980,6 +1008,13 @@ class PlotCanvas(pg.PlotWidget):
         self._mark_timer.setSingleShot(True)
         self._mark_timer.setInterval(140)
         self._mark_timer.timeout.connect(self._sync_mark_budget)
+        # 降采样开关按"窗口内点数"判（见 _DS_MIN_POINTS）：程序化改视野
+        # （自动量程、A/B 区间、重置视图）不走缩放忙碌态，得自己攒一次重判；
+        # 拖动中不断重启，等手停 200ms 才落地，不占帧。
+        self._ds_timer = QTimer(self)
+        self._ds_timer.setSingleShot(True)
+        self._ds_timer.setInterval(200)
+        self._ds_timer.timeout.connect(self._apply_window_ds)
         self._plot.vb.sigXRangeChanged.connect(self._on_x_range)
         self._plot.vb.sigYRangeChanged.connect(self._on_y_range)
         # 视窗变了（平移/缩放/改尺寸）→ 轴刻度行上的时间块要重新贴位。
@@ -994,6 +1029,10 @@ class PlotCanvas(pg.PlotWidget):
     # -- 交互态（缩放/拖动） -------------------------------------------
     @cvprof.timed('_on_x_range')
     def _on_x_range(self, _vb, rng) -> None:
+        # 有了真实范围，之后 set_curve 才能按窗口数点数判降采样
+        self._range_ready = True
+        if not self._busy:
+            self._ds_timer.start()
         self.range_changed.emit(self, "x", float(rng[0]), float(rng[1]))
         self._sync_ticks("x")
         self._refresh_grids()
@@ -1120,6 +1159,7 @@ class PlotCanvas(pg.PlotWidget):
             return
         self._busy = False
         self._rejudge_window_aa()
+        self._rejudge_window_ds()
         self._set_curves_antialias(True)
         self._set_curves_downsample(True)
         if getattr(self, "_grid_dirty", False):
@@ -1168,6 +1208,66 @@ class PlotCanvas(pg.PlotWidget):
                 h = 400.0
             self._no_aa[key] = _aa_path_px(wy, h) > _AA_PATH_PX_LIMIT
 
+    def _view_x_span(self) -> tuple[float, float] | None:
+        """当前视图的 x 区间；拿不到（还没建好/退化）就返回 None。"""
+        try:
+            xr = self._plot.vb.viewRange()[0]
+            x0, x1 = float(xr[0]), float(xr[1])
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return None
+        if not (np.isfinite(x0) and np.isfinite(x1)) or x1 <= x0:
+            return None
+        return x0, x1
+
+    def _count_in_span(self, key: str, xs: np.ndarray,
+                       x0: float, x1: float) -> int:
+        """某条曲线落在 [x0, x1] 里的点数；折返横轴用掩码数，不能二分。"""
+        if self._xsorted.get(key, False):
+            i0 = int(np.searchsorted(xs, x0, side="left"))
+            i1 = int(np.searchsorted(xs, x1, side="right"))
+            return max(0, i1 - i0)
+        return int(np.count_nonzero((xs >= x0) & (xs <= x1)))
+
+    @cvprof.timed('_rejudge_window_ds')
+    def _rejudge_window_ds(self) -> None:
+        """缩放停下后，按当前窗口内的点数重判每条曲线要不要降采样。
+
+        和抗锯齿重判同一时机（_end_busy），不挂在 range 变化上：那是每帧都
+        走的路径，几百万点按掩码数一遍并不便宜。窗口点数少于 _DS_MIN_POINTS
+        时 _ds_method 会返回 None，_set_curves_downsample 随即把降采样关掉。
+
+        视图还没定过范围（刚建画布、首次自动量程之前）就直接返回：那时
+        viewRange 还是 (0,1)，按它数只会数出一个假的"几个点"，把大数据
+        误判成小数据。
+        """
+        if not self._range_ready:
+            return
+        span = self._view_x_span()
+        if span is None:
+            return
+        x0, x1 = span
+        for key in self._curves:
+            pair = self._data.get(key)
+            if pair is None:
+                self._ds_win_pts.pop(key, None)
+                continue
+            xs = pair[0]
+            if xs.size == 0:
+                self._ds_win_pts[key] = 0
+            else:
+                self._ds_win_pts[key] = self._count_in_span(key, xs, x0, x1)
+
+    def _apply_window_ds(self) -> None:
+        """_ds_timer 到期：按窗口点数重判并落地降采样开关。
+
+        拖动/缩放期间不动（那会儿要的是 subsample 快速路径），手停后由
+        _end_busy 走同一套逻辑。
+        """
+        if self._busy:
+            return
+        self._rejudge_window_ds()
+        self._set_curves_downsample(True)
+
     def is_busy(self) -> bool:
         return self._busy
 
@@ -1208,8 +1308,8 @@ class PlotCanvas(pg.PlotWidget):
         if sc is not None:
             sc.opts["antialias"] = False
 
-    def _ds_method(self, key: str) -> str:
-        """静态视图该用哪种降采样。
+    def _ds_kind(self, key: str) -> str:
+        """真要降采样时用哪种方法（不管开不开）。
 
         peak 每像素列只留最高/最低点并连成一笔：曲线点数远多于像素列时，
         逐点的小抖动会变成一列列竖直短棒，缩小时看着像细密毛边（放大到每列
@@ -1219,21 +1319,48 @@ class PlotCanvas(pg.PlotWidget):
         """
         return "mean" if key in self._mean_ds else "peak"
 
+    def _ds_points(self, key: str) -> int:
+        """当前可见窗口内的点数（决定要不要降采样）。
+
+        缓存由 _rejudge_window_ds 在缩放停下时刷新；刚喂完数据、还没重判过
+        的曲线按全量点数算——视图范围这会儿可能还是旧的，按它判容易把百万
+        点曲线误判成"只有几个点"而关掉降采样。
+        """
+        n = self._ds_win_pts.get(key)
+        if n is not None:
+            return n
+        arr = self._disp.get(key)
+        return 0 if arr is None else int(arr.size)
+
+    def _ds_method(self, key: str) -> str | None:
+        """静态视图该用哪种降采样；None = 不降采样、画全量。
+
+        点数少时不降采样（几毫秒就画完，还省掉竖棒/台阶这些有损处理）。
+        跳变曲线例外：它全量画只是更慢，压点后视觉上还是同一块实心色块。
+        """
+        if key not in self._jumpy_keys and self._ds_points(key) < _DS_MIN_POINTS:
+            return None
+        return self._ds_kind(key)
+
+    def _ds_auto(self, key: str) -> bool:
+        """该曲线静止时要不要开自动降采样：窗口点数够 + 横轴单调。"""
+        return self._ds_method(key) is not None and bool(self._xsorted.get(key, False))
+
     def _apply_ds_method(self, key: str) -> None:
-        """把该曲线的降采样方法落到 item 上；setData 重置 opts 后补一刀。"""
+        """把该曲线的降采样策略落到 item 上；setData 重置 opts 后补一刀。"""
         item = self._curves.get(key)
         if item is None:
             return
-        item.setDownsampling(auto=bool(self._xsorted.get(key, False)),
-                             method=self._ds_method(key))
+        item.setDownsampling(auto=self._ds_auto(key), method=self._ds_kind(key))
 
     @cvprof.timed('_set_curves_downsample')
     def _set_curves_downsample(self, full: bool) -> None:
-        """缩放中用 subsample（快），停下恢复各自的方法（见 _ds_method）。
+        """缩放中用 subsample（快），停下恢复各自的策略（见 _ds_method）。
 
         大数据/频谱线有几十万点，peak 下采样每帧要逐段比较取极值；拖动时
         先换 subsample（只按可见范围抽点），帧耗时明显下降。缩放中是临时
-        状态，尖峰短暂不显示可接受；手停立即恢复，静止图不变。
+        状态，尖峰短暂不显示可接受；手停立即恢复，静止图不变。窗口点数没
+        到阈值的曲线停下后干脆关掉降采样（画全量）。
 
         x 不单调的曲线（经纬度、空速这类折返）本来就不开自动降采样：
         autoDownsample 按"首尾差 / 点数"估步长，折返时步长接近 0，算出的
@@ -1243,9 +1370,11 @@ class PlotCanvas(pg.PlotWidget):
             if not self._xsorted.get(key, False):
                 continue
             want = self._ds_method(key) if full else "subsample"
-            if item.opts.get("downsampleMethod") == want:
+            on = want is not None
+            if (bool(item.opts.get("autoDownsample")) == on
+                    and (not on or item.opts.get("downsampleMethod") == want)):
                 continue
-            item.setDownsampling(auto=True, method=want)
+            item.setDownsampling(auto=on, method=want or self._ds_kind(key))
 
     def _apply_clip_policy(self, key: str) -> None:
         """按 x 是否单调决定 clipToView / 自动降采样。
@@ -1267,8 +1396,11 @@ class PlotCanvas(pg.PlotWidget):
         ordered = bool(self._xsorted.get(key, False))
         if bool(item.opts.get("clipToView")) != ordered:
             item.setClipToView(ordered)
-        if bool(item.opts.get("autoDownsample")) != ordered:
-            item.setDownsampling(auto=ordered, method=self._ds_method(key))
+        want = self._ds_method(key) if ordered else None
+        on = want is not None
+        if (bool(item.opts.get("autoDownsample")) != on
+                or (on and item.opts.get("downsampleMethod") != want)):
+            item.setDownsampling(auto=on, method=want or self._ds_kind(key))
 
     # -- 样式 ----------------------------------------------------------
     def _new_axis(self, side: str, kind: str) -> pg.AxisItem:
@@ -2153,7 +2285,9 @@ class PlotCanvas(pg.PlotWidget):
             # 每像素少画点：密集锯齿曲线（航向角 0↔360）降采样后点数直接
             # 决定 drawLines 的耗时，默认 5 会让近万点的满幅折线拖垮滚动。
             item.opts["autoDownsampleFactor"] = _DOWNSAMPLE_FACTOR
-            item.setDownsampling(auto=True, method="peak")
+            # 先按"不降采样"建：到底开不开由 _apply_ds_method 在 setData 之后
+            # 按窗口点数决定（见 _DS_MIN_POINTS），这里只是给个确定初值。
+            item.setDownsampling(auto=False, method="peak")
             item.setClipToView(True)
             self._curves[key] = item
             if self._busy:
@@ -2203,8 +2337,24 @@ class PlotCanvas(pg.PlotWidget):
                 curve.opts["antialias"] = False
         # 记原始数组：clipToView 打开时 item.getData() 只给可视窗口内的片段，
         # 拿它算读数会在窗口边缘取错点。
+        # _xsorted 先定：下面要按窗口数点数，折返横轴不能二分。
+        self._xsorted[key] = bool(x.size < 3 or np.all(np.diff(x) >= 0))
         self._data[key] = (x, y)
         self._disp[key] = yd_src
+        # 登记"窗口内点数"：视图已经有正经范围时按当前窗口算（改颜色/切归一化
+        # 会重喂一遍数据，不能把放大到局部的大数据又判回全量而降采样）；
+        # 首次加载时视图还是 (0,1) 的默认范围，先按全量，等下次缩放停下
+        # 由 _rejudge_window_ds 更正。
+        _win = int(yd_src.size)
+        if self._range_ready and np.size(x) == yd_src.size:
+            _span = self._view_x_span()
+            if _span is not None:
+                # 已经是 ndarray 就不再复制一遍：改样式时这条路径会走几十趟
+                _xs = x if isinstance(x, np.ndarray) else np.asarray(x, dtype=float)
+                _n = self._count_in_span(key, _xs, *_span)
+                if _n:
+                    _win = _n
+        self._ds_win_pts[key] = _win
         # setData 之后补一刀 symbol：新 item 还没设过，旧 item 也可能因为
         # 形状/大小/开关变了要与时俱进。
         self._apply_symbol(key)
@@ -2215,8 +2365,7 @@ class PlotCanvas(pg.PlotWidget):
         else:
             self._yrange[key] = (0.0, 1.0)
         self._xrange[key] = (float(np.min(x)), float(np.max(x)))
-        self._xsorted[key] = bool(x.size < 3 or np.all(np.diff(x) >= 0))
-        # 方法要在 setData 之后、_xsorted 定好之后再落（setData 会重排 opts）
+        # 策略要在 setData 之后、_xsorted 定好之后再落（setData 会重排 opts）
         self._apply_ds_method(key)
         # 折返的横轴不能走 pyqtgraph 的"按 x 二分裁剪/自动降采样"（它会切空）
         self._apply_clip_policy(key)
@@ -2413,6 +2562,7 @@ class PlotCanvas(pg.PlotWidget):
             self._base_disp.pop(k, None)
             self._jumpy_keys.discard(k)
             self._mean_ds.discard(k)
+            self._ds_win_pts.pop(k, None)
             self._no_aa.pop(k, None)
             self._breaks.pop(k, None)
             self._yrange.pop(k, None)

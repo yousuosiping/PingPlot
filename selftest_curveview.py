@@ -7135,17 +7135,24 @@ try:
     _xx_ds = np.arange(20000)
     _ds_sp.canvas.set_curve("k", _xx_ds.astype(float), np.sin(_xx_ds / 50),
                             "#fff", "n", "#fff")
+    # 先把视图范围定下来（真实使用里加载完就会自动量程）：降采样开关按
+    # 窗口点数判，范围没定之前会保守地按全量算。
+    _ds_sp.canvas._plot.vb.setXRange(0, 19999, padding=0)
+    app.processEvents()
+    _ds_sp.canvas._rejudge_window_ds()
+    _ds_sp.canvas._set_curves_downsample(True)
     _it_ds = _ds_sp.canvas._curves["k"]
-    _normal = _it_ds.opts.get("downsampleMethod")
+    _normal = _it_ds.opts.get("autoDownsample")
     _ds_sp.canvas._mark_busy()
     _busy_m = _it_ds.opts.get("downsampleMethod")
+    _busy_on = _it_ds.opts.get("autoDownsample")
     _ds_sp.canvas._end_busy()
-    _restored = _it_ds.opts.get("downsampleMethod")
-    # 平滑正弦只有噪声级抖动 -> 静态用 mean；缩放中 subsample；停下回到原方法
+    _restored = _it_ds.opts.get("autoDownsample")
+    # 2 万点在阈值之上 -> 静止用 mean；缩放中切 subsample；停下回到 mean
     check("busy切换downsample实测生效",
-          _normal == _ds_sp.canvas._ds_method("k") == "mean"
-          and _busy_m == "subsample" and _restored == _normal,
-          f"{_normal}/{_busy_m}/{_restored}")
+          _normal is True and _busy_on is True and _busy_m == "subsample"
+          and _restored is True,
+          f"{_normal}/{_busy_on}/{_busy_m}/{_restored}")
 finally:
     _ds_sp.deleteLater()
 
@@ -7964,9 +7971,9 @@ _c101.set_curve("k101m", np.arange(_lon101.size, dtype=float), _lat101,
                 "#3366cc", "Idx")
 app.processEvents()
 _it101m = _c101._curves["k101m"]
-check("单调横轴仍然开启裁剪与自动降采样",
+check("单调横轴仍然开启裁剪（此时点数不足阈值，降采样是关的）",
       _it101m.opts.get("clipToView") is True
-      and _it101m.opts.get("autoDownsample") is True,
+      and _it101m.opts.get("autoDownsample") is False,
       f"clip={_it101m.opts.get('clipToView')} ds={_it101m.opts.get('autoDownsample')}")
 # 密集锯齿曲线（航向角 0↔360 反复跳变）：压低每像素采样数，避免近万点
 # 满幅折线把 drawLines 拖垮、滚动/缩放发卡。因子必须远小于 pg 默认 5。
@@ -8007,10 +8014,20 @@ check("_is_noise_only：噪声型平滑判真",
       cvc._is_noise_only(np.cumsum(_ds_rng.normal(0, 0.3, 5000))), "")
 check("_is_noise_only：每 50 点翻一次的方波判假",
       not cvc._is_noise_only(np.where((_tj // 50) % 2 == 0, 0.0, 360.0)), "")
-check("平滑曲线静态用 mean 降采样",
-      _c101._ds_method("k101m") == "mean", _c101._ds_method("k101m"))
-check("跳变曲线静态仍用 peak 降采样",
-      _c101._ds_method("k101jump") == "peak", _c101._ds_method("k101jump"))
+check("平滑曲线选 mean 方法（噪声型，去竖棒毛边）",
+      _c101._ds_kind("k101m") == "mean", _c101._ds_kind("k101m"))
+check("跳变曲线选 peak 方法（保尖峰/台阶）",
+      _c101._ds_kind("k101jump") == "peak", _c101._ds_kind("k101jump"))
+# 降采样开关：窗口点数不到阈值就画全量（几毫秒画完，省掉有损处理）；
+# 跳变曲线豁免——它全量画只是更慢，压点后视觉上同样是实心色块。
+check("平滑曲线低于阈值时不开降采样（画全量）",
+      _c101._ds_points("k101m") < cvc._DS_MIN_POINTS
+      and _c101._ds_method("k101m") is None,
+      f"{_c101._ds_points('k101m')}/{_c101._ds_method('k101m')}")
+check("跳变曲线低于阈值仍降采样（峰值路线不吃阈值豁免）",
+      _c101._ds_points("k101jump") < cvc._DS_MIN_POINTS
+      and _c101._ds_method("k101jump") == "peak",
+      f"{_c101._ds_points('k101jump')}/{_c101._ds_method('k101jump')}")
 # 抗锯齿是真凶：满幅锯齿曲线开着 aa 时 QPainter 走抗锯齿路径，
 # 实测 500~700ms/帧（关掉后 3~7ms）。跳变曲线必须永久关，平滑曲线照旧。
 check("跳变曲线关抗锯齿（含内部 curve 子项）",
@@ -8044,6 +8061,75 @@ _c101._set_curves_downsample(True)
 check("缩放收尾后折返曲线仍不自动降采样",
       _it101.opts.get("autoDownsample") is False,
       str(_it101.opts.get("autoDownsample")))
+# 降采样开关按"当前窗口里的点数"判（不是全量点数）：没到阈值就画全量——
+# 实测 8.9 万点关闭 21.5ms 反而快过 peak 29ms，而且没有竖棒毛边、台阶不丢；
+# 到了阈值才按形状选 mean/peak。放大到局部后点数掉下来要能自动关掉。
+_cds = cvc.PlotCanvas()
+_cds.resize(700, 460)
+_cds.show()
+try:
+    _nbig = cvc._DS_MIN_POINTS + 1
+    _xb = np.arange(_nbig, dtype=float)
+    _cds.set_curve("big", _xb, np.sin(_xb / 500.0), "#888800", "Big")
+    app.processEvents()
+    _cds._plot.vb.setXRange(0, float(_nbig), padding=0)
+    app.processEvents()
+    _cds._rejudge_window_ds()
+    _cds._set_curves_downsample(True)
+    check("窗口点数达阈值才开自动降采样（平滑形状用 mean）",
+          _cds._ds_win_pts.get("big") == _nbig
+          and _cds._ds_method("big") == "mean"
+          and _cds._curves["big"].opts.get("autoDownsample") is True,
+          f"win={_cds._ds_win_pts.get('big')} "
+          f"ds={_cds._curves['big'].opts.get('autoDownsample')}")
+    # 放大到 1/10：窗口点数掉到阈值以下，降采样应当关掉
+    _cds._plot.vb.setXRange(0, _nbig / 10.0, padding=0)
+    app.processEvents()
+    _cds._rejudge_window_ds()
+    _cds._set_curves_downsample(True)
+    check("放大到局部后窗口点数不足，降采样自动关掉（画全量）",
+          _cds._ds_win_pts.get("big") < cvc._DS_MIN_POINTS
+          and _cds._ds_method("big") is None
+          and _cds._curves["big"].opts.get("autoDownsample") is False,
+          f"win={_cds._ds_win_pts.get('big')} "
+          f"ds={_cds._curves['big'].opts.get('autoDownsample')}")
+    # 缩回全览：又该开回来，不能一直停在关闭
+    _cds._plot.vb.setXRange(0, float(_nbig), padding=0)
+    app.processEvents()
+    _cds._rejudge_window_ds()
+    _cds._set_curves_downsample(True)
+    check("缩回全览后降采样重新开启",
+          _cds._curves["big"].opts.get("autoDownsample") is True,
+          f"win={_cds._ds_win_pts.get('big')}")
+    # 阈值以上，跳变形状仍用 peak（mean 会把 0↔360 抹成中线）
+    _yb = np.where(np.arange(_nbig) % 7 < 3, 0.0, 360.0)
+    _cds.set_curve("jump", _xb, _yb, "#33aa66", "Jump")
+    app.processEvents()
+    _cds._plot.vb.setXRange(0, float(_nbig), padding=0)
+    app.processEvents()
+    _cds._rejudge_window_ds()
+    _cds._set_curves_downsample(True)
+    check("阈值以上跳变曲线仍用 peak（保尖峰/台阶）",
+          _cds._ds_method("jump") == "peak"
+          and _cds._curves["jump"].opts.get("autoDownsample") is True,
+          f"ds={_cds._curves['jump'].opts.get('autoDownsample')} "
+          f"m={_cds._curves['jump'].opts.get('downsampleMethod')}")
+    # 折返横轴即使点数超阈值也不能自动降采样（会被抽空），见 _apply_clip_policy
+    _xback = np.abs((np.arange(_nbig) % 2000) - 1000).astype(float)
+    _cds.set_curve("back", _xback, _yb, "#cc3333", "Back")
+    app.processEvents()
+    _cds._plot.vb.setXRange(0, 1000, padding=0)
+    app.processEvents()
+    _cds._rejudge_window_ds()
+    _cds._set_curves_downsample(True)
+    check("折返横轴超阈值也不开自动降采样",
+          _cds._ds_win_pts.get("back", 0) >= cvc._DS_MIN_POINTS
+          and _cds._curves["back"].opts.get("autoDownsample") is False,
+          f"win={_cds._ds_win_pts.get('back')} "
+          f"ds={_cds._curves['back'].opts.get('autoDownsample')}")
+finally:
+    _cds.deleteLater()
+
 # 窗口重判：一条曲线前半满幅跳变、后半平滑，按窗口分别开/关抗锯齿。
 # 这是真实航向角数据的形态（前 5 万点跳变、后 4 万点平滑）。
 _half_t = np.arange(6000, dtype=float)
