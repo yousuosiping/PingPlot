@@ -4242,8 +4242,11 @@ try:
               [sp.x_sel for sp in a47b._parked] == parked_x
               and [len(sp.visible) for sp in a47b._parked] == parked_vis,
               str([sp.x_sel for sp in a47b._parked]))
-        check("窗口尺寸恢复", (w47b.width(), w47b.height()) == (1220, 780),
-              f"{w47b.width()}x{w47b.height()}")
+        _av47 = QApplication.primaryScreen().availableGeometry()
+        check("窗口尺寸恢复（超大时夹到屏幕可用区）",
+              (w47b.width(), w47b.height())
+              == (min(1220, _av47.width()), min(780, _av47.height())),
+              f"{w47b.width()}x{w47b.height()} av={_av47.width()}x{_av47.height()}")
         check("载入工程后未保存标记为假", w47b._dirty is False, "")
         a47b.set_layout(1, 2, confirm=False)
         app.processEvents()
@@ -10986,10 +10989,25 @@ try:
           str({k: _saved133.get(k) for k in ("window", "style")})[:120])
     _w133c = cv.MainWindow()
     _w133c._restore_app_settings(geometry=True)
-    check("下次启动还原上次设置",
+    _av133c = QApplication.primaryScreen().availableGeometry()
+    check("下次启动还原上次设置（窗口超屏时夹取）",
           _w133c._global_style.font_size == 137
-          and _w133c.width() == 1180,
+          and _w133c.width() == min(1180, _av133c.width()),
           f"{_w133c._global_style.font_size}/{_w133c.width()}")
+    # 换屏/多屏后偏好里可能留着超大几何：以前只夹位置不夹尺寸，Qt 拒 resize
+    # 还会刷 QWindowsWindow::setGeometry 警告，右侧工具条被挤出可视区。
+    _av133 = QApplication.primaryScreen().availableGeometry()
+    _w133c._apply_window_state({
+        "x": _av133.left() + 120, "y": _av133.top(),
+        "w": _av133.width() + 120, "h": _av133.height() + 120,
+        "max": False,
+    })
+    check("超大窗口几何还原夹到屏幕可用区",
+          _w133c.width() <= _av133.width()
+          and _w133c.height() <= _av133.height()
+          and _w133c.x() + _w133c.width() <= _av133.right() + 1
+          and _w133c.y() + _w133c.height() <= _av133.bottom() + 1,
+          f"{_w133c.geometry()} av={_av133}")
     # 按文件记忆的改名：新建窗口载入同一文件仍显示上次的名字
     _w133c.load_paths([_p133])
     app.processEvents()

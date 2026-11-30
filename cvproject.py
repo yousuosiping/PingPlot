@@ -190,10 +190,17 @@ class ProjectStoreMixin:
             w = h = 0
         if w >= 480 and h >= 320:
             av = QApplication.primaryScreen().availableGeometry()
+            # 尺寸也要收敛：以前只夹位置，偏好里存着换屏前的大窗口（如
+            # 3120x1960 落到 3000x2080 屏）时 Qt 会拒绝 resize 并刷警告，
+            # 接着布局跟几何不一致，右侧工具条/关闭按钮会被挤出可视区。
+            w = max(480, min(w, av.width()))
+            h = max(320, min(h, av.height()))
             x = int(st.get("x", av.left() + 40))
             y = int(st.get("y", av.top() + 40))
-            x = max(av.left(), min(x, av.right() - 240))
-            y = max(av.top(), min(y, av.bottom() - 160))
+            # 至少露出 240/160px 找得回窗口；窗口本身比这大时按实际尺寸
+            # 往回收，保证整扇窗都落在可用区内。
+            x = max(av.left(), min(x, max(av.left(), av.right() - max(240, w))))
+            y = max(av.top(), min(y, max(av.top(), av.bottom() - max(160, h))))
             self.resize(w, h)
             self.move(x, y)
         for key, split in (("hsplit", self._split), ("vsplit", self._vsplit),

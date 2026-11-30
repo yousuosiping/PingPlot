@@ -3,7 +3,7 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.15**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `18ccc0d`）；发布 tag：`v1.2.18`
-> 自测：**1591 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 自测：**1592 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` 2988 行 + 26 个 `cv*.py` 模块（合计 24163 行，不含自测 10901 行）
 > 最后更新：**2026-11-29**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
@@ -2296,3 +2296,22 @@ dash 切成实体短段。dasharray 数值本来就是像素，无需再缩放�
 以前把单组的 `tag` 置空，多组正常。按用户决定**不修**（单组没有同名曲线，本来
 无需前缀），改为在 `tip.style.legend` 里写明"只有一组数据时名称不会重复，勾选
 也不加前缀"，避免看着像开关失效。改动即回退，源码无残留。
+
+---
+
+### 窗口几何还原夹取 + 绘图样式提示精简（2026-11-30）
+
+- **窗口几何**：`cvproject._apply_window_state` 以前只夹位置不夹尺寸。换屏/多屏后
+  偏好里存着旧的大窗口（如 `3120x1960` 落到 `3000x2080` 屏）时 Qt 拒 `resize`，
+  刷 `QWindowsWindow::setGeometry: Unable to set geometry` 警告，且布局跟着错位
+  （右侧工具条/关闭按钮被挤出可视区）。现在 w/h 先夹到 `availableGeometry`，
+  位置按实际尺寸回退保证整窗落在可用区。自测第 47/133 节断言改为按屏幕取期望值。
+- **`tip.style.legend`** 精简为两行，保留"单组不加前缀"说明（用户决定不改行为）。
+- libpng `iCCP: known incorrect sRGB profile` 警告来自 PySide6 包里 QtQuick3D
+  designer 的图标（本项目不加载）；项目图标/pyqtgraph 图标/打包产物均无 iCCP，
+  与本程序无关，无需处理。
+
+**SVG vs 位图粘贴 Word 差异**：实测同一图 SVG 曲线像素数约是 2× 位图降采样后的
+4 倍——位图 2× DPR 导出（dpm=192）被 Word 按物理尺寸缩放显示时，细线抗锯齿被
+冲淡成浅橙、线宽变细，SVG 是矢量 1:1 渲染故更深更粗。导出内容本身一致（同一
+`target.render()`），差异来自 Word 对两种格式的缩放/抗锯齿。未改代码。

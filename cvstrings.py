@@ -485,14 +485,11 @@ _RAW: dict[str, tuple[str, str]] = {
     "chk.style.logy": ("对数 Y 轴", "Log Y axis"),
     "chk.style.legend": ("图例前带数据名", "Prefix legend with data name"),
     "tip.style.legend": (
-        "多组数据画在同一格时，图例显示为「文件名/列名」，免得同名曲线分不清\n"
-        "只有一组数据时名称不会重复，勾选也不加前缀\n"
-        "关掉就只写列名（名字太长时可关）",
-        "With several groups in one cell the legend shows 'file/column' so "
-        "same-named curves stay distinguishable\n"
-        "With a single group there is no name clash, so checking this "
-        "does not add a prefix\n"
-        "Turn it off to show column names only (useful when names are long)"),
+        "多组同格显示「文件名/列名」以区分同名曲线；单组不加前缀\n"
+        "关掉只写列名",
+        "Multiple groups: 'file/column' to tell same-named curves apart; "
+        "single group: no prefix\n"
+        "Off: column names only"),
     "lbl.style.row_box": ("边框", "Border"),
     "lbl.style.row_axis": ("轴标题", "Axis titles"),
     "lbl.style.row_axes": ("坐标轴", "Axes"),
