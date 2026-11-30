@@ -145,6 +145,10 @@ _DS_MIN_POINTS = 10_000
 # 点数完全一样。所以用 sum|Δy|/量程 × 绘图区高度 估路径像素长度，
 # 低于此值就开抗锯齿（放大到只剩几次跳变时线不会再发硬）。
 _AA_PATH_PX_LIMIT = 6000.0
+# 判"满幅跨越"的单步门槛：一步跨过量程的 20% 才算跳变段。细密小抖动
+# （噪声、高频毛刺）每步只占量程零点几个百分点，不计入——它们总行程再长，
+# AA 也很便宜。见 _aa_jump_px。
+_AA_JUMP_STEP = 0.20
 
 
 def _clamp_label_x(x: float, w: float, left: float, right: float,
@@ -276,6 +280,31 @@ def _aa_path_px(y: np.ndarray, height: float) -> float:
         if not np.isfinite(span) or span <= 0:
             return 0.0
         return float(np.sum(np.abs(np.diff(a)))) / span * max(200.0, float(height))
+    except (ValueError, TypeError, FloatingPointError):
+        return 0.0
+
+
+def _aa_jump_px(y: np.ndarray, height: float) -> float:
+    """满幅跨越段的总像素长度：抗锯齿真正贵在这些长段，不是细密小抖动。
+
+    跟 ``_aa_path_px`` 的区别是只累加单步超过量程 ``_AA_JUMP_STEP`` 的段。
+    细密小抖动（累积噪声，每步不到 2% 量程）总行程可能也很长，但每段只有
+    亚像素位移，AA 光栅化很便宜；而 0↔360 这种满幅竖线一旦成百上千根铺满
+    绘图区，AA 混合面积就是整块画布，实测能到 30 秒/帧。用"长段总长"做判据
+    才能把两者分开——按"跳变点占比"分类会漏掉"大部分平稳、偶尔翻转"的数据
+    （8.9 万点里约 1% 的点跨越，占比不够高，但照样 35 秒）。
+    """
+    try:
+        a = np.asarray(y, dtype=float)
+        a = a[np.isfinite(a)]
+        if a.size < 2:
+            return 0.0
+        span = float(np.nanmax(a) - np.nanmin(a))
+        if not np.isfinite(span) or span <= 0:
+            return 0.0
+        d = np.abs(np.diff(a))
+        big = d[d > _AA_JUMP_STEP * span]
+        return float(big.sum()) / span * max(200.0, float(height))
     except (ValueError, TypeError, FloatingPointError):
         return 0.0
 
@@ -1168,21 +1197,29 @@ class PlotCanvas(pg.PlotWidget):
 
     @cvprof.timed('_rejudge_window_aa')
     def _rejudge_window_aa(self) -> None:
-        """缩放停下后，对全量标记的跳变候选列按当前窗口重判抗锯齿。
+        """缩放停下后，按当前窗口重判每条曲线的抗锯齿。
 
-        航向角这类曲线可能前半满幅跳变、后半平滑：全量判跳变让整条线永久
-        关锯齿，后半段本可平滑显示也被牺牲。这里只取窗口内数据重判，跳变
-        段保持关（避免 500ms/帧的 drawPath），平滑段放开（恢复平滑观感）。
-        非候选列不参与——它们全量就不跳变，没必要每次缩放都扫一遍。
+        判据是"窗口内满幅跨越段的总像素长度"（见 _aa_jump_px），不是点数、
+        也不是"跳变点占比"。用占比分类会漏掉"大部分平稳、偶尔翻转"的数据：
+        8.9 万点里只有 1% 的点跨越，占比不够高，判不成跳变曲线，抗锯齿就
+        一直开着，实测 35 秒/帧（peak 降采样也救不了，因为它只减点数不减
+        满幅竖线）。所以这里不再只看 _jumpy_keys，所有曲线都过一遍。
+
+        航向角这类曲线可能前半满幅跳变、后半平滑：窗口内只剩几次跨越时
+        判据不触发，抗锯齿放开，恢复平滑观感；密集跳变段继续关掉。
         """
-        if not self._jumpy_keys:
+        if not self._curves:
             return
         try:
             xr = self._plot.vb.viewRange()[0]
             x0, x1 = float(xr[0]), float(xr[1])
         except (AttributeError, IndexError, TypeError, ValueError):
             return
-        for key in self._jumpy_keys:
+        try:
+            h = float(self._plot.vb.height())
+        except (AttributeError, TypeError, ValueError):
+            h = 400.0
+        for key in self._curves:
             pair = self._data.get(key)
             if pair is None:
                 continue
@@ -1199,14 +1236,7 @@ class PlotCanvas(pg.PlotWidget):
             else:
                 win = (xs >= x0) & (xs <= x1)
                 wy = ys[win]
-            # 判据是"窗口内锯齿路径有多长"，不是点数也不是跳变占比：
-            # 放大后只剩几次 0↔360 跨越时路径很短，抗锯齿随便开（实测
-            # 6~30ms）；密集跳变段路径长，才需要关掉省下 500ms/帧。
-            try:
-                h = float(self._plot.vb.height())
-            except (AttributeError, TypeError, ValueError):
-                h = 400.0
-            self._no_aa[key] = _aa_path_px(wy, h) > _AA_PATH_PX_LIMIT
+            self._no_aa[key] = _aa_jump_px(wy, h) > _AA_PATH_PX_LIMIT
 
     def _view_x_span(self) -> tuple[float, float] | None:
         """当前视图的 x 区间；拿不到（还没建好/退化）就返回 None。"""
@@ -1265,7 +1295,9 @@ class PlotCanvas(pg.PlotWidget):
         """
         if self._busy:
             return
+        self._rejudge_window_aa()
         self._rejudge_window_ds()
+        self._set_curves_antialias(True)
         self._set_curves_downsample(True)
 
     def is_busy(self) -> bool:
@@ -2314,7 +2346,14 @@ class PlotCanvas(pg.PlotWidget):
             self._mean_ds.discard(key)
         # 方法随判据走：平滑曲线 mean（去竖棒毛边），跳变曲线 peak（保尖峰）。
         # 必须在 setData 之后补——setData 会重排 opts，提前设会被冲掉。
-        self._no_aa[key] = fac < 1.0
+        # 初始抗锯齿结论：按"满幅跨越段总长"判，不按跳变点占比（见
+        # _aa_jump_px）。占比判据会漏掉"大部分平稳、偶尔翻转"的曲线——
+        # 8.9 万点里 1% 的点跨越，占比不够高，AA 却要 35 秒/帧。
+        try:
+            _h0 = float(self._plot.vb.height())
+        except (AttributeError, TypeError, ValueError):
+            _h0 = 400.0
+        self._no_aa[key] = _aa_jump_px(yd_src, _h0) > _AA_PATH_PX_LIMIT
         self._base_disp[key] = yd_src
         self._breaks[key] = breaks
         if breaks is not None and len(breaks) and x.size:

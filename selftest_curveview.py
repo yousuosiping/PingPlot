@@ -8175,6 +8175,25 @@ check("密集跳变的路径像素远大于稀疏跳变（同点数）",
 check("平滑数据的路径像素接近 0",
       cvc._aa_path_px(np.full(500, 7.0), 400.0) == 0.0, "")
 
+# 判据再升级：只累加"满幅跨越段"。细密小抖动的总行程能很长，但每段不足
+# 2% 量程，AA 很便宜；按总行程判会把这类平滑曲线误关 AA。
+_jj_noise = np.cumsum(np.random.RandomState(3).normal(0, 0.3, 4000))
+_jj_noise = _jj_noise - _jj_noise.min()
+_jj_sparse = np.full(4000, 180.0)
+_jj_marks = np.arange(40, 4000, 40)
+_jj_sparse[_jj_marks] = np.where((_jj_marks // 40) % 2 == 0, 0.0, 360.0)
+check("细密小抖动不计入满幅跨越（AA 不会被误关）",
+      cvc._aa_jump_px(_jj_noise, 400.0) == 0.0,
+      "%.0f" % cvc._aa_jump_px(_jj_noise, 400.0))
+check("偶尔翻转计入满幅跨越（占比低但路径长）",
+      cvc._aa_jump_px(_jj_sparse, 400.0) > cvc._AA_PATH_PX_LIMIT,
+      "%.0f" % cvc._aa_jump_px(_jj_sparse, 400.0))
+check("同一份细密抖动按总行程算会长得多（两判据分工）",
+      cvc._aa_path_px(_jj_noise, 400.0)
+      > 10.0 * cvc._aa_jump_px(_jj_noise, 400.0),
+      "%.0f vs %.0f" % (cvc._aa_path_px(_jj_noise, 400.0),
+                        cvc._aa_jump_px(_jj_noise, 400.0)))
+
 # 前段密集跳变（进候选集合）+ 后段稀疏跳变：放大到后段应开抗锯齿——
 # 这正是"子图点数不多时即使是跳变曲线也该平滑"的场景。
 _t101b = np.arange(6000, dtype=float)
@@ -8201,6 +8220,27 @@ _c101._set_curves_antialias(True)
 check("回到密集跳变段仍关抗锯齿",
       _c101._curves["k101sparse"].opts.get("antialias") is False,
       str(_c101._curves["k101sparse"].opts.get("antialias")))
+
+# 回归：占比低（1% 的点跨越）但满幅竖线成百上千的曲线，旧判据不认它是
+# 跳变曲线（不进候选集合），AA 一直开着，实测 35 秒/帧；peak 降采样也救不了。
+_t101_mid = np.arange(12000, dtype=float)
+_y101_mid = np.full(12000, 180.0)
+_m101 = np.arange(100, 12000, 100)
+_y101_mid[_m101] = np.where((_m101 // 100) % 2 == 0, 0.0, 360.0)
+_c101.set_curve("k101mid", _t101_mid, _y101_mid, "#8844cc", "Mid")
+app.processEvents()
+check("中密度跨越不被占比判据认作跳变曲线",
+      "k101mid" not in _c101._jumpy_keys, str(_c101._jumpy_keys))
+check("非候选曲线也按跨越路径长关掉抗锯齿",
+      _c101._no_aa.get("k101mid") is True,
+      str(_c101._no_aa.get("k101mid")))
+_c101._plot.vb.setXRange(0, 300, padding=0)
+app.processEvents()
+_c101._rejudge_window_aa()
+_c101._set_curves_antialias(True)
+check("放大到只剩两次跨越时放开抗锯齿",
+      _c101._no_aa.get("k101mid") is False,
+      str(_c101._no_aa.get("k101mid")))
 _c101._plot.vb.setXRange(0, 6000, padding=0)
 app.processEvents()
 _c101.deleteLater()
