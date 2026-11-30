@@ -3,9 +3,9 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.15**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `18ccc0d`）；发布 tag：`v1.2.18`
-> 自测：**1592 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 自测：**1593 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` 2988 行 + 26 个 `cv*.py` 模块（合计 24163 行，不含自测 10901 行）
-> 最后更新：**2026-11-29**
+> 最后更新：**2026-11-30**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
 
@@ -2315,3 +2315,27 @@ dash 切成实体短段。dasharray 数值本来就是像素，无需再缩放�
 4 倍——位图 2× DPR 导出（dpm=192）被 Word 按物理尺寸缩放显示时，细线抗锯齿被
 冲淡成浅橙、线宽变细，SVG 是矢量 1:1 渲染故更深更粗。导出内容本身一致（同一
 `target.render()`），差异来自 Word 对两种格式的缩放/抗锯齿。未改代码。
+
+---
+
+### 剪贴板位图与 SVG 分辨率统一（2026-11-30，**源码未升号、未重新打包**）
+
+上一段记的是"分析差异但未改代码"；本次按用户要求统一分辨率策略。
+
+**根因（定量确认）**：同一张图在相同尺寸 716×708 下，SVG 彩色墨量 1483 万，
+1× 位图 1492 万（比值 1.006），而 2× 位图降采样到同尺寸后只剩 204 万（14%）
+——Word 把 192dpi 位图按物理尺寸插回文档时做 2:1 降采样，1.99px 细线被插值
+冲淡成浅色。这就是"粘 SVG 深粗、粘图片浅细"的根因，不是导出内容不同。
+
+**修法**（`cvexport.py`）：新增 `EXPORT_DPI = 96` / `CLIPBOARD_BITMAP_SCALE = 1.0`。
+- `copy_area_image` / `copy_subplot_image` 用 1× 渲染位图，`_put_clipboard`
+  按 96dpi 标 DPM；`render_svg` 与 PDF 导出也改用 `EXPORT_DPI` 常量。
+- SVG viewBox `0 0 716 708` 与位图 716×708 一致，物理尺寸 189.44mm vs 189.42mm；
+  Word 里两者都按 1:1 画，外观一致。
+- **文件导出的位图仍用 2× 超采样**（存档/打印要清晰），不受此限；`export_subplot`
+  的 2× 调用未动。
+- `cvstrings.py` 两条复制提示改为"96dpi 位图＋SVG 矢量，两种粘贴外观一致"。
+
+自测第 17 节把"2 倍分辨率/2 倍 DPI"断言改写为 1×/96dpi，并新增一条"位图与
+SVG viewBox 同尺寸"。**1592 → 1593 PASS / 100 节**；生产模块 ruff 全绿，
+`preflight source` 13/13。

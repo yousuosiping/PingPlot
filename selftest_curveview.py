@@ -1801,7 +1801,7 @@ win.act_side.setChecked(True)
 app.processEvents()
 check("打开左栏：面板恢复", win.side_panel.isVisible(), "")
 
-# 3) 一键复制：位图 2 倍 + DPI 不变形 + PNG（不再挂 SVG）
+# 3) 一键复制：位图 1×/96dpi（与 SVG viewBox 同尺寸）+ PNG + SVG 矢量
 a17 = win.area()
 a17.set_layout(1, 1, confirm=False)
 app.processEvents()
@@ -1818,10 +1818,11 @@ if not _clip_ok:
 else:
     check("复制后剪贴板有位图", md17.hasImage(), str(md17.formats()))
     img17 = cb17.image()
-    check("位图是 2 倍分辨率", img17.width() >= (w17 + 20) * 2 - 4,
+    check("剪贴板位图按 1× 逻辑像素导出（不再 2× 超采样）",
+          img17.width() >= (w17 + 20) * 0.9 and img17.width() < (w17 + 20) * 1.5,
           f"{img17.width()} vs body {w17}")
-    check("位图带 2 倍 DPI（物理尺寸不变）",
-          abs(img17.dotsPerMeterX() - round(2 * 96 / 0.0254)) <= 2,
+    check("位图带 96dpi（与 SVG 同物理尺寸，Word 里 1:1）",
+          abs(img17.dotsPerMeterX() - round(96 / 0.0254)) <= 2,
           str(img17.dotsPerMeterX()))
     check("剪贴板带 PNG 格式", md17.hasFormat("PNG"), str(md17.formats()))
     # 剪贴板同时挂位图与 SVG：Office 优先取矢量，所以那份 SVG 必须先过
@@ -1834,6 +1835,16 @@ else:
         _clip_svg17 = bytes(md17.data("image/svg+xml"))
         check("剪贴板里的 SVG 已折算过（没有 vector-effect）",
               b"non-scaling-stroke" not in _clip_svg17, "")
+        # 两种粘贴方式物理尺寸一致：SVG viewBox 是像素尺寸，位图按 1× 导出，
+        # 二者应同宽高；否则 Word 里一张大一张小、线宽看着也不同。
+        _txt17svg = _clip_svg17.decode("utf-8", "replace")
+        _vb17 = re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"', _txt17svg)
+        check("剪贴板位图与 SVG viewBox 同尺寸（两种粘贴外观一致）",
+              _vb17 is not None
+              and abs(float(_vb17.group(1)) - img17.width()) <= 4
+              and abs(float(_vb17.group(2)) - img17.height()) <= 4,
+              f"viewBox={_vb17.groups() if _vb17 else None} "
+              f"bmp={img17.width()}x{img17.height()}")
         _bad17 = 0
         _txt17 = _clip_svg17.decode("utf-8", "replace")
         for _m in re.finditer(
