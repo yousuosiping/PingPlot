@@ -109,6 +109,13 @@ _JUMPY_DOWNSAMPLE_FACTOR = 0.25
 _JUMPY_BIG_STEP_RATIO = 0.02   # |Δy| > 10% 量程 的样本占比阈值
 _JUMPY_MIN_POINTS = 2000       # 点数少于此值不 bother 检测
 
+# 平滑曲线改用 mean 降采样的门槛：mean 每列取均值，列内真有台阶（方波、
+# 阶跃）会被抹平成中线，所以只有"列内起伏都是噪声级"时才敢用。判据是
+# 单步变化超过量程 2% 的样本占比 < 0.05%——噪声型抖动达不到 2%，而每几十
+# 点翻一次的方波一定超过。达不到门槛的仍用 peak 保台阶。
+_DS_SMOOTH_STEP = 0.02
+_DS_SMOOTH_RATIO = 0.0005
+
 # 窗口重判抗锯齿的判据：窗口内曲线的"锯齿总长度"（按像素算）。
 # 抗锯齿光栅化的开销正比于路径长度，不是点数——实测同一份航向角数据：
 #   起点 0    +1500 点（平稳段）→ 6ms
@@ -207,6 +214,27 @@ def _is_jumpy(y: np.ndarray, min_points: int = 0) -> bool:
             return False
         big = float(np.mean(np.abs(np.diff(a)) > 0.1 * span))
         return bool(big > _JUMPY_BIG_STEP_RATIO)
+    except (ValueError, TypeError, FloatingPointError):
+        return False
+
+
+def _is_noise_only(y: np.ndarray) -> bool:
+    """曲线是否只有噪声级小抖动，没有成规模的台阶/跳变。
+
+    ``mean`` 降采样把每个像素列的点取平均：列内若真有台阶（方波、阶跃、
+    0↔360 来回），平均下来会抹成一条中线，台阶就消失了。所以只有确认
+    列内起伏都是噪声（单步变化几乎都小于量程 2%）才允许用 mean。
+    """
+    try:
+        a = np.asarray(y, dtype=float)
+        a = a[np.isfinite(a)]
+        if a.size < 4:
+            return True
+        span = float(np.nanmax(a) - np.nanmin(a))
+        if not np.isfinite(span) or span <= 0:
+            return True
+        big = float(np.mean(np.abs(np.diff(a)) > _DS_SMOOTH_STEP * span))
+        return big < _DS_SMOOTH_RATIO
     except (ValueError, TypeError, FloatingPointError):
         return False
 
@@ -767,6 +795,8 @@ class PlotCanvas(pg.PlotWidget):
         # 标记的候选列；_no_aa 是"当前窗口下是否关锯齿"，缩放停下后对候选
         # 列按窗口重判（可能一条曲线前半跳变、后半平滑，逐区段开/关）。
         self._jumpy_keys: set[str] = set()
+        # 只有噪声型平滑的曲线才用 mean 降采样；其余（含跳变、方波）用 peak。
+        self._mean_ds: set[str] = set()
         self._no_aa: dict[str, bool] = {}
         self._legend_sig: tuple = ()
         self._highlight: str | None = None
@@ -1178,25 +1208,44 @@ class PlotCanvas(pg.PlotWidget):
         if sc is not None:
             sc.opts["antialias"] = False
 
+    def _ds_method(self, key: str) -> str:
+        """静态视图该用哪种降采样。
+
+        peak 每像素列只留最高/最低点并连成一笔：曲线点数远多于像素列时，
+        逐点的小抖动会变成一列列竖直短棒，缩小时看着像细密毛边（放大到每列
+        只剩一个点才消失）。噪声型平滑曲线改用 mean——每列取均值，走势和线宽
+        不变、竖棒没有。跳变曲线（航向角 0↔360）、方波/阶跃仍用 peak：mean
+        会把列内的高低台阶平均成一条中线，台阶直接消失。
+        """
+        return "mean" if key in self._mean_ds else "peak"
+
+    def _apply_ds_method(self, key: str) -> None:
+        """把该曲线的降采样方法落到 item 上；setData 重置 opts 后补一刀。"""
+        item = self._curves.get(key)
+        if item is None:
+            return
+        item.setDownsampling(auto=bool(self._xsorted.get(key, False)),
+                             method=self._ds_method(key))
+
     @cvprof.timed('_set_curves_downsample')
     def _set_curves_downsample(self, full: bool) -> None:
-        """缩放中用 subsample（快），停下恢复 peak（保住尖峰）。
+        """缩放中用 subsample（快），停下恢复各自的方法（见 _ds_method）。
 
         大数据/频谱线有几十万点，peak 下采样每帧要逐段比较取极值；拖动时
         先换 subsample（只按可见范围抽点），帧耗时明显下降。缩放中是临时
-        状态，尖峰短暂不显示可接受；手停立即恢复 peak，静止图不变。
+        状态，尖峰短暂不显示可接受；手停立即恢复，静止图不变。
 
         x 不单调的曲线（经纬度、空速这类折返）本来就不开自动降采样：
         autoDownsample 按"首尾差 / 点数"估步长，折返时步长接近 0，算出的
         倍数会大到把整条线抽空——那种曲线必须跳过，见 _apply_clip_policy。
         """
-        method = "peak" if full else "subsample"
         for key, item in self._curves.items():
             if not self._xsorted.get(key, False):
                 continue
-            if item.opts.get("downsampleMethod") == method:
+            want = self._ds_method(key) if full else "subsample"
+            if item.opts.get("downsampleMethod") == want:
                 continue
-            item.setDownsampling(auto=True, method=method)
+            item.setDownsampling(auto=True, method=want)
 
     def _apply_clip_policy(self, key: str) -> None:
         """按 x 是否单调决定 clipToView / 自动降采样。
@@ -1219,7 +1268,7 @@ class PlotCanvas(pg.PlotWidget):
         if bool(item.opts.get("clipToView")) != ordered:
             item.setClipToView(ordered)
         if bool(item.opts.get("autoDownsample")) != ordered:
-            item.setDownsampling(auto=ordered, method="peak")
+            item.setDownsampling(auto=ordered, method=self._ds_method(key))
 
     # -- 样式 ----------------------------------------------------------
     def _new_axis(self, side: str, kind: str) -> pg.AxisItem:
@@ -2113,7 +2162,8 @@ class PlotCanvas(pg.PlotWidget):
                 self._set_curves_downsample(False)
         yd_src = np.asarray(y if disp is None else disp, dtype=float)
         # 按数据形态选降采样因子：高频二值跳变曲线（航向角 0↔360）用激进
-        # 因子压点数，平滑曲线维持默认保尖峰。peak 保极值，锯齿外观不变。
+        # 因子压点数，平滑曲线维持默认。具体取 peak 还是 mean 由 _ds_method
+        # 决定（峰值/台阶必须 peak，纯噪声型平滑用 mean 去竖棒毛边）。
         fac = _jumpy_factor(yd_src)
         item.opts["autoDownsampleFactor"] = fac
         # 全量判定只用来登记"候选列"和初始状态；缩放停下后 _rejudge_window_aa
@@ -2122,6 +2172,14 @@ class PlotCanvas(pg.PlotWidget):
             self._jumpy_keys.add(key)
         else:
             self._jumpy_keys.discard(key)
+        # 降采样方法：只有"噪声型平滑"才用 mean 去竖棒毛边；跳变/台阶曲线
+        # 仍用 peak，否则每列求均值会把 0↔360 或方波抹成一条中线。
+        if fac >= 1.0 and _is_noise_only(yd_src):
+            self._mean_ds.add(key)
+        else:
+            self._mean_ds.discard(key)
+        # 方法随判据走：平滑曲线 mean（去竖棒毛边），跳变曲线 peak（保尖峰）。
+        # 必须在 setData 之后补——setData 会重排 opts，提前设会被冲掉。
         self._no_aa[key] = fac < 1.0
         self._base_disp[key] = yd_src
         self._breaks[key] = breaks
@@ -2134,7 +2192,7 @@ class PlotCanvas(pg.PlotWidget):
             xd, yd = x, yd_src
         item.setData(xd, yd, pen=self._pen(key))
         item.setVisible(True)
-        # setData 会重置 pyqtgraph 的 opts，跳变曲线的关锯齿要补回来
+        # setData 会重置 pyqtgraph 的 opts：关锯齿要补回来
         self._enforce_aa(key)
         if self._busy:
             # setData 会拿 PlotDataItem 自己的 opts 覆盖 curve.opts，
@@ -2158,6 +2216,8 @@ class PlotCanvas(pg.PlotWidget):
             self._yrange[key] = (0.0, 1.0)
         self._xrange[key] = (float(np.min(x)), float(np.max(x)))
         self._xsorted[key] = bool(x.size < 3 or np.all(np.diff(x) >= 0))
+        # 方法要在 setData 之后、_xsorted 定好之后再落（setData 会重排 opts）
+        self._apply_ds_method(key)
         # 折返的横轴不能走 pyqtgraph 的"按 x 二分裁剪/自动降采样"（它会切空）
         self._apply_clip_policy(key)
         self._drawn[key] = sig
@@ -2234,6 +2294,7 @@ class PlotCanvas(pg.PlotWidget):
             xd, yd = x, disp
         item.setData(xd, yd, pen=self._pen(key))
         self._enforce_aa(key)
+        self._apply_ds_method(key)
         self._disp[key] = np.asarray(disp, dtype=float)
         self._apply_symbol(key)
         finite = disp[np.isfinite(disp)]
@@ -2351,6 +2412,7 @@ class PlotCanvas(pg.PlotWidget):
             self._disp.pop(k, None)
             self._base_disp.pop(k, None)
             self._jumpy_keys.discard(k)
+            self._mean_ds.discard(k)
             self._no_aa.pop(k, None)
             self._breaks.pop(k, None)
             self._yrange.pop(k, None)

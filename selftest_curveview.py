@@ -7123,12 +7123,12 @@ check("选中默认项仍取空字体（跟随应用默认）",
 _d93.deleteLater()
 
 # 6/11：缩放中切快速下采样，停下恢复
-check("缩放中降为subsample、停下恢复peak",
+check("缩放中降为subsample、停下恢复各自方法",
       "_set_curves_downsample(False)" in inspect.getsource(inspect.unwrap(cvc.PlotCanvas._mark_busy))
       and "_set_curves_downsample(True)" in inspect.getsource(inspect.unwrap(cvc.PlotCanvas._end_busy)), "")
 _src_ds = inspect.getsource(inspect.unwrap(cvc.PlotCanvas._set_curves_downsample))
 check("下采样方法两态正确",
-      '"peak" if full else "subsample"' in _src_ds, "")
+      '_ds_method(key) if full else "subsample"' in _src_ds, "")
 # 实测：busy 切换真的改了 item 的 downsampleMethod
 _ds_sp = cv.SubPlot()
 try:
@@ -7141,8 +7141,10 @@ try:
     _busy_m = _it_ds.opts.get("downsampleMethod")
     _ds_sp.canvas._end_busy()
     _restored = _it_ds.opts.get("downsampleMethod")
+    # 平滑正弦只有噪声级抖动 -> 静态用 mean；缩放中 subsample；停下回到原方法
     check("busy切换downsample实测生效",
-          _normal == "peak" and _busy_m == "subsample" and _restored == "peak",
+          _normal == _ds_sp.canvas._ds_method("k") == "mean"
+          and _busy_m == "subsample" and _restored == _normal,
           f"{_normal}/{_busy_m}/{_restored}")
 finally:
     _ds_sp.deleteLater()
@@ -7998,6 +8000,17 @@ check("同画布平滑曲线仍是默认因子",
       _c101._curves["k101m"].opts.get("autoDownsampleFactor")
       == cvc._DOWNSAMPLE_FACTOR,
       str(_c101._curves["k101m"].opts.get("autoDownsampleFactor")))
+# 静态降采样方法：噪声型平滑用 mean（每列取均值，消掉 peak 每列 min/max
+# 连成的竖棒毛边）；台阶/跳变仍用 peak（mean 会把列内高低差抹成一条中线）。
+_ds_rng = np.random.default_rng(5)
+check("_is_noise_only：噪声型平滑判真",
+      cvc._is_noise_only(np.cumsum(_ds_rng.normal(0, 0.3, 5000))), "")
+check("_is_noise_only：每 50 点翻一次的方波判假",
+      not cvc._is_noise_only(np.where((_tj // 50) % 2 == 0, 0.0, 360.0)), "")
+check("平滑曲线静态用 mean 降采样",
+      _c101._ds_method("k101m") == "mean", _c101._ds_method("k101m"))
+check("跳变曲线静态仍用 peak 降采样",
+      _c101._ds_method("k101jump") == "peak", _c101._ds_method("k101jump"))
 # 抗锯齿是真凶：满幅锯齿曲线开着 aa 时 QPainter 走抗锯齿路径，
 # 实测 500~700ms/帧（关掉后 3~7ms）。跳变曲线必须永久关，平滑曲线照旧。
 check("跳变曲线关抗锯齿（含内部 curve 子项）",
@@ -8019,11 +8032,14 @@ check("重复 setData 后跳变曲线仍关抗锯齿",
       _c101._curves["k101jump"].opts.get("antialias") is False
       and _c101._curves["k101jump"].curve.opts.get("antialias") is False,
       str(_c101._curves["k101jump"].opts.get("antialias")))
+check("重复 setData 后跳变曲线仍是 peak 降采样",
+      _c101._curves["k101jump"].opts.get("downsampleMethod") == "peak",
+      str(_c101._curves["k101jump"].opts.get("downsampleMethod")))
 _c101._set_display("k101jump", np.where(_tj % 7 < 3, 0.0, 360.0).astype(float))
 check("切换显示数据后跳变曲线仍关抗锯齿",
       _c101._curves["k101jump"].curve.opts.get("antialias") is False,
       str(_c101._curves["k101jump"].curve.opts.get("antialias")))
-# 缩放收尾不能把折返曲线的策略改回自动（_end_busy 会统一恢复 peak）
+# 缩放收尾不能把折返曲线的策略改回自动（_end_busy 会恢复各曲线自己的方法）
 _c101._set_curves_downsample(True)
 check("缩放收尾后折返曲线仍不自动降采样",
       _it101.opts.get("autoDownsample") is False,
