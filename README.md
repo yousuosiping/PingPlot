@@ -251,8 +251,12 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.15**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.15.zip`、
-> `dist_installer/PingPlot_setup_1.4.15.exe`）。
+> 当前版本是 **1.4.16**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.16.zip`、
+> `dist_installer/PingPlot_setup_1.4.16.exe`）。
+> v1.4.16 汇总自 1.4.15 打包后的一批改动：SVG 导出保真（汉字轮廓/字距、虚线实体化、
+> 散点与标记矢量）、标记/筛选/书签跨绘图区共享、整区与子图复制保留坐标范围、
+> 数据组与列名重命名（不改原文件）、设置关闭保存下次沿用、边界读数布局、
+> 抗锯齿按路径像素长度、窗口几何夹取、文件区双击载入 json 工程。
 > v1.4.15 修 3D 曲线子图的字不跟「绘图样式」走：3D 的刻度/轴名/图例/读数框
 > 是自绘 TextItem，以前只换了字号基准、没设 QFont，字体族与加粗/斜体完全
 > 无效，字号也要等下次缩放才更新；现在与 2D 刻度共用 `_ui_font`，样式一改
@@ -269,7 +273,7 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 发版只改一处：
 
 ```python
-APP_VERSION = "1.4.14"     # cvapp.py 顶部
+APP_VERSION = "1.4.16"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -281,8 +285,8 @@ APP_VERSION = "1.4.14"     # cvapp.py 顶部
 | 产物 | 体积 | 用途 |
 |---|---|---|
 | `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.15.zip` | 61.5 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.15.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `PingPlot_portable_v1.4.16.zip` | 61.5 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.16.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
 zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
 
