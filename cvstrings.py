@@ -486,9 +486,12 @@ _RAW: dict[str, tuple[str, str]] = {
     "chk.style.legend": ("图例前带数据名", "Prefix legend with data name"),
     "tip.style.legend": (
         "多组数据画在同一格时，图例显示为「文件名/列名」，免得同名曲线分不清\n"
+        "只有一组数据时名称不会重复，勾选也不加前缀\n"
         "关掉就只写列名（名字太长时可关）",
         "With several groups in one cell the legend shows 'file/column' so "
         "same-named curves stay distinguishable\n"
+        "With a single group there is no name clash, so checking this "
+        "does not add a prefix\n"
         "Turn it off to show column names only (useful when names are long)"),
     "lbl.style.row_box": ("边框", "Border"),
     "lbl.style.row_axis": ("轴标题", "Axis titles"),
@@ -770,16 +773,20 @@ _RAW.update({
     "main.path.browse": ("浏览目录…", "Browse…"),
     "tree.files.title": ("文件", "Files"),
     "tree.files.tip": (
-        "点击折叠/展开文件区\n双击文件夹进入、双击数据文件载入",
+        "点击折叠/展开文件区\n双击文件夹进入、双击数据文件载入、双击 json 载入绘图设置",
         "Click to collapse/expand the Files section\n"
-        "Double-click a folder to open it, a data file to load it"),
+        "Double-click a folder to open it, a data file to load it, "
+        "a json file to restore the plot"),
     "tree.size": ("大小", "Size"),
     "tree.modified": ("修改时间", "Modified"),
     "tree.files.tree_tip": (
         "文件夹：双击进入\n数据文件（csv/txt/tsv/dat/xlsx）：双击载入，选中多个后按 Enter 一起载入\n"
+        "绘图设置（json）：双击载入工程，会按工程里的文件和布局重铺当前绘图区\n"
         "灰色文件不能载入，只是列出来便于对照\n右键可在资源管理器中打开",
         "Folder: double-click to open\nData file (csv/txt/tsv/dat/xlsx): double-click to load; "
-        "select several, then Enter\nGrayed-out files cannot be loaded; listed for reference only\n"
+        "select several, then Enter\nPlot settings (json): double-click to restore the project; "
+        "rebuilds the current plots from the files and layout saved in it\n"
+        "Grayed-out files cannot be loaded; listed for reference only\n"
         "Right-click to open in File Explorer"),
     "tree.workspace.title": ("工作区", "Workspace"),
     "tree.workspace.tip": ("点击折叠/展开工作区", "Click to collapse/expand workspace"),
@@ -856,6 +863,9 @@ _RAW.update({
                             "Parent folder: {path}\nDouble-click to go up"),
     "tree.modified_tip": ("\n修改时间：{time}", "\nModified: {time}"),
     "tree.not_data": ("\n不是数据文件，双击不载入", "\nNot a data file; double-click does not load"),
+    "tree.project_tip": ("\n绘图设置工程：双击载入（会重铺当前绘图区）",
+                         "\nPlot settings project: double-click to restore "
+                         "(rebuilds the current plots)"),
     "tree.loaded": ("\n已载入", "\nLoaded"),
     "tree.empty_dir": ("{path} 是空目录", "{path} is an empty directory"),
     "tree.no_data_files": ("{path} 下没有可载入的数据文件（{exts}）",

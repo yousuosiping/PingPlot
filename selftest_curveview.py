@@ -1380,6 +1380,7 @@ try:
     open(os.path.join(_root14, "说明.md"), "w", encoding="utf-8").write("# 说明\n")
     open(os.path.join(_root14, "run.log"), "w", encoding="utf-8").write("log\n")
     open(os.path.join(_root14, "T20260805_空闲.dat"), "w", encoding="utf-8").write("a,b\n1,2\n")
+    open(os.path.join(_root14, "plot_settings.json"), "w", encoding="utf-8").write("{}")
 
     win.set_workdir(_root14)
     app.processEvents()
@@ -1392,8 +1393,17 @@ try:
     # 第一项是新增的"上层文件夹"入口（..），其后才是文件夹、文件。
     check("上层文件夹入口在最前，其后文件夹排在文件前",
           kinds14[0] == "up" and kinds14[1:3] == ["dir", "dir"]
-          and all(k in ("data", "other") for k in kinds14[3:]),
+          and all(k in ("data", "other", "project") for k in kinds14[3:]),
           str(rows14))
+    _proj_items14 = [ft.topLevelItem(i) for i in range(ft.topLevelItemCount())
+                     if ft.topLevelItem(i).data(0, Qt.UserRole + 1) == "project"]
+    check("json 识别为绘图工程（强调色 + 加粗 + 专用图标）",
+          len(_proj_items14) == 1 and _proj_items14[0].text(0) == "plot_settings.json"
+          and _proj_items14[0].font(0).bold()
+          and _proj_items14[0].foreground(0).color().name() == cv.ACCENT
+          and not _proj_items14[0].icon(0).isNull(),
+          str([(it.text(0), it.data(0, Qt.UserRole + 1),
+                it.foreground(0).color().name()) for it in _proj_items14]))
     check("文件名原样列出（不再剥 T20260805_ 这种公共前缀）",
           "U" in names14 and "T20260805" in names14
           and "T20260805_Alt.csv" in names14
@@ -1458,6 +1468,32 @@ try:
           len(loaded14) == 1 and "●" not in loaded14[0].text(0)
           and loaded14[0].foreground(0).color().name() == cv.ACCENT,
           str([(it.text(0), it.foreground(0).color().name()) for it in loaded14]))
+
+    # 双击 json 工程：先用真工程覆盖占位 {}，再用独立窗口载入，
+    # 免得清场重铺污染主自测窗口后续的状态。
+    win.save_project(os.path.join(_root14, "plot_settings.json"))
+    w14b = cv.MainWindow()
+    w14b.resize(900, 600)
+    w14b.show()
+    app.processEvents()
+    w14b.set_workdir(_root14)
+    ft14b = w14b.file_tree
+    for _ in range(50):
+        app.processEvents()
+        if any(ft14b.topLevelItem(i).data(0, Qt.UserRole + 1) == "project"
+               for i in range(ft14b.topLevelItemCount())):
+            break
+    _pj14b = next((ft14b.topLevelItem(i) for i in range(ft14b.topLevelItemCount())
+                   if ft14b.topLevelItem(i).data(0, Qt.UserRole + 1) == "project"), None)
+    check("文件区里能看到 json 工程", _pj14b is not None, "")
+    if _pj14b is not None:
+        ft14b.itemDoubleClicked.emit(_pj14b, 0)
+        app.processEvents()
+        check("双击 json 载入绘图设置工程",
+              bool(w14b._groups) and "plot_settings.json" in w14b._hint.text(),
+              f"groups={len(w14b._groups)} hint={w14b._hint.text()}")
+    w14b.close()
+    app.processEvents()
 finally:
     shutil.rmtree(_root14, ignore_errors=True)
 

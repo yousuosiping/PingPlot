@@ -3,7 +3,7 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.15**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `18ccc0d`）；发布 tag：`v1.2.18`
-> 自测：**1586 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 自测：**1591 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` 2988 行 + 26 个 `cv*.py` 模块（合计 24163 行，不含自测 10901 行）
 > 最后更新：**2026-11-29**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
@@ -2274,3 +2274,25 @@ dash 切成实体短段。dasharray 数值本来就是像素，无需再缩放�
 
 自测第 107 节补 2 条（近等比虚线组打平 + 切段），**1588 PASS / 100 节**。
 生产模块 ruff 全绿，`preflight source` 13/13。**版本仍是 1.4.15，产物仍是旧包。**
+
+---
+
+### 文件区双击载入绘图设置 json（2026-11-30，**源码未升号、未重新打包**）
+
+需求：左侧文件区里的绘图设置工程（`save_project` 存出的 `*.json`）支持双击载入。
+
+实现：
+- `curveview.py` 新增 `PROJECT_EXTS = (".json",)`；`_refresh_files` 把 json 标成
+  `kind="project"`，用强调色 + 加粗 + 花括号图标（`cvui._draw_glyph` 新加
+  `project` 分支）跟数据文件区分开，tooltip 写明"双击载入（会重铺当前绘图区）"。
+- `_open_file_item` 的 `project` 分支直接调 `self.load_project(path)`；菜单载入
+  路径不变，工程里数据文件搬走时仍走原来的重定位对话框。
+- `cvstrings.py` 补 `tree.project_tip`，并在文件区两处说明里加上 json 载入。
+
+自测第 14 节补 3 条（json 识别为工程、强调色加粗图标、双击载入后组名与提示），
+**1588 → 1591 PASS / 100 节**。生产模块 ruff 全绿，`preflight source` 13/13。
+
+**图例前带数据名（单组）**：排查确认勾选无效只发生在单组数据——`cvplot.refresh()`
+以前把单组的 `tag` 置空，多组正常。按用户决定**不修**（单组没有同名曲线，本来
+无需前缀），改为在 `tip.style.legend` 里写明"只有一组数据时名称不会重复，勾选
+也不加前缀"，避免看着像开关失效。改动即回退，源码无残留。

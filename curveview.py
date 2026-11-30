@@ -404,6 +404,9 @@ def _apply_theme_palette(app: QApplication) -> None:
 # 文件列表里"能载入"的扩展名。其余文件照样列出来，只是灰着、双击不载入——
 # 目录里一半是说明文档和 log，藏起来反而让人以为文件没了。
 DATA_EXTS = (".csv", ".txt", ".tsv", ".dat", ".tab", ".xlsx", ".xlsm")
+# 绘图设置工程文件（save_project 存出来的 *.json）。文件区双击直接载入，
+# 和数据文件分开标记：工程会清场重铺，误点一次代价不小，得让人一眼认出。
+PROJECT_EXTS = (".json",)
 
 def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None) -> Group:
     """xlsx 流式载入：只按选中列落数组，不把 1.7GB XML 变成整表字符串。"""
@@ -2070,9 +2073,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
         for name, size, mtime in files:
             p = os.path.join(self._workdir, name)
-            ok = os.path.splitext(name)[1].lower() in DATA_EXTS
+            ext = os.path.splitext(name)[1].lower()
+            is_data = ext in DATA_EXTS
+            is_proj = ext in PROJECT_EXTS
             is_loaded = os.path.normcase(os.path.abspath(p)) in loaded
-            if ok:
+            if is_data:
                 n_data += 1
             # 文件名照原样显示：以前会剥掉同目录的公共前缀并在前面加"…"，
             # 结果列表里全是半截名字，找文件时反而对不上。
@@ -2080,28 +2085,33 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             # 不要 int(...)：PySide6 的 setTextAlignment(column, int) 已废弃，
             # 每次调用都往 stderr 打 DeprecationWarning（GUI 版看不见，但日志脏）
             it.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
-            it.setIcon(0, _glyph_icon("data" if ok else "other", 15,
-                                      FG_MUTED if ok else FG_FAINT))
+            kind = "data" if is_data else ("project" if is_proj else "other")
+            # 工程文件用强调色 + 花括号图标：双击会清场重铺，得一眼认出
+            fg = ACCENT if is_proj else (FG if is_data else FG_FAINT)
+            it.setIcon(0, _glyph_icon(kind, 15, fg))
             it.setData(0, Qt.UserRole, p)
-            it.setData(0, Qt.UserRole + 1, "data" if ok else "other")
+            it.setData(0, Qt.UserRole + 1, kind)
             tip = f"{name}\n{p}" + i18n.tr("tree.modified_tip", time=_full_mtime(mtime))
-            if not ok:
+            if is_proj:
+                tip += i18n.tr("tree.project_tip")
+            elif not is_data:
                 tip += i18n.tr("tree.not_data")
             elif is_loaded:
                 tip += i18n.tr("tree.loaded")
             it.setToolTip(0, tip)
             it.setToolTip(2, _full_mtime(mtime))
-            if not ok:
+            if not is_data and not is_proj:
                 for c in (0, 1, 2):
                     it.setForeground(c, QBrush(QColor(FG_FAINT)))
             else:
                 # 普通数据文件用主题前景色（默认黑在换主题时会露馅）；
                 # 大小与时间做次要信息，压暗一档
-                it.setForeground(0, QBrush(QColor(FG)))
+                it.setForeground(0, QBrush(QColor(fg)))
                 it.setForeground(1, QBrush(QColor(FG_MUTED)))
                 it.setForeground(2, QBrush(QColor(FG_MUTED)))
-                if is_loaded:
-                    # 已在工作区：整行加粗 + 强调色，比原来那个 "● " 前缀干净
+                if (is_data and is_loaded) or is_proj:
+                    # 已在工作区的数据 / 工程文件：整行加粗 + 强调色，
+                    # 比原来那个 "● " 前缀干净
                     f = it.font(0)
                     f.setBold(True)
                     it.setFont(0, f)
@@ -2155,6 +2165,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self.set_workdir(path)
         elif kind == "data":
             self.load_paths([path])
+        elif kind == "project":
+            self.load_project(path)
         else:
             self._flash(i18n.tr("err.not_data_support", name=os.path.basename(path),
                                 exts="/".join(x.lstrip(".") for x in DATA_EXTS)), 6000)

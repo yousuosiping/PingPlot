@@ -176,6 +176,20 @@ def _draw_glyph(p: QPainter, kind: str) -> None:
         p.drawRoundedRect(QRectF(2.2, 3.4, 11.6, 9.2), 1.5, 1.5)
         p.drawLine(QPointF(2.2, 6.6), QPointF(13.8, 6.6))
         p.drawLine(QPointF(6.4, 6.6), QPointF(6.4, 12.6))
+    elif kind == "project":                 # 绘图工程 json：一对花括号
+        p.drawRoundedRect(QRectF(2.0, 3.0, 12.0, 10.0), 1.6, 1.6)
+        p.drawLine(QPointF(6.6, 4.6), QPointF(5.0, 4.6))
+        p.drawLine(QPointF(5.0, 4.6), QPointF(5.0, 6.6))
+        p.drawLine(QPointF(3.8, 6.6), QPointF(5.0, 6.6))
+        p.drawLine(QPointF(3.8, 9.4), QPointF(5.0, 9.4))
+        p.drawLine(QPointF(5.0, 9.4), QPointF(5.0, 11.4))
+        p.drawLine(QPointF(6.6, 11.4), QPointF(5.0, 11.4))
+        p.drawLine(QPointF(9.4, 4.6), QPointF(11.0, 4.6))
+        p.drawLine(QPointF(11.0, 4.6), QPointF(11.0, 6.6))
+        p.drawLine(QPointF(12.2, 6.6), QPointF(11.0, 6.6))
+        p.drawLine(QPointF(12.2, 9.4), QPointF(11.0, 9.4))
+        p.drawLine(QPointF(11.0, 9.4), QPointF(11.0, 11.4))
+        p.drawLine(QPointF(9.4, 11.4), QPointF(11.0, 11.4))
     else:                                   # 其它文件：一张带字行的纸
         p.drawRoundedRect(QRectF(3.4, 2.4, 9.2, 11.2), 1.5, 1.5)
         for y in (5.9, 8.0, 10.1):
