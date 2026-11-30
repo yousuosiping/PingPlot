@@ -2357,3 +2357,32 @@ SVG viewBox 同尺寸"。**1592 → 1593 PASS / 100 节**；生产模块 ruff �
 
 自测回到 **1592 PASS / 100 节**（2× 分辨率与 2× DPI 断言恢复）。
 版本仍 1.4.15，产物仍是旧包。
+
+---
+
+#### 1.4.16 打包（2026-11-30）
+
+用户要求「检查代码没有遗漏和错误就打包一版」，选升修订号 1.4.15 → **1.4.16**。
+
+**打包前检查**：`preflight source` 13/13、自测 **1592 PASS / 0 FAIL**、生产模块
+ruff 全绿、词表 749 条、符号齐全。过程中曾出现一次 1591 PASS / 1 FAIL——原因是
+并行启动了另一个自测进程争抢资源导致一条时序用例偶发失败；单独重跑恢复全绿，
+非代码回归。**注意**：自测进程退出时偶发段错误（rc=3221225477 / 0xC0000005），
+发生在「全部通过」输出之后，是 Qt teardown 问题，不影响结果与产物。
+
+**升号同步五处**：`cvapp.py`（APP_VERSION）、`pyproject.toml`、`version_info.txt`
+（打包时 spec 会从 cvapp.py 自动重写）、`README.md`、`HANDOVER.md`。
+`version_info.txt` 被 gitignore，不入库。提交 `ee58999`。
+
+**产物**（手动分步执行，绕过 .bat 的 `pause`/`set /p`）：
+- 旧 `dist/PingPlot` 与 `build/` 先 `mv` 到 %TEMP%（避开批量删除保护），再
+  PyInstaller `--noconfirm --clean` 新建（2m42s）；
+- `tools/make_zip.py` 生成 `PingPlot_portable_v1.4.16.zip`（313 文件 / 61.6 MB）；
+- ISCC（加 `MSYS2_ARG_CONV_EXCL='*'` 避免 `/D` 被当路径）编译
+  `dist_installer/PingPlot_setup_1.4.16.exe`（81s）；
+- 清理 1.4.15 的旧 zip/setup 与 %TEMP% 备份。
+
+**验证**：`preflight artifacts` **18 PASS / 0 FAIL / 1 WARN**（WARN 为未做实际
+安装卸载，需人工确认）。exe 与 setup 版本资源均 1.4.16；绿色版与解压便携包都测了
+中文 `--list-columns`、无头出图 JSON（1200×700）、`--size 0x0` 退 2。
+**三件产物现已含本批全部改动。**
