@@ -956,25 +956,29 @@ sp4.set_x(cv.X_AUTO)
 app.processEvents()
 settle(a4)
 
-print("\n=== 26. 缩放性能：抗锯齿只在交互时关 ===")
+print("\n=== 26. 缩放性能：抗锯齿不再随交互开关 ===")
 c4 = a4.subplots[0].canvas
 items4 = list(c4._curves.values())
 base_aa = cv.pg.getConfigOption("antialias")
 check("静止时曲线按全局设置走抗锯齿",
       all(it.opts["antialias"] == base_aa for it in items4), str(base_aa))
 c4._mark_busy()
-check("缩放中关闭抗锯齿", c4.is_busy() and all(it.opts["antialias"] is False for it in items4))
+# 满幅列已经画成色块（本来就不用 AA），剩下的线段很短，开着也不贵；
+# 来回切只会让拖动时线条忽粗忽细，所以忙碌态不再动 opts。
+check("缩放中不强行关抗锯齿",
+      c4.is_busy() and all(it.opts["antialias"] == base_aa for it in items4),
+      str([it.opts["antialias"] for it in items4]))
 # 缩放中刷新曲线：setData 会用 PlotDataItem 的 opts 覆盖 curve.opts，
-# 这里确认补刀有效，否则一刷新画质就回来了
+# 这里确认补刀有效，否则一刷新 opts 就丢了
 k0 = list(c4._curves)[0]
 x0_, y0_ = c4._data[k0]
 nm0, tg0 = c4._meta[k0]
 c4.set_curve(k0, x0_, y0_, c4._color[k0], nm0, tg0)
-check("缩放中刷新曲线仍走快速路径",
-      all(it.opts["antialias"] is False and it.curve.opts["antialias"] is False
+check("缩放中刷新曲线后抗锯齿仍是全局设置",
+      all(it.opts["antialias"] == base_aa and it.curve.opts["antialias"] == base_aa
           for it in items4))
 c4._end_busy()
-check("松手后恢复画质",
+check("松手后仍是同一套设置",
       (not c4.is_busy()) and all(it.opts["antialias"] == base_aa for it in items4))
 
 print("\n=== 27. 布局行列：连点只重建一次 ===")
@@ -7122,37 +7126,34 @@ check("选中默认项仍取空字体（跟随应用默认）",
       f"family={_d93.result_style().font_family!r}")
 _d93.deleteLater()
 
-# 6/11：缩放中切快速下采样，停下恢复
-check("缩放中降为subsample、停下恢复各自方法",
-      "_set_curves_downsample(False)" in inspect.getsource(inspect.unwrap(cvc.PlotCanvas._mark_busy))
-      and "_set_curves_downsample(True)" in inspect.getsource(inspect.unwrap(cvc.PlotCanvas._end_busy)), "")
-_src_ds = inspect.getsource(inspect.unwrap(cvc.PlotCanvas._set_curves_downsample))
-check("下采样方法两态正确",
-      '_ds_method(key) if full else "subsample"' in _src_ds, "")
-# 实测：busy 切换真的改了 item 的 downsampleMethod
+# 6/11：缩放忙碌态只压后网格与参考线，不再来回切抗锯齿/降采样
+_src_busy = inspect.getsource(inspect.unwrap(cvc.PlotCanvas._mark_busy))
+check("忙碌态不再切换抗锯齿与降采样",
+      "_set_curves_antialias" not in _src_busy
+      and "_set_curves_downsample" not in _src_busy, "")
+_src_end = inspect.getsource(inspect.unwrap(cvc.PlotCanvas._end_busy))
+check("手停收尾也不恢复降采样（一律不降）",
+      "_rejudge_window" not in _src_end
+      and "_set_curves_downsample" not in _src_end, "")
+# 实测：进入/退出忙碌态，item 的降采样设置纹丝不动
 _ds_sp = cv.SubPlot()
 try:
     _xx_ds = np.arange(20000)
     _ds_sp.canvas.set_curve("k", _xx_ds.astype(float), np.sin(_xx_ds / 50),
                             "#fff", "n", "#fff")
-    # 先把视图范围定下来（真实使用里加载完就会自动量程）：降采样开关按
-    # 窗口点数判，范围没定之前会保守地按全量算。
-    _ds_sp.canvas._plot.vb.setXRange(0, 19999, padding=0)
     app.processEvents()
-    _ds_sp.canvas._rejudge_window_ds()
-    _ds_sp.canvas._set_curves_downsample(True)
     _it_ds = _ds_sp.canvas._curves["k"]
-    _normal = _it_ds.opts.get("autoDownsample")
+    _before = (_it_ds.opts.get("autoDownsample"),
+               _it_ds.opts.get("downsampleMethod"))
     _ds_sp.canvas._mark_busy()
-    _busy_m = _it_ds.opts.get("downsampleMethod")
-    _busy_on = _it_ds.opts.get("autoDownsample")
+    _during = (_it_ds.opts.get("autoDownsample"),
+               _it_ds.opts.get("downsampleMethod"))
     _ds_sp.canvas._end_busy()
-    _restored = _it_ds.opts.get("autoDownsample")
-    # 2 万点在阈值之上 -> 静止用 mean；缩放中切 subsample；停下回到 mean
-    check("busy切换downsample实测生效",
-          _normal is True and _busy_on is True and _busy_m == "subsample"
-          and _restored is True,
-          f"{_normal}/{_busy_on}/{_busy_m}/{_restored}")
+    _after = (_it_ds.opts.get("autoDownsample"),
+              _it_ds.opts.get("downsampleMethod"))
+    check("忙碌前后降采样设置不变（恒为关闭）",
+          _before == _during == _after and _after[0] is False,
+          f"{_before}/{_during}/{_after}")
 finally:
     _ds_sp.deleteLater()
 
@@ -7975,351 +7976,125 @@ check("单调横轴仍然开启裁剪（此时点数不足阈值，降采样是�
       _it101m.opts.get("clipToView") is True
       and _it101m.opts.get("autoDownsample") is False,
       f"clip={_it101m.opts.get('clipToView')} ds={_it101m.opts.get('autoDownsample')}")
-# 密集锯齿曲线（航向角 0↔360 反复跳变）：压低每像素采样数，避免近万点
-# 满幅折线把 drawLines 拖垮、滚动/缩放发卡。因子必须远小于 pg 默认 5。
-check("新曲线设了降采样因子（默认 5 → 每像素 2，锯齿曲线缩放不卡）",
-      _it101m.opts.get("autoDownsampleFactor") == cvc._DOWNSAMPLE_FACTOR
-      and cvc._DOWNSAMPLE_FACTOR < 5.0,
-      str(_it101m.opts.get("autoDownsampleFactor")))
-# 高频二值跳变曲线（航向角 0↔360）自适应降采样：peak 保极值，
-# 因子可以激进压低（点数砍一个数量级、外观不变）；平滑曲线不能压，漏尖峰。
-_jf = cvc._jumpy_factor
+# ---- 一套按列绘制 ------------------------------------------------------
+# 不再切 peak / mean / subsample：所有曲线都挂上 _fast_curve_paint（满幅列
+# 画色块、其余列画有序趋势段），降采样恒关。平滑曲线也走同一条路径——否则
+# 它只能退回 peak，而 peak 每列固定输出 (max, min)，连完美斜线都被画成
+# 1,0,2,1,3,2 的等距锯齿。
 _tj = np.arange(5000)
-check("跳变曲线选激进降采样因子",
-      _jf(np.where(_tj % 7 < 3, 0.0, 360.0)) == cvc._JUMPY_DOWNSAMPLE_FACTOR,
-      str(_jf(np.where(_tj % 7 < 3, 0.0, 360.0))))
-check("平滑曲线维持默认因子（保尖峰）",
-      _jf(np.sin(_tj / 10.0) * 100 + np.sin(_tj / 3.0) * 2)
-      == cvc._DOWNSAMPLE_FACTOR)
-check("常量曲线不误判为跳变",
-      _jf(np.ones(5000) * 50) == cvc._DOWNSAMPLE_FACTOR)
-check("小数据不做跳变检测",
-      _jf(np.where(_tj[:100] % 7 < 3, 0.0, 360.0)) == cvc._DOWNSAMPLE_FACTOR)
-# 真实 set_curve 路径：同一画布上两条曲线拿到各自因子
 _c101.set_curve("k101jump", _tj.astype(float),
                 np.where(_tj % 7 < 3, 0.0, 360.0), "#33aa66", "Jump")
 app.processEvents()
-check("跳变曲线 set_curve 拿到激进因子",
-      _c101._curves["k101jump"].opts.get("autoDownsampleFactor")
-      == cvc._JUMPY_DOWNSAMPLE_FACTOR,
-      str(_c101._curves["k101jump"].opts.get("autoDownsampleFactor")))
-check("同画布平滑曲线仍是默认因子",
-      _c101._curves["k101m"].opts.get("autoDownsampleFactor")
-      == cvc._DOWNSAMPLE_FACTOR,
-      str(_c101._curves["k101m"].opts.get("autoDownsampleFactor")))
-# 静态降采样方法：噪声型平滑用 mean（每列取均值，消掉 peak 每列 min/max
-# 连成的竖棒毛边）；台阶/跳变仍用 peak（mean 会把列内高低差抹成一条中线）。
-_ds_rng = np.random.default_rng(5)
-check("_is_noise_only：噪声型平滑判真",
-      cvc._is_noise_only(np.cumsum(_ds_rng.normal(0, 0.3, 5000))), "")
-check("_is_noise_only：每 50 点翻一次的方波判假",
-      not cvc._is_noise_only(np.where((_tj // 50) % 2 == 0, 0.0, 360.0)), "")
-check("平滑曲线选 mean 方法（噪声型，去竖棒毛边）",
-      _c101._ds_kind("k101m") == "mean", _c101._ds_kind("k101m"))
-check("跳变曲线选 peak 方法（保尖峰/台阶）",
-      _c101._ds_kind("k101jump") == "peak", _c101._ds_kind("k101jump"))
-# 降采样开关：窗口点数不到阈值就画全量（几毫秒画完，省掉有损处理）；
-# 跳变曲线豁免——它全量画只是更慢，压点后视觉上同样是实心色块。
-check("平滑曲线低于阈值时不开降采样（画全量）",
-      _c101._ds_points("k101m") < cvc._DS_MIN_POINTS
-      and _c101._ds_method("k101m") is None,
-      f"{_c101._ds_points('k101m')}/{_c101._ds_method('k101m')}")
-check("跳变曲线低于阈值仍降采样（峰值路线不吃阈值豁免）",
-      _c101._ds_points("k101jump") < cvc._DS_MIN_POINTS
-      and _c101._ds_method("k101jump") == "peak",
-      f"{_c101._ds_points('k101jump')}/{_c101._ds_method('k101jump')}")
-# 抗锯齿是真凶：满幅锯齿曲线开着 aa 时 QPainter 走抗锯齿路径，
-# 实测 500~700ms/帧（关掉后 3~7ms）。跳变曲线必须永久关，平滑曲线照旧。
-check("跳变曲线关抗锯齿（含内部 curve 子项）",
-      _c101._curves["k101jump"].opts.get("antialias") is False
-      and _c101._curves["k101jump"].curve.opts.get("antialias") is False,
-      str(_c101._curves["k101jump"].opts.get("antialias")))
-_c101._set_curves_antialias(True)
-check("缩放收尾恢复抗锯齿时跳变曲线仍保持关",
-      _c101._curves["k101jump"].opts.get("antialias") is False,
-      str(_c101._curves["k101jump"].opts.get("antialias")))
-check("平滑曲线照常恢复全局抗锯齿",
-      _c101._curves["k101m"].opts.get("antialias")
-      == cv.pg.getConfigOption("antialias"),
-      str(_c101._curves["k101m"].opts.get("antialias")))
-# setData / _set_display 都会重置 pyqtgraph 的 opts，两条补刀路径都要验
-_c101.set_curve("k101jump", _tj.astype(float),
-                np.where(_tj % 7 < 3, 0.0, 360.0), "#33aa66", "Jump")
-check("重复 setData 后跳变曲线仍关抗锯齿",
-      _c101._curves["k101jump"].opts.get("antialias") is False
-      and _c101._curves["k101jump"].curve.opts.get("antialias") is False,
-      str(_c101._curves["k101jump"].opts.get("antialias")))
-check("重复 setData 后跳变曲线仍是 peak 降采样",
-      _c101._curves["k101jump"].opts.get("downsampleMethod") == "peak",
-      str(_c101._curves["k101jump"].opts.get("downsampleMethod")))
-_c101._set_display("k101jump", np.where(_tj % 7 < 3, 0.0, 360.0).astype(float))
-check("切换显示数据后跳变曲线仍关抗锯齿",
-      _c101._curves["k101jump"].curve.opts.get("antialias") is False,
-      str(_c101._curves["k101jump"].curve.opts.get("antialias")))
-# 缩放收尾不能把折返曲线的策略改回自动（_end_busy 会恢复各曲线自己的方法）
-_c101._set_curves_downsample(True)
-check("缩放收尾后折返曲线仍不自动降采样",
-      _it101.opts.get("autoDownsample") is False,
-      str(_it101.opts.get("autoDownsample")))
-# 降采样开关按"当前窗口里的点数"判（不是全量点数）：没到阈值就画全量——
-# 实测 8.9 万点关闭 21.5ms 反而快过 peak 29ms，而且没有竖棒毛边、台阶不丢；
-# 到了阈值才按形状选 mean/peak。放大到局部后点数掉下来要能自动关掉。
-_cds = cvc.PlotCanvas()
-_cds.resize(700, 460)
-_cds.show()
+check("平滑曲线也挂上按列绘制（不再被逼回 peak）",
+      "k101m" in _c101._fast_keys
+      and getattr(_c101._curves["k101m"].curve, "_fast_paint", False),
+      str(_c101._fast_keys))
+check("跳变曲线挂上按列绘制",
+      "k101jump" in _c101._fast_keys
+      and getattr(_c101._curves["k101jump"].curve, "_fast_paint", False),
+      str(_c101._fast_keys))
+check("所有曲线都不再自动降采样",
+      all(it.opts.get("autoDownsample") is False
+          for it in _c101._curves.values()),
+      str({k: it.opts.get("autoDownsample")
+           for k, it in _c101._curves.items()}))
+check("单调标记传给 paint（决定 searchsorted 还是 argsort）",
+      getattr(_c101._curves["k101m"].curve, "_fast_xsorted", None) is True
+      and getattr(_it101.curve, "_fast_xsorted", None) is False, "")
+
+# 按列聚合：不能丢点、列号不能越界、首末点要能判趋势
+_xc = np.arange(20000, dtype=float)
+_yc = np.linspace(0.0, 500.0, 20000)
+_cols, _clo, _chi, _cf, _cl, _cst, _cct, _cord = cvc._col_minmax(
+    _xc, _yc, 0.0, 19999.0, 1300, True)
+check("按列聚合（单调横轴）不丢点", int(_cct.sum()) == 20000,
+      str(int(_cct.sum())))
+check("列号落在窗口列数以内",
+      0 <= int(_cols.min()) and int(_cols.max()) < 1300,
+      f"{int(_cols.min())}..{int(_cols.max())}")
+check("上升斜线：每列首末点单调不减（peak 的锯齿正是不满足这条）",
+      bool(np.all(np.diff(_cf) >= 0) and np.all(np.diff(_cl) >= 0)),
+      f"first 逆序 {int(np.sum(np.diff(_cf) < 0))} 处")
+check("列内极值包住首末点",
+      bool(np.all(_clo <= _cf) and bool(np.all(_chi >= _cl))), "")
+# 横轴不单调（经纬度、空速这类折返）走按列排序：点数一个都不能少，
+# 列内也要按 x 排——否则"首点/末点"判反，趋势段会把上升列画成下降列。
+_cols2, _lo2, _hi2, _f2, _l2, _s2, _ct2, _yord2 = cvc._col_minmax(
+    _xc, _yc[::-1].copy(), 0.0, 19999.0, 1300, False)
+check("非单调横轴聚合同样不丢点", int(_ct2.sum()) == 20000,
+      str(int(_ct2.sum())))
+check("下降斜线：每列首末点单调不增",
+      bool(np.all(np.diff(_f2) <= 0) and bool(np.all(np.diff(_l2) <= 0))), "")
+
+# 单点尖峰必须被列内极值保住（mean 会按点数摊薄，一根竖线就没了）
+_yk = _yc.copy()
+_yk[10000] = 900.0
+_, _klo, _khi, _kf, _kl, _kst, _kct, _ko = cvc._col_minmax(
+    _xc, _yk, 0.0, 19999.0, 1300, True)
+_si = int(np.argmax(_khi))
+check("单点尖峰被列内极值保住（mean 会抹平）",
+      float(_khi[_si]) >= 899.0, str(float(_khi[_si])))
+# 尖峰落在列中间时，趋势段（首→末）盖不住它，必须靠极值竖线补回来。
+# 判据就是 extent - |末-首| 够不够大：这里 900 - 0 = 900。
+_zc, _zlo, _zhi, _zf, _zl, _zs, _zt, _zo = cvc._col_minmax(
+    np.array([0.0, 0.5, 1.0]), np.array([0.0, 900.0, 0.0]), 0.0, 1.0, 1, True)
+check("列内尖峰的极值余量远大于首末差（据此补竖线）",
+      float((_zhi[0] - _zlo[0]) - abs(_zl[0] - _zf[0])) > 800.0,
+      str(float((_zhi[0] - _zlo[0]) - abs(_zl[0] - _zf[0]))))
+
+# 抗锯齿按本次路径长度判：短路径开、长路径关、全局关掉就不开
+check("抗锯齿：短路径开、长路径关",
+      cvc._want_aa(True, 1000.0) and not cvc._want_aa(True, 1e6), "")
+check("抗锯齿：全局关掉就不开",
+      not cvc._want_aa(False, 10.0), "")
+check("抗锯齿阈值落在实测拐点附近（1e4~1e5 像素）",
+      1e4 <= cvc._AA_SEG_PX_LIMIT <= 1e5, str(cvc._AA_SEG_PX_LIMIT))
+
+# 断点曲线不挂按列绘制：按列聚合会把断点两侧接成一笔假线
+_brk = np.arange(300, 20000, 900)
+_c101.set_curve("k101brk", _xc, np.sin(_xc / 300.0) * 100.0, "#8888ff", "Brk",
+                breaks=_brk)
+app.processEvents()
+check("带断点的曲线不挂按列绘制",
+      "k101brk" not in _c101._fast_keys
+      and not getattr(_c101._curves["k101brk"].curve, "_fast_paint", False),
+      str(_c101._fast_keys))
+
+# 对数纵轴：pyqtgraph 在进 paint 之前就把数据映射成 log10、viewRange 也是
+# log 坐标，所以按列绘制不用特判。这里锁住这个前提。
+_plog = cv.PlotCanvas()
+_plog.resize(600, 400)
+_plog.show()
 try:
-    _nbig = cvc._DS_MIN_POINTS + 1
-    _xb = np.arange(_nbig, dtype=float)
-    _cds.set_curve("big", _xb, np.sin(_xb / 500.0), "#888800", "Big")
+    _xlog = np.linspace(0.0, 10.0, 4000)
+    _plog.set_curve("k", _xlog, 10 ** (_xlog * 0.5), "#3060c0", "Log")
+    _plog._plot.setLogMode(False, True)
     app.processEvents()
-    _cds._plot.vb.setXRange(0, float(_nbig), padding=0)
-    app.processEvents()
-    _cds._rejudge_window_ds()
-    _cds._set_curves_downsample(True)
-    check("窗口点数达阈值才开自动降采样（平滑形状用 mean）",
-          _cds._ds_win_pts.get("big") == _nbig
-          and _cds._ds_method("big") == "mean"
-          and _cds._curves["big"].opts.get("autoDownsample") is True,
-          f"win={_cds._ds_win_pts.get('big')} "
-          f"ds={_cds._curves['big'].opts.get('autoDownsample')}")
-    # 放大到 1/10：窗口点数掉到阈值以下，降采样应当关掉
-    _cds._plot.vb.setXRange(0, _nbig / 10.0, padding=0)
-    app.processEvents()
-    _cds._rejudge_window_ds()
-    _cds._set_curves_downsample(True)
-    check("放大到局部后窗口点数不足，降采样自动关掉（画全量）",
-          _cds._ds_win_pts.get("big") < cvc._DS_MIN_POINTS
-          and _cds._ds_method("big") is None
-          and _cds._curves["big"].opts.get("autoDownsample") is False,
-          f"win={_cds._ds_win_pts.get('big')} "
-          f"ds={_cds._curves['big'].opts.get('autoDownsample')}")
-    # 缩回全览：又该开回来，不能一直停在关闭
-    _cds._plot.vb.setXRange(0, float(_nbig), padding=0)
-    app.processEvents()
-    _cds._rejudge_window_ds()
-    _cds._set_curves_downsample(True)
-    check("缩回全览后降采样重新开启",
-          _cds._curves["big"].opts.get("autoDownsample") is True,
-          f"win={_cds._ds_win_pts.get('big')}")
-    # 阈值以上，跳变形状不能落到 mean（mean 会把 0↔360 抹成中线）。
-    # 现在这类曲线会切到"按列自绘"、不再降采样；没切自绘的仍走 peak。
-    _yb = np.where(np.arange(_nbig) % 7 < 3, 0.0, 360.0)
-    _cds.set_curve("jump", _xb, _yb, "#33aa66", "Jump")
-    app.processEvents()
-    _cds._plot.vb.setXRange(0, float(_nbig), padding=0)
-    app.processEvents()
-    _cds._rejudge_window_ds()
-    _cds._set_curves_downsample(True)
-    _jump_fast = "jump" in _cds._fast_keys
-    check("阈值以上跳变曲线不用 mean（自绘或 peak）",
-          _cds._ds_kind("jump") == "peak"
-          and _cds._curves["jump"].opts.get("autoDownsample") is (not _jump_fast),
-          f"fast={_jump_fast} ds={_cds._curves['jump'].opts.get('autoDownsample')} "
-          f"m={_cds._curves['jump'].opts.get('downsampleMethod')}")
-    check("跳变曲线切到按列自绘并换上 paint",
-          _jump_fast
-          and getattr(_cds._curves["jump"].curve, "_fast_paint", False)
-          and _cds._curves["jump"].opts.get("autoDownsample") is False
-          and _cds._ds_method("jump") is None,
-          f"fast={_jump_fast}")
-    # 平滑曲线绝不能切自绘：按列画会把线变成一排梳齿
-    check("平滑曲线不切按列自绘",
-          "big" not in _cds._fast_keys
-          and not getattr(_cds._curves["big"].curve, "_fast_paint", False)
-          and _cds._fast_ratio("big") < cvc._FAST_FULL_RATIO,
-          f"ratio={_cds._fast_ratio('big'):.2f}")
-    # 满幅列判据要能分开"跳变"和"连续大振幅"：正弦每列也跨大半个量程，
-    # 但列内是均匀铺开的，不能算满幅。
-    _xsine = np.arange(20000, dtype=float)
-    _cds.set_curve("sine", _xsine, np.sin(_xsine / 50.0) * 100.0, "#ffaa00", "Sine")
-    app.processEvents()
-    _cds._plot.vb.setXRange(0, 19999, padding=0)
-    app.processEvents()
-    _cds._rejudge_window_ds()
-    check("正弦不算满幅列（列内中段有点）",
-          _cds._fast_ratio("sine") < cvc._FAST_FULL_RATIO
-          and "sine" not in _cds._fast_keys,
-          f"ratio={_cds._fast_ratio('sine'):.2f}")
-    # 放大到局部：满幅列占比掉下来，自动切回折线（放大后每列点少，折线更准）
-    _cds._plot.vb.setXRange(0, 300, padding=0)
-    app.processEvents()
-    _cds._rejudge_window_ds()
-    _cds._set_curves_downsample(True)
-    check("放大到局部后跳变曲线切回折线",
-          "jump" not in _cds._fast_keys
-          and not getattr(_cds._curves["jump"].curve, "_fast_paint", False),
-          f"ratio={_cds._fast_ratio('jump'):.2f}")
-    # 有断点的曲线不切自绘：按列聚合会把断点两侧连成假线
-    _brk = np.arange(100, _nbig, 500)
-    _cds.set_curve("brk", _xb, _yb, "#8888ff", "Brk", breaks=_brk)
-    app.processEvents()
-    _cds._plot.vb.setXRange(0, float(_nbig), padding=0)
-    app.processEvents()
-    _cds._rejudge_window_ds()
-    check("带断点的跳变曲线不切按列自绘",
-          "brk" not in _cds._fast_keys
-          and _cds._fast_ratio("brk") == 0.0,
-          f"ratio={_cds._fast_ratio('brk'):.2f}")
-    # 折返横轴即使点数超阈值也不能自动降采样（会被抽空），见 _apply_clip_policy
-    _xback = np.abs((np.arange(_nbig) % 2000) - 1000).astype(float)
-    _cds.set_curve("back", _xback, _yb, "#cc3333", "Back")
-    app.processEvents()
-    _cds._plot.vb.setXRange(0, 1000, padding=0)
-    app.processEvents()
-    _cds._rejudge_window_ds()
-    _cds._set_curves_downsample(True)
-    check("折返横轴超阈值也不开自动降采样",
-          _cds._ds_win_pts.get("back", 0) >= cvc._DS_MIN_POINTS
-          and _cds._curves["back"].opts.get("autoDownsample") is False,
-          f"win={_cds._ds_win_pts.get('back')} "
-          f"ds={_cds._curves['back'].opts.get('autoDownsample')}")
-    # 用户报的场景：一条 8 万点的平滑曲线，全量里散着十几处毛刺。setData
-    # 按全量判定会把整条钉成 peak，而 peak 每列固定输出 (max, min)——连完美
-    # 斜线都被画成 1,0,2,1,3,2 的等距锯齿，放大到干净的一段照样锯齿。
-    # 方法必须跟着窗口重判，翻回 mean。
-    _nsp = 80000
-    _xsp = np.arange(_nsp, dtype=float)
-    _ysp = np.linspace(0.0, 500.0, _nsp)
-    _ysp[np.arange(2000, _nsp, 5000)] += 25.0
-    _cds.set_curve("smoothspike", _xsp, _ysp, "#22aa88", "Spike")
-    app.processEvents()
-    _cds._plot.vb.setXRange(0, float(_nsp), padding=0)
-    app.processEvents()
-    _cds._rejudge_window_ds()
-    _cds._set_curves_downsample(True)
-    check("平滑曲线带少量毛刺仍走 mean（不再被毛刺钉成 peak）",
-          _cds._ds_method("smoothspike") == "mean",
-          str(_cds._ds_method("smoothspike")))
-    check("同一条曲线降采样确实开着（不是靠关降采样蒙混）",
-          _cds._curves["smoothspike"].opts.get("autoDownsample") is True
-          and _cds._ds_win_pts.get("smoothspike", 0) >= cvc._DS_MIN_POINTS,
-          f"win={_cds._ds_win_pts.get('smoothspike')} "
-          f"ds={_cds._curves['smoothspike'].opts.get('autoDownsample')}")
-    # 判据本身：陡坡列内一路向上，不能被当成"台阶"（peak 会把斜线画成锯齿）
-    check("_is_noise_only：陡坡判真（peak 会把斜线画成锯齿）",
-          cvc._is_noise_only(np.linspace(0.0, 500.0, 50000), 1300), "")
-    check("_is_noise_only：孤立零值坏点不否决 mean",
-          cvc._is_noise_only(
-              np.linspace(0.0, 500.0, 50000)
-              * np.where(np.arange(50000) == 25000, 0.0, 1.0), 1300), "")
-    check("_is_noise_only：0↔360 逐点翻转仍判假（必须 peak）",
-          not cvc._is_noise_only((np.arange(50000) % 2) * 360.0, 1300), "")
+    _xd, _yd = _plog._curves["k"].curve.getData()
+    _yr = _plog._plot.vb.viewRange()[1]
+    check("对数模式下曲线数据已是 log10（绘制按仿射映射即可）",
+          abs(float(_yd[0])) < 1e-6 and abs(float(_yd[-1]) - 5.0) < 0.05,
+          f"{float(_yd[0]):.3f}..{float(_yd[-1]):.3f}")
+    check("对数模式下视野范围也是 log 坐标",
+          float(_yr[1]) < 10.0, f"{_yr[0]:.2f}..{_yr[1]:.2f}")
+    check("对数模式的曲线同样挂按列绘制",
+          "k" in _plog._fast_keys, str(_plog._fast_keys))
 finally:
-    _cds.deleteLater()
+    _plog.deleteLater()
 
-# 窗口重判：一条曲线前半满幅跳变、后半平滑，按窗口分别开/关抗锯齿。
-# 这是真实航向角数据的形态（前 5 万点跳变、后 4 万点平滑）。
-_half_t = np.arange(6000, dtype=float)
-_half_y = np.where(_half_t < 3000,
-                   np.where(_half_t.astype(int) % 7 < 3, 0.0, 360.0),
-                   np.sin(_half_t / 30.0) * 5.0 + 180.0)
-check("_is_jumpy 前半跳变段判 True", cvc._is_jumpy(_half_y[:3000], 0))
-check("_is_jumpy 后半平滑段判 False",
-      not cvc._is_jumpy(_half_y[3000:], 0))
-_c101.set_curve("k101half", _half_t, _half_y, "#aa33cc", "Half")
+# 满幅列占比（诊断用）：跳变接近 1，连续正弦接近 0
+_c101._plot.vb.setXRange(0, 4999, padding=0)
 app.processEvents()
-check("混合曲线全量标记进候选集合", "k101half" in _c101._jumpy_keys,
-      str(_c101._jumpy_keys))
-_c101._plot.vb.setXRange(0, 3000, padding=0)
+check("满幅列占比：跳变曲线高",
+      _c101._fast_ratio("k101jump") > 0.5,
+      f"{_c101._fast_ratio('k101jump'):.2f}")
+_c101.set_curve("k101sine", np.arange(12000, dtype=float),
+                np.sin(np.arange(12000) / 40.0) * 100.0, "#ffaa00", "Sine")
+_c101._plot.vb.setXRange(0, 11999, padding=0)
 app.processEvents()
-_c101._rejudge_window_aa()
-_c101._set_curves_antialias(True)
-check("窗口落在跳变段时关抗锯齿",
-      _c101._curves["k101half"].opts.get("antialias") is False,
-      str(_c101._curves["k101half"].opts.get("antialias")))
-_c101._plot.vb.setXRange(3001, 6000, padding=0)
-app.processEvents()
-_c101._rejudge_window_aa()
-_c101._set_curves_antialias(True)
-check("窗口落在平滑段时恢复抗锯齿",
-      _c101._curves["k101half"].opts.get("antialias")
-      == cv.pg.getConfigOption("antialias"),
-      str(_c101._curves["k101half"].opts.get("antialias")))
-check("平滑段恢复不影响另一条纯跳变曲线",
-      _c101._curves["k101jump"].opts.get("antialias") is False,
-      str(_c101._curves["k101jump"].opts.get("antialias")))
-
-# 判据升级：从"跳变占比"改成"锯齿路径长度"。点数一样时两段开销能差 100 倍，
-# 只看点数或占比会把"放大后只剩几次跳变"也判成卡顿，线条白白发硬。
-_dense = np.array([0.0, 360.0] * 500)
-_sparse = np.full(500, 180.0)
-_sparse[100] = 0.0
-_sparse[300] = 360.0
-check("密集跳变的路径像素远大于稀疏跳变（同点数）",
-      cvc._aa_path_px(_dense, 400.0) > 20 * cvc._aa_path_px(_sparse, 400.0),
-      "%.0f vs %.0f" % (cvc._aa_path_px(_dense, 400.0),
-                        cvc._aa_path_px(_sparse, 400.0)))
-check("平滑数据的路径像素接近 0",
-      cvc._aa_path_px(np.full(500, 7.0), 400.0) == 0.0, "")
-
-# 判据再升级：只累加"满幅跨越段"。细密小抖动的总行程能很长，但每段不足
-# 2% 量程，AA 很便宜；按总行程判会把这类平滑曲线误关 AA。
-_jj_noise = np.cumsum(np.random.RandomState(3).normal(0, 0.3, 4000))
-_jj_noise = _jj_noise - _jj_noise.min()
-_jj_sparse = np.full(4000, 180.0)
-_jj_marks = np.arange(40, 4000, 40)
-_jj_sparse[_jj_marks] = np.where((_jj_marks // 40) % 2 == 0, 0.0, 360.0)
-check("细密小抖动不计入满幅跨越（AA 不会被误关）",
-      cvc._aa_jump_px(_jj_noise, 400.0) == 0.0,
-      "%.0f" % cvc._aa_jump_px(_jj_noise, 400.0))
-check("偶尔翻转计入满幅跨越（占比低但路径长）",
-      cvc._aa_jump_px(_jj_sparse, 400.0) > cvc._AA_PATH_PX_LIMIT,
-      "%.0f" % cvc._aa_jump_px(_jj_sparse, 400.0))
-check("同一份细密抖动按总行程算会长得多（两判据分工）",
-      cvc._aa_path_px(_jj_noise, 400.0)
-      > 10.0 * cvc._aa_jump_px(_jj_noise, 400.0),
-      "%.0f vs %.0f" % (cvc._aa_path_px(_jj_noise, 400.0),
-                        cvc._aa_jump_px(_jj_noise, 400.0)))
-
-# 前段密集跳变（进候选集合）+ 后段稀疏跳变：放大到后段应开抗锯齿——
-# 这正是"子图点数不多时即使是跳变曲线也该平滑"的场景。
-_t101b = np.arange(6000, dtype=float)
-_y101b = np.where(_t101b < 3000,
-                  np.where(_t101b.astype(int) % 7 < 3, 0.0, 360.0), 180.0)
-_y101b[3300] = 0.0
-_y101b[3600] = 360.0
-_y101b[3900] = 0.0
-_c101.set_curve("k101sparse", _t101b, _y101b, "#33aa88", "Sparse")
-app.processEvents()
-check("含密集段的曲线仍进候选集合", "k101sparse" in _c101._jumpy_keys,
-      str(_c101._jumpy_keys))
-_c101._plot.vb.setXRange(3100, 4200, padding=0)
-app.processEvents()
-_c101._rejudge_window_aa()
-_c101._set_curves_antialias(True)
-check("窗口内只有几次跳变时开抗锯齿（点数少不再一刀切关掉）",
-      not _c101._no_aa.get("k101sparse", True),
-      str(_c101._no_aa.get("k101sparse")))
-_c101._plot.vb.setXRange(0, 2000, padding=0)
-app.processEvents()
-_c101._rejudge_window_aa()
-_c101._set_curves_antialias(True)
-check("回到密集跳变段仍关抗锯齿",
-      _c101._curves["k101sparse"].opts.get("antialias") is False,
-      str(_c101._curves["k101sparse"].opts.get("antialias")))
-
-# 回归：占比低（1% 的点跨越）但满幅竖线成百上千的曲线，旧判据不认它是
-# 跳变曲线（不进候选集合），AA 一直开着，实测 35 秒/帧；peak 降采样也救不了。
-_t101_mid = np.arange(12000, dtype=float)
-_y101_mid = np.full(12000, 180.0)
-_m101 = np.arange(100, 12000, 100)
-_y101_mid[_m101] = np.where((_m101 // 100) % 2 == 0, 0.0, 360.0)
-_c101.set_curve("k101mid", _t101_mid, _y101_mid, "#8844cc", "Mid")
-app.processEvents()
-check("中密度跨越不被占比判据认作跳变曲线",
-      "k101mid" not in _c101._jumpy_keys, str(_c101._jumpy_keys))
-check("非候选曲线也按跨越路径长关掉抗锯齿",
-      _c101._no_aa.get("k101mid") is True,
-      str(_c101._no_aa.get("k101mid")))
-_c101._plot.vb.setXRange(0, 300, padding=0)
-app.processEvents()
-_c101._rejudge_window_aa()
-_c101._set_curves_antialias(True)
-check("放大到只剩两次跨越时放开抗锯齿",
-      _c101._no_aa.get("k101mid") is False,
-      str(_c101._no_aa.get("k101mid")))
-_c101._plot.vb.setXRange(0, 6000, padding=0)
-app.processEvents()
+check("满幅列占比：连续正弦低（列内有中段点）",
+      _c101._fast_ratio("k101sine") < 0.3,
+      f"{_c101._fast_ratio('k101sine'):.2f}")
 _c101.deleteLater()
 
 print("\n102. 纵轴自动跟随开关 / 「更改曲线」统一设置面与 3D 标记")

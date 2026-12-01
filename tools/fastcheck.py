@@ -66,18 +66,18 @@ def run(kind, w, h, out):
     ms_new, img_new = render(c, w, h)
     img_new.save(f"{out}/{kind}_{w}_new.png")
 
-    # 还原成改造前的行为：移出集合、恢复原 paint、按原策略降采样
+    # 基线：卸掉按列绘制，回到 pyqtgraph 原实现、不降采样，看真实的折线
     c._fast_keys.discard("k")
     cvc._patch_fast_paint(it.curve, False)
-    it.setDownsampling(auto=c._ds_auto("k"), method=c._ds_kind("k"))
+    it.setDownsampling(auto=False)
     app.processEvents()
-    ms_old, img_old = render(c, w, h)
+    ms_old, img_old = render(c, w, h, reps=1)
     img_old.save(f"{out}/{kind}_{w}_old.png")
 
     a = np.frombuffer(img_old.constBits(), dtype=np.uint8).reshape(h, w, 4)
     b = np.frombuffer(img_new.constBits(), dtype=np.uint8).reshape(h, w, 4)
     diff = np.abs(a.astype(np.int16) - b.astype(np.int16)).max(axis=2)
-    print(f"{kind:<7}{w}x{h}  自绘={auto_on} 满幅列 {ratio:.2f}  {ms_new:6.1f}ms vs 改造前 "
+    print(f"{kind:<7}{w}x{h}  自绘={auto_on} 满幅列 {ratio:.2f}  {ms_new:6.1f}ms vs 原实现 "
           f"{ms_old:6.1f}ms  倍数 {ms_old / max(ms_new, 1e-6):4.1f}x  "
           f"差异像素 {100.0 * (diff > 8).mean():.2f}%", flush=True)
 

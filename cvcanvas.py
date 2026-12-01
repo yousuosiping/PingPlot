@@ -93,110 +93,97 @@ def _install_paint_probes() -> None:
 _DEFAULT_FONT = "Arial"
 _CJK_FALLBACK = "SimSun"
 
-# pyqtgraph 默认每像素画 5 个采样（peak 模式再 ×2 → 每像素 10 点）。
-# 航向角这类在 0/360 间反复跳变的曲线，降采样后仍有近万点、每段都在满幅
-# 来回横跳，QPainter 逐段画线的开销随点数线性放大，滚动/缩放就发卡。
-# 压到每像素 2 个采样（peak 后 4 点）：0/360 的极值仍被 peak 保住，锯齿
-# 形状不变，但绘制点数砍掉一半以上。见 set_curve 建 item 处。
-_DOWNSAMPLE_FACTOR = 2.0
+# -- 渲染：一套按列绘制 ----------------------------------------------------
+# 所有曲线都走 _fast_curve_paint（挂在 PlotCurveItem.paint 上），不再切换
+# pyqtgraph 的 peak / mean / subsample 三态：那三种都在"减点"，而减点必然
+# 有损——peak 每列固定输出 (max, min)，连完美斜线都画成 1,0,2,1,3,2 的等距
+# 锯齿（幅度 = 一列的数据跨度，陡坡上就是好几像素）。
+#
+# 按列聚合本身并不贵：横轴单调时用 searchsorted 切列，8.9 万点 0.17ms、
+# 100 万点 0.5ms（argsort 要 27.8ms，所以单调判定很值钱）。
+#
+# 每列输出：
+#   1. 趋势段：列左边界"首点" → 右边界"末点"，方向随首末大小（上升列由低
+#      到高、下降列由高到低），相邻列因此不会来回折返；
+#   2. 极值竖线：列内若还有超出首末范围的余量（尖峰、坏点、列内折返），
+#      补一根 [min, max] 竖线把它保住；
+#   3. 满幅列（列内极差 > 量程一半，且列内中段几乎无点）改 fillRect：0↔360
+#      这类跳变，竖条拼起来就是实心色块。
+#
+# 线段一律 drawLines，不用 drawPolyline：同样几何、2600 段跨 10px，实测
+# drawPolyline 263ms、drawLines 6.9ms——stoker 在密集折返上会爆。
+_FULL_COL_RATIO = 0.5      # 列内极差超过纵轴量程这个比例，才算"满幅列"
+_FULL_MID_FRAC = 0.30      # 满幅列还要求列内中段点数占比低于它（排正弦/斜坡）
+# 列内除首末点之外还有这么多设备像素的余量，才补一根极值竖线：平滑斜线的
+# 余量接近 0（补了只是把线加粗），尖峰/噪声的余量很大（必须保住）。
+_EXTRA_EXTENT_PX = 1.5
+# 抗锯齿按"本次实际要画多少像素"决定，不按点数。实测 drawLines 1300 段：
+# 总长 2.6 万像素时 AA 开 2.0ms、关 0.5ms；5.2 万像素时开 21.9ms、关 0.7ms
+# ——跨过某个密度之后 AA 的光栅化成本陡增，而那时线段已经密到看不出边缘
+# 柔化。超过这个长度就关掉。
+_AA_SEG_PX_LIMIT = 30_000.0
 
-# 对"高频二值跳变"曲线（航向角 0↔360、开关量这类）用更激进的因子。
-# peak 降采样每个 bucket 取 min/max：跳变数据每个 bucket 内几乎必然同时
-# 有 0 和 360，所以因子再小也丢不了极值，色块外观完全不变，但绘制点数
-# 能再砍一个数量级（实测 factor 2.0→0.25：2348→280 点、17→7.6ms）。
-# 平滑曲线不能用这个值（会漏尖峰），故按"大跳变占比"自适应，见
-# _jumpy_factor()。缩放中走 subsample 快速路径，不受此影响。
-_JUMPY_DOWNSAMPLE_FACTOR = 0.25
-_JUMPY_BIG_STEP_RATIO = 0.02   # |Δy| > 10% 量程 的样本占比阈值
-_JUMPY_MIN_POINTS = 2000       # 点数少于此值不 bother 检测
 
-# 平滑曲线改用 mean 降采样的门槛：mean 每列取均值，列内真有来回折返（方波、
-# 0↔360 翻转）会被抹成中线，所以只有"列内不来回折返"时才敢用。
-#
-# 判据是"列内大幅折返的次数"，不是"大跳点的占比"——后者太严：一条 2.7 万点
-# 的平滑曲线里散着十几个毛刺（占比 0.07%）就被否决，整段走 peak，而 peak
-# 每列固定输出 (max, min)，平滑斜线也被画成锯齿。见 _is_noise_only。
-_DS_SMOOTH_STEP = 0.02      # 列内折返的绝对门槛：不足量程 2% 的微抖动不算
-_DS_FOLD_RATIO = 0.5        # 折返幅度门槛：要跨过列内极差的一半才算
-_DS_FOLD_PER_COL = 0.5      # 平均每列折返次数超过它，才算"密集折返"
+def _want_aa(enabled: object, path_px: float) -> bool:
+    """这一笔要不要开抗锯齿：用户/全局关掉就不开；路径太长也关。
 
-# 到底要不要降采样，按"当前可见窗口里的点数"判断（不是全量点数）。
-#
-# 注意：判据必须在本应用的真实画布上量——本应用曲线线宽约 2.1px，粗笔描边
-# 的代价随段数走，同样的点在裸 pyqtgraph（线宽 1）上快一个数量级，结论会
-# 反过来。以下为 `PlotCanvas` 1400×800、抗锯齿关、单曲线、5 次取中位：
-#
-#   类型/点数      画全量      peak       mean
-#   平滑 1 万      9.2ms       9.1ms      9.1ms
-#   平滑 2 万      17.1ms      7.9ms      7.9ms
-#   平滑 8.9 万    47.6ms      12.8ms     9.1ms
-#   阶跃 8.9 万    59.7ms      32.1ms     20.5ms
-#   跳变 8.9 万    119.7ms     77.5ms     65.3ms
-#
-# 交叉点在 1~2 万：到这个规模才有必要压点；以下画全量只要几毫秒，而降采样
-# 本身有损（peak 出竖棒、mean 抹台阶），不如老老实实画。跳变曲线例外——
-# 它全量画只是更慢、视觉上同样是色块，所以永远采降采样（见 _ds_method）。
-#
-# 一并记下两个反直觉的实测：抗锯齿对这类满幅跳变曲线是灾难级（关 119.7ms
-# vs 开 8.0s/帧），所以 _no_aa 那套判据不能省；而"线宽"比"点数"更能决定
-# 单帧开销——同样的 8.9 万点，线宽 1 只要 21ms、线宽 2.1 要 120ms。
-_DS_MIN_POINTS = 10_000
-
-# 窗口重判抗锯齿的判据：窗口内曲线的"锯齿总长度"（按像素算）。
-# 抗锯齿光栅化的开销正比于路径长度，不是点数——实测同一份航向角数据：
-#   起点 0    +1500 点（平稳段）→ 6ms
-#   起点 10000 +1500 点（密集跳变）→ 1030ms
-# 点数完全一样。所以用 sum|Δy|/量程 × 绘图区高度 估路径像素长度，
-# 低于此值就开抗锯齿（放大到只剩几次跳变时线不会再发硬）。
-_AA_PATH_PX_LIMIT = 6000.0
-# 判"满幅跨越"的单步门槛：一步跨过量程的 20% 才算跳变段。细密小抖动
-# （噪声、高频毛刺）每步只占量程零点几个百分点，不计入——它们总行程再长，
-# AA 也很便宜。见 _aa_jump_px。
-_AA_JUMP_STEP = 0.20
-
-# -- 满幅列按列自绘 -------------------------------------------------------
-# 满幅跳变曲线（航向角 0↔360、每点随机翻转）画成折线时，是"上→下→上→下"
-# 的连续路径，每段近乎 180° 折返：Qt 的 stroker 要算 join、处理自交，段数一
-# 多就爆炸。实测 1300 根满幅竖线（AA 关）：drawPath 2.7 秒、drawLines 85ms、
-# fillRect 4.5ms —— 换 join style、调 miter limit 都无效，只能换图元。
-#
-# 所以对这类曲线改走"按像素列取 min/max 再分别画"：满幅列 fillRect 一个竖条，
-# 其余列一条 min→max 的短线段。整条曲线仍然由 PlotCurveItem 画（只换 paint
-# 实现），图例、选中高亮、clipToView、导出全部照旧。
-#
-# 什么时候换：满幅列占比够高才值得。实测 8.9 万点、1400×800：
-#   每点随机翻转  满幅列 100%  → 自绘 13ms（原 52ms）
-#   前半密集翻转  满幅列  69%  → 自绘 17ms（原 78ms）
-#   每 300 点翻一次 满幅列 7%  → 自绘收益小，且竖条更碎，不换
-#   平滑噪声      满幅列   0%  → 自绘反而多一层梳齿，绝不能换
-_FAST_FULL_RATIO = 0.30
-# 点数太少时每列不到一个点，按列聚合没意义（折线本来就够快）
-_FAST_MIN_POINTS = 2000
-# 绘图区比这还窄就不判：一列要摊上百个点时，任何曲线都会被数成满幅
-_FAST_MIN_COLS = 200
-# 超过这个点数还想判一次"满幅列占比"，得先看抗锯齿判据放不放行：
-# 百万点做一次按列聚合要 40ms 上下，不能缩放一停就对每条曲线白扫一遍。
-_FAST_PROBE_MAX = 400_000
+    单独拎出来是为了能单测：实测 drawLines 1300 段、总长 2.6 万像素时
+    AA 开 2.0ms、关 0.5ms；5.2 万像素时开 21.9ms、关 0.7ms——过了某个密度
+    AA 的成本陡增，而那时线段已经密到看不出边缘柔化。
+    """
+    return bool(enabled) and path_px <= _AA_SEG_PX_LIMIT
 
 
 def _col_minmax(x: np.ndarray, y: np.ndarray, x0: float, x1: float,
-                w: int) -> tuple[np.ndarray, np.ndarray, np.ndarray,
-                                 np.ndarray, np.ndarray]:
-    """按像素列聚合：返回 (列号, 列内最小, 列内最大, 每列起点, 每列点数)。
+                w: int, sorted_x: bool = False) -> tuple[
+                    np.ndarray, np.ndarray, np.ndarray,
+                    np.ndarray, np.ndarray, np.ndarray, np.ndarray,
+                    np.ndarray]:
+    """按像素列聚合：(列号, 列内最小, 列内最大, 首点, 末点, 每列起点,
+    每列点数, 列序下的 y)。
 
+    "首点/末点"以 x 为准（列内最左 / 最右），绘制靠它判趋势：上升列从低到
+    高、下降列从高到低，相邻列才不会来回折返。
+
+    横轴单调时用 searchsorted 直接切列（8.9 万点 0.17ms、100 万点 0.5ms），
+    否则退回按列排序（50 万点 14ms）。单调标记由调用方给，见 _fast_xsorted。
     调用方保证 x/y 已过滤非有限值，且 w >= 1。
+
+    末位返回的 yord 是"按列排好序"的 y，``_col_mid_frac`` 必须用它——非
+    单调横轴下 starts 指的是重排后的数组，拿原始 y 会错位。
     """
+    if sorted_x:
+        # 只用内部边界切列，首列从 0 起、末列到 size 为止：拿两侧边界一起
+        # searchsorted 会漏掉"恰好等于视野右边界"的那个点（视图 autoRange
+        # 或 setXRange(0, n-1) 时就会这样），后面按列统计的形状就对不上。
+        edges = np.linspace(x0, x1, w + 1)[1:-1]
+        starts = np.r_[0, np.searchsorted(x, edges, side="left")]
+        counts = np.diff(np.r_[starts, x.size])
+        keep = counts > 0
+        cols = np.flatnonzero(keep)
+        starts = starts[keep]
+        counts = counts[keep]
+        return (cols,
+                np.minimum.reduceat(y, starts),
+                np.maximum.reduceat(y, starts),
+                y[starts],
+                y[starts + counts - 1],
+                starts, counts, y)
     px = ((x - x0) / (x1 - x0) * w).astype(np.int32)
     np.clip(px, 0, w - 1, out=px)
-    order = np.argsort(px, kind="stable")
-    cols = px[order]
+    # 先按列、列内再按 x 排：横轴折返时数组顺序不等于左右顺序，直接用原
+    # 顺序取首末点会把"趋势"判反（上升列画成下降列，相邻列就折返了）。
+    order = np.lexsort((x, px))
+    cols_all = px[order]
     ys = y[order]
-    starts = np.r_[0, np.flatnonzero(np.diff(cols)) + 1]
+    starts = np.r_[0, np.flatnonzero(np.diff(cols_all)) + 1]
     counts = np.diff(np.r_[starts, ys.size])
-    return (cols[starts],
+    return (cols_all[starts],
             np.minimum.reduceat(ys, starts),
             np.maximum.reduceat(ys, starts),
-            starts, counts)
+            ys[starts],
+            ys[starts + counts - 1],
+            starts, counts, ys)
 
 
 def _col_mid_frac(y: np.ndarray, starts: np.ndarray, counts: np.ndarray,
@@ -219,22 +206,41 @@ def _col_mid_frac(y: np.ndarray, starts: np.ndarray, counts: np.ndarray,
 def _fast_curve_paint(self, p, opt, widget) -> None:
     """PlotCurveItem.paint 的替代实现：按像素列画，绕开折返路径。
 
-    painter 这会儿带着"数据→设备"的变换，先取出来算像素坐标，再
+    每列出三样东西（见文件头"一套按列绘制"）：
+
+      1. 趋势段：列左边界"首点" → 右边界"末点"，方向随首末大小，相邻列
+         因此不折返；
+      2. 边界补段：相邻两列首末差超过半像素就补一根竖向短线（每个像素列
+         只有一个点时，趋势段是水平的一小截，不补就会看着像虚线）；
+      3. 极值竖线：列内还有超出首末范围的余量时补 [min, max]，保住尖峰；
+      4. 满幅列直接 fillRect，跳变曲线拼成实心色块。
+
+    painter 这会儿带着"数据→设备"的变换，先取出仿射系数算像素坐标，再
     ``resetTransform`` 按像素画——不重置的话坐标会被变换第二遍，整条曲线
     缩到屏幕外（原型阶段踩过）。
+
+    对数轴不用特殊处理：pyqtgraph 在进 paint 之前就把数据映射成 log10，
+    viewRange 同样是 log10 坐标，这里的仿射换算原样成立。
     """
-    # 填充、阶梯的曲线不接管：这些语义在按列聚合里没法保真，交回原实现，
-    # 最多是慢一点，不会画错。
+    # 填充、阶梯的曲线不接管：这些语义在按列聚合里没法保真，交回原实现
+    # （没有降采样了，原实现画出来就是对的，只是密集跳变时慢一点）。
     if (self.opts.get("fillLevel") is not None
             or self.opts.get("stepMode")):
+        return self._fast_orig(p, opt, widget)
+    pen = self.opts.get("pen")
+    if pen is None or pen.style() == Qt.NoPen:
+        return
+    if pen.style() != Qt.SolidLine:
+        # 虚线按列拆段会把 dash 相位逐段归零，看着变实线；交回原实现
         return self._fast_orig(p, opt, widget)
     x, y = self.getData()
     if x is None or y is None or len(x) < 2 or len(y) < 2:
         return
+    if not isinstance(x, np.ndarray):
+        x = np.asarray(x, dtype=float)
+    if not isinstance(y, np.ndarray):
+        y = np.asarray(y, dtype=float)
     # 带 NaN 断点的曲线也交回原实现：按列聚合会把断点两侧接成一笔假线。
-    # 不能靠 opts['skipFiniteCheck'] 判——降采样后 pyqtgraph 会把 connect
-    # 从 'all' 退成 'finite'、skipFiniteCheck 置 False（它自己也没把握），
-    # 照着它退回原实现，等于把跳变曲线又交回 0.5 秒的 drawPath。
     if self.opts.get("connect") != "all":
         if not (np.isfinite(x).all() and np.isfinite(y).all()):
             return self._fast_orig(p, opt, widget)
@@ -249,35 +255,54 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
     if not (np.isfinite(x0) and np.isfinite(x1) and x1 > x0 and y1 > y0):
         return
 
-    pen = self.opts.get("pen")
-    if pen is None or pen.style() == Qt.NoPen:
-        return
-
     tr = p.transform()
     m11, m12, m21, m22 = tr.m11(), tr.m12(), tr.m21(), tr.m22()
     dx, dy = tr.dx(), tr.dy()
+    if abs(m12) > 1e-9 or abs(m21) > 1e-9:
+        # 有旋转/斜切时"一列"在设备坐标里是斜的，矩形和竖线都不成立
+        return self._fast_orig(p, opt, widget)
     w = int(round(abs(m11) * (x1 - x0)))
     if w < 2:
-        return
+        # 绘图区窄到只有一列，按列聚合没有意义，交回原实现
+        return self._fast_orig(p, opt, widget)
 
-    keep = (x >= x0) & (x <= x1)
-    if not keep.all():
-        x, y = x[keep], y[keep]
-        if x.size < 2:
+    # 只看视野内：clipToView 打开时 getData 已经切过，没打开的（横轴折返）
+    # 在这儿补一刀。x 不单调就按掩码筛，单调才能二分。
+    xs, ys = x, y
+    sorted_x = bool(getattr(self, "_fast_xsorted", False))
+    if sorted_x:
+        i0 = int(np.searchsorted(xs, x0, side="left"))
+        i1 = int(np.searchsorted(xs, x1, side="right"))
+        if i1 - i0 < 2:
+            return
+        xs, ys = xs[i0:i1], ys[i0:i1]
+    else:
+        keep = (xs >= x0) & (xs <= x1)
+        if not keep.all():
+            xs, ys = xs[keep], ys[keep]
+        if xs.size < 2:
             return
 
-    cols, lo, hi, _starts, _counts = _col_minmax(np.asarray(x, dtype=float),
-                                                np.asarray(y, dtype=float),
-                                                x0, x1, w)
+    cols, lo, hi, first, last, starts, counts, yord = _col_minmax(
+        xs, ys, x0, x1, w, sorted_x)
     if cols.size == 0:
         return
-    xd = x0 + (cols + 0.5) * (x1 - x0) / w
-    sx = m11 * xd + m21 * lo + dx
-    sy1 = m12 * xd + m22 * lo + dy
-    sy2 = m12 * xd + m22 * hi + dy
-    sy_hi = np.minimum(sy1, sy2)
-    sy_lo = np.maximum(sy1, sy2)
-    full = (hi - lo) > 0.5 * (y1 - y0)
+
+    col_w = (x1 - x0) / w
+    sxl = m11 * (x0 + cols * col_w) + dx
+    sxr = sxl + m11 * col_w
+    sy_first = m22 * first + dy
+    sy_last = m22 * last + dy
+    sy_lo = m22 * lo + dy
+    sy_hi = m22 * hi + dy
+    top = np.minimum(sy_lo, sy_hi)
+    bottom = np.maximum(sy_lo, sy_hi)
+
+    full = (hi - lo) > _FULL_COL_RATIO * (y1 - y0)
+    if full.any():
+        # 只看极差会把正弦/斜坡也算成满幅（点数远多于列时，一列也跨大半
+        # 量程），再加"列内中段几乎没有点"才分得开。
+        full &= _col_mid_frac(yord, starts, counts, lo, hi) < _FULL_MID_FRAC
 
     # 笔宽是"逻辑像素"（QPen 的 widthF），而下面就换成设备坐标画了：2 倍超
     # 采样导出、高 DPI 屏上设备像素比不是 1，照抄 pen.widthF() 会把竖条画成
@@ -289,31 +314,86 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
     scale = abs(m11) * (x1 - x0) / vbw if vbw > 0 else 1.0
     scale = scale if np.isfinite(scale) and scale > 0 else 1.0
     width = max(1.0, float(pen.widthF()) * scale)
-    stroke = QPen(pen)
-    stroke.setWidthF(width)
     color = pen.color()
+
     p.save()
     p.resetTransform()
-    p.setRenderHint(QPainter.Antialiasing, False)
     # 与外层已有的裁剪取交集：导出到子区域、打印边距都可能已经设过 clip，
     # 直接 Replace 会画到目标区域之外。
     p.setClipRect(tr.mapRect(QRectF(x0, y0, x1 - x0, y1 - y0)),
                   Qt.IntersectClip)
-    half = width * 0.5
+
     fidx = np.flatnonzero(full)
     if fidx.size:
+        # 宽度取笔宽而不是列宽：列宽只有 1 设备像素，相邻满幅列之间会漏出
+        # 白缝（跳变曲线看着像一排梳齿）。按笔宽铺，前后列重叠一点，正好
+        # 复现原折线在过渡处的墨量。
+        p.setRenderHint(QPainter.Antialiasing, False)
         p.setPen(Qt.NoPen)
         p.setBrush(color)
+        half_w = width * 0.5
         for i in fidx:
-            p.fillRect(QRectF(float(sx[i] - half), float(sy_hi[i]),
-                              width, float(sy_lo[i] - sy_hi[i])), color)
+            cx = (float(sxl[i]) + float(sxr[i])) * 0.5
+            p.fillRect(QRectF(cx - half_w, float(top[i]), width,
+                              max(1.0, float(bottom[i] - top[i]))), color)
         p.setBrush(Qt.NoBrush)
+
     nidx = np.flatnonzero(~full)
     if nidx.size:
+        na = sxl[nidx]
+        nb = sxr[nidx]
+        nf = sy_first[nidx]
+        nl = sy_last[nidx]
+        ntop = top[nidx]
+        nbot = bottom[nidx]
+        segs = [QLineF(float(a), float(f), float(b), float(t))
+                for a, b, f, t in zip(na, nb, nf, nl)]
+        trend_px = np.abs(nl - nf)
+        extent_px = nbot - ntop
+        extra = extent_px - trend_px
+        eidx = np.flatnonzero(extra > _EXTRA_EXTENT_PX)
+        if eidx.size:
+            mid = (na[eidx] + nb[eidx]) * 0.5
+            segs += [QLineF(float(mid[k]), float(ntop[eidx][k]),
+                            float(mid[k]), float(nbot[eidx][k]))
+                     for k in range(eidx.size)]
+        # 列内只有一个点时趋势段是水平的一小截，相邻列之间会留空；首末差
+        # 超过半像素就补一根竖向短线把缝填上。
+        gap_px = 0.0
+        if nidx.size > 1:
+            adj = np.flatnonzero(np.diff(cols[nidx]) == 1)
+            if adj.size:
+                g = np.abs(nf[adj + 1] - nl[adj])
+                sel = adj[g > 0.5]
+                if sel.size:
+                    segs += [QLineF(float(nb[k]), float(nl[k]),
+                                    float(na[k + 1]), float(nf[k + 1]))
+                             for k in sel]
+                    gap_px = float(np.sum(np.abs(nf[sel + 1] - nl[sel])))
+        # 抗锯齿按实际路径长度决定：密集长段打开就是几十毫秒，短段很便宜。
+        path_px = (float(np.sum(np.abs(nb - na)) + np.sum(trend_px)
+                         + np.sum(extra[eidx]) + gap_px))
+        stroke = QPen(pen)
+        stroke.setWidthF(width)
         p.setPen(stroke)
-        p.drawLines([QLineF(float(sx[i]), float(sy_hi[i]),
-                            float(sx[i]), float(sy_lo[i])) for i in nidx])
+        p.setRenderHint(QPainter.Antialiasing,
+                        _want_aa(self.opts.get("antialias", True), path_px))
+        p.drawLines(segs)
+
     p.restore()
+
+
+def _patch_fast_paint(curve, on: bool) -> None:
+    """给单条曲线换上/换下按列绘制；原方法留着，随时能还回去。"""
+    if on:
+        if getattr(curve, "_fast_paint", False):
+            return
+        curve._fast_orig = curve.paint
+        curve.paint = _fast_curve_paint.__get__(curve, type(curve))
+        curve._fast_paint = True
+    elif getattr(curve, "_fast_paint", False):
+        curve.paint = curve._fast_orig
+        curve._fast_paint = False
 
 
 def _patch_fast_paint(curve, on: bool) -> None:
@@ -399,153 +479,6 @@ def _side_for_readout(x: float, w: float, left: float, right: float,
         return 1.0
     return want
 
-
-def _is_jumpy(y: np.ndarray, min_points: int = 0,
-              d: np.ndarray | None = None,
-              span: float | None = None) -> bool:
-    """曲线是否"高频大幅跳变"，纯函数便于单测。
-
-    用"大跳变占比"而非"符号翻转率"作判据：连续平滑摆动（横滚角）翻转率
-    也高，但没有大幅跳变，不能被误判。min_points 给全量判定用（点数太少
-    不 bother）；窗口重判传 0，因为放大后窗口点数天然就少。
-
-    d / span 可由调用方预先算好（必须基于同一份已滤掉非有限值的数组）：
-    窗口重判要连着 ``_is_noise_only`` 一起判，共用一次 diff 省掉一半开销。
-    """
-    try:
-        a = np.asarray(y, dtype=float)
-        if a.size < min_points:
-            return False
-        if d is None:
-            a = a[np.isfinite(a)]
-        if a.size < max(min_points, 2):
-            return False
-        if span is None:
-            span = float(np.nanmax(a) - np.nanmin(a))
-        if not np.isfinite(span) or span <= 0:
-            return False
-        if d is None:
-            d = np.abs(np.diff(a))
-        if d.size == 0:
-            return False
-        big = float(np.count_nonzero(d > 0.1 * span)) / d.size
-        return bool(big > _JUMPY_BIG_STEP_RATIO)
-    except (ValueError, TypeError, FloatingPointError):
-        return False
-
-
-def _is_noise_only(y: np.ndarray, ncols: int = 0,
-                   d: np.ndarray | None = None,
-                   span: float | None = None) -> bool:
-    """曲线（当前窗口内）能否安全地用 ``mean`` 降采样。
-
-    ``mean`` 每像素列取均值，唯一的伤害是"列内数据来回折返"——方波、0↔360
-    翻转会把高低两簇平均成一条中线。所以判据只看列内折返：
-
-        big = |Δy| > max(0.5 × 列内极差, 2% × 窗口量程)
-        平均每列折返次数 = Σbig / 像素列数
-
-    超过 ``_DS_FOLD_PER_COL`` 才算"密集折返"，必须 peak。实测取向：平滑线、
-    陡坡、随机游走、偶发毛刺、稀疏台阶都是 0 附近，走 mean 又平滑又不丢形；
-    方波、0↔360 逐点翻转是每列数次到数十次，必须 peak。
-
-    早先按"大跳点的占比 < 0.05%"判，太过：2.7 万点里十几个毛刺就否决
-    整段，而 peak 每列固定输出 (max, min)，连完美斜线都画成锯齿
-    （``1,0,2,1,3,2``）——用户放大到平滑段看到的就是这个。
-
-    代价：个别孤立坏点（单点掉到 0）会被 mean 抹掉——一列几十点，平均值
-    只降一个点的高度。拿这个换全线平滑是划算的；把坏点也当尖峰去 peak，
-    就是为了一根竖线让整条曲线永远带锯齿。
-
-    ncols 为当前像素列数；传 0 时按每列 256 点粗估（setData 时还没有窗口）。
-    d / span 可由调用方预先算好（须基于同一份已滤掉非有限值的数组），
-    窗口重判与 ``_is_jumpy`` 共用一次 diff。
-    """
-    try:
-        a = np.asarray(y, dtype=float)
-        if d is None:
-            # 调用方传了 d，就说明它已经滤过非有限值（窗口重判为了共用
-            # diff 会先滤一遍），这里再来一次白扫 50 万个点。
-            a = a[np.isfinite(a)]
-        if a.size < 4:
-            return True
-        if span is None:
-            span = float(np.nanmax(a) - np.nanmin(a))
-        if not np.isfinite(span) or span <= 0:
-            return True
-        if d is None:
-            d = np.abs(np.diff(a))
-        nstep = d.size
-        if nstep == 0:
-            return True
-        nc = int(ncols) if ncols > 0 else max(1, a.size // 256)
-        nc = max(1, min(nc, nstep))
-        edges = np.linspace(0, nstep, nc + 1).astype(int)
-        starts = edges[:-1]
-        lo = np.minimum.reduceat(a, starts)
-        hi = np.maximum.reduceat(a, starts)
-        thr = np.maximum(_DS_FOLD_RATIO * (hi - lo), _DS_SMOOTH_STEP * span)
-        big = d > np.repeat(thr, np.diff(edges))
-        cnt = np.add.reduceat(big.astype(np.int64), starts)
-        # 平均每列折返多少次。用均值不用中位数：个别列里翻上千次（一列里塞
-        # 满方波）也要算数，中位数会被大量安静列压成 0。
-        return float(np.mean(cnt)) <= _DS_FOLD_PER_COL
-    except (ValueError, TypeError, FloatingPointError):
-        return False
-
-
-def _aa_path_px(y: np.ndarray, height: float) -> float:
-    """窗口内曲线在屏幕上的"锯齿总长度"（像素），用于判抗锯齿划不划算。
-
-    等于 path 纵向总跨度的像素值：sum|Δy| / 量程 × 绘图区高度。不点数、
-    不看占比，因为抗锯齿开销跟路径长度走。数据越稀、跨幅越小，值越小。
-    """
-    try:
-        a = np.asarray(y, dtype=float)
-        a = a[np.isfinite(a)]
-        if a.size < 2:
-            return 0.0
-        span = float(np.nanmax(a) - np.nanmin(a))
-        if not np.isfinite(span) or span <= 0:
-            return 0.0
-        return float(np.sum(np.abs(np.diff(a)))) / span * max(200.0, float(height))
-    except (ValueError, TypeError, FloatingPointError):
-        return 0.0
-
-
-def _aa_jump_px(y: np.ndarray, height: float) -> float:
-    """满幅跨越段的总像素长度：抗锯齿真正贵在这些长段，不是细密小抖动。
-
-    跟 ``_aa_path_px`` 的区别是只累加单步超过量程 ``_AA_JUMP_STEP`` 的段。
-    细密小抖动（累积噪声，每步不到 2% 量程）总行程可能也很长，但每段只有
-    亚像素位移，AA 光栅化很便宜；而 0↔360 这种满幅竖线一旦成百上千根铺满
-    绘图区，AA 混合面积就是整块画布，实测能到 30 秒/帧。用"长段总长"做判据
-    才能把两者分开——按"跳变点占比"分类会漏掉"大部分平稳、偶尔翻转"的数据
-    （8.9 万点里约 1% 的点跨越，占比不够高，但照样 35 秒）。
-    """
-    try:
-        a = np.asarray(y, dtype=float)
-        a = a[np.isfinite(a)]
-        if a.size < 2:
-            return 0.0
-        span = float(np.nanmax(a) - np.nanmin(a))
-        if not np.isfinite(span) or span <= 0:
-            return 0.0
-        d = np.abs(np.diff(a))
-        big = d[d > _AA_JUMP_STEP * span]
-        return float(big.sum()) / span * max(200.0, float(height))
-    except (ValueError, TypeError, FloatingPointError):
-        return 0.0
-
-
-def _jumpy_factor(y: np.ndarray) -> float:
-    """按曲线是否"高频大幅跳变"选降采样因子。
-
-    返回的因子只影响 peak 每像素取几个点；peak 本身保极值，所以跳变
-    曲线的锯齿外观不变。
-    """
-    return (_JUMPY_DOWNSAMPLE_FACTOR if _is_jumpy(y, _JUMPY_MIN_POINTS)
-            else _DOWNSAMPLE_FACTOR)
 
 # ---- 游标显示效果（全局，绘图区顶部「游标」菜单可调；存进 settings.json）----
 # vline     : 是否画竖直游标线
@@ -1070,22 +1003,9 @@ class PlotCanvas(pg.PlotWidget):
         self._xrange: dict[str, tuple[float, float]] = {}
         self._drawn: dict[str, tuple] = {}   # key -> 上次喂进来的 (横轴, 颜色, 名, 组名)
         self._xsorted: dict[str, bool] = {}  # x 是否单调递增（决定能否用 searchsorted）
-        # 高频跳变曲线（航向角 0↔360）走 QPainter 的抗锯齿路径实测
-        # 500~700ms/帧，关掉后 3~7ms/帧。_jumpy_keys 是加载时按全量数据
-        # 标记的候选列；_no_aa 是"当前窗口下是否关锯齿"，缩放停下后对候选
-        # 列按窗口重判（可能一条曲线前半跳变、后半平滑，逐区段开/关）。
-        self._jumpy_keys: set[str] = set()
-        # 只有噪声型平滑的曲线才用 mean 降采样；其余（含跳变、方波）用 peak。
-        self._mean_ds: set[str] = set()
-        # key -> 当前可见窗口内的点数：降采样的开关按它判（见 _DS_MIN_POINTS）。
-        # 加载/换数据时先填全量点数，缩放停下后由 _rejudge_window_ds 刷新。
-        self._ds_win_pts: dict[str, int] = {}
-        # 视图是否已经定过范围（首次自动量程之后才为 True）。没定的画布
-        # viewRange 还是 (0,1) 的默认值，按它数点数会数出一个假的小数目。
-        self._range_ready = False
-        self._no_aa: dict[str, bool] = {}
-        # 当前走"按列自绘"的曲线（见 _fast_curve_paint）。只对满幅列占比
-        # 够高的曲线启用，判据在 _rejudge_fast 里按窗口重算。
+        # 走"按列绘制"的曲线（见 _fast_curve_paint）：除了带断点、填充、
+        # 阶梯、虚线的，全都挂上。抗锯齿与否在 paint 里按本次路径长度决定，
+        # 不再维护全局窗口结论——那是"换一种画法就翻脸"的根源。
         self._fast_keys: set[str] = set()
         self._legend_sig: tuple = ()
         self._highlight: str | None = None
@@ -1269,13 +1189,6 @@ class PlotCanvas(pg.PlotWidget):
         self._mark_timer.setSingleShot(True)
         self._mark_timer.setInterval(140)
         self._mark_timer.timeout.connect(self._sync_mark_budget)
-        # 降采样开关按"窗口内点数"判（见 _DS_MIN_POINTS）：程序化改视野
-        # （自动量程、A/B 区间、重置视图）不走缩放忙碌态，得自己攒一次重判；
-        # 拖动中不断重启，等手停 200ms 才落地，不占帧。
-        self._ds_timer = QTimer(self)
-        self._ds_timer.setSingleShot(True)
-        self._ds_timer.setInterval(200)
-        self._ds_timer.timeout.connect(self._apply_window_ds)
         self._plot.vb.sigXRangeChanged.connect(self._on_x_range)
         self._plot.vb.sigYRangeChanged.connect(self._on_y_range)
         # 视窗变了（平移/缩放/改尺寸）→ 轴刻度行上的时间块要重新贴位。
@@ -1290,10 +1203,6 @@ class PlotCanvas(pg.PlotWidget):
     # -- 交互态（缩放/拖动） -------------------------------------------
     @cvprof.timed('_on_x_range')
     def _on_x_range(self, _vb, rng) -> None:
-        # 有了真实范围，之后 set_curve 才能按窗口数点数判降采样
-        self._range_ready = True
-        if not self._busy:
-            self._ds_timer.start()
         self.range_changed.emit(self, "x", float(rng[0]), float(rng[1]))
         self._sync_ticks("x")
         self._refresh_grids()
@@ -1304,10 +1213,6 @@ class PlotCanvas(pg.PlotWidget):
 
     @cvprof.timed('_on_y_range')
     def _on_y_range(self, _vb, rng) -> None:
-        # 纵轴量程会改变"满幅列"的判定（同一列跨 50% 量程才算满幅），所以
-        # 只缩纵轴也要让自绘重判跑一次，跟横轴共用同一个防抖。
-        if not self._busy:
-            self._ds_timer.start()
         self.range_changed.emit(self, "y", float(rng[0]), float(rng[1]))
         self._sync_ticks("y")
         self._refresh_grids()
@@ -1326,13 +1231,15 @@ class PlotCanvas(pg.PlotWidget):
 
     @cvprof.timed('_mark_busy')
     def _mark_busy(self) -> None:
-        """进入"正在缩放"状态：关抗锯齿（渲染快 3~4 倍），停掉参考线广播。"""
+        """进入"正在缩放"状态：网格与参考线延后到 _end_busy 再刷新。
+
+        抗锯齿不再随忙碌态开关：按列绘制把满幅列画成色块（本来就不用 AA），
+        剩下的线段很短，开着也不贵，来回切反而让线条在拖动时忽粗忽细。
+        """
         self._busy_timer.start()
         if self._busy:
             return
         self._busy = True
-        self._set_curves_antialias(False)
-        self._set_curves_downsample(False)
 
     @cvprof.timed('wheelEvent')
     def wheelEvent(self, ev) -> None:          # noqa: N802 (Qt 命名)
@@ -1423,56 +1330,13 @@ class PlotCanvas(pg.PlotWidget):
         if not self._busy:
             return
         self._busy = False
-        self._rejudge_window_aa()
-        self._rejudge_window_ds()
-        self._set_curves_antialias(True)
-        self._set_curves_downsample(True)
         if getattr(self, "_grid_dirty", False):
             self._grid_dirty = False
             self._update_grids()
 
-    @cvprof.timed('_rejudge_window_aa')
-    def _rejudge_window_aa(self) -> None:
-        """缩放停下后，按当前窗口重判每条曲线的抗锯齿。
-
-        判据是"窗口内满幅跨越段的总像素长度"（见 _aa_jump_px），不是点数、
-        也不是"跳变点占比"。用占比分类会漏掉"大部分平稳、偶尔翻转"的数据：
-        8.9 万点里只有 1% 的点跨越，占比不够高，判不成跳变曲线，抗锯齿就
-        一直开着，实测 35 秒/帧（peak 降采样也救不了，因为它只减点数不减
-        满幅竖线）。所以这里不再只看 _jumpy_keys，所有曲线都过一遍。
-
-        航向角这类曲线可能前半满幅跳变、后半平滑：窗口内只剩几次跨越时
-        判据不触发，抗锯齿放开，恢复平滑观感；密集跳变段继续关掉。
-        """
-        if not self._curves:
-            return
-        try:
-            xr = self._plot.vb.viewRange()[0]
-            x0, x1 = float(xr[0]), float(xr[1])
-        except (AttributeError, IndexError, TypeError, ValueError):
-            return
-        try:
-            h = float(self._plot.vb.height())
-        except (AttributeError, TypeError, ValueError):
-            h = 400.0
-        for key in self._curves:
-            pair = self._data.get(key)
-            if pair is None:
-                continue
-            xs = np.asarray(pair[0], dtype=float)
-            ys = np.asarray(self._disp.get(key, pair[1]), dtype=float)
-            n = min(xs.size, ys.size)
-            if n == 0:
-                continue
-            xs, ys = xs[:n], ys[:n]
-            if self._xsorted.get(key, False):
-                i0 = int(np.searchsorted(xs, x0, side="left"))
-                i1 = int(np.searchsorted(xs, x1, side="right"))
-                wy = ys[i0:i1]
-            else:
-                win = (xs >= x0) & (xs <= x1)
-                wy = ys[win]
-            self._no_aa[key] = _aa_jump_px(wy, h) > _AA_PATH_PX_LIMIT
+    def is_busy(self) -> bool:
+        """正在拖动/缩放（供联动逻辑判断"这次范围变化是用户操作吗"）。"""
+        return self._busy
 
     def _view_x_span(self) -> tuple[float, float] | None:
         """当前视图的 x 区间；拿不到（还没建好/退化）就返回 None。"""
@@ -1485,129 +1349,17 @@ class PlotCanvas(pg.PlotWidget):
             return None
         return x0, x1
 
-    def _count_in_span(self, key: str, xs: np.ndarray,
-                       x0: float, x1: float) -> int:
-        """某条曲线落在 [x0, x1] 里的点数；折返横轴用掩码数，不能二分。"""
-        if self._xsorted.get(key, False):
-            i0 = int(np.searchsorted(xs, x0, side="left"))
-            i1 = int(np.searchsorted(xs, x1, side="right"))
-            return max(0, i1 - i0)
-        return int(np.count_nonzero((xs >= x0) & (xs <= x1)))
-
-    @cvprof.timed('_rejudge_window_ds')
-    def _rejudge_window_ds(self) -> None:
-        """缩放停下后，按当前窗口内的点数与形态重判每条曲线的降采样。
-
-        和抗锯齿重判同一时机（_end_busy），不挂在 range 变化上：那是每帧都
-        走的路径，几百万点按掩码数一遍并不便宜。窗口点数少于 _DS_MIN_POINTS
-        时 _ds_method 会返回 None，_set_curves_downsample 随即把降采样关掉。
-
-        形态（mean / peak / 跳变）也必须在这里重判，不能只信 setData 那次
-        的全量结论——见 _rejudge_window_kind。
-
-        视图还没定过范围（刚建画布、首次自动量程之前）就直接返回：那时
-        viewRange 还是 (0,1)，按它数只会数出一个假的"几个点"，把大数据
-        误判成小数据。
-        """
-        if not self._range_ready:
-            return
-        span = self._view_x_span()
-        if span is None:
-            return
-        x0, x1 = span
-        for key in self._curves:
-            pair = self._data.get(key)
-            if pair is None:
-                self._ds_win_pts.pop(key, None)
-                continue
-            xs = pair[0]
-            if xs.size == 0:
-                self._ds_win_pts[key] = 0
-                continue
-            self._ds_win_pts[key] = self._count_in_span(key, xs, x0, x1)
-            self._rejudge_window_kind(key, xs, x0, x1)
-        self._rejudge_fast()
-
-    def _rejudge_window_kind(self, key: str, xs: np.ndarray,
-                             x0: float, x1: float) -> None:
-        """按当前窗口里的数据形态重判 peak / mean 与"跳变曲线"标记。
-
-        setData 那次判的是全量：一条 8.9 万点的平滑曲线，只要有几十个毛刺
-        （占比过 ``_DS_SMOOTH_RATIO``）或一处台阶，整条就被钉成 peak。而
-        peak 每列固定输出 (max, min)——哪怕输入是完美斜线，出来也是
-        ``1,0,2,1,3,2`` 的等距锯齿，幅度等于一列的数据跨度（陡坡上就是
-        好几个像素）。用户放大到本来平滑的一段，看见的自然是一排锯齿，
-        还以为是"降采样没关掉"。
-
-        所以判据跟着窗口走：窗口里干净就走 mean（每列取均值，斜线照样是
-        斜线）；窗口里真有密集跳变/台阶才 peak。缩放中不判——那会儿走
-        subsample，手停后 _set_curves_downsample 会按新结论落地。
-        """
-        ys = self._disp.get(key)
-        if ys is None:
-            pair = self._data.get(key)
-            ys = None if pair is None else pair[1]
-        if ys is None:
-            return
-        ys = np.asarray(ys, dtype=float)
-        n = min(xs.size, ys.size)
-        if n == 0:
-            return
-        ys = ys[:n]
-        if self._xsorted.get(key, False):
-            i0 = int(np.searchsorted(xs, x0, side="left"))
-            i1 = int(np.searchsorted(xs, x1, side="right"))
-            wy = ys[i0:i1]
-        else:
-            wy = ys[(xs[:n] >= x0) & (xs[:n] <= x1)]
-        if wy.size < 2:
-            return
-        wy = wy[np.isfinite(wy)]
-        if wy.size < 2:
-            return
-        # 两次判据共用一次 diff：50 万点八条曲线分开算要 130ms，手停会顿一下。
-        span = float(wy.max() - wy.min())
-        d = np.abs(np.diff(wy))
-        fac = (_JUMPY_DOWNSAMPLE_FACTOR
-               if _is_jumpy(wy, _JUMPY_MIN_POINTS, d, span)
-               else _DOWNSAMPLE_FACTOR)
-        if fac < 1.0:
-            self._jumpy_keys.add(key)
-            self._mean_ds.discard(key)
-        else:
-            self._jumpy_keys.discard(key)
-        item = self._curves.get(key)
-        if item is not None and item.opts.get("autoDownsampleFactor") != fac:
-            # 因子跟着形态走：密集跳变用激进因子压点数，平滑曲线维持默认。
-            item.opts["autoDownsampleFactor"] = fac
-        if fac < 1.0 or wy.size < _DS_MIN_POINTS:
-            # 跳变曲线一律 peak；点数不到阈值则压根不降采样，两种方法都不
-            # 落地，形态结论留着（_ds_kind 在别处读到时才不至于自相矛盾）。
-            return
-        if _is_noise_only(wy, self._ncols(), d, span):
-            self._mean_ds.add(key)
-        else:
-            self._mean_ds.discard(key)
-
-    def _ncols(self) -> int:
-        """当前绘图区的像素列数；拿不到（还没建好）返回 0，由判据自行粗估。"""
-        try:
-            return int(self._plot.vb.width())
-        except (AttributeError, TypeError, ValueError):
-            return 0
-
     def _fast_ratio(self, key: str) -> float:
-        """当前窗口里"真正的满幅列"占全部像素列的比例（判要不要按列自绘）。
+        """当前窗口里"真正的满幅列"占全部像素列的比例（诊断用）。
 
-        满幅列要同时满足两条：
+        渲染已经不看这个数了——每条曲线都按列画，满幅列在 paint 里逐列判。
+        留着是为了排查"这条曲线为什么看着像色块"：
 
-        1. 列内极差超过纵轴量程一半——这一列在屏幕上是从顶到底的一根竖条；
+        1. 列内极差超过纵轴量程一半；
         2. 列内中段几乎没有点（见 ``_col_mid_frac``）——点只在两端成簇。
 
         只看第一条会把正弦/斜坡也放进来：点数远多于像素列时，连续曲线一列
-        也跨掉大半个量程，但它是均匀铺开的，画成竖条就成了一排梳齿。跳变
-        曲线一列里只有 0↔360 两簇，中段空着，那才是 drawPath 折返爆炸的
-        形态。
+        也跨掉大半个量程，但它是均匀铺开的。
         """
         pair = self._data.get(key)
         arr = self._disp.get(key)
@@ -1615,13 +1367,11 @@ class PlotCanvas(pg.PlotWidget):
             return 0.0
         brk = self._breaks.get(key)
         if brk is not None and len(brk):
-            # 有断点的曲线按列聚合会把断点两侧接成一笔假线，paint 里也会
-            # 退回原实现；那就别切自绘，省得白关降采样还更慢。
             return 0.0
         xs = np.asarray(pair[0], dtype=float)
         ys = np.asarray(arr, dtype=float)
         n = min(xs.size, ys.size)
-        if n < _FAST_MIN_POINTS:
+        if n < 2:
             return 0.0
         span = self._view_x_span()
         if span is None:
@@ -1641,216 +1391,81 @@ class PlotCanvas(pg.PlotWidget):
         else:
             win = (xs >= x0) & (xs <= x1)
             xs, ys = xs[win], ys[win]
-        if xs.size < _FAST_MIN_POINTS:
-            return 0.0
         ok = np.isfinite(xs) & np.isfinite(ys)
         if not ok.all():
             xs, ys = xs[ok], ys[ok]
-            if xs.size < _FAST_MIN_POINTS:
-                return 0.0
+        if xs.size < 2:
+            return 0.0
         try:
             w = int(self._plot.vb.width())
         except (AttributeError, TypeError, ValueError):
             w = 0
-        # 画布很窄时一列要摊上百个点，任何曲线都会被数成"满幅"；真实窗口的
-        # 绘图区不会只有这么点宽，小于这个值干脆不判。
-        if w < _FAST_MIN_COLS:
+        if w < 8:
             return 0.0
-        cols, lo, hi, starts, counts = _col_minmax(xs, ys, x0, x1, w)
+        cols, lo, hi, _first, _last, starts, counts, yord = _col_minmax(
+            xs, ys, x0, x1, w, bool(self._xsorted.get(key, False)))
         if cols.size == 0:
             return 0.0
-        full = (hi - lo) > 0.5 * (y1 - y0)
+        full = (hi - lo) > _FULL_COL_RATIO * (y1 - y0)
         if not full.any():
             return 0.0
-        mid = _col_mid_frac(ys, starts, counts, lo, hi)
-        return float(np.mean(full & (mid < 0.30)))
+        mid = _col_mid_frac(yord, starts, counts, lo, hi)
+        return float(np.mean(full & (mid < _FULL_MID_FRAC)))
 
     def _apply_fast(self, key: str, on: bool) -> None:
-        """把一条曲线切到/切离"按列自绘"。
+        """把一条曲线切到/切离按列绘制，顺手同步横轴单调标记。
 
-        切过去时顺手关掉 pyqtgraph 的降采样：自绘每帧自己按列取 min/max，
-        再叠一层 peak 只是白算，而且 mean 会把列内极值抹掉——那正是自绘
-        要保的东西。缩放中的 subsample 同理由 _set_curves_downsample 跳过。
+        单调标记给 paint 用：单调才能 searchsorted 切列（100 万点 0.5ms），
+        否则得 argsort（28ms）。
         """
-        if on == (key in self._fast_keys):
-            return
         item = self._curves.get(key)
         curve = getattr(item, "curve", None) if item is not None else None
         if curve is None:
             return
+        curve._fast_xsorted = bool(self._xsorted.get(key, False))
+        if on == getattr(curve, "_fast_paint", False):
+            return
+        _patch_fast_paint(curve, on)
         if on:
             self._fast_keys.add(key)
-            _patch_fast_paint(curve, True)
+            # 按列绘制自己做聚合，再叠一层 pyqtgraph 降采样只是白算：
+            # peak 会把每列压成 (max, min)，正是要消灭的锯齿来源。
             item.setDownsampling(auto=False)
         else:
             self._fast_keys.discard(key)
-            _patch_fast_paint(curve, False)
             self._apply_ds_method(key)
         curve.update()
 
-    @cvprof.timed('_rejudge_fast')
-    def _rejudge_fast(self) -> None:
-        """按当前窗口重判每条曲线要不要切到按列自绘。
+    def _apply_fast_all(self) -> None:
+        """给所有曲线挂上按列绘制（带断点的留在原实现）。
 
-        跟降采样/抗锯齿重判同一时机（缩放停下、程序化改视野后的防抖），不挂
-        在 range 变化上：这里每条曲线都要按列聚合一次，几十万点就是几十毫秒，
-        每帧跑不起。放大到局部后满幅列占比自然掉下来，会自动切回折线。
+        不再按"满幅列占比够了才切"：平滑曲线也必须走同一条路径，否则它只能
+        退到 peak/mean，而 peak 每列固定输出 (max, min)——平滑斜线也被画成
+        等距锯齿。满幅列与趋势段的分流在 paint 里逐列做，不需要全局结论。
         """
-        if not self._curves:
-            return
-        for key, item in self._curves.items():
-            if not item.isVisible():
-                self._apply_fast(key, False)
-                continue
-            if (self._ds_points(key) > _FAST_PROBE_MAX
-                    and not self._no_aa.get(key, False)):
-                # 百万点的平滑数据：没有满幅竖线，探一次要 40ms 不值得
-                self._apply_fast(key, False)
-                continue
-            self._apply_fast(key, self._fast_ratio(key) >= _FAST_FULL_RATIO)
-
-    def _apply_window_ds(self) -> None:
-        """_ds_timer 到期：按窗口点数重判并落地降采样开关。
-
-        拖动/缩放期间不动（那会儿要的是 subsample 快速路径），手停后由
-        _end_busy 走同一套逻辑。
-        """
-        if self._busy:
-            return
-        self._rejudge_window_aa()
-        self._rejudge_window_ds()
-        self._set_curves_antialias(True)
-        self._set_curves_downsample(True)
-
-    def is_busy(self) -> bool:
-        return self._busy
-
-    @cvprof.timed('_set_curves_antialias')
-    def _set_curves_antialias(self, on: bool) -> None:
-        """on=True 恢复成全局默认（通常开着），False 走快速路径。"""
-        want = bool(pg.getConfigOption("antialias")) if on else False
-        for key, item in self._curves.items():
-            # _no_aa 由 _rejudge_window_aa 按当前窗口维护：跳变段保持关
-            # （满幅锯齿抗锯齿光栅化 500~700ms/帧），平滑段放开恢复观感。
-            aa = False if self._no_aa.get(key, False) else want
-            item.opts["antialias"] = aa
-            curve = getattr(item, "curve", None)
-            if curve is not None:
-                curve.opts["antialias"] = aa
-                curve.update()
-            sc = getattr(item, "scatter", None)
-            if sc is not None:
-                sc.opts["antialias"] = aa
-                sc.update()
-
-    def _enforce_aa(self, key: str) -> None:
-        """setData 会重置 pyqtgraph 的 opts；喂完数据后按 _no_aa 补回关锯齿。
-
-        加载/切数据时 _no_aa 还是全量判定值；缩放后的窗口重判走
-        _set_curves_antialias，不经这里。
-        """
-        if not self._no_aa.get(key, False):
-            return
-        item = self._curves.get(key)
-        if item is None:
-            return
-        item.opts["antialias"] = False
-        curve = getattr(item, "curve", None)
-        if curve is not None:
-            curve.opts["antialias"] = False
-        sc = getattr(item, "scatter", None)
-        if sc is not None:
-            sc.opts["antialias"] = False
-
-    def _ds_kind(self, key: str) -> str:
-        """真要降采样时用哪种方法（不管开不开）。
-
-        peak 每像素列只留最高/最低点并连成一笔：曲线点数远多于像素列时，
-        逐点的小抖动会变成一列列竖直短棒，缩小时看着像细密毛边（放大到每列
-        只剩一个点才消失）。噪声型平滑曲线改用 mean——每列取均值，走势和线宽
-        不变、竖棒没有。跳变曲线（航向角 0↔360）、方波/阶跃仍用 peak：mean
-        会把列内的高低台阶平均成一条中线，台阶直接消失。
-        """
-        return "mean" if key in self._mean_ds else "peak"
-
-    def _ds_points(self, key: str) -> int:
-        """当前可见窗口内的点数（决定要不要降采样）。
-
-        缓存由 _rejudge_window_ds 在缩放停下时刷新；刚喂完数据、还没重判过
-        的曲线按全量点数算——视图范围这会儿可能还是旧的，按它判容易把百万
-        点曲线误判成"只有几个点"而关掉降采样。
-        """
-        n = self._ds_win_pts.get(key)
-        if n is not None:
-            return n
-        arr = self._disp.get(key)
-        return 0 if arr is None else int(arr.size)
-
-    def _ds_method(self, key: str) -> str | None:
-        """静态视图该用哪种降采样；None = 不降采样、画全量。
-
-        点数少时不降采样（几毫秒就画完，还省掉竖棒/台阶这些有损处理）。
-        跳变曲线例外：它全量画只是更慢，压点后视觉上还是同一块实心色块。
-        走按列自绘的曲线也不降采样：它每帧自己按列取 min/max，pyqtgraph 再
-        压一遍只是白算，而 mean 还会把列内极值抹掉（自绘正是靠极值画竖条）。
-        """
-        if key in self._fast_keys:
-            return None
-        if key not in self._jumpy_keys and self._ds_points(key) < _DS_MIN_POINTS:
-            return None
-        return self._ds_kind(key)
-
-    def _ds_auto(self, key: str) -> bool:
-        """该曲线静止时要不要开自动降采样：窗口点数够 + 横轴单调。"""
-        return self._ds_method(key) is not None and bool(self._xsorted.get(key, False))
+        for key in self._curves:
+            brk = self._breaks.get(key)
+            self._apply_fast(key, not (brk is not None and len(brk)))
 
     def _apply_ds_method(self, key: str) -> None:
-        """把该曲线的降采样策略落到 item 上；setData 重置 opts 后补一刀。"""
-        item = self._curves.get(key)
-        if item is None:
-            return
-        item.setDownsampling(auto=self._ds_auto(key), method=self._ds_kind(key))
+        """永久关掉 pyqtgraph 的降采样。
 
-    @cvprof.timed('_set_curves_downsample')
-    def _set_curves_downsample(self, full: bool) -> None:
-        """缩放中用 subsample（快），停下恢复各自的策略（见 _ds_method）。
-
-        大数据/频谱线有几十万点，peak 下采样每帧要逐段比较取极值；拖动时
-        先换 subsample（只按可见范围抽点），帧耗时明显下降。缩放中是临时
-        状态，尖峰短暂不显示可接受；手停立即恢复，静止图不变。窗口点数没
-        到阈值的曲线停下后干脆关掉降采样（画全量）。
-
-        x 不单调的曲线（经纬度、空速这类折返）本来就不开自动降采样：
-        autoDownsample 按"首尾差 / 点数"估步长，折返时步长接近 0，算出的
-        倍数会大到把整条线抽空——那种曲线必须跳过，见 _apply_clip_policy。
+        按列绘制每帧自己做一次聚合（8.9 万点 0.17ms），再叠 peak/mean 只会
+        把每列压成一个数——那正是"平滑段看着有锯齿"的来源。
         """
-        for key, item in self._curves.items():
-            if not self._xsorted.get(key, False):
-                continue
-            if key in self._fast_keys:
-                # 自绘每帧按列聚合一次（8.9 万点约 4ms），比 subsample 还快，
-                # 还保得住每列的极值；切成 subsample 反而抽掉极端点。
-                continue
-            want = self._ds_method(key) if full else "subsample"
-            on = want is not None
-            if (bool(item.opts.get("autoDownsample")) == on
-                    and (not on or item.opts.get("downsampleMethod") == want)):
-                continue
-            item.setDownsampling(auto=on, method=want or self._ds_kind(key))
+        item = self._curves.get(key)
+        if item is not None:
+            item.setDownsampling(auto=False, method="peak")
 
     def _apply_clip_policy(self, key: str) -> None:
-        """按 x 是否单调决定 clipToView / 自动降采样。
+        """按 x 是否单调决定 clipToView，并永久关掉自动降采样。
 
-        pyqtgraph 这两个优化都写死了"x 递增"：clipToView 用二分找可视区间
-        （源码注释原话 "clip-to-view always presumes that x-values are in
-        increasing order"），autoDownsample 用首尾差估点距。经纬度、空速、
-        姿态角这类曲线 x 会来回折返，于是：
+        clipToView 写死了"x 递增"：它用二分找可视区间（源码注释原话
+        "clip-to-view always presumes that x-values are in increasing
+        order"）。经纬度、空速、姿态角这类曲线 x 会来回折返，二分切出的
+        区间是空的，整条线凭空消失、缩回去又出现（用户报过这个）。
 
-        - 放大到局部时二分切出一段空/极短的区间 → 整条线凭空消失，缩回去
-          又出现（用户报的就是这个）；
-        - 步长估成接近 0 → 降采样倍数极大 → 抽完只剩几个点。
-
-        单调的曲线照旧走这两条快路；不单调的关掉，老老实实画全量。
+        自动降采样则一律关掉：按列绘制自己做聚合，见 _apply_ds_method。
         """
         item = self._curves.get(key)
         if item is None:
@@ -1858,11 +1473,7 @@ class PlotCanvas(pg.PlotWidget):
         ordered = bool(self._xsorted.get(key, False))
         if bool(item.opts.get("clipToView")) != ordered:
             item.setClipToView(ordered)
-        want = self._ds_method(key) if ordered else None
-        on = want is not None
-        if (bool(item.opts.get("autoDownsample")) != on
-                or (on and item.opts.get("downsampleMethod") != want)):
-            item.setDownsampling(auto=on, method=want or self._ds_kind(key))
+        self._apply_ds_method(key)
 
     # -- 样式 ----------------------------------------------------------
     def _new_axis(self, side: str, kind: str) -> pg.AxisItem:
@@ -2744,46 +2355,11 @@ class PlotCanvas(pg.PlotWidget):
             # 返回 PlotWidget，而它没有 autoRangeEnabled，直接 AttributeError。
             item = pg.PlotDataItem()
             self.addItem(item)
-            # 每像素少画点：密集锯齿曲线（航向角 0↔360）降采样后点数直接
-            # 决定 drawLines 的耗时，默认 5 会让近万点的满幅折线拖垮滚动。
-            item.opts["autoDownsampleFactor"] = _DOWNSAMPLE_FACTOR
-            # 先按"不降采样"建：到底开不开由 _apply_ds_method 在 setData 之后
-            # 按窗口点数决定（见 _DS_MIN_POINTS），这里只是给个确定初值。
+            # 降采样一律关掉：按列绘制每帧自己聚合，见 _apply_ds_method。
             item.setDownsampling(auto=False, method="peak")
             item.setClipToView(True)
             self._curves[key] = item
-            if self._busy:
-                # 正在缩放时新建的曲线也要走快速路径，否则一帧就回到 200ms
-                self._set_curves_antialias(False)
-                self._set_curves_downsample(False)
         yd_src = np.asarray(y if disp is None else disp, dtype=float)
-        # 按数据形态选降采样因子：高频二值跳变曲线（航向角 0↔360）用激进
-        # 因子压点数，平滑曲线维持默认。具体取 peak 还是 mean 由 _ds_method
-        # 决定（峰值/台阶必须 peak，纯噪声型平滑用 mean 去竖棒毛边）。
-        fac = _jumpy_factor(yd_src)
-        item.opts["autoDownsampleFactor"] = fac
-        # 全量判定只用来登记"候选列"和初始状态；缩放停下后 _rejudge_window_aa
-        # 会按当前窗口重判 _no_aa（同一列可能前半跳变、后半平滑）。
-        if fac < 1.0:
-            self._jumpy_keys.add(key)
-        else:
-            self._jumpy_keys.discard(key)
-        # 降采样方法：只有"列内不来回折返"的曲线才用 mean 去竖棒毛边；跳变/
-        # 密集台阶仍用 peak，否则每列求均值会把 0↔360 或方波抹成一条中线。
-        if fac >= 1.0 and _is_noise_only(yd_src, self._ncols()):
-            self._mean_ds.add(key)
-        else:
-            self._mean_ds.discard(key)
-        # 方法随判据走：平滑曲线 mean（去竖棒毛边），跳变曲线 peak（保尖峰）。
-        # 必须在 setData 之后补——setData 会重排 opts，提前设会被冲掉。
-        # 初始抗锯齿结论：按"满幅跨越段总长"判，不按跳变点占比（见
-        # _aa_jump_px）。占比判据会漏掉"大部分平稳、偶尔翻转"的曲线——
-        # 8.9 万点里 1% 的点跨越，占比不够高，AA 却要 35 秒/帧。
-        try:
-            _h0 = float(self._plot.vb.height())
-        except (AttributeError, TypeError, ValueError):
-            _h0 = 400.0
-        self._no_aa[key] = _aa_jump_px(yd_src, _h0) > _AA_PATH_PX_LIMIT
         self._base_disp[key] = yd_src
         self._breaks[key] = breaks
         if breaks is not None and len(breaks) and x.size:
@@ -2795,35 +2371,14 @@ class PlotCanvas(pg.PlotWidget):
             xd, yd = x, yd_src
         item.setData(xd, yd, pen=self._pen(key))
         item.setVisible(True)
-        # setData 会重置 pyqtgraph 的 opts：关锯齿要补回来
-        self._enforce_aa(key)
-        if self._busy:
-            # setData 会拿 PlotDataItem 自己的 opts 覆盖 curve.opts，
-            # 缩放中刷新曲线就得补一刀，否则抗锯齿又开回来了。
-            item.opts["antialias"] = False
-            curve = getattr(item, "curve", None)
-            if curve is not None:
-                curve.opts["antialias"] = False
+        # setData 会重置 opts：抗锯齿按全局配置补回来（paint 里还会按本次
+        # 路径长度再决定要不要关，见 _fast_curve_paint）。
+        item.opts["antialias"] = bool(pg.getConfigOption("antialias"))
         # 记原始数组：clipToView 打开时 item.getData() 只给可视窗口内的片段，
         # 拿它算读数会在窗口边缘取错点。
-        # _xsorted 先定：下面要按窗口数点数，折返横轴不能二分。
         self._xsorted[key] = bool(x.size < 3 or np.all(np.diff(x) >= 0))
         self._data[key] = (x, y)
         self._disp[key] = yd_src
-        # 登记"窗口内点数"：视图已经有正经范围时按当前窗口算（改颜色/切归一化
-        # 会重喂一遍数据，不能把放大到局部的大数据又判回全量而降采样）；
-        # 首次加载时视图还是 (0,1) 的默认范围，先按全量，等下次缩放停下
-        # 由 _rejudge_window_ds 更正。
-        _win = int(yd_src.size)
-        if self._range_ready and np.size(x) == yd_src.size:
-            _span = self._view_x_span()
-            if _span is not None:
-                # 已经是 ndarray 就不再复制一遍：改样式时这条路径会走几十趟
-                _xs = x if isinstance(x, np.ndarray) else np.asarray(x, dtype=float)
-                _n = self._count_in_span(key, _xs, *_span)
-                if _n:
-                    _win = _n
-        self._ds_win_pts[key] = _win
         # setData 之后补一刀 symbol：新 item 还没设过，旧 item 也可能因为
         # 形状/大小/开关变了要与时俱进。
         self._apply_symbol(key)
@@ -2835,14 +2390,12 @@ class PlotCanvas(pg.PlotWidget):
             self._yrange[key] = (0.0, 1.0)
         self._xrange[key] = (float(np.min(x)), float(np.max(x)))
         # 策略要在 setData 之后、_xsorted 定好之后再落（setData 会重排 opts）
-        self._apply_ds_method(key)
-        # 折返的横轴不能走 pyqtgraph 的"按 x 二分裁剪/自动降采样"（它会切空）
         self._apply_clip_policy(key)
+        # 挂上按列绘制。带断点的曲线留在原实现（按列聚合会把断点两侧连成
+        # 一笔假线），其余一律同一条路径——平滑曲线也一样，否则它只能退回
+        # peak，而 peak 每列固定 (max, min)，平滑斜线也会画成锯齿。
+        self._apply_fast_all()
         self._drawn[key] = sig
-        # 数据/可见性变了，自绘判据要跟着重看；不在这里当场算——改颜色、切
-        # 归一化会连着喂几十遍，每次按列聚合一遍白花时间。交给同一个防抖。
-        if self._range_ready:
-            self._ds_timer.start()
 
     def disp_y(self, key: str, x: float, raw: float,
                row: int | None = None) -> float:
@@ -2915,17 +2468,13 @@ class PlotCanvas(pg.PlotWidget):
         else:
             xd, yd = x, disp
         item.setData(xd, yd, pen=self._pen(key))
-        self._enforce_aa(key)
+        item.opts["antialias"] = bool(pg.getConfigOption("antialias"))
         self._apply_ds_method(key)
         self._disp[key] = np.asarray(disp, dtype=float)
         self._apply_symbol(key)
         finite = disp[np.isfinite(disp)]
         if finite.size:
             self._yrange[key] = (float(finite.min()), float(finite.max()))
-        # 归一化/独立轴映射会整条换掉显示值，满幅列占比跟着变（同一份 0↔360
-        # 数据，映射到 0..1 后列内极差是 1 而不是 360）。视图本身没动，不主动
-        # 排一次重判就会停在旧结论上。
-        self._ds_timer.start()
 
     def _paint_indeps(self, target: tuple[float, float]) -> None:
         """把每条独立轴曲线映射进当前左轴显示范围（两头各让开一点）。"""
@@ -3037,11 +2586,7 @@ class PlotCanvas(pg.PlotWidget):
             self._data.pop(k, None)
             self._disp.pop(k, None)
             self._base_disp.pop(k, None)
-            self._jumpy_keys.discard(k)
-            self._mean_ds.discard(k)
             self._fast_keys.discard(k)
-            self._ds_win_pts.pop(k, None)
-            self._no_aa.pop(k, None)
             self._breaks.pop(k, None)
             self._yrange.pop(k, None)
             self._xrange.pop(k, None)

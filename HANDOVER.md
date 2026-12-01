@@ -3,7 +3,7 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.16**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
 > 分支：**`main`**（已合并 `refactor/optimize`，当前 `18ccc0d`）；发布 tag：`v1.2.18`
-> 自测：**1620 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 自测：**1589 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` 2988 行 + 26 个 `cv*.py` 模块（合计 24163 行，不含自测 10901 行）
 > 最后更新：**2026-12-01**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
@@ -2624,3 +2624,75 @@ mean 输出前 8 个 y：0.5, 1.5, 2.5, 3.5, ...  ← 正常
 
 自测 1615 → **1620 PASS**（新增 5 条：带毛刺的平滑曲线仍 mean、同一窗口降采样
 确实开着、陡坡判真、孤立坏点不否决、0↔360 逐点翻转仍判假）。
+
+### 渲染收敛成一套：按列绘制取代 peak/mean/subsample（2026-12-01，源码 1.4.16 未打包）
+
+上一节只是把"什么时候用 mean"判得更准，路线还是"减点"——而减点必有损。这一节
+把整套减点机制拆掉，**所有曲线走同一条绘制路径**：`_fast_curve_paint` 挂在
+`PlotCurveItem.paint` 上，按像素列聚合后自己画。
+
+**为什么必须换路线**：pyqtgraph 的 peak 每列固定输出 `(max, min)`，顺序写死成
+"先最高、再最低"，完美斜线也被画成 `1,0,2,1,3,2` 的等距锯齿，幅度 = 一列的数据
+跨度。只要还在"peak / mean / 不降采样"三态里挑，就总有曲线被逼进 peak。
+
+**绘制规则**（`_col_minmax` + `_fast_curve_paint`）：
+
+| 情况 | 画法 |
+|---|---|
+| 满幅列（列内极差 > 50% 量程，且列内中段点占比 < 0.30） | `fillRect` 色块，宽 = 笔宽（不是列宽，否则相邻列漏白缝，看着像梳齿），AA 关 |
+| 其余列 | 趋势段：列左边界"首点" → 右边界"末点"，方向随首末大小，相邻列不折返 |
+| 列内还有超出首末范围的余量 > 1.5px | 补一根 `[min, max]` 竖线，保住尖峰/坏点 |
+| 相邻两列首末差 > 0.5px | 补一根竖向短线（每列只有一个点时趋势段是水平的一小截，不补会像虚线） |
+| 列内点数 ≤ 1（点比列少） | 趋势段 + 补段即是原始折线，不再插值 |
+
+线段一律 `drawLines`，**绝不用 `drawPolyline`**：同样几何、2600 段跨 10px，实测
+polyline 263ms、lines 6.9ms——stroker 在密集折返上会爆（这正是最初 2.7 秒的来源）。
+
+**聚合成本**：横轴单调时用 `searchsorted` 切列——8.9 万点 **0.17ms**、100 万点
+**0.5ms**；argsort 是 27.8ms，所以 `_fast_xsorted` 这个标记很值钱。非单调横轴
+（经纬度、空速）按 `(列, x)` 排序（`np.lexsort`），**列内必须按 x 排**，否则"首点/
+末点"判反，上升列会被画成下降列、相邻列立刻折返。
+
+**抗锯齿**：不再有全局判据。`paint` 里算本次要画的总像素长度，`_want_aa(flag,
+path_px)` 一并判断——用户/全局关掉就不开，路径过长也不开。实测 drawLines 1300 段：
+路径 2.6 万像素时 AA 开 2.0ms / 关 0.5ms，5.2 万像素时开 **21.9ms** / 关 0.7ms；
+阈值取 `_AA_SEG_PX_LIMIT = 30_000`。满幅色块本来就不吃 AA，所以"0↔360 满幅
+曲线开 AA 要 30 秒/帧"这个老问题从根上消失了。
+
+**对数纵轴不用特判**：pyqtgraph 在进 `paint` 之前就把数据映射成 log10，`viewRange`
+同样是 log10 坐标，仿射换算原样成立（实测 6000 点指数曲线，新旧渲染差 0.31%，
+与线性轴的 0.27% 同量级）。前提是绘制只读 `getData()` 与 `viewRange()`，绝不回读
+原始 `_disp`。
+
+**回退到原实现的四种情况**（`_fast_curve_paint` 里直接 `return self._fast_orig(...)`）：
+填充（`fillLevel`）、阶梯（`stepMode`）、`connect != 'all'` 且含非有限值（断点）、
+非实线笔（虚线按列拆段会把 dash 相位逐段归零，看着变实线）；以及有旋转/斜切的
+变换（`m12/m21 ≠ 0`，矩形和竖线都不成立）。带断点的曲线在 `_apply_fast_all` 里就
+不挂补丁。
+
+**拆掉的东西**：`_DS_MIN_POINTS` / `_DOWNSAMPLE_FACTOR` / `_JUMPY_*` / `_DS_SMOOTH_*`
+/ `_DS_FOLD_*` / `_AA_PATH_PX_LIMIT` / `_AA_JUMP_STEP` / `_FAST_FULL_RATIO` /
+`_FAST_MIN_POINTS` / `_FAST_MIN_COLS` / `_FAST_PROBE_MAX`；`_is_jumpy` /
+`_is_noise_only` / `_jumpy_factor` / `_aa_path_px` / `_aa_jump_px` /
+`_rejudge_window_aa` / `_rejudge_window_ds` / `_rejudge_window_kind` /
+`_apply_window_ds` / `_set_curves_antialias` / `_set_curves_downsample` /
+`_enforce_aa` / `_ds_kind` / `_ds_points` / `_ds_method` / `_ds_auto` /
+`_count_in_span` / `_ncols` / `_ds_timer` / `_ds_win_pts` / `_jumpy_keys` /
+`_mean_ds` / `_no_aa` / `_range_ready`。`is_busy()` 保留（cvplot 联动要用）。
+
+**实测（1400×800，单曲线，中位）**：
+
+| 数据 | 新路径 | 原实现（不降采样） |
+|---|---|---|
+| 平滑 8.9 万点 | **12.5ms** | 138ms |
+| 0↔360 随机翻转 8.9 万点 | **18.8ms** | 192.7s |
+| 稀疏跨越 8.9 万点 | **26.2ms** | 9.3s |
+| 正弦 2 万点 | 19.8ms | 344ms |
+| 300 点 | 10.2ms | 25ms |
+
+像素差（对齐布局后）：平滑 0.27%、跳变 1.26%、稀疏 1.88%、正弦 4.82%——差异集中
+在 AA 边缘，肉眼等价。SVG 导出 0↔360 曲线：1279 个 `<rect>`、0 个 `<line>`、318KB
+（改造前是几万个折线点）。
+
+自测 1620 → **1589 PASS**：删掉了随机制一起退场的 31 条判据测试，新增按列聚合、
+趋势方向、极值保留、AA 阈值、断点不挂、对数前提、满幅列占比等 20 余条。
