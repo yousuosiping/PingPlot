@@ -287,6 +287,21 @@ def save_settings(**kw) -> None:
         pass
 
 
+def _initial_workdir() -> str:
+    """启动时的工作目录：上次退出时用的那个。
+
+    偏好里的目录已经不在了（U 盘拔掉、文件夹改名）就退回程序目录——不弹
+    报错，也不留一个点了没反应的空路径。命令行 --workdir 仍会盖过这里。
+    """
+    try:
+        wd = load_settings().get("workdir")
+    except (OSError, ValueError):
+        wd = None
+    if isinstance(wd, str) and wd.strip() and os.path.isdir(wd):
+        return os.path.normpath(wd)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
 def _remap_palette_colors(win, old: list[str], new: list[str]) -> None:
     """把"取自旧调色板"的曲线色按索引换成新主题同位置的色。
 
@@ -569,7 +584,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._hl_key: str | None = None
         self._syncing = False           # 拦程序化改动触发的 itemChanged
         self._tree_dirty = False        # 勾选是自己点的：树已经是对的，别再重建
-        self._workdir = os.path.dirname(os.path.abspath(__file__))
+        self._workdir = _initial_workdir()    # 上次退出时用的文件夹
         self._last_export_dir = self._workdir
         self._color_of: dict[str, str] = {}   # 列名 -> 颜色，跨文件保持稳定
         self._area_seq = 0
@@ -968,10 +983,19 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
         只存与**具体数据无关**的东西。数据、标记、筛选、A-B 属于工程文件，
         混进偏好会在下次打开别的数据时带出一个莫名其妙的现场。
+
+        工作目录要存：用户把常用数据放在别的盘，每次启动都回到程序目录
+        等于每次都要重新翻一遍（原实现只存了窗口和样式，注释写了工作目录
+        但没真的存）。
         """
+        kw: dict = {"window": self._window_state(),
+                    "style": asdict(self._global_style)}
+        wd = getattr(self, "_workdir", "")
+        # 目录已不存在就存空串：下次启动老老实实回程序目录，而不是去试一个
+        # 已经删掉的路径再闪一条"目录不可用"。
+        kw["workdir"] = wd if (wd and os.path.isdir(wd)) else ""
         try:
-            save_settings(window=self._window_state(),
-                          style=asdict(self._global_style))
+            save_settings(**kw)
         except (OSError, TypeError, ValueError):
             pass        # 偏好文件写不进去不能拦住关窗
 
@@ -997,6 +1021,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             win = st.get("window")
             if isinstance(win, dict):
                 self._apply_window_state(win)
+            # 工作目录通常已由 __init__ 按偏好取好（见 _initial_workdir），
+            # 这里只补"与当前不同"的情况（二次还原、或偏好被外部改过）。
+            wd = st.get("workdir")
+            if (isinstance(wd, str) and wd
+                    and os.path.normcase(wd) != os.path.normcase(self._workdir)
+                    and os.path.isdir(wd)):
+                self.set_workdir(wd)
         return st
 
     # -- 顶部工作目录栏（横贯全宽）-------------------------------------
