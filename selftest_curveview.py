@@ -8101,7 +8101,8 @@ try:
     check("缩回全览后降采样重新开启",
           _cds._curves["big"].opts.get("autoDownsample") is True,
           f"win={_cds._ds_win_pts.get('big')}")
-    # 阈值以上，跳变形状仍用 peak（mean 会把 0↔360 抹成中线）
+    # 阈值以上，跳变形状不能落到 mean（mean 会把 0↔360 抹成中线）。
+    # 现在这类曲线会切到"按列自绘"、不再降采样；没切自绘的仍走 peak。
     _yb = np.where(np.arange(_nbig) % 7 < 3, 0.0, 360.0)
     _cds.set_curve("jump", _xb, _yb, "#33aa66", "Jump")
     app.processEvents()
@@ -8109,11 +8110,56 @@ try:
     app.processEvents()
     _cds._rejudge_window_ds()
     _cds._set_curves_downsample(True)
-    check("阈值以上跳变曲线仍用 peak（保尖峰/台阶）",
-          _cds._ds_method("jump") == "peak"
-          and _cds._curves["jump"].opts.get("autoDownsample") is True,
-          f"ds={_cds._curves['jump'].opts.get('autoDownsample')} "
+    _jump_fast = "jump" in _cds._fast_keys
+    check("阈值以上跳变曲线不用 mean（自绘或 peak）",
+          _cds._ds_kind("jump") == "peak"
+          and _cds._curves["jump"].opts.get("autoDownsample") is (not _jump_fast),
+          f"fast={_jump_fast} ds={_cds._curves['jump'].opts.get('autoDownsample')} "
           f"m={_cds._curves['jump'].opts.get('downsampleMethod')}")
+    check("跳变曲线切到按列自绘并换上 paint",
+          _jump_fast
+          and getattr(_cds._curves["jump"].curve, "_fast_paint", False)
+          and _cds._curves["jump"].opts.get("autoDownsample") is False
+          and _cds._ds_method("jump") is None,
+          f"fast={_jump_fast}")
+    # 平滑曲线绝不能切自绘：按列画会把线变成一排梳齿
+    check("平滑曲线不切按列自绘",
+          "big" not in _cds._fast_keys
+          and not getattr(_cds._curves["big"].curve, "_fast_paint", False)
+          and _cds._fast_ratio("big") < cvc._FAST_FULL_RATIO,
+          f"ratio={_cds._fast_ratio('big'):.2f}")
+    # 满幅列判据要能分开"跳变"和"连续大振幅"：正弦每列也跨大半个量程，
+    # 但列内是均匀铺开的，不能算满幅。
+    _xsine = np.arange(20000, dtype=float)
+    _cds.set_curve("sine", _xsine, np.sin(_xsine / 50.0) * 100.0, "#ffaa00", "Sine")
+    app.processEvents()
+    _cds._plot.vb.setXRange(0, 19999, padding=0)
+    app.processEvents()
+    _cds._rejudge_window_ds()
+    check("正弦不算满幅列（列内中段有点）",
+          _cds._fast_ratio("sine") < cvc._FAST_FULL_RATIO
+          and "sine" not in _cds._fast_keys,
+          f"ratio={_cds._fast_ratio('sine'):.2f}")
+    # 放大到局部：满幅列占比掉下来，自动切回折线（放大后每列点少，折线更准）
+    _cds._plot.vb.setXRange(0, 300, padding=0)
+    app.processEvents()
+    _cds._rejudge_window_ds()
+    _cds._set_curves_downsample(True)
+    check("放大到局部后跳变曲线切回折线",
+          "jump" not in _cds._fast_keys
+          and not getattr(_cds._curves["jump"].curve, "_fast_paint", False),
+          f"ratio={_cds._fast_ratio('jump'):.2f}")
+    # 有断点的曲线不切自绘：按列聚合会把断点两侧连成假线
+    _brk = np.arange(100, _nbig, 500)
+    _cds.set_curve("brk", _xb, _yb, "#8888ff", "Brk", breaks=_brk)
+    app.processEvents()
+    _cds._plot.vb.setXRange(0, float(_nbig), padding=0)
+    app.processEvents()
+    _cds._rejudge_window_ds()
+    check("带断点的跳变曲线不切按列自绘",
+          "brk" not in _cds._fast_keys
+          and _cds._fast_ratio("brk") == 0.0,
+          f"ratio={_cds._fast_ratio('brk'):.2f}")
     # 折返横轴即使点数超阈值也不能自动降采样（会被抽空），见 _apply_clip_policy
     _xback = np.abs((np.arange(_nbig) % 2000) - 1000).astype(float)
     _cds.set_curve("back", _xback, _yb, "#cc3333", "Back")
