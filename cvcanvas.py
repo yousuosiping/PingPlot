@@ -235,6 +235,20 @@ def _col_mid_frac(y: np.ndarray, starts: np.ndarray, counts: np.ndarray,
     if idx is not None:
         starts, counts = starts[idx], counts[idx]
         lo, hi = lo[idx], hi[idx]
+        if counts.size == 0:
+            return np.empty(0, dtype=np.float64)
+        # 候选列通常是不连续的一小撮（只有个别列跨了大半量程）。下面按
+        # starts/counts 分段统计，所以必须让"y 里只剩候选列的点"：
+        #   · 只把 y 从首列切到末列不行——中间的候选外列会一起进来，点数
+        #     对上 counts 之和（实机就是 y 84259 vs 上下界 48024，广播塌掉，
+        #     paint 抛 ValueError，整个窗口画不出来）；
+        #   · 用差分数组标出候选列覆盖的点，再一次压缩，压缩后的段首重新
+        #     按 counts 累加即可，全程没有 Python 逐列循环。
+        d = np.zeros(y.size + 1, dtype=np.int32)
+        np.add.at(d, starts, 1)
+        np.add.at(d, starts + counts, -1)
+        y = y[np.cumsum(d[:-1]) > 0]
+        starts = np.r_[0, np.cumsum(counts)[:-1]]
     span = hi - lo
     band = np.repeat(np.where(span > 0, span, 1.0), counts)
     lo_rep = np.repeat(lo, counts)

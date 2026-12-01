@@ -8179,6 +8179,21 @@ check("中段占比：候选列逐列算与整段向量化结果一致",
       bool(np.allclose(_via_idx, _via_all)),
       f"最大差 {float(np.max(np.abs(_via_idx - _via_all))):.2e}")
 
+# 候选列超过 256 个时走另一条分支（差分掩码压缩），且候选列通常不连续。
+# 只测 100 个连续候选的话，这条分支一次都不会执行——实机上就是它把
+# y 的长度和上下界的长度对错，paint 抛 ValueError，整个窗口画不出来。
+_jx = np.arange(89000, dtype=float)
+_jy = np.abs(np.sin(_jx / 90.0)) * 300.0 + 10.0
+_jcols, _jlo, _jhi, _jf, _jl, _jst, _jct, _jord = cvc._col_minmax(
+    _jx, _jy, 0.0, 88999.0, 1400, True)
+_jcand = np.arange(1, 1400, 2)      # 700 个候选列，且列号都不相邻
+_via_big = cvc._col_mid_frac(_jord, _jst, _jct, _jlo, _jhi, _jcand)
+_via_ref = cvc._col_mid_frac(_jord, _jst, _jct, _jlo, _jhi)[_jcand]
+check("中段占比：候选列 >256（不连续）时与整段结果一致且长度对得上",
+      _via_big.size == _jcand.size and bool(np.allclose(_via_big, _via_ref)),
+      f"候选 {_jcand.size} 个 / 返回 {_via_big.size} 个 / "
+      f"最大差 {float(np.max(np.abs(_via_big - _via_ref))):.2e}")
+
 # 噪声带：每列都远超"首末差"（补竖线），这些列不需要再画趋势段和补缝段。
 # 省掉它们以后视觉必须一模一样——否则省下来的是"少画了一截"。
 _cn = cv.PlotCanvas()
@@ -8192,10 +8207,15 @@ try:
         app.processEvents()
     _ink_noise = _ink9(_cn)
     _blank_noise = _blank9(_ink_noise)
-    _cov = float(_ink_noise.mean()) if _ink_noise.size else 0.0
+    # 覆盖率只算"首末墨迹之间"：画布左端是纵轴刻度、右端是边距，本来就没
+    # 曲线。按整幅算的话 1000px 画布上绘图区只占 89%（892 列），阈值 0.9
+    # 永远达不到——这条判据以前就一直是红的，跟绘制无关。
+    _on_n = np.flatnonzero(_ink_noise)
+    _cov = (float(_ink_noise[_on_n[0]:_on_n[-1] + 1].mean())
+            if _on_n.size else 0.0)
     check("大幅噪声：噪声带连续、无白缝（省掉趋势段后不变）",
-          _blank_noise <= 2 and _cov > 0.9,
-          f"最长空白 {_blank_noise}px 有墨列占比 {_cov * 100:.1f}%")
+          _blank_noise <= 2 and _cov > 0.98,
+          f"最长空白 {_blank_noise}px 带内覆盖率 {_cov * 100:.1f}%")
 finally:
     _cn.deleteLater()
 
