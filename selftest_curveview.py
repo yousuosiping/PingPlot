@@ -8173,6 +8173,37 @@ try:
           and _cds._curves["back"].opts.get("autoDownsample") is False,
           f"win={_cds._ds_win_pts.get('back')} "
           f"ds={_cds._curves['back'].opts.get('autoDownsample')}")
+    # 用户报的场景：一条 8 万点的平滑曲线，全量里散着十几处毛刺。setData
+    # 按全量判定会把整条钉成 peak，而 peak 每列固定输出 (max, min)——连完美
+    # 斜线都被画成 1,0,2,1,3,2 的等距锯齿，放大到干净的一段照样锯齿。
+    # 方法必须跟着窗口重判，翻回 mean。
+    _nsp = 80000
+    _xsp = np.arange(_nsp, dtype=float)
+    _ysp = np.linspace(0.0, 500.0, _nsp)
+    _ysp[np.arange(2000, _nsp, 5000)] += 25.0
+    _cds.set_curve("smoothspike", _xsp, _ysp, "#22aa88", "Spike")
+    app.processEvents()
+    _cds._plot.vb.setXRange(0, float(_nsp), padding=0)
+    app.processEvents()
+    _cds._rejudge_window_ds()
+    _cds._set_curves_downsample(True)
+    check("平滑曲线带少量毛刺仍走 mean（不再被毛刺钉成 peak）",
+          _cds._ds_method("smoothspike") == "mean",
+          str(_cds._ds_method("smoothspike")))
+    check("同一条曲线降采样确实开着（不是靠关降采样蒙混）",
+          _cds._curves["smoothspike"].opts.get("autoDownsample") is True
+          and _cds._ds_win_pts.get("smoothspike", 0) >= cvc._DS_MIN_POINTS,
+          f"win={_cds._ds_win_pts.get('smoothspike')} "
+          f"ds={_cds._curves['smoothspike'].opts.get('autoDownsample')}")
+    # 判据本身：陡坡列内一路向上，不能被当成"台阶"（peak 会把斜线画成锯齿）
+    check("_is_noise_only：陡坡判真（peak 会把斜线画成锯齿）",
+          cvc._is_noise_only(np.linspace(0.0, 500.0, 50000), 1300), "")
+    check("_is_noise_only：孤立零值坏点不否决 mean",
+          cvc._is_noise_only(
+              np.linspace(0.0, 500.0, 50000)
+              * np.where(np.arange(50000) == 25000, 0.0, 1.0), 1300), "")
+    check("_is_noise_only：0↔360 逐点翻转仍判假（必须 peak）",
+          not cvc._is_noise_only((np.arange(50000) % 2) * 360.0, 1300), "")
 finally:
     _cds.deleteLater()
 

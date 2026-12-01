@@ -110,12 +110,15 @@ _JUMPY_DOWNSAMPLE_FACTOR = 0.25
 _JUMPY_BIG_STEP_RATIO = 0.02   # |Δy| > 10% 量程 的样本占比阈值
 _JUMPY_MIN_POINTS = 2000       # 点数少于此值不 bother 检测
 
-# 平滑曲线改用 mean 降采样的门槛：mean 每列取均值，列内真有台阶（方波、
-# 阶跃）会被抹平成中线，所以只有"列内起伏都是噪声级"时才敢用。判据是
-# 单步变化超过量程 2% 的样本占比 < 0.05%——噪声型抖动达不到 2%，而每几十
-# 点翻一次的方波一定超过。达不到门槛的仍用 peak 保台阶。
-_DS_SMOOTH_STEP = 0.02
-_DS_SMOOTH_RATIO = 0.0005
+# 平滑曲线改用 mean 降采样的门槛：mean 每列取均值，列内真有来回折返（方波、
+# 0↔360 翻转）会被抹成中线，所以只有"列内不来回折返"时才敢用。
+#
+# 判据是"列内大幅折返的次数"，不是"大跳点的占比"——后者太严：一条 2.7 万点
+# 的平滑曲线里散着十几个毛刺（占比 0.07%）就被否决，整段走 peak，而 peak
+# 每列固定输出 (max, min)，平滑斜线也被画成锯齿。见 _is_noise_only。
+_DS_SMOOTH_STEP = 0.02      # 列内折返的绝对门槛：不足量程 2% 的微抖动不算
+_DS_FOLD_RATIO = 0.5        # 折返幅度门槛：要跨过列内极差的一半才算
+_DS_FOLD_PER_COL = 0.5      # 平均每列折返次数超过它，才算"密集折返"
 
 # 到底要不要降采样，按"当前可见窗口里的点数"判断（不是全量点数）。
 #
@@ -397,46 +400,96 @@ def _side_for_readout(x: float, w: float, left: float, right: float,
     return want
 
 
-def _is_jumpy(y: np.ndarray, min_points: int = 0) -> bool:
+def _is_jumpy(y: np.ndarray, min_points: int = 0,
+              d: np.ndarray | None = None,
+              span: float | None = None) -> bool:
     """曲线是否"高频大幅跳变"，纯函数便于单测。
 
     用"大跳变占比"而非"符号翻转率"作判据：连续平滑摆动（横滚角）翻转率
     也高，但没有大幅跳变，不能被误判。min_points 给全量判定用（点数太少
     不 bother）；窗口重判传 0，因为放大后窗口点数天然就少。
+
+    d / span 可由调用方预先算好（必须基于同一份已滤掉非有限值的数组）：
+    窗口重判要连着 ``_is_noise_only`` 一起判，共用一次 diff 省掉一半开销。
     """
     try:
         a = np.asarray(y, dtype=float)
         if a.size < min_points:
             return False
-        a = a[np.isfinite(a)]
+        if d is None:
+            a = a[np.isfinite(a)]
         if a.size < max(min_points, 2):
             return False
-        span = float(np.nanmax(a) - np.nanmin(a))
+        if span is None:
+            span = float(np.nanmax(a) - np.nanmin(a))
         if not np.isfinite(span) or span <= 0:
             return False
-        big = float(np.mean(np.abs(np.diff(a)) > 0.1 * span))
+        if d is None:
+            d = np.abs(np.diff(a))
+        if d.size == 0:
+            return False
+        big = float(np.count_nonzero(d > 0.1 * span)) / d.size
         return bool(big > _JUMPY_BIG_STEP_RATIO)
     except (ValueError, TypeError, FloatingPointError):
         return False
 
 
-def _is_noise_only(y: np.ndarray) -> bool:
-    """曲线是否只有噪声级小抖动，没有成规模的台阶/跳变。
+def _is_noise_only(y: np.ndarray, ncols: int = 0,
+                   d: np.ndarray | None = None,
+                   span: float | None = None) -> bool:
+    """曲线（当前窗口内）能否安全地用 ``mean`` 降采样。
 
-    ``mean`` 降采样把每个像素列的点取平均：列内若真有台阶（方波、阶跃、
-    0↔360 来回），平均下来会抹成一条中线，台阶就消失了。所以只有确认
-    列内起伏都是噪声（单步变化几乎都小于量程 2%）才允许用 mean。
+    ``mean`` 每像素列取均值，唯一的伤害是"列内数据来回折返"——方波、0↔360
+    翻转会把高低两簇平均成一条中线。所以判据只看列内折返：
+
+        big = |Δy| > max(0.5 × 列内极差, 2% × 窗口量程)
+        平均每列折返次数 = Σbig / 像素列数
+
+    超过 ``_DS_FOLD_PER_COL`` 才算"密集折返"，必须 peak。实测取向：平滑线、
+    陡坡、随机游走、偶发毛刺、稀疏台阶都是 0 附近，走 mean 又平滑又不丢形；
+    方波、0↔360 逐点翻转是每列数次到数十次，必须 peak。
+
+    早先按"大跳点的占比 < 0.05%"判，太过：2.7 万点里十几个毛刺就否决
+    整段，而 peak 每列固定输出 (max, min)，连完美斜线都画成锯齿
+    （``1,0,2,1,3,2``）——用户放大到平滑段看到的就是这个。
+
+    代价：个别孤立坏点（单点掉到 0）会被 mean 抹掉——一列几十点，平均值
+    只降一个点的高度。拿这个换全线平滑是划算的；把坏点也当尖峰去 peak，
+    就是为了一根竖线让整条曲线永远带锯齿。
+
+    ncols 为当前像素列数；传 0 时按每列 256 点粗估（setData 时还没有窗口）。
+    d / span 可由调用方预先算好（须基于同一份已滤掉非有限值的数组），
+    窗口重判与 ``_is_jumpy`` 共用一次 diff。
     """
     try:
         a = np.asarray(y, dtype=float)
-        a = a[np.isfinite(a)]
+        if d is None:
+            # 调用方传了 d，就说明它已经滤过非有限值（窗口重判为了共用
+            # diff 会先滤一遍），这里再来一次白扫 50 万个点。
+            a = a[np.isfinite(a)]
         if a.size < 4:
             return True
-        span = float(np.nanmax(a) - np.nanmin(a))
+        if span is None:
+            span = float(np.nanmax(a) - np.nanmin(a))
         if not np.isfinite(span) or span <= 0:
             return True
-        big = float(np.mean(np.abs(np.diff(a)) > _DS_SMOOTH_STEP * span))
-        return big < _DS_SMOOTH_RATIO
+        if d is None:
+            d = np.abs(np.diff(a))
+        nstep = d.size
+        if nstep == 0:
+            return True
+        nc = int(ncols) if ncols > 0 else max(1, a.size // 256)
+        nc = max(1, min(nc, nstep))
+        edges = np.linspace(0, nstep, nc + 1).astype(int)
+        starts = edges[:-1]
+        lo = np.minimum.reduceat(a, starts)
+        hi = np.maximum.reduceat(a, starts)
+        thr = np.maximum(_DS_FOLD_RATIO * (hi - lo), _DS_SMOOTH_STEP * span)
+        big = d > np.repeat(thr, np.diff(edges))
+        cnt = np.add.reduceat(big.astype(np.int64), starts)
+        # 平均每列折返多少次。用均值不用中位数：个别列里翻上千次（一列里塞
+        # 满方波）也要算数，中位数会被大量安静列压成 0。
+        return float(np.mean(cnt)) <= _DS_FOLD_PER_COL
     except (ValueError, TypeError, FloatingPointError):
         return False
 
@@ -1443,11 +1496,14 @@ class PlotCanvas(pg.PlotWidget):
 
     @cvprof.timed('_rejudge_window_ds')
     def _rejudge_window_ds(self) -> None:
-        """缩放停下后，按当前窗口内的点数重判每条曲线要不要降采样。
+        """缩放停下后，按当前窗口内的点数与形态重判每条曲线的降采样。
 
         和抗锯齿重判同一时机（_end_busy），不挂在 range 变化上：那是每帧都
         走的路径，几百万点按掩码数一遍并不便宜。窗口点数少于 _DS_MIN_POINTS
         时 _ds_method 会返回 None，_set_curves_downsample 随即把降采样关掉。
+
+        形态（mean / peak / 跳变）也必须在这里重判，不能只信 setData 那次
+        的全量结论——见 _rejudge_window_kind。
 
         视图还没定过范围（刚建画布、首次自动量程之前）就直接返回：那时
         viewRange 还是 (0,1)，按它数只会数出一个假的"几个点"，把大数据
@@ -1467,9 +1523,78 @@ class PlotCanvas(pg.PlotWidget):
             xs = pair[0]
             if xs.size == 0:
                 self._ds_win_pts[key] = 0
-            else:
-                self._ds_win_pts[key] = self._count_in_span(key, xs, x0, x1)
+                continue
+            self._ds_win_pts[key] = self._count_in_span(key, xs, x0, x1)
+            self._rejudge_window_kind(key, xs, x0, x1)
         self._rejudge_fast()
+
+    def _rejudge_window_kind(self, key: str, xs: np.ndarray,
+                             x0: float, x1: float) -> None:
+        """按当前窗口里的数据形态重判 peak / mean 与"跳变曲线"标记。
+
+        setData 那次判的是全量：一条 8.9 万点的平滑曲线，只要有几十个毛刺
+        （占比过 ``_DS_SMOOTH_RATIO``）或一处台阶，整条就被钉成 peak。而
+        peak 每列固定输出 (max, min)——哪怕输入是完美斜线，出来也是
+        ``1,0,2,1,3,2`` 的等距锯齿，幅度等于一列的数据跨度（陡坡上就是
+        好几个像素）。用户放大到本来平滑的一段，看见的自然是一排锯齿，
+        还以为是"降采样没关掉"。
+
+        所以判据跟着窗口走：窗口里干净就走 mean（每列取均值，斜线照样是
+        斜线）；窗口里真有密集跳变/台阶才 peak。缩放中不判——那会儿走
+        subsample，手停后 _set_curves_downsample 会按新结论落地。
+        """
+        ys = self._disp.get(key)
+        if ys is None:
+            pair = self._data.get(key)
+            ys = None if pair is None else pair[1]
+        if ys is None:
+            return
+        ys = np.asarray(ys, dtype=float)
+        n = min(xs.size, ys.size)
+        if n == 0:
+            return
+        ys = ys[:n]
+        if self._xsorted.get(key, False):
+            i0 = int(np.searchsorted(xs, x0, side="left"))
+            i1 = int(np.searchsorted(xs, x1, side="right"))
+            wy = ys[i0:i1]
+        else:
+            wy = ys[(xs[:n] >= x0) & (xs[:n] <= x1)]
+        if wy.size < 2:
+            return
+        wy = wy[np.isfinite(wy)]
+        if wy.size < 2:
+            return
+        # 两次判据共用一次 diff：50 万点八条曲线分开算要 130ms，手停会顿一下。
+        span = float(wy.max() - wy.min())
+        d = np.abs(np.diff(wy))
+        fac = (_JUMPY_DOWNSAMPLE_FACTOR
+               if _is_jumpy(wy, _JUMPY_MIN_POINTS, d, span)
+               else _DOWNSAMPLE_FACTOR)
+        if fac < 1.0:
+            self._jumpy_keys.add(key)
+            self._mean_ds.discard(key)
+        else:
+            self._jumpy_keys.discard(key)
+        item = self._curves.get(key)
+        if item is not None and item.opts.get("autoDownsampleFactor") != fac:
+            # 因子跟着形态走：密集跳变用激进因子压点数，平滑曲线维持默认。
+            item.opts["autoDownsampleFactor"] = fac
+        if fac < 1.0 or wy.size < _DS_MIN_POINTS:
+            # 跳变曲线一律 peak；点数不到阈值则压根不降采样，两种方法都不
+            # 落地，形态结论留着（_ds_kind 在别处读到时才不至于自相矛盾）。
+            return
+        if _is_noise_only(wy, self._ncols(), d, span):
+            self._mean_ds.add(key)
+        else:
+            self._mean_ds.discard(key)
+
+    def _ncols(self) -> int:
+        """当前绘图区的像素列数；拿不到（还没建好）返回 0，由判据自行粗估。"""
+        try:
+            return int(self._plot.vb.width())
+        except (AttributeError, TypeError, ValueError):
+            return 0
 
     def _fast_ratio(self, key: str) -> float:
         """当前窗口里"真正的满幅列"占全部像素列的比例（判要不要按列自绘）。
@@ -2643,9 +2768,9 @@ class PlotCanvas(pg.PlotWidget):
             self._jumpy_keys.add(key)
         else:
             self._jumpy_keys.discard(key)
-        # 降采样方法：只有"噪声型平滑"才用 mean 去竖棒毛边；跳变/台阶曲线
-        # 仍用 peak，否则每列求均值会把 0↔360 或方波抹成一条中线。
-        if fac >= 1.0 and _is_noise_only(yd_src):
+        # 降采样方法：只有"列内不来回折返"的曲线才用 mean 去竖棒毛边；跳变/
+        # 密集台阶仍用 peak，否则每列求均值会把 0↔360 或方波抹成一条中线。
+        if fac >= 1.0 and _is_noise_only(yd_src, self._ncols()):
             self._mean_ds.add(key)
         else:
             self._mean_ds.discard(key)
