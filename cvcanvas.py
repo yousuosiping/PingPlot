@@ -134,6 +134,22 @@ def _want_aa(enabled: object, path_px: float) -> bool:
     return bool(enabled) and path_px <= _AA_SEG_PX_LIMIT
 
 
+def _cols_useful(n_pts: int, w: int) -> bool:
+    """窗口里的点够不够"按列画"：每个像素列至少摊到两个点。
+
+    放大到某个程度之后，窗口里只剩几百个点、却仍铺满上千个设备像素列，按
+    列聚合就退化成一列一个点：趋势段两端是同一个点（长度 0），只剩一段 1
+    像素的水平短线；相邻点之间还隔着十几个空列，补缝逻辑按"列号相邻"判也
+    接不上——屏幕上就是一条由小点组成的虚点线（放大后"曲线变成一个个点"）。
+
+    阈值取两倍列数而不是一倍：一列只摊到一个点时，按列重建出来的折线跟
+    直接画点几乎没区别，却多了一层列边界取整；而到这个量级原折线的成本
+    本来就只有十几毫秒（实测 1200 宽、267 点 7.0ms、2667 点 10.1ms），
+    比按列聚合还快一点（12.3ms）。交回有序折线最保真，也最快。
+    """
+    return n_pts >= 2 * max(2, int(w))
+
+
 def _col_minmax(x: np.ndarray, y: np.ndarray, x0: float, x1: float,
                 w: int, sorted_x: bool = False) -> tuple[
                     np.ndarray, np.ndarray, np.ndarray,
@@ -283,6 +299,11 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         if xs.size < 2:
             return
 
+    # 放大到窗口点数少于设备像素列数：按列聚合会变成"一列一个点"，见
+    # ``_cols_useful``。这个量级直接画有序折线，最保真也最快。
+    if not _cols_useful(int(xs.size), w):
+        return self._fast_orig(p, opt, widget)
+
     cols, lo, hi, first, last, starts, counts, yord = _col_minmax(
         xs, ys, x0, x1, w, sorted_x)
     if cols.size == 0:
@@ -357,19 +378,21 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
             segs += [QLineF(float(mid[k]), float(ntop[eidx][k]),
                             float(mid[k]), float(nbot[eidx][k]))
                      for k in range(eidx.size)]
-        # 列内只有一个点时趋势段是水平的一小截，相邻列之间会留空；首末差
-        # 超过半像素就补一根竖向短线把缝填上。
+        # 相邻有效列的首末差超过半像素就补一根短线。不要求"列号相差 1"：
+        # 窗口点数在"刚好够每列一个点"到"每列两三个点"之间时，常有空列插在
+        # 中间（x 采样不均匀、或满幅列被分流走），只认紧邻列号就会在这些空
+        # 列处断成一截截短横——看着又是一串点。跨空列直接连的正是折线本来
+        # 的线性插值，不会画出多余的东西。
         gap_px = 0.0
-        if nidx.size > 1:
-            adj = np.flatnonzero(np.diff(cols[nidx]) == 1)
-            if adj.size:
-                g = np.abs(nf[adj + 1] - nl[adj])
-                sel = adj[g > 0.5]
-                if sel.size:
-                    segs += [QLineF(float(nb[k]), float(nl[k]),
-                                    float(na[k + 1]), float(nf[k + 1]))
-                             for k in sel]
-                    gap_px = float(np.sum(np.abs(nf[sel + 1] - nl[sel])))
+        adj = np.arange(nidx.size - 1)
+        if adj.size:
+            g = np.abs(nf[adj + 1] - nl[adj])
+            sel = adj[g > 0.5]
+            if sel.size:
+                segs += [QLineF(float(nb[k]), float(nl[k]),
+                                float(na[k + 1]), float(nf[k + 1]))
+                         for k in sel]
+                gap_px = float(np.sum(np.abs(nf[sel + 1] - nl[sel])))
         # 抗锯齿按实际路径长度决定：密集长段打开就是几十毫秒，短段很便宜。
         path_px = (float(np.sum(np.abs(nb - na)) + np.sum(trend_px)
                          + np.sum(extra[eidx]) + gap_px))

@@ -8097,6 +8097,75 @@ check("满幅列占比：连续正弦低（列内有中段点）",
       f"{_c101._fast_ratio('k101sine'):.2f}")
 _c101.deleteLater()
 
+# 放大到"点比像素列还少"时不能按列聚合：那样每列只剩一个点，趋势段两端
+# 重合（长度为 0），相邻点之间还隔着十几列空列——屏幕上就是一条由小点组成
+# 的虚点线（用户报的"曲线放大变成一个个点"）。用真实渲染的墨迹分布锁住。
+check("按列绘制的点数门槛 = 两倍像素列（不足就交回折线）",
+      not cvc._cols_useful(1799, 900) and cvc._cols_useful(1800, 900)
+      and cvc._cols_useful(89000, 1200), "")
+
+
+def _ink9(canvas):
+    """画布里"曲线色"像素按列的有墨标记（QImage 内存是 BGRA，#3060c0→
+    [192,96,48]，所以第 0 通道是蓝）。"""
+    _im = QImage(canvas.width(), canvas.height(), QImage.Format_RGB32)
+    _im.fill(0xFFFFFFFF)
+    _pt = QPainter(_im)
+    canvas.render(_pt)
+    _pt.end()
+    _ar = np.frombuffer(_im.bits(), np.uint8).reshape(
+        _im.height(), _im.bytesPerLine() // 4, 4)[:, :_im.width(), :3]
+    _mask = (_ar[:, :, 0] > 140) & (_ar[:, :, 2] < 140)
+    _rows = np.flatnonzero(_mask.any(axis=1))
+    if _rows.size == 0:
+        return np.zeros(0, bool)
+    return _mask[_rows[0]:_rows[-1] + 1].any(axis=0)
+
+
+def _blank9(has):
+    """曲线首末墨迹之间最长连续空白列段（像素）。
+
+    只看首末墨迹之间：画布左端是纵轴刻度、右端是边距，那里本来就没有曲线，
+    算进来会把 40 多像素的轴区当成"断裂"。点阵化的曲线在中间会是几十像素。
+    """
+    _on = np.flatnonzero(has)
+    if _on.size == 0:
+        return 0
+    _best = _cur = 0
+    for _v in has[_on[0]:_on[-1] + 1]:
+        _cur = 0 if _v else _cur + 1
+        _best = max(_best, _cur)
+    return _best
+
+
+_cz = cv.PlotCanvas()
+_cz.resize(900, 520)
+_cz.show()
+try:
+    _zx = np.linspace(0.0, 100.0, 20000)
+    _zy = np.sin(_zx * 0.7) * 50 + 300
+    _cz.set_curve("k", _zx, _zy, "#3060c0", "Sine")
+    _cz._plot.vb.setXRange(50.0, 50.3, padding=0)   # 窗口里只剩 60 个点
+    for _ in range(3):
+        app.processEvents()
+    _zwin = int(np.sum((_zx >= 50.0) & (_zx <= 50.3)))
+    _zcurve = _cz._curves["k"].curve
+    check("放大后窗口点数不足两倍列数（走回退分支）",
+          not cvc._cols_useful(_zwin, 800), f"点数 {_zwin}")
+    _has_fast = _ink9(_cz)
+    _blank_fast = _blank9(_has_fast)
+    check("放大后曲线仍是连续的线（不是一串散点）",
+          _has_fast.size > 0 and _blank_fast <= 20,
+          f"最长空白 {_blank_fast}px / {_has_fast.size} 列")
+    cvc._patch_fast_paint(_zcurve, False)
+    _has_orig = _ink9(_cz)
+    _diff_cols = (int(np.sum(_has_fast != _has_orig))
+                  if _has_fast.size == _has_orig.size else -1)
+    check("回退分支的墨迹与原折线一致（同一笔几何）",
+          0 <= _diff_cols <= 2, f"差异列 {_diff_cols}")
+finally:
+    _cz.deleteLater()
+
 print("\n102. 纵轴自动跟随开关 / 「更改曲线」统一设置面与 3D 标记")
 _root102 = tempfile.mkdtemp(prefix="cv102_")
 _p102 = os.path.join(_root102, "pos.csv")
