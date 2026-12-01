@@ -8166,6 +8166,39 @@ try:
 finally:
     _cz.deleteLater()
 
+# 中段占比有两条路径：候选列少时逐列切片（快），多时整段向量化。两条必须
+# 给出同样的数，否则"满幅列"的判定会跟着点数变。
+_mx = np.arange(20000, dtype=float)
+_my = np.sin(_mx / 40.0) * 100.0 + 180.0
+_mcols, _mlo, _mhi, _mf, _ml, _mst, _mct, _mord = cvc._col_minmax(
+    _mx, _my, 0.0, 19999.0, 1300, True)
+_mcand = np.arange(200)[::2]
+_via_idx = cvc._col_mid_frac(_mord, _mst, _mct, _mlo, _mhi, _mcand)
+_via_all = cvc._col_mid_frac(_mord, _mst, _mct, _mlo, _mhi)[_mcand]
+check("中段占比：候选列逐列算与整段向量化结果一致",
+      bool(np.allclose(_via_idx, _via_all)),
+      f"最大差 {float(np.max(np.abs(_via_idx - _via_all))):.2e}")
+
+# 噪声带：每列都远超"首末差"（补竖线），这些列不需要再画趋势段和补缝段。
+# 省掉它们以后视觉必须一模一样——否则省下来的是"少画了一截"。
+_cn = cv.PlotCanvas()
+_cn.resize(1000, 560)
+_cn.show()
+try:
+    _nx = np.linspace(0.0, 1000.0, 89000)
+    _ny = 180.0 + np.random.default_rng(11).uniform(-72.0, 72.0, _nx.size)
+    _cn.set_curve("k", _nx, _ny, "#3060c0", "Noise")
+    for _ in range(3):
+        app.processEvents()
+    _ink_noise = _ink9(_cn)
+    _blank_noise = _blank9(_ink_noise)
+    _cov = float(_ink_noise.mean()) if _ink_noise.size else 0.0
+    check("大幅噪声：噪声带连续、无白缝（省掉趋势段后不变）",
+          _blank_noise <= 2 and _cov > 0.9,
+          f"最长空白 {_blank_noise}px 有墨列占比 {_cov * 100:.1f}%")
+finally:
+    _cn.deleteLater()
+
 print("\n102. 纵轴自动跟随开关 / 「更改曲线」统一设置面与 3D 标记")
 _root102 = tempfile.mkdtemp(prefix="cv102_")
 _p102 = os.path.join(_root102, "pos.csv")
@@ -11042,6 +11075,8 @@ try:
     # 偏好：关窗落盘、启动还原（窗口 + 全局绘图样式）
     _style133 = cv.PlotStyle(font_size=137, line_width=4.5)
     _w133._global_style = _style133
+    _wd133 = tempfile.mkdtemp(prefix="workdir_")   # 上次退出时所在的文件夹
+    _w133.set_workdir(_wd133)
     _w133._dirty = False
     _w133.close()
     _saved133 = cv.load_settings()
@@ -11050,8 +11085,22 @@ try:
           and int(_saved133["window"].get("w", 0)) == 1180
           and int(_saved133.get("style", {}).get("font_size", 0)) == 137,
           str({k: _saved133.get(k) for k in ("window", "style")})[:120])
+    check("关窗时把工作目录写进偏好",
+          os.path.normcase(str(_saved133.get("workdir", "")))
+          == os.path.normcase(_wd133), str(_saved133.get("workdir")))
     _w133c = cv.MainWindow()
     _w133c._restore_app_settings(geometry=True)
+    check("下次启动回到上次的工作目录（不用再翻一遍盘）",
+          os.path.normcase(_w133c._workdir) == os.path.normcase(_wd133),
+          _w133c._workdir)
+    # 偏好里的目录被删/被改名：不许弹错，也不许停在一个不存在的路径上
+    shutil.rmtree(_wd133)
+    _w133d = cv.MainWindow()
+    check("偏好里的工作目录已不存在时回退程序目录",
+          os.path.isdir(_w133d._workdir)
+          and os.path.normcase(_w133d._workdir)
+          != os.path.normcase(_wd133), _w133d._workdir)
+    _w133d.deleteLater()
     _av133c = QApplication.primaryScreen().availableGeometry()
     check("下次启动还原上次设置（窗口超屏时夹取）",
           _w133c._global_style.font_size == 137

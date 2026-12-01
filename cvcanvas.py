@@ -203,14 +203,38 @@ def _col_minmax(x: np.ndarray, y: np.ndarray, x0: float, x1: float,
 
 
 def _col_mid_frac(y: np.ndarray, starts: np.ndarray, counts: np.ndarray,
-                  lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+                  lo: np.ndarray, hi: np.ndarray,
+                  idx: np.ndarray | None = None) -> np.ndarray:
     """每列的点落在"列内中段"（两端各留 15%）的比例。
 
     跳变曲线（0↔360、二值方波）一列里只有两端两簇点，中段整段没有采样，
     这个值接近 0；正弦、斜坡这类连续曲线一列里是均匀铺开的一小段，值在
     0.7 上下。两者都可能"列内极差接近满量程"，光看极差分不开，中段有没有
     点是关键——否则 2 万点的正弦在小画布上会被判成满幅，画成一排竖条。
+
+    ``idx`` 给"候选列"（极差已经够满幅门槛的列）。校验候选列通常只有几十
+    个（正弦/噪声曲线），这时逐列切片比把 8.9 万点的数组 repeat 三遍便宜
+    一个数量级（实测 2.8ms → 0.1ms）。候选列多（跳变曲线几乎每列都是）时
+    仍走整段向量化，避免上千次 Python 循环。
     """
+    if idx is not None and 0 < idx.size <= 256:
+        out = np.empty(idx.size, dtype=np.float64)
+        for k in range(idx.size):
+            i = int(idx[k])
+            s, c = int(starts[i]), int(counts[i])
+            span = float(hi[i] - lo[i])
+            if c <= 0 or span <= 0:
+                out[k] = 0.0
+                continue
+            seg = y[s:s + c]
+            base, top = float(lo[i]), float(hi[i])
+            band = 0.15 * span
+            out[k] = float(np.count_nonzero((seg > base + band)
+                                            & (seg < top - band))) / c
+        return out
+    if idx is not None:
+        starts, counts = starts[idx], counts[idx]
+        lo, hi = lo[idx], hi[idx]
     span = hi - lo
     band = np.repeat(np.where(span > 0, span, 1.0), counts)
     lo_rep = np.repeat(lo, counts)
@@ -322,8 +346,10 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
     full = (hi - lo) > _FULL_COL_RATIO * (y1 - y0)
     if full.any():
         # 只看极差会把正弦/斜坡也算成满幅（点数远多于列时，一列也跨大半
-        # 量程），再加"列内中段几乎没有点"才分得开。
-        full &= _col_mid_frac(yord, starts, counts, lo, hi) < _FULL_MID_FRAC
+        # 量程），再加"列内中段几乎没有点"才分得开。只校验候选列。
+        cand = np.flatnonzero(full)
+        full[cand] = (_col_mid_frac(yord, starts, counts, lo, hi, cand)
+                      < _FULL_MID_FRAC)
 
     # 笔宽是"逻辑像素"（QPen 的 widthF），而下面就换成设备坐标画了：2 倍超
     # 采样导出、高 DPI 屏上设备像素比不是 1，照抄 pen.widthF() 会把竖条画成
@@ -367,35 +393,40 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         nl = sy_last[nidx]
         ntop = top[nidx]
         nbot = bottom[nidx]
-        segs = [QLineF(float(a), float(f), float(b), float(t))
-                for a, b, f, t in zip(na, nb, nf, nl)]
         trend_px = np.abs(nl - nf)
         extent_px = nbot - ntop
         extra = extent_px - trend_px
         eidx = np.flatnonzero(extra > _EXTRA_EXTENT_PX)
+        pidx = np.flatnonzero(extra <= _EXTRA_EXTENT_PX)
+        # 趋势段只给"列内没有余量"的列。有余量的列画的是整条 [min, max]
+        # 竖线，首末之间那一截本来就被它盖住，再画一遍纯属重复——噪声曲线
+        # 1200 列因此多出 1200 段（drawLines 1200 段 2.7ms、2400 段 4.4ms）。
+        segs = [QLineF(float(na[k]), float(nf[k]), float(nb[k]), float(nl[k]))
+                for k in pidx]
         if eidx.size:
             mid = (na[eidx] + nb[eidx]) * 0.5
             segs += [QLineF(float(mid[k]), float(ntop[eidx][k]),
                             float(mid[k]), float(nbot[eidx][k]))
                      for k in range(eidx.size)]
-        # 相邻有效列的首末差超过半像素就补一根短线。不要求"列号相差 1"：
-        # 窗口点数在"刚好够每列一个点"到"每列两三个点"之间时，常有空列插在
-        # 中间（x 采样不均匀、或满幅列被分流走），只认紧邻列号就会在这些空
-        # 列处断成一截截短横——看着又是一串点。跨空列直接连的正是折线本来
-        # 的线性插值，不会画出多余的东西。
+        # 补缝只补"纯趋势列"之间：有余量的列已经用整列竖线把缝盖住了，两个
+        # 端点都在它自己的 [min, max] 里，补了也是白画（噪声曲线又省掉 1200
+        # 段）。不要求"列号相差 1"：中等密度下常有空列插在中间（x 采样不
+        # 均匀、或满幅列被分流走），只认紧邻列号会断成一截截短横。
         gap_px = 0.0
-        adj = np.arange(nidx.size - 1)
-        if adj.size:
-            g = np.abs(nf[adj + 1] - nl[adj])
-            sel = adj[g > 0.5]
+        if pidx.size > 1:
+            prev, nxt = pidx[:-1], pidx[1:]
+            sel = np.flatnonzero(np.abs(nf[nxt] - nl[prev]) > 0.5)
             if sel.size:
-                segs += [QLineF(float(nb[k]), float(nl[k]),
-                                float(na[k + 1]), float(nf[k + 1]))
-                         for k in sel]
-                gap_px = float(np.sum(np.abs(nf[sel + 1] - nl[sel])))
+                _pa, _na2 = prev[sel], nxt[sel]
+                segs += [QLineF(float(nb[a]), float(nl[a]),
+                                float(na[b]), float(nf[b]))
+                         for a, b in zip(_pa, _na2)]
+                gap_px = float(np.sum(np.abs(nf[_na2] - nl[_pa])))
         # 抗锯齿按实际路径长度决定：密集长段打开就是几十毫秒，短段很便宜。
-        path_px = (float(np.sum(np.abs(nb - na)) + np.sum(trend_px)
-                         + np.sum(extra[eidx]) + gap_px))
+        # 只算这一帧真画了的部分（趋势段已只画 pidx 列）。
+        path_px = (float(np.sum(nb[pidx] - na[pidx]))
+                   + float(np.sum(trend_px[pidx]))
+                   + float(np.sum(extra[eidx])) + gap_px)
         stroke = QPen(pen)
         stroke.setWidthF(width)
         p.setPen(stroke)
