@@ -276,7 +276,18 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
     sy_lo = np.maximum(sy1, sy2)
     full = (hi - lo) > 0.5 * (y1 - y0)
 
-    width = max(1.0, float(pen.widthF()))
+    # 笔宽是"逻辑像素"（QPen 的 widthF），而下面就换成设备坐标画了：2 倍超
+    # 采样导出、高 DPI 屏上设备像素比不是 1，照抄 pen.widthF() 会把竖条画成
+    # 一半宽、线也变细。用绘图区的场景宽度反推这个比例。
+    try:
+        vbw = float(vb.width())
+    except (AttributeError, TypeError, ValueError):
+        vbw = 0.0
+    scale = abs(m11) * (x1 - x0) / vbw if vbw > 0 else 1.0
+    scale = scale if np.isfinite(scale) and scale > 0 else 1.0
+    width = max(1.0, float(pen.widthF()) * scale)
+    stroke = QPen(pen)
+    stroke.setWidthF(width)
     color = pen.color()
     p.save()
     p.resetTransform()
@@ -296,7 +307,7 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         p.setBrush(Qt.NoBrush)
     nidx = np.flatnonzero(~full)
     if nidx.size:
-        p.setPen(pen)
+        p.setPen(stroke)
         p.drawLines([QLineF(float(sx[i]), float(sy_hi[i]),
                             float(sx[i]), float(sy_lo[i])) for i in nidx])
     p.restore()
