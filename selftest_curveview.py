@@ -8194,6 +8194,90 @@ check("中段占比：候选列 >256（不连续）时与整段结果一致且�
       f"候选 {_jcand.size} 个 / 返回 {_via_big.size} 个 / "
       f"最大差 {float(np.max(np.abs(_via_big - _via_ref))):.2e}")
 
+# 补缝选列：只能连"相邻的两个纯趋势列"。噪声数据里纯趋势列是零星几个，
+# 按"纯趋势列之间"连会连出横跨半屏的长斜线（用户截图里"不明原因的直线"）。
+_g_nf = np.array([0.0, 80.0, 0.0, 0.0, 0.0])
+_g_nl = np.array([0.0, 80.0, 0.0, 0.0, 0.0])
+_g_adj = cvc._gap_pairs(_g_nf + 10.0, _g_nl, np.zeros(5))
+check("补缝：相邻且有高度差的列照常连", 0 in list(_g_adj), f"连了 {list(_g_adj)}")
+# 纯趋势列只有首尾两个、中间几列都有余量：不能把首尾连成一根长斜线
+_g_sparse = np.array([10.0, 10.0, 10.0, 10.0, 90.0])
+_g_sel2 = cvc._gap_pairs(_g_sparse, np.array([0.0, 0.0, 0.0, 0.0, 10.0]),
+                         np.array([0.0, 40.0, 40.0, 40.0, 0.0]))
+check("补缝：纯趋势列被有余量的列隔开时不跨着连",
+      _g_sel2.size == 0, f"连了 {list(_g_sel2)}")
+_g_flat_f = np.full(5, 10.0)
+check("补缝：相邻两列首末一样高（趋势水平）不补",
+      cvc._gap_pairs(_g_flat_f, _g_flat_f, np.zeros(5)).size == 0)
+_g_extra = np.array([0.0, 40.0, 0.0])
+check("补缝：有余量的列不参与（竖线已经把缝盖住）",
+      cvc._gap_pairs(np.array([0.0, 50.0, 0.0]), np.array([0.0, 50.0, 0.0]),
+                     _g_extra).size == 0,
+      str(list(cvc._gap_pairs(np.array([0.0, 50.0, 0.0]),
+                              np.array([0.0, 50.0, 0.0]), _g_extra))))
+check("补缝：只有一列时不连",
+      cvc._gap_pairs(_g_nf[:1], _g_nl[:1], np.zeros(1)).size == 0)
+
+# 端到端：阶梯噪声（绝大多数列有余量、纯趋势列稀疏）放大后，墨迹必须落在
+# "数据本身占的纵带"里。长斜线会穿过那些列，落在自己列的 [min,max] 之外。
+_cg = cv.PlotCanvas()
+_cg.resize(1400, 620)
+_cg.show()
+try:
+    _gx2 = np.linspace(0.0, 1000.0, 20000)
+    _grng = np.random.default_rng(5)
+    _gy2 = (np.floor(_gx2 / 40.0) % 5) * 10.0 + _grng.uniform(-3.0, 3.0, _gx2.size)
+    _cg.set_curve("k", _gx2, _gy2, "#3060c0", "Step")
+    # 全览：每列十几个点，走按列绘制。阶梯噪声里绝大多数列有余量（画整列
+    # 竖线），纯趋势列只是零星几个——正是"按 pidx 补缝会连出长斜线"的密度。
+    _cg._plot.vb.setXRange(0.0, 1000.0, padding=0)
+    for _ in range(3):
+        app.processEvents()
+    # 二维墨迹掩码（_ink9 只留按列的"有/无"，这里要行位置）
+    _im_g = QImage(_cg.width(), _cg.height(), QImage.Format_RGB32)
+    _im_g.fill(0xFFFFFFFF)
+    _pg = QPainter(_im_g)
+    _cg.render(_pg)
+    _pg.end()
+    _ar_g = np.frombuffer(_im_g.bits(), np.uint8).reshape(
+        _im_g.height(), _im_g.bytesPerLine() // 4, 4)[:, :_im_g.width(), :3]
+    _mask_g = (_ar_g[:, :, 0] > 140) & (_ar_g[:, :, 2] < 140)
+    _vb_g = _cg._plot.vb
+    (_gx0, _gx1), (_gy0, _gy1) = _vb_g.viewRange()
+    # 数据→像素是仿射的：两个点定死横纵映射，不用逐列问 Qt
+    _pbx = _cg.mapFromScene(_vb_g.mapViewToScene(QPointF(_gx0, _gy0))).x()
+    _pex = _cg.mapFromScene(_vb_g.mapViewToScene(QPointF(_gx1, _gy0))).x()
+    _pby = _cg.mapFromScene(_vb_g.mapViewToScene(QPointF(_gx0, _gy0))).y()
+    _pey = _cg.mapFromScene(_vb_g.mapViewToScene(QPointF(_gx0, _gy1))).y()
+    _kx = (_pex - _pbx) / (_gx1 - _gx0) if _gx1 != _gx0 else 0.0
+    _ky = (_pey - _pby) / (_gy1 - _gy0) if _gy1 != _gy0 else 0.0
+    _bad_g = 0
+    _cols_g = 0
+    # 屏幕列 ↔ 数据 x：绘图区不一定从 0 像素开始（左边留了纵轴宽度），
+    # 用两个已知点定仿射映射，别拿整幅宽度去摊。
+    _wcols = np.arange(_cg.width() + 1, dtype=float)
+    _edges_g = _gx0 + (_wcols - _pbx) / _kx if _kx else _wcols
+    _i0g = np.searchsorted(_gx2, _edges_g[:-1], "left")
+    _i1g = np.searchsorted(_gx2, _edges_g[1:], "right")
+    for _ci in range(_cg.width()):
+        _a, _b = int(_i0g[_ci]), int(_i1g[_ci])
+        if _b - _a < 1:
+            continue
+        _cols_g += 1
+        _seg = _gy2[_a:_b]
+        _ty = _pby + (float(_seg.max()) - _gy0) * _ky
+        _by = _pby + (float(_seg.min()) - _gy0) * _ky
+        _lo_y, _hi_y = min(_ty, _by), max(_ty, _by)
+        _rows = np.flatnonzero(_mask_g[:, _ci])
+        if _rows.size == 0:
+            continue
+        if _rows.min() < _lo_y - 6 or _rows.max() > _hi_y + 6:
+            _bad_g += 1
+    check("阶梯噪声放大后墨迹不越出本列的极值带（没有长斜线）",
+          _cols_g > 100 and _bad_g <= 8, f"越界列 {_bad_g}/{_cols_g}")
+finally:
+    _cg.deleteLater()
+
 # 噪声带：每列都远超"首末差"（补竖线），这些列不需要再画趋势段和补缝段。
 # 省掉它们以后视觉必须一模一样——否则省下来的是"少画了一截"。
 _cn = cv.PlotCanvas()

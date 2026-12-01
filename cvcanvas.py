@@ -257,6 +257,32 @@ def _col_mid_frac(y: np.ndarray, starts: np.ndarray, counts: np.ndarray,
     return np.add.reduceat(mid.astype(np.float64), starts) / np.maximum(counts, 1)
 
 
+def _gap_pairs(nf: np.ndarray, nl: np.ndarray, extra: np.ndarray,
+               min_px: float = 0.5) -> np.ndarray:
+    """补缝要连的列对：返回下标 k，表示连"第 k 列末"→"第 k+1 列首"。
+
+    只连**相邻**的两列，且两列都得是"纯趋势列"（列内没有超出首末的余量，
+    即 ``extra <= _EXTRA_EXTENT_PX``）：
+
+      · 有余量的列自己画了整条 [min, max] 竖线，缝已经被它盖住，再补是白画
+        （噪声曲线因此省掉一整轮补缝）；
+      · 相邻以"有数据的列"为准，不能按"纯趋势列之间"去连。噪声数据里绝大
+        多数列都有余量，纯趋势列只是零星几个，两个相邻的纯趋势列可能隔着几
+        百个像素列，一按后者连就被连成一根横跨半屏的长斜线——屏幕上就是
+        "曲线里出现不明原因的直线"（2026-12-01 用户截图报的正是这个）。
+
+    跨空列（采样点没落进那几列）仍然连：那一段正是折线本身的线性插值，
+    不连才会断成一截截短横。
+    """
+    if extra.size < 2:
+        return np.empty(0, dtype=np.int64)
+    pure = extra <= _EXTRA_EXTENT_PX
+    pair = np.flatnonzero(pure[:-1] & pure[1:])
+    if pair.size == 0:
+        return pair
+    return pair[np.abs(nf[pair + 1] - nl[pair]) > min_px]
+
+
 def _fast_curve_paint(self, p, opt, widget) -> None:
     """PlotCurveItem.paint 的替代实现：按像素列画，绕开折返路径。
 
@@ -419,23 +445,30 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
                 for k in pidx]
         if eidx.size:
             mid = (na[eidx] + nb[eidx]) * 0.5
-            segs += [QLineF(float(mid[k]), float(ntop[eidx][k]),
-                            float(mid[k]), float(nbot[eidx][k]))
+            # 先把要用的列取成一维数组再进推导。写成 ntop[eidx][k] 会让花式
+            # 索引在**每次迭代**里重做一遍——1900 列就是 1900×1900 次元素搬运，
+            # 4.5ms 全耗在这（放大到"能看见单个跳变"的区间时最明显）。
+            _top = ntop[eidx]
+            _bot = nbot[eidx]
+            segs += [QLineF(float(mid[k]), float(_top[k]),
+                            float(mid[k]), float(_bot[k]))
                      for k in range(eidx.size)]
-        # 补缝只补"纯趋势列"之间：有余量的列已经用整列竖线把缝盖住了，两个
-        # 端点都在它自己的 [min, max] 里，补了也是白画（噪声曲线又省掉 1200
-        # 段）。不要求"列号相差 1"：中等密度下常有空列插在中间（x 采样不
-        # 均匀、或满幅列被分流走），只认紧邻列号会断成一截截短横。
+        # 补缝只补"相邻的两个纯趋势列"之间：有余量的列已经用整列竖线把缝盖
+        # 住了，两个端点都在它自己的 [min, max] 里，补了也是白画（噪声曲线
+        # 又省掉 1200 段）。
+        #
+        # 相邻以"有数据的列"为准（nidx 相邻），不是以 pidx 相邻：噪声数据里
+        # 绝大多数列都有余量（画整列竖线），纯趋势列只是零星几个，pidx 里相邻
+        # 的两项可能隔着几百个像素列。按 pidx 连会把它们直接连成一根横跨半屏
+        # 的长斜线——就是"曲线里出现不明原因的直线"。跨空列（采样点没落进那
+        # 几列）仍然连，那一段正是折线本身的插值。
         gap_px = 0.0
-        if pidx.size > 1:
-            prev, nxt = pidx[:-1], pidx[1:]
-            sel = np.flatnonzero(np.abs(nf[nxt] - nl[prev]) > 0.5)
-            if sel.size:
-                _pa, _na2 = prev[sel], nxt[sel]
-                segs += [QLineF(float(nb[a]), float(nl[a]),
-                                float(na[b]), float(nf[b]))
-                         for a, b in zip(_pa, _na2)]
-                gap_px = float(np.sum(np.abs(nf[_na2] - nl[_pa])))
+        sel = _gap_pairs(nf, nl, extra)
+        if sel.size:
+            segs += [QLineF(float(nb[k]), float(nl[k]),
+                            float(na[k + 1]), float(nf[k + 1]))
+                     for k in sel]
+            gap_px = float(np.sum(np.abs(nf[sel + 1] - nl[sel])))
         # 抗锯齿按实际路径长度决定：密集长段打开就是几十毫秒，短段很便宜。
         # 只算这一帧真画了的部分（趋势段已只画 pidx 列）。
         path_px = (float(np.sum(nb[pidx] - na[pidx]))
