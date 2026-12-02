@@ -458,6 +458,49 @@ _RAW: dict[str, tuple[str, str]] = {
     "ok.derived.expr": ("✓ {n} 点，范围 {lo} ~ {hi}", "✓ {n} points, range {lo} ~ {hi}"),
     "lbl.derived.curve": ("曲线", "Curve"),
 
+    # ---- P2-7 扩充：插入工具条 + 「已定义」管理页
+    # 列名/运算符/函数都做成下拉，是为了不用手打那些中文列名与带单位的列名，
+    # 也免得把 deriv 拼成 derivate 之类。表达式框仍可手改，复杂式子不丢。
+    "lbl.derived.insert_col": ("列", "Column"),
+    "lbl.derived.insert_op": ("运算符", "Operator"),
+    "lbl.derived.insert_fn": ("函数", "Function"),
+    "btn.derived.insert": ("插入", "Insert"),
+    "tip.derived.insert": (
+        "插到表达式框的光标处；带空格、单位或与函数重名的列会自动包成 col(\"列名\")。",
+        "Inserted at the caret; names with spaces, units or clashing with a "
+        "function are wrapped as col(\"name\")."),
+    "tab.derived.manage": ("已定义", "Defined"),
+    "col.derived.name": ("名称", "Name"),
+    "col.derived.type": ("类型", "Type"),
+    "col.derived.def": ("定义", "Definition"),
+    "kind.derived.expr": ("表达式", "Expression"),
+    "kind.derived.proc": ("处理结果", "Processed"),
+    "btn.derived.edit": ("编辑", "Edit"),
+    "btn.derived.delete": ("删除", "Delete"),
+    "btn.derived.new": ("新建", "New"),
+    "btn.derived.stop_edit": ("放弃修改", "Stop editing"),
+    "lbl.derived.editing": ("正在修改：{name}（点「确定」保存，或点「放弃修改」）",
+                            "Editing: {name} (OK to save, or Stop editing)"),
+    "hint.derived.empty": (
+        "还没有自定义数据。在「表达式」或「滤波与重采样」页新建，建好的会列在这里。",
+        "No custom data yet. Create one under Expression or Filter & resample; "
+        "it will be listed here."),
+    "hint.derived.pending_del": ("已标记删除 {n} 项，点「确定」后生效",
+                                 "{n} item(s) marked for deletion; OK to apply"),
+    "tip.derived.proc_def": ("源列「{src}」→ {method}（{p1} / {p2}）",
+                             "source “{src}” → {method} ({p1} / {p2})"),
+    "err.derived.no_col": ("✗ 先选一列再插入", "✗ Pick a column first"),
+    "err.derived.missing": ("✗ 找不到自定义数据：{name}",
+                            "✗ Custom data not found: {name}"),
+    "err.derived.self_ref": ("✗ 新表达式不能引用它自己（{name}）",
+                             "✗ The new expression must not reference itself ({name})"),
+    "err.derived.in_use": ("✗ {name} 正被 {by} 的表达式引用，先改那一列再删",
+                           "✗ {name} is referenced by {by}; edit that one first"),
+    "status.derived_updated": ("已更新自定义数据：{name}",
+                               "Custom data updated: {name}"),
+    "status.derived_removed": ("已删除自定义数据：{name}",
+                               "Custom data removed: {name}"),
+
     # ---- P2-8 StyleDialog（绘图样式）
     "dlg.style.window": ("绘图样式", "Plot style"),
     "lbl.style.font": ("字体", "Font"),

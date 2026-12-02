@@ -119,3 +119,51 @@ def _eval_derived(g: Group, expr: str) -> np.ndarray:
     return arr
 
 
+# 求值命名空间里由 funcs 提供的名字。列名与它们重名时，裸写会被函数盖掉
+# （``{**ns, **funcs}`` 里 funcs 在后），只能写成 col("…")。
+RESERVED_FNS = frozenset({
+    "col", "deriv", "integ", "smooth", "sin", "cos", "tan", "asin", "acos",
+    "atan", "sqrt", "abs", "exp", "log", "log10", "where", "clip",
+    "minimum", "maximum", "pi", "e",
+})
+
+
+def col_token(name: str) -> str:
+    """列名写进表达式：能当标识符就直接写，否则走 col("…")。
+
+    中文是合法标识符（``"高度".isidentifier()`` 为真），不必包 col()；
+    需要包的是带空格/括号/单位的（``ax(m/s²)``）、数字开头的，以及与内置
+    函数重名的。
+    """
+    if (name.isidentifier() and not keyword.iskeyword(name)
+            and name not in RESERVED_FNS):
+        return name
+    return f'col("{name}")'
+
+
+def expr_refs(expr: str) -> set[str]:
+    """表达式里引用到的列名（Name 节点 + col("…") 的字面参数）。
+
+    只用来做"修改派生列时不许引用自己"这类检查，不参与求值——语法错就
+    返回空集，交给 ``_eval_derived`` 去报真正的错，别在这里抢先报一句
+    含糊的"表达式有误"。
+
+    注意列名可能不是合法标识符（带空格/单位），那种列在表达式里只能写成
+    ``col("ax(m/s²)")``，所以两种形态都要认。
+    """
+    try:
+        tree = ast.parse(expr or "", mode="eval")
+    except SyntaxError:
+        return set()
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            out.add(node.id)
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+              and node.func.id == "col" and node.args
+              and isinstance(node.args[0], ast.Constant)
+              and isinstance(node.args[0].value, str)):
+            out.add(node.args[0].value)
+    return out
+
+

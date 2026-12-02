@@ -21,7 +21,7 @@ import cvlog
 import cvprof
 import cvi18n as i18n
 # cvexpr：自定义表达式求值（阶段 D 拆分第三刀）。
-from cvexpr import _EXPR_NODES, _eval_derived  # noqa: F401
+from cvexpr import _EXPR_NODES, _eval_derived, expr_refs  # noqa: F401
 # cvdata：数据解析底层（阶段 D 拆分第二刀）。原名 import 回本模块，
 # 使 cv._parse_time / cv.peek_columns / cv.DATE_FORMATS 等引用保持有效。
 from cvdata import (  # noqa: F401
@@ -133,6 +133,8 @@ from cvmodel import (  # noqa: F401
     build_series, group_time_arr, group_x_choices, group_x_label, resolve_x,
     set_group_x, x_date_only, x_values,
 )
+# 改名时把表达式里对旧列名的引用一起换掉（管理页里改派生列名要用）
+from cvmodel import _rename_in_expr  # noqa: F401
 # cvui / cvdialogs 第五刀：小型 UI 构件与全部对话框已下沉，原名 import 回来，
 # cv._ok_cancel / cv.LINE_STYLES / cv.CurveConfigDialog 等引用保持有效。
 from cvui import (  # noqa: F401
@@ -2501,6 +2503,237 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._flash(i18n.tr("status.derived_added", name=col), 6000)
         return key
 
+    # -- 自定义数据的管理（查看 / 修改 / 删除）-------------------------
+    #
+    # 两种"已定义数据"结构完全不同，删改不能走同一条路：
+    #   · 表达式列：源数据组里多出来的一列（header/num/exprs 里各占一格），
+    #     下标一变，所有 ``uid/下标`` 的引用都会错位；
+    #   · 处理结果：一个独立的数据组（有自己的 uid 与横轴），源组 processed
+    #     里只留一行参数记录。
+    # 管理页把它们并排展示，但下面的方法各走各的。
+
+    def _refresh_after_derived(self) -> None:
+        """派生数据增删改之后的统一刷新（重绘 + 重排树 + 标脏）。"""
+        for a in self.areas():
+            a.set_groups(self._groups)
+            for sp in a.subplots:
+                sp.refresh()
+        self._assign_colors()
+        self._rebuild_tree()
+        self._mark_dirty()
+
+    def _derived_col_idx(self, g: Group, name: str) -> int | None:
+        return next((i for i, h in enumerate(g.header) if h == name), None)
+
+    def _processed_group(self, src: Group, name: str) -> Group | None:
+        """按"同一源文件 + 结果列名"找处理结果组。
+
+        processed 记录里没有 uid（写工程时只存源文件与参数），只能靠这两样
+        反查；同一份文件做了两次同名处理时名字已被 ``_2`` 去重，不会撞。
+        """
+        ap = os.path.abspath(src.path)
+        for g in self._groups:
+            if g is src or os.path.abspath(g.path) != ap:
+                continue
+            if g.header and g.header[-1] == name:
+                return g
+        return None
+
+    def derived_items(self, g: Group) -> list[dict]:
+        """该组已定义的自定义数据，供管理页展示。"""
+        out: list[dict] = []
+        for name, expr in g.exprs:
+            i = self._derived_col_idx(g, name)
+            if i is not None:
+                out.append({"kind": "expr", "name": name, "expr": expr, "idx": i})
+        for rec in g.processed:
+            name = str(rec.get("name", ""))
+            if not name:
+                continue
+            out.append({"kind": "proc", "name": name,
+                        "method": str(rec.get("method", "")),
+                        "p1": float(rec.get("p1", 0) or 0),
+                        "p2": float(rec.get("p2", 0) or 0),
+                        "col": int(rec.get("col", 0) or 0),
+                        "alive": self._processed_group(g, name) is not None})
+        return out
+
+    def update_derived_column(self, g: Group, old_name: str, expr: str,
+                              new_name: str = "") -> str:
+        """按新表达式原位重算一个派生列；**列下标不变**，引用因此不会错位。
+
+        表达式不许引用这一列自己：原位替换时 ``g.num[i]`` 还是旧值，求值
+        照样算得出来，结果是拿旧值迭代，看着像"改了却没生效"。
+        """
+        i = self._derived_col_idx(g, old_name)
+        if i is None:
+            raise ValueError(i18n.tr("err.derived.missing", name=old_name))
+        new = re.sub(r"\s+", " ", str(new_name or "").strip()) or old_name
+        if new in expr_refs(expr):
+            raise ValueError(i18n.tr("err.derived.self_ref", name=new))
+        # 先求值再记撤销点：表达式写错时不该在撤销栈里留一步空快照
+        arr = _eval_derived(g, expr)
+        self._record_undo()
+        if new != old_name:
+            if any(h == new for j, h in enumerate(g.header) if j != i):
+                base, k = new, 2
+                while any(h == f"{base}_{k}" for h in g.header):
+                    k += 1
+                new = f"{base}_{k}"
+            g.header[i] = new
+            if i < len(g.orig_header):
+                g.orig_header[i] = new
+            for lst in (g.x_any, g.candidates):
+                for j, (idx, nm) in enumerate(lst):
+                    if nm == old_name:
+                        lst[j] = (idx, new)
+            if g.x_label == old_name:
+                g.x_label = new
+            # 窗口层按列名存的东西（子图横轴、3D 行、筛选、事件条件、配色）
+            self._sweep_rename_refs(g, {old_name: new})
+            # 其它派生列的表达式若引用了它，名字也得跟着换，否则下次重算失败
+            g.exprs = [(n, _rename_in_expr(e, {old_name: new}))
+                       for n, e in g.exprs]
+        g.num[i] = arr
+        g.exprs = [(new if n == old_name else n, expr if n == old_name else e)
+                   for n, e in g.exprs]
+        g._xcache.clear()
+        build_series(g)
+        self._refresh_after_derived()
+        self._flash(i18n.tr("status.derived_updated", name=new), 6000)
+        return new
+
+    def _shift_col_keys(self, uid: str, cut: int) -> None:
+        """删掉 uid 的第 cut 列后，把各子图里 ``uid/下标`` 的记账挪一位。
+
+        子图的可见/隐藏/独立轴/参考值全按 ``uid/下标`` 存，删中间一列会让
+        后面每列的下标前移；不搬就会出现"删掉一列，另外两条曲线串到别的
+        数据上"。指向被删列的记录直接丢弃。
+        """
+        def remap(k: str) -> str | None:
+            pre, sep, tail = k.rpartition("/")
+            if not sep or pre != uid:
+                return k
+            try:
+                j = int(tail)
+            except ValueError:
+                return k
+            if j == cut:
+                return None
+            return f"{uid}/{j - 1}" if j > cut else k
+
+        for a in self.areas():
+            for sp in a.subplots:
+                for attr in ("visible", "hidden_keys", "indep_keys"):
+                    old = getattr(sp, attr, None)
+                    if not isinstance(old, set):
+                        continue
+                    new_set = set()
+                    for k in old:
+                        r = remap(k)
+                        if r is not None:
+                            new_set.add(r)
+                    setattr(sp, attr, new_set)
+            tm = getattr(a, "truth_modes", None)
+            if isinstance(tm, dict):
+                kept = {}
+                for k, v in tm.items():
+                    r = remap(k)
+                    if r is not None:
+                        kept[r] = v
+                a.truth_modes = kept
+        if self._hl_key:
+            self._hl_key = remap(self._hl_key)
+
+    def remove_derived_column(self, g: Group, name: str) -> None:
+        """删掉一个派生列（连同所有按 ``uid/下标`` 存的引用一起挪位）。"""
+        i = self._derived_col_idx(g, name)
+        if i is None:
+            raise ValueError(i18n.tr("err.derived.missing", name=name))
+        # 别的派生列还在表达式里引用它：先删会让那些列下次重算失败
+        deps = [n for n, e in g.exprs if n != name and name in expr_refs(e)]
+        if deps:
+            raise ValueError(i18n.tr("err.derived.in_use", name=name,
+                                     by="、".join(deps[:3])))
+        self._record_undo()
+        del g.header[i]
+        del g.num[i]
+        if i < len(g.orig_header):
+            del g.orig_header[i]
+        g.exprs = [(n, e) for n, e in g.exprs if n != name]
+        g.x_any = [(j - 1 if j > i else j, n) for j, n in g.x_any if j != i]
+        g.candidates = [(j - 1 if j > i else j, n)
+                        for j, n in g.candidates if j != i]
+        if g.x_idx is not None:
+            g.x_idx = (None if g.x_idx == i
+                       else (g.x_idx - 1 if g.x_idx > i else g.x_idx))
+        g._xcache.clear()
+        build_series(g)
+        self._shift_col_keys(g.uid, i)
+        self._refresh_after_derived()
+        self._flash(i18n.tr("status.derived_removed", name=name), 6000)
+
+    def update_processed_group(self, src: Group, old_name: str, method: str,
+                               p1: float, p2: float, new_name: str = "") -> str:
+        """按新参数重算处理结果组：改内容、**不动 uid**。
+
+        结果组是独立数据组，子图按 ``uid/1`` 记可见性与颜色；重建一个新组
+        会换 uid，用户的可见性、配色、参考值就全丢了。所以这里原位换数据。
+        """
+        rec = next((r for r in src.processed
+                    if str(r.get("name")) == old_name), None)
+        g2 = self._processed_group(src, old_name)
+        if rec is None or g2 is None:
+            raise ValueError(i18n.tr("err.derived.missing", name=old_name))
+        col = int(rec.get("col", 0))
+        if not (0 <= col < len(src.num)) or src.num[col] is None:
+            raise ValueError(i18n.tr("err.derived.no_src"))
+        x, kind, xlabel = src.x_arr(src.x_idx)
+        y = src.num[col]
+        m = np.isfinite(y) & (np.isfinite(x) if kind != "index" else True)
+        if m.sum() < 2:
+            raise ValueError(i18n.tr("err.derived.no_src"))
+        x2, y2 = cvprocess.apply(y[m], x[m], method, float(p1), float(p2))
+        if y2.size < 2:
+            raise ValueError(i18n.tr("err.derived.no_src"))
+        new = re.sub(r"\s+", " ", str(new_name or "").strip()) or old_name
+        if new != old_name and any(
+                g is not g2 and g.header and g.header[-1] == new
+                for g in self._groups):
+            base, k = new, 2
+            while any(g.header and g.header[-1] == f"{base}_{k}"
+                      for g in self._groups):
+                k += 1
+            new = f"{base}_{k}"
+        self._record_undo()
+        g2.header = [xlabel, new]
+        g2.num = [x2, y2]
+        g2.rows = int(y2.size)
+        g2.x_kind, g2.x_label = kind, xlabel
+        g2._xcache = {0: (x2, kind, xlabel)}
+        g2.short = f"{src.short} [{new}]"
+        s = g2.series[0]
+        s.y, s.name = y2, new
+        s.lo, s.hi = float(np.nanmin(y2)), float(np.nanmax(y2))
+        rec.update({"name": new, "method": method,
+                    "p1": float(p1), "p2": float(p2)})
+        self._retag_groups()
+        self._refresh_after_derived()
+        self._flash(i18n.tr("status.derived_updated", name=new), 6000)
+        return new
+
+    def remove_processed_group(self, src: Group, name: str) -> None:
+        """删掉处理结果组，并清掉源组里的参数记录（否则重开工程又长回来）。"""
+        g2 = self._processed_group(src, name)
+        if g2 is None:
+            raise ValueError(i18n.tr("err.derived.missing", name=name))
+        self._record_undo()
+        src.processed = [r for r in src.processed
+                         if str(r.get("name")) != name]
+        self.remove_group(g2.uid)
+        self._mark_dirty()
+        self._flash(i18n.tr("status.derived_removed", name=name), 6000)
+
     def _append_processed_group(self, src: Group, col: int, name: str,
                                 method: str, p1: float, p2: float,
                                 record: bool = True) -> Group | None:
@@ -2579,7 +2812,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         for a in self.areas():
             a.set_groups(self._groups)
 
-    def open_derived_dialog(self, group: Group | None = None) -> None:
+    def open_derived_dialog(self, group: Group | None = None,
+                            tab: str = "expr") -> None:
         if not self._groups:
             self._flash(i18n.tr("status.load_first_derived"), 5000)
             return
@@ -2588,17 +2822,38 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             group = a.data_source_of(a.active) if a is not None else None
         if group is None:
             group = self._groups[0]
-        dlg = DerivedDialog(self._groups, self._groups.index(group), self)
+        dlg = DerivedDialog(self._groups, self._groups.index(group), self,
+                            tab=tab, items_fn=self.derived_items)
         if dlg.exec() != QDialog.Accepted:
             return
+        plan = dlg.plan()
         g = dlg.group()
-        if dlg.mode() == "process":
-            col, name, method, p1, p2 = dlg.process_values()
-            self.process_group_column(g, col, name, method, p1, p2)
+        if g is None:
             return
+        p = plan["payload"]
         try:
-            self.add_derived_column(g, dlg.name_edit.text(),
-                                    dlg.expr_edit.text())
+            # 先删：用户常常是"删掉写坏的那条、用同名重建"，顺序反过来会撞名
+            for kind, nm in plan["deletes"]:
+                if kind == "expr":
+                    self.remove_derived_column(g, nm)
+                else:
+                    self.remove_processed_group(g, nm)
+            edit = plan["edit"]
+            if edit:
+                # 以编辑目标为准（管理页里点了"编辑"再改哪一页都算改这一项）
+                if edit[0] == "expr":
+                    self.update_derived_column(g, edit[1], p.get("expr", ""),
+                                               p.get("name", ""))
+                else:
+                    self.update_processed_group(
+                        g, edit[1], p.get("method", "lowpass"),
+                        float(p.get("p1", 0) or 0), float(p.get("p2", 0) or 0),
+                        p.get("name", ""))
+            elif plan["mode"] == "process":
+                self.process_group_column(g, p["col"], p["name"], p["method"],
+                                          p["p1"], p["p2"])
+            elif p.get("expr"):
+                self.add_derived_column(g, p["name"], p["expr"])
         except ValueError as exc:
             QMessageBox.warning(self, i18n.tr("dlg.derived.window"), str(exc))
 

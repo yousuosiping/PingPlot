@@ -46,6 +46,7 @@ import cvheadless as cvh
 import cvplot as cvp
 import cvtree as cvt
 import cvexport as cve
+import cvexpr as cvex
 import cvproject as cvj
 import cvstrings
 import cvsvgfix
@@ -4419,12 +4420,14 @@ try:
     check("危险表达式被拒绝且不留下半截列",
           bad_ok and g50.header == before50, str(g50.header[-2:]))
 
-    # 统一对话框：表达式 + 滤波与重采样两页，共用数据组与验证栏
+    # 统一对话框：表达式 + 滤波与重采样 + 已定义（管理），共用数据组与验证栏
+    # 第三页（已定义）把这组已建的自定义数据列出来：能看定义、改、删。
     _dlg50 = cv.DerivedDialog(w50._groups, 0, w50)
-    check("自定义数据对话框有两页（表达式 / 滤波与重采样）",
-          _dlg50.tabs.count() == 2
+    check("自定义数据对话框有三页（表达式 / 滤波与重采样 / 已定义）",
+          _dlg50.tabs.count() == 3
           and _dlg50.tabs.tabText(0) == "表达式"
-          and _dlg50.tabs.tabText(1) == "滤波与重采样",
+          and _dlg50.tabs.tabText(1) == "滤波与重采样"
+          and _dlg50.tabs.tabText(2) == "已定义",
           str([_dlg50.tabs.tabText(i) for i in range(_dlg50.tabs.count())]))
     check("默认打开表达式页", _dlg50.mode() == "expr", _dlg50.mode())
     _dlg50.expr_edit.setText("Alt*2")
@@ -11288,6 +11291,144 @@ finally:
         os.environ.pop("CURVEVIEW_CONFIG_DIR", None)
     else:
         os.environ["CURVEVIEW_CONFIG_DIR"] = _cfg_old
+app.processEvents()
+
+# ---------------------------------------------------------------- 134. 自定义数据：下拉插入 / 管理 / 改删
+# 三件事一起验：①插入工具条拼出来的表达式真能求值；②管理页能列出定义并回填；
+# ③删除中间的派生列时，所有 ``uid/下标`` 的记账必须整体前移——漏搬就会
+# "删了一列，另外两条曲线串到别的数据上"，这种错在图上表现为数据莫名跳变，
+# 极难回查，所以必须在这里钉死。
+check("列名转表达式：中文直接写、带单位/与函数重名才包 col()",
+      cvex.col_token("高度") == "高度"
+      and cvex.col_token("ax(m/s²)") == 'col("ax(m/s²)")'
+      and cvex.col_token("sin") == 'col("sin")'
+      and cvex.col_token("2ax") == 'col("2ax")',
+      f'{cvex.col_token("高度")} / {cvex.col_token("ax(m/s²)")}')
+
+_r134 = tempfile.mkdtemp(prefix="cv134_")
+_csv134 = os.path.join(_r134, "d.csv")
+_n134 = 120
+_t134 = np.arange(_n134, dtype=float)
+_h134 = 1000 + 5 * np.sin(_t134 / 9.0)
+_a134 = np.cos(_t134 / 7.0)
+with open(_csv134, "w", encoding="utf-8") as _f134:
+    _f134.write("时间,高度,ax\n")
+    for _i134 in range(_n134):
+        _f134.write(f"{_t134[_i134]:.3f},{_h134[_i134]:.6f},{_a134[_i134]:.6f}\n")
+
+_w134 = cv.MainWindow()
+_w134.load_paths([_csv134])
+_g134 = _w134._groups[0]
+
+# -- 插入工具条 --
+_d134 = cvd.DerivedDialog(_w134._groups, 0, None)
+_d134.col_pick.setCurrentIndex(1)        # 高度
+_d134._insert_from("col")
+_d134.op_pick.setCurrentIndex(0)         # +
+_d134._insert_from("op")
+_d134.col_pick.setCurrentIndex(2)        # ax
+_d134._insert_from("col")
+_built134 = _d134.expr_edit.text()
+check("下拉拼出「列 + 列」且能直接求值",
+      _built134 == "高度 + ax"
+      and np.allclose(cvex._eval_derived(_g134, _built134),
+                      _g134.num[1] + _g134.num[2]),
+      repr(_built134))
+
+_d134.expr_edit.clear()
+_d134.fn_pick.setCurrentIndex(_d134.FNS.index("deriv"))
+_d134._insert_from("fn")
+check("函数插入自动补右括号、光标停在括号里",
+      _d134.expr_edit.text() == "deriv()"
+      and _d134.expr_edit.cursorPosition() == 6,
+      f"{_d134.expr_edit.text()} @{_d134.expr_edit.cursorPosition()}")
+
+# -- 管理与编辑 --
+_w134.add_derived_column(_g134, "高度_ft", "高度 * 3.28084")
+_w134.add_derived_column(_g134, "双倍落差", 'col("高度_ft") * 2')
+_items134 = _w134.derived_items(_g134)
+check("已定义清单按创建顺序列出两列",
+      [i["name"] for i in _items134] == ["高度_ft", "双倍落差"]
+      and all(i["kind"] == "expr" for i in _items134),
+      str([(i["kind"], i["name"]) for i in _items134]))
+
+_sp134 = _w134.subplot()
+_key134 = f"{_g134.uid}/{_g134.header.index('高度_ft')}"
+_sp134.visible.add(_key134)
+_sp134.refresh()
+_col134 = next(s.color for s in _g134.series if s.key == _key134)
+
+_w134.update_derived_column(_g134, "高度_ft", "高度 * 2", "高度_ft")
+check("原位修改：数值重算、列下标/可见性/颜色都不动",
+      np.allclose(_g134.num[_g134.header.index("高度_ft")], _h134 * 2)
+      and _key134 in _sp134.visible
+      and next(s.color for s in _g134.series if s.key == _key134) == _col134,
+      f"{np.nanmin(_g134.num[_g134.header.index('高度_ft')]):.2f}")
+
+try:
+    _w134.update_derived_column(_g134, "高度_ft", "高度_ft * 2")
+    _self_ref134 = False
+except ValueError:
+    _self_ref134 = True
+check("修改时表达式引用自己被拒（否则等于拿旧值迭代）", _self_ref134)
+
+try:
+    _w134.remove_derived_column(_g134, "高度_ft")
+    _dep134 = False
+except ValueError:
+    _dep134 = True
+check("被别的派生列引用时不许删（否则下次重算失败）", _dep134)
+
+_d1342 = cvd.DerivedDialog(_w134._groups, 0, None, tab="manage",
+                           items_fn=_w134.derived_items)
+_names134 = [_d1342.table.item(r, 0).text()
+             for r in range(_d1342.table.rowCount())]
+_d1342.table.selectRow(_names134.index("高度_ft"))
+_d1342._on_edit()
+check("管理页双击/编辑可回填定义",
+      _d1342._edit_target == ("expr", "高度_ft")
+      and _d1342.name_edit.text() == "高度_ft"
+      and _d1342.expr_edit.text() == "高度 * 2",
+      f"{_d1342.plan()['edit']} {_d1342.expr_edit.text()}")
+
+_d1342.tabs.setCurrentIndex(1)
+check("编辑中切页即放弃修改（避免用错页的字段去改另一类数据）",
+      _d1342._edit_target is None)
+
+# -- 删除中间列：键重映射 --
+_w134.remove_derived_column(_g134, "双倍落差")
+_w134.add_derived_column(_g134, "尾列", "高度 * 1")
+_last134 = len(_g134.header) - 1
+_key_last134 = f"{_g134.uid}/{_last134}"
+_sp134.visible.add(_key_last134)
+_sp134.refresh()
+_cut134 = _g134.header.index("高度_ft")
+_w134.remove_derived_column(_g134, "高度_ft")
+check("删中间列后，后面列的可见性键整体前移一位",
+      f"{_g134.uid}/{_last134 - 1}" in _sp134.visible
+      and _key_last134 not in _sp134.visible
+      and _cut134 < _last134,
+      f"cut={_cut134} visible={sorted(_sp134.visible)}")
+
+# -- 处理结果：原位改参数保 uid、删除清记录 --
+_g2134 = _w134.process_group_column(_g134, _g134.header.index("高度"),
+                                    "高度 低通", "lowpass", 5.0, 0.0)
+_uid134 = _g2134.uid
+_before134 = _g2134.series[0].y.copy()
+_w134.update_processed_group(_g134, "高度 低通", "lowpass", 15.0, 0.0,
+                             "高度 低通")
+check("处理结果改参数：uid 不变（可见性/配色因此保住）、数值变了",
+      _w134._processed_group(_g134, "高度 低通").uid == _uid134
+      and not np.allclose(_before134, _g2134.series[0].y),
+      _uid134)
+
+_w134.remove_processed_group(_g134, "高度 低通")
+check("删除处理结果：组消失、源组 processed 记录同步清掉",
+      _w134._processed_group(_g134, "高度 低通") is None
+      and not any(r.get("name") == "高度 低通" for r in _g134.processed))
+
+_w134.deleteLater()
+shutil.rmtree(_r134, ignore_errors=True)
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

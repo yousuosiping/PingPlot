@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
 import cvi18n as i18n
 import cvtheme
 import cvstrings
-from cvexpr import _eval_derived
+from cvexpr import _eval_derived, col_token, expr_refs
 from cvdata import COLUMN_PICK_THRESHOLD, _parse_time
 from cvformat import _fmt_value
 from cvmodel import (MARK_POINT_MAX, MARK_UNSET, MARKER_STYLES, X_AUTO,
@@ -3040,9 +3040,17 @@ class DerivedDialog(QDialog):
                ("m.resample", "resample", cvstrings.zh("m.resample")))
 
     def __init__(self, groups: list[Group], index: int = 0, parent=None,
-                 tab: str = "expr") -> None:
+                 tab: str = "expr", items_fn=None) -> None:
         super().__init__(parent)
         self.groups = groups
+        # 管理页的"已定义"清单由窗口层给（它知道处理结果对应哪个独立组）；
+        # 不传就退回只看本组内的 exprs/processed，够用但不显示组是否还在。
+        self._items_fn = items_fn
+        # 编辑目标：("expr", 旧列名) / ("proc", 旧结果名)；None = 新建
+        self._edit_target: tuple[str, str] | None = None
+        # 管理页里点了删除、等确定后由窗口层执行（取消则什么都不做）
+        self._pending_delete: list[tuple[str, str]] = []
+        self._rows: list[dict] = []
         i18n.set_text(self, "dlg.derived.window", slot="window_title")
         self.setMinimumWidth(480)
         root = QVBoxLayout(self)
@@ -3080,6 +3088,11 @@ class DerivedDialog(QDialog):
         _lbl_e = QLabel()
         i18n.set_text(_lbl_e, "lbl.derived.expr")
         ef.addRow(_lbl_e, self.expr_edit)
+        # 插入工具条：列名/运算符/函数都从下拉来，不用手打中文列名，
+        # 也不会把 deriv 拼错。表达式框仍可手改，复杂式子不丢表达力。
+        ef.addRow(*self._insert_bar("col"))
+        ef.addRow(*self._insert_bar("op"))
+        ef.addRow(*self._insert_bar("fn"))
         tip = QLabel()
         i18n.set_text(tip, "tip.derived.expr")
         tip.setWordWrap(True)
@@ -3125,6 +3138,55 @@ class DerivedDialog(QDialog):
         self.tabs.addTab(proc_page, "")
         i18n.set_text(self.tabs, "tab.derived.proc", slot="tab:1")
 
+        # -- 已定义页（查看 / 修改 / 删除）--
+        manage = QWidget()
+        mv = QVBoxLayout(manage)
+        mv.setSpacing(8)
+        bar = QHBoxLayout()
+        bar.setSpacing(6)
+        self.btn_new = QPushButton()
+        i18n.set_text(self.btn_new, "btn.derived.new")
+        self.btn_new.clicked.connect(self._start_new)
+        self.btn_edit = QPushButton()
+        i18n.set_text(self.btn_edit, "btn.derived.edit")
+        self.btn_edit.clicked.connect(self._on_edit)
+        self.btn_del = QPushButton()
+        i18n.set_text(self.btn_del, "btn.derived.delete")
+        self.btn_del.clicked.connect(self._on_delete)
+        self.btn_stop_edit = QPushButton()
+        i18n.set_text(self.btn_stop_edit, "btn.derived.stop_edit")
+        self.btn_stop_edit.clicked.connect(self._cancel_edit)
+        self.edit_lbl = QLabel()
+        self.edit_lbl.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        bar.addWidget(self.btn_new)
+        bar.addWidget(self.btn_edit)
+        bar.addWidget(self.btn_del)
+        bar.addStretch(1)
+        bar.addWidget(self.edit_lbl)
+        bar.addWidget(self.btn_stop_edit)
+        mv.addLayout(bar)
+        self.table = QTableWidget(0, 3)
+        for c, key in enumerate(("col.derived.name", "col.derived.type",
+                                 "col.derived.def")):
+            self.table.setHorizontalHeaderItem(c, QTableWidgetItem(i18n.tr(key)))
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.itemSelectionChanged.connect(self._sync_edit_bar)
+        self.table.itemDoubleClicked.connect(lambda _i: self._on_edit())
+        mv.addWidget(self.table, 1)
+        self.manage_hint = QLabel()
+        self.manage_hint.setWordWrap(True)
+        self.manage_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
+        mv.addWidget(self.manage_hint)
+        self.tabs.addTab(manage, "")
+        i18n.set_text(self.tabs, "tab.derived.manage", slot="tab:2")
+
         # 验证/确认栏两页共用，错误信息也落在同一处
         self.info = QLabel("")
         self.info.setWordWrap(True)
@@ -3145,7 +3207,8 @@ class DerivedDialog(QDialog):
         self.group_combo.currentIndexChanged.connect(self._sync_columns)
         self.method.currentIndexChanged.connect(self._sync_proc)
         self.col.currentIndexChanged.connect(self._sync_proc)
-        self.tabs.setCurrentIndex(1 if tab == "process" else 0)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.tabs.setCurrentIndex({"process": 1, "manage": 2}.get(tab, 0))
         self._sync_columns()
 
     def group(self) -> Group | None:
@@ -3153,8 +3216,9 @@ class DerivedDialog(QDialog):
         return next((g for g in self.groups if g.uid == uid), None)
 
     def mode(self) -> str:
-        """当前页：expr=表达式，process=滤波与重采样。"""
-        return "process" if self.tabs.currentIndex() == 1 else "expr"
+        """当前页：expr=表达式，process=滤波与重采样，manage=已定义。"""
+        i = self.tabs.currentIndex()
+        return "process" if i == 1 else ("manage" if i == 2 else "expr")
 
     def _clear_info(self) -> None:
         """清空验证栏。必须同时解绑：只 setText("") 的话，切语言时
@@ -3163,7 +3227,9 @@ class DerivedDialog(QDialog):
         self.info.setText("")
 
     def _sync_columns(self) -> None:
-        """切数据组：表达式提示可用列，处理页重建源曲线下拉。"""
+        """切数据组：重建插入列/源曲线下拉，刷新管理页。"""
+        # 编辑目标属于上一组，切组即作废（不清会拿着 A 组的旧列名去改 B 组）
+        self._cancel_edit()
         g = self.group()
         if g is None:
             return
@@ -3174,27 +3240,36 @@ class DerivedDialog(QDialog):
         i18n.set_text(self.info, "hint.derived.cols", slot="tooltip",
                       names="、".join(names[:12]),
                       dots=i18n.tr("hint.derived.cols_more") if len(names) > 12 else "")
+        self.col_pick.clear()
         self.col.clear()
         for i, h in enumerate(g.header):
             if g.num[i] is not None and h:
-                self.col.addItem(h, i)
+                self.col.addItem(h, i)       # 处理页按下标取源列
+                self.col_pick.addItem(h, h)  # 表达式按列名引用（col("…") 也用它）
+        # 切组后上一组留下的验证结果/提示都作废，交给当前页重建
+        self._clear_info()
         self._sync_proc()
+        self._reload_manage()
 
     def _sync_proc(self) -> None:
         key = self.method.currentData()
-        # 四种提示押在同一个槽上，谁最后设谁作数；切语言时按当前方法重渲染
+        # 四种提示押在同一个槽上，谁最后设谁作数；切语言时按当前方法重渲染。
+        # 只在处理页可见时写：否则从处理页切回表达式页，底部还挂着"参数 1 =
+        # 截止频率"，跟表达式一点关系都没有。
         if key in ("lowpass", "highpass"):
-            i18n.set_text(self.info, "hint.derived.p_cutoff")
+            hint = "hint.derived.p_cutoff"
             self.p2.setEnabled(False)
         elif key == "bandpass":
-            i18n.set_text(self.info, "hint.derived.p_band")
+            hint = "hint.derived.p_band"
             self.p2.setEnabled(True)
         elif key == "smooth":
-            i18n.set_text(self.info, "hint.derived.p_win")
+            hint = "hint.derived.p_win"
             self.p2.setEnabled(False)
         else:
-            i18n.set_text(self.info, "hint.derived.p_step")
+            hint = "hint.derived.p_step"
             self.p2.setEnabled(False)
+        if self.tabs.currentIndex() == 1:
+            i18n.set_text(self.info, hint)
         idx = self.col.currentData()
         base = (self.group().header[idx] if (self.group() is not None
                                              and idx is not None)
@@ -3209,6 +3284,243 @@ class DerivedDialog(QDialog):
         return (int(self.col.currentData() or 0), self.proc_name.text().strip(),
                 str(self.method.currentData()), float(self.p1.value()),
                 float(self.p2.value()))
+
+    # -- 表达式插入（列名 / 运算符 / 函数）-----------------------------
+    #
+    # 中文列名不是合法标识符，表达式里只能写成 col("高度")——手打既容易漏引号
+    # 又容易把括号配错。这里把列名、运算符、函数都做成下拉，插到光标处；
+    # 表达式框本身仍然可编辑，复杂式子（嵌套、条件）不会因为下拉而做不了。
+
+    # (显示文本, 真正插进表达式的符号)：× ÷ 比 * / 好认，但表达式必须用 * /
+    OPS = (("+", "+"), ("−", "-"), ("×", "*"), ("÷", "/"), ("^", "^"),
+           ("%", "%"), ("(", "("), (")", ")"), (",", ","),
+           ("<", "<"), ("<=", "<="), (">", ">"), (">=", ">="),
+           ("==", "=="), ("!=", "!="))
+    FNS = ("deriv", "integ", "smooth", "sin", "cos", "tan", "sqrt", "abs",
+           "exp", "log", "log10", "where", "clip", "minimum", "maximum")
+
+    def _insert_bar(self, kind: str) -> tuple[QLabel, QWidget]:
+        """一行的"下拉 + 插入"，返回 (标签, 容器) 给 QFormLayout.addRow。"""
+        lbl = QLabel()
+        i18n.set_text(lbl, {"col": "lbl.derived.insert_col",
+                            "op": "lbl.derived.insert_op",
+                            "fn": "lbl.derived.insert_fn"}[kind])
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        if kind == "col":
+            self.col_pick = _PickCombo()
+            h.addWidget(self.col_pick, 1)
+        elif kind == "op":
+            self.op_pick = QComboBox()
+            for text, val in self.OPS:
+                self.op_pick.addItem(text, val)
+            h.addWidget(self.op_pick, 1)
+        else:
+            self.fn_pick = QComboBox()
+            for fn in self.FNS:
+                self.fn_pick.addItem(fn, fn)
+            h.addWidget(self.fn_pick, 1)
+        btn = QPushButton()
+        i18n.set_text(btn, "btn.derived.insert")
+        btn.clicked.connect(lambda _=False, k=kind: self._insert_from(k))
+        h.addWidget(btn)
+        return lbl, row
+
+    def _insert_from(self, kind: str) -> None:
+        if kind == "col":
+            name = self.col_pick.currentData()
+            if not name:
+                i18n.set_text(self.info, "err.derived.no_col")
+                return
+            self._insert_text(col_token(str(name)))
+        elif kind == "op":
+            self._insert_text(str(self.op_pick.currentData()), pad=True)
+        else:
+            # 补上右括号，光标停在括号里：省得用户再去找 ")"，也不会漏配
+            self._insert_text(f"{self.fn_pick.currentData()}()", back=1)
+        self._clear_info()
+
+    def _insert_text(self, txt: str, pad: bool = False, back: int = 0) -> None:
+        """在表达式框光标处插入；运算符前后补空格，已经有的不重复。"""
+        e = self.expr_edit
+        if pad:
+            pos = e.cursorPosition()
+            s = e.text()
+            if s[:pos] and not s[:pos].endswith(" "):
+                txt = " " + txt
+            if not s[pos:].startswith(" "):
+                txt += " "
+        e.insert(txt)
+        if back:
+            e.setCursorPosition(e.cursorPosition() - back)
+        e.setFocus()
+
+    # -- 「已定义」管理页 ----------------------------------------------
+
+    def _item_def(self, it: dict) -> str:
+        """定义摘要：表达式原文，或"源列 → 方法（参数）"。"""
+        if it.get("kind") == "expr":
+            return str(it.get("expr", ""))
+        g = self.group()
+        col = int(it.get("col", 0) or 0)
+        src = (g.header[col] if g is not None and 0 <= col < len(g.header)
+               else "?")
+        key = next((k for k, v, _t in self.METHODS
+                    if v == it.get("method")), "")
+        return i18n.tr(
+            "tip.derived.proc_def", src=src,
+            method=i18n.tr(key) if key else str(it.get("method", "")),
+            p1=f"{float(it.get('p1', 0) or 0):g}",
+            p2=f"{float(it.get('p2', 0) or 0):g}")
+
+    def _reload_manage(self) -> None:
+        """重建"已定义"表格（已在本次标记删除的不再显示）。"""
+        g = self.group()
+        items: list[dict] = []
+        if g is not None:
+            items = list(self._items_fn(g)) if self._items_fn else (
+                [{"kind": "expr", "name": n, "expr": e} for n, e in g.exprs]
+                + [{"kind": "proc", "name": str(r.get("name", "")),
+                    "method": r.get("method"), "p1": r.get("p1", 0),
+                    "p2": r.get("p2", 0), "col": r.get("col", 0)}
+                   for r in g.processed])
+        items = [it for it in items
+                 if (it["kind"], it["name"]) not in self._pending_delete]
+        self._rows = items
+        self.table.setRowCount(len(items))
+        for r, it in enumerate(items):
+            texts = (it["name"],
+                     i18n.tr("kind.derived.expr" if it["kind"] == "expr"
+                             else "kind.derived.proc"),
+                     self._item_def(it))
+            for c, text in enumerate(texts):
+                cell = QTableWidgetItem(str(text))
+                cell.setToolTip(str(text))
+                self.table.setItem(r, c, cell)
+        self.table.setVisible(bool(items))
+        self._sync_edit_bar()
+        if self._pending_delete:
+            i18n.set_text(self.manage_hint, "hint.derived.pending_del",
+                          n=len(self._pending_delete))
+        elif items:
+            i18n.unbind(self.manage_hint)
+            self.manage_hint.setText("")
+        else:
+            i18n.set_text(self.manage_hint, "hint.derived.empty")
+
+    def _current_item(self) -> dict | None:
+        r = self.table.currentRow()
+        return self._rows[r] if 0 <= r < len(self._rows) else None
+
+    def _sync_edit_bar(self) -> None:
+        has = self._current_item() is not None
+        self.btn_edit.setEnabled(has)
+        self.btn_del.setEnabled(has)
+
+    def _update_edit_label(self) -> None:
+        if self._edit_target:
+            i18n.set_text(self.edit_lbl, "lbl.derived.editing",
+                          name=self._edit_target[1])
+            self.edit_lbl.setVisible(True)
+        else:
+            i18n.unbind(self.edit_lbl)
+            self.edit_lbl.setText("")
+            self.edit_lbl.setVisible(False)
+        self.btn_stop_edit.setVisible(bool(self._edit_target))
+
+    def _cancel_edit(self) -> None:
+        self._edit_target = None
+        self.name_edit.clear()
+        self.expr_edit.clear()
+        self._update_edit_label()
+
+    def _start_new(self) -> None:
+        self._cancel_edit()
+        self.tabs.setCurrentIndex(0)
+
+    def _on_tab_changed(self, i: int) -> None:
+        """编辑中切到别的页 = 放弃这次修改；顺便把底部提示换成当前页该说的。
+
+        否则从处理页切到管理页，底下还挂着"参数 1 = 截止频率 Hz"，跟表格
+        毫无关系，看着像表格在说要填参数。
+        """
+        if self._edit_target:
+            want = 0 if self._edit_target[0] == "expr" else 1
+            if i != want:
+                self._cancel_edit()
+        is_manage = i == 2
+        self.info.setVisible(not is_manage)
+        # 管理页没有可验证的东西：藏起来，底部只留确定/取消，免得让人以为
+        # 选中的那一行还需要"验证"一下
+        self.btn_test.setVisible(not is_manage)
+        self.btn_test.setEnabled(not is_manage)
+        if is_manage:
+            return
+        if i == 1:
+            self._sync_proc()
+        else:
+            self._clear_info()
+
+    def _on_edit(self) -> None:
+        it = self._current_item()
+        if it is None:
+            return
+        if it["kind"] == "expr":
+            self.name_edit.setText(it["name"])
+            self.expr_edit.setText(str(it.get("expr", "")))
+            self._edit_target = ("expr", it["name"])
+            self.tabs.setCurrentIndex(0)
+        else:
+            idx = self.col.findData(int(it.get("col", 0) or 0))
+            if idx >= 0:
+                self.col.setCurrentIndex(idx)
+            mi = self.method.findData(str(it.get("method", "")))
+            if mi >= 0:
+                self.method.setCurrentIndex(mi)
+            self.p1.setValue(float(it.get("p1", 0) or 0))
+            self.p2.setValue(float(it.get("p2", 0) or 0))
+            # 源列/方法一变，_sync_proc 会重算默认名，所以名字最后回填
+            self.proc_name.setText(it["name"])
+            self._edit_target = ("proc", it["name"])
+            self.tabs.setCurrentIndex(1)
+        self._update_edit_label()
+        self._clear_info()
+
+    def _on_delete(self) -> None:
+        it = self._current_item()
+        if it is None:
+            return
+        if self._edit_target and self._edit_target[1] == it["name"]:
+            self._cancel_edit()
+        key = (it["kind"], it["name"])
+        if key not in self._pending_delete:
+            self._pending_delete.append(key)
+        self._reload_manage()
+
+    def plan(self) -> dict:
+        """确定后要做什么：删哪些 + 新建/更新哪一项（删除先执行）。"""
+        if self.mode() == "process":
+            col, name, method, p1, p2 = self.process_values()
+            payload = {"col": col, "name": name, "method": method,
+                       "p1": p1, "p2": p2}
+        else:
+            payload = {"name": self.name_edit.text().strip(),
+                       "expr": self.expr_edit.text().strip()}
+        return {"mode": self.mode(), "edit": self._edit_target,
+                "payload": payload, "deletes": list(self._pending_delete)}
+
+    def _has_input(self) -> bool:
+        """这一页有没有"要新建/修改"的内容；管理页没有（只提交删除）。"""
+        if self._edit_target:
+            return True
+        if self.mode() == "process":
+            return True          # 处理页有默认参数，点确定就是按默认值建一条
+        if self.mode() == "manage":
+            return False
+        return bool(self.name_edit.text().strip()
+                    or self.expr_edit.text().strip())
 
     def _validate(self) -> bool:
         g = self.group()
@@ -3232,6 +3544,13 @@ class DerivedDialog(QDialog):
                           method=self.method.currentText())
             return True
         try:
+            # 编辑已存在的列时不许引用自己：原位替换时 num 里还是旧值，
+            # 算得出来但等于拿旧值迭代，看着像没生效。
+            if (self._edit_target and self._edit_target[0] == "expr"
+                    and self._edit_target[1] in expr_refs(self.expr_edit.text())):
+                i18n.set_text(self.info, "err.derived.self_ref",
+                              name=self._edit_target[1])
+                return False
             arr = _eval_derived(g, self.expr_edit.text())
         except ValueError as exc:
             # exc 是表达式引擎抛的中文消息（数据层，未走词表）：这里只保证
@@ -3246,6 +3565,11 @@ class DerivedDialog(QDialog):
         return True
 
     def accept(self) -> None:
+        # 管理页只做了删除、没填任何东西：直接放行，让窗口层去执行删除；
+        # 否则会被"表达式为空"的校验挡住，变成"想删删不掉"。
+        if not self._has_input():
+            super().accept()
+            return
         if self._validate():
             super().accept()
 
