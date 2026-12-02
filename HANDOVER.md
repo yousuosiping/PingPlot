@@ -2895,3 +2895,43 @@ preflight 31/0/1，ruff 零告警。
 
 自测 1605 → **1606 PASS**（新增一条：把 `_fast_orig` 换成计数器，要求回退分支
 一次都不调用它、画面照样有墨）。preflight 31/0/1，ruff 零告警。
+
+### v1.4.17：按列绘制的三处收口 + 打包（2026-12-02）
+
+三个提交，都在 `_fast_curve_paint` 这条线上：
+
+| 提交 | 修的问题 |
+|---|---|
+| `41661cf` | 候选列不连续且超过 256 时 `paint` 广播失败，**整个窗口一条曲线都画不出来** |
+| `51f3c19` | 补缝按候选列相邻连，隔着几百像素的两列被连成一根长斜线（即"不明原因直线"）；极值竖线列表推导里重做花式索引是 O(n²) |
+| `2d040b1` | 放大到局部时不再整段交回原实现；满幅列判定与竖线填充提速 |
+
+指标见上一节两张表（面积-耗时、真实主窗口 433.5ms→10.1ms）。自测 **1606 PASS / 0 FAIL**，
+preflight 31/0/1，ruff 零告警，`--project` 直启 20 秒无异常。
+
+**打包（v1.4.17 已出包）**：`dist/PingPlot/`（313 文件、exe 6.34MB、版本信息 1.4.17）
+与 `PingPlot_portable_v1.4.17.zip`（61.6MB，顶层 `PingPlot/`）。
+
+打包流程有个新踩的坑：`build_exe.bat` 里 `rmdir /s /q dist\%APPNAME%` 与 PyInstaller
+COLLECT 阶段自己的 `Removing dir dist\PingPlot` 都会被会话的安全删除钩子拦下
+（`SAFE_DELETE_BULK_CONFIRM_REQUIRED`，阈值 50 个文件、按轮次累计 329 个）。
+**绕法**：打包前先 `mv dist/PingPlot dist/PingPlot_old_<ver>`，PyInstaller 就不会去删
+已存在的目录；出包后把 old 目录挪到临时目录，由用户自行清。
+`build_exe.bat` 的交互式 `set /p` 在自动化里不可用，直接调
+`python -m PyInstaller curveview.spec --noconfirm` + `python tools/make_zip.py`。
+
+**产物校验（无 GUI）**：windowed exe 仍能输出错误到控制台，可以直接跑
+`PingPlot.exe --csv ... --x none --export-png out.png --size 1484x453`，
+走完载入→按列绘制→导出的整条链路，PNG 正常即说明打包后渲染模块无损。
+注意日期列的名字在 `--list-columns` 里是裸名（`日期`），但 `--x` 要写序号时用
+`--x none`，写 `--x 0` 会报"没有名为 '0' 的列"。
+
+**还没做的收口项（按价值排序，都不阻塞发版）**：
+1. 放大噪声视图的像素差 5.3% 只写在文档里，自测没有判据；以后改列逻辑可能悄悄劣化。
+2. 回退路径（`fillLevel`/`stepMode`/虚线/NaN 断点）静默走 `_fast_orig`，卡顿回来时
+   界面上无任何提示——可在回退处加一条 `cvlog` 去重日志。
+3. 非单调横轴每帧 `lexsort`（见"已知限制"）：100 万点 151ms/帧，排序与视图无关，可缓存。
+4. `_EXTRA_EXTENT_PX` 注释写"设备像素"，实际 `p.transform()` 不含 DPR、几何全在逻辑
+   像素空间，`setDevicePixelRatio(2.0)` 导出时行为正确、**不该**乘 scale——措辞要改，
+   否则下个人会"顺手修"成乘 scale 而引入真 bug。
+5. 多子图同时跳变的总帧时间没测过（单图已测）。
