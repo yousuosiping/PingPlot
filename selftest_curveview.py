@@ -6027,9 +6027,19 @@ _rt_cv._sync_mark_budget()
 check("上限内正常画标记",
       _rt_cv._curves["r1"].opts.get("symbol") == "s",
       str(_rt_cv._curves["r1"].opts.get("symbol")))
+_mk_queued = {"n": 0}
+_mk_start = _rt_cv._mark_timer.start
+def _mk_count(*_a, **_k):
+    _mk_queued["n"] += 1
+    return _mk_start(*_a, **_k)
+_rt_cv._mark_timer.start = _mk_count
 _rt_cv._plot.vb.setRange(xRange=(0, 3999), padding=0, disableAutoRange=True)
 app.processEvents()
-check("X 缩放后会排队重新判断点数", _rt_cv._mark_timer.isActive(), "")
+# 查"有没有排队"而不是 isActive()：那是 140ms 单次定时器，检查点之前
+# 只要有一次 processEvents 卡过 140ms，它就已经触发完、isActive() 变假，
+# 判据会偶发变红（跟被测逻辑无关）。
+check("X 缩放后会排队重新判断点数", _mk_queued["n"] > 0, str(_mk_queued["n"]))
+_rt_cv._mark_timer.start = _mk_start
 _rt_cv._sync_mark_budget()
 check("视野里点数超上限 → 这一屏不画点",
       _rt_cv.visible_point_count() > cv.MARK_POINT_MAX
@@ -8163,6 +8173,23 @@ try:
                   if _has_fast.size == _has_orig.size else -1)
     check("回退分支的墨迹与原折线一致（同一笔几何）",
           0 <= _diff_cols <= 2, f"差异列 {_diff_cols}")
+    # 但回退分支必须**自己画**，不能交回 pyqtgraph 原实现：那边的 path 含
+    # 视野外的全部数据，antialias 打开时 Qt 要对整条 path 做抗锯齿光栅化，
+    # 成本与"视野里有多少点"几乎无关——实测视野里只有 80 个点时单帧 35ms、
+    # 1200 点时 71ms，正是"放大到局部跳变就卡"。这里把原方法换成计数器，
+    # 要求一次都没被调用、且画面照样有墨。
+    cvc._patch_fast_paint(_zcurve, True)
+    _zcalls = {"n": 0}
+
+    def _znoop(_p, _opt, _widget):
+        _zcalls["n"] += 1
+
+    _zcurve._fast_orig = _znoop
+    _has_self = _ink9(_cz)
+    check("回退分支自绘折线（不再交回原实现，避开整条 path 的 AA 光栅化）",
+          _zcalls["n"] == 0 and int(_has_self.sum()) >= int(_has_fast.sum()) * 0.8,
+          f"原实现调用 {_zcalls['n']} 次 / 有墨列 {int(_has_self.sum())}"
+          f"（原折线 {int(_has_fast.sum())}）")
 finally:
     _cz.deleteLater()
 
@@ -8259,6 +8286,12 @@ try:
     _edges_g = _gx0 + (_wcols - _pbx) / _kx if _kx else _wcols
     _i0g = np.searchsorted(_gx2, _edges_g[:-1], "left")
     _i1g = np.searchsorted(_gx2, _edges_g[1:], "right")
+    # 先把每列的"数据自己该占的纵带"全算出来：下面要比"本列 ± 左右邻列"的
+    # 并集。竖条宽一个笔宽（1.94 设备像素），跨到相邻那一列是几何必然——
+    # 按列聚合的设备列宽（绘图区 1151）和画布像素列（1400）也不重合，一条
+    # 竖线压在两个画布列上是常态。只比本列会把这种正常压边算成越界。
+    _lo_col = np.full(_cg.width(), np.nan)
+    _hi_col = np.full(_cg.width(), np.nan)
     for _ci in range(_cg.width()):
         _a, _b = int(_i0g[_ci]), int(_i1g[_ci])
         if _b - _a < 1:
@@ -8267,9 +8300,18 @@ try:
         _seg = _gy2[_a:_b]
         _ty = _pby + (float(_seg.max()) - _gy0) * _ky
         _by = _pby + (float(_seg.min()) - _gy0) * _ky
-        _lo_y, _hi_y = min(_ty, _by), max(_ty, _by)
+        _lo_col[_ci], _hi_col[_ci] = min(_ty, _by), max(_ty, _by)
+    _n_c = _lo_col.size
+    for _ci in range(_n_c):
         _rows = np.flatnonzero(_mask_g[:, _ci])
         if _rows.size == 0:
+            continue
+        _lo_y, _hi_y = np.inf, -np.inf
+        for _cj in (_ci - 1, _ci, _ci + 1):
+            if 0 <= _cj < _n_c and np.isfinite(_lo_col[_cj]):
+                _lo_y = min(_lo_y, float(_lo_col[_cj]))
+                _hi_y = max(_hi_y, float(_hi_col[_cj]))
+        if not np.isfinite(_lo_y):
             continue
         if _rows.min() < _lo_y - 6 or _rows.max() > _hi_y + 6:
             _bad_g += 1

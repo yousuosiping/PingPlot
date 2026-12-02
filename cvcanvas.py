@@ -283,6 +283,40 @@ def _gap_pairs(nf: np.ndarray, nl: np.ndarray, extra: np.ndarray,
     return pair[np.abs(nf[pair + 1] - nl[pair]) > min_px]
 
 
+def _draw_window_polyline(p, xs, ys, tr, m11, m22, dx, dy,
+                          x0, x1, y0, y1, pen, width, aa_flag) -> None:
+    """把"视野内的有序折线"直接按设备坐标画出来。
+
+    只在窗口点数少于两倍列数时用：那个量级按列聚合会退化成一列一个点，
+    必须画折线才保真。但**不能交回 pyqtgraph 原实现**——它的 path 含全部
+    数据（8.9 万点），antialias 打开时 Qt 要对整条 path 做抗锯齿光栅化，成本
+    与"视野里有多少点"几乎无关：实测视野内只有 80 个点时单帧 35ms、1200 点
+    时 71ms，而关掉 AA 只要 3.8 / 5.9ms。这里只拼可见点，AA 按实际路径长度
+    决定，同一视图降到 4ms 上下。
+    """
+    fx = m11 * xs + dx
+    fy = m22 * ys + dy
+    if fx.size < 2 or not (np.isfinite(fx).all() and np.isfinite(fy).all()):
+        return
+    xa = fx.tolist()
+    ya = fy.tolist()
+    segs = [QLineF(a, b, c, d)
+            for a, b, c, d in zip(xa[:-1], ya[:-1], xa[1:], ya[1:])]
+    if not segs:
+        return
+    path_px = float(np.abs(np.diff(fx)).sum() + np.abs(np.diff(fy)).sum())
+    p.save()
+    p.resetTransform()
+    p.setClipRect(tr.mapRect(QRectF(x0, y0, x1 - x0, y1 - y0)),
+                  Qt.IntersectClip)
+    stroke = QPen(pen)
+    stroke.setWidthF(width)
+    p.setPen(stroke)
+    p.setRenderHint(QPainter.Antialiasing, _want_aa(aa_flag, path_px))
+    p.drawLines(segs)
+    p.restore()
+
+
 def _fast_curve_paint(self, p, opt, widget) -> None:
     """PlotCurveItem.paint 的替代实现：按像素列画，绕开折返路径。
 
@@ -346,15 +380,35 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         # 绘图区窄到只有一列，按列聚合没有意义，交回原实现
         return self._fast_orig(p, opt, widget)
 
+    # 笔宽是"逻辑像素"（QPen 的 widthF），而下面统一换成设备坐标画了：2 倍
+    # 超采样导出、高 DPI 屏上设备像素比不是 1，照抄 pen.widthF() 会把竖条画
+    # 成一半宽、线也变细。用绘图区的场景宽度反推这个比例。
+    try:
+        vbw = float(vb.width())
+    except (AttributeError, TypeError, ValueError):
+        vbw = 0.0
+    scale = abs(m11) * (x1 - x0) / vbw if vbw > 0 else 1.0
+    scale = scale if np.isfinite(scale) and scale > 0 else 1.0
+    width = max(1.0, float(pen.widthF()) * scale)
+    color = pen.color()
+
     # 只看视野内：clipToView 打开时 getData 已经切过，没打开的（横轴折返）
     # 在这儿补一刀。x 不单调就按掩码筛，单调才能二分。
     xs, ys = x, y
+    xw: np.ndarray | None = None
+    yw: np.ndarray | None = None
     sorted_x = bool(getattr(self, "_fast_xsorted", False))
     if sorted_x:
         i0 = int(np.searchsorted(xs, x0, side="left"))
         i1 = int(np.searchsorted(xs, x1, side="right"))
-        if i1 - i0 < 2:
+        if i1 - i0 < 1:
             return
+        # 折线分支还要用视野外紧邻的那一个点（见 _draw_window_polyline）：
+        # 段是从视野外"跨进来"的，只取视野内的点会在左右边缘各缺一小截。
+        # 按列聚合那边不能带这两个点，否则首末列的极值会被视野外的数据改掉。
+        a = max(0, i0 - 1)
+        b = min(xs.size, i1 + 1)
+        xw, yw = xs[a:b], ys[a:b]
         xs, ys = xs[i0:i1], ys[i0:i1]
     else:
         keep = (xs >= x0) & (xs <= x1)
@@ -363,10 +417,15 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         if xs.size < 2:
             return
 
-    # 放大到窗口点数少于设备像素列数：按列聚合会变成"一列一个点"，见
-    # ``_cols_useful``。这个量级直接画有序折线，最保真也最快。
+    # 放大到窗口点数少于两倍设备列数：按列聚合会变成"一列一个点"，见
+    # ``_cols_useful``。这个量级直接画视野内的有序折线，保真也快。
     if not _cols_useful(int(xs.size), w):
-        return self._fast_orig(p, opt, widget)
+        _draw_window_polyline(p,
+                              xs if xw is None else xw,
+                              ys if yw is None else yw,
+                              tr, m11, m22, dx, dy, x0, x1, y0, y1,
+                              pen, width, self.opts.get("antialias", True))
+        return
 
     cols, lo, hi, first, last, starts, counts, yord = _col_minmax(
         xs, ys, x0, x1, w, sorted_x)
@@ -383,25 +442,23 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
     top = np.minimum(sy_lo, sy_hi)
     bottom = np.maximum(sy_lo, sy_hi)
 
+    # "列内余量"：列的实际跨度超出"首点→末点"那一段的像素数。趋势段撑不满
+    # [min, max] 的列，不管后面判成"满幅"还是"有余量"，画出来都是同一条
+    # "宽 = 笔宽、高 = [min, max]"的竖条（两条分支都是填充），判定不影响像素。
+    extra_all = (bottom - top) - np.abs(sy_last - sy_first)
+
     full = (hi - lo) > _FULL_COL_RATIO * (y1 - y0)
     if full.any():
         # 只看极差会把正弦/斜坡也算成满幅（点数远多于列时，一列也跨大半
-        # 量程），再加"列内中段几乎没有点"才分得开。只校验候选列。
-        cand = np.flatnonzero(full)
-        full[cand] = (_col_mid_frac(yord, starts, counts, lo, hi, cand)
-                      < _FULL_MID_FRAC)
-
-    # 笔宽是"逻辑像素"（QPen 的 widthF），而下面就换成设备坐标画了：2 倍超
-    # 采样导出、高 DPI 屏上设备像素比不是 1，照抄 pen.widthF() 会把竖条画成
-    # 一半宽、线也变细。用绘图区的场景宽度反推这个比例。
-    try:
-        vbw = float(vb.width())
-    except (AttributeError, TypeError, ValueError):
-        vbw = 0.0
-    scale = abs(m11) * (x1 - x0) / vbw if vbw > 0 else 1.0
-    scale = scale if np.isfinite(scale) and scale > 0 else 1.0
-    width = max(1.0, float(pen.widthF()) * scale)
-    color = pen.color()
+        # 量程），再加"列内中段几乎没有点"才分得开。但只校验"余量撑不满竖条"
+        # 的列——其余列判不判都一样，而这一步的判据按**视图高度**算：带占屏
+        # 越大，"极差过半量程"的门槛越低，几乎每列都成候选，8.9 万点每帧的
+        # repeat/cumsum 要 2ms 以上，正是"曲线占满屏幕时卡顿"的来源。
+        cand = np.flatnonzero(full & (extra_all <= _EXTRA_EXTENT_PX))
+        full[:] = False
+        if cand.size:
+            full[cand] = (_col_mid_frac(yord, starts, counts, lo, hi, cand)
+                          < _FULL_MID_FRAC)
 
     p.save()
     p.resetTransform()
@@ -443,16 +500,12 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         # 1200 列因此多出 1200 段（drawLines 1200 段 2.7ms、2400 段 4.4ms）。
         segs = [QLineF(float(na[k]), float(nf[k]), float(nb[k]), float(nl[k]))
                 for k in pidx]
-        if eidx.size:
-            mid = (na[eidx] + nb[eidx]) * 0.5
-            # 先把要用的列取成一维数组再进推导。写成 ntop[eidx][k] 会让花式
-            # 索引在**每次迭代**里重做一遍——1900 列就是 1900×1900 次元素搬运，
-            # 4.5ms 全耗在这（放大到"能看见单个跳变"的区间时最明显）。
-            _top = ntop[eidx]
-            _bot = nbot[eidx]
-            segs += [QLineF(float(mid[k]), float(_top[k]),
-                            float(mid[k]), float(_bot[k]))
-                     for k in range(eidx.size)]
+        # 先把要用的列取成一维数组再进推导。写成 ntop[eidx][k] 会让花式
+        # 索引在**每次迭代**里重做一遍——1900 列就是 1900×1900 次元素搬运，
+        # 4.5ms 全耗在这（放大到"能看见单个跳变"的区间时最明显）。
+        _mid = ((na[eidx] + nb[eidx]) * 0.5) if eidx.size else na[:0]
+        _top = ntop[eidx]
+        _bot = nbot[eidx]
         # 补缝只补"相邻的两个纯趋势列"之间：有余量的列已经用整列竖线把缝盖
         # 住了，两个端点都在它自己的 [min, max] 里，补了也是白画（噪声曲线
         # 又省掉 1200 段）。
@@ -474,11 +527,39 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         path_px = (float(np.sum(nb[pidx] - na[pidx]))
                    + float(np.sum(trend_px[pidx]))
                    + float(np.sum(extra[eidx])) + gap_px)
+        aa = _want_aa(self.opts.get("antialias", True), path_px)
         stroke = QPen(pen)
         stroke.setWidthF(width)
         p.setPen(stroke)
-        p.setRenderHint(QPainter.Antialiasing,
-                        _want_aa(self.opts.get("antialias", True), path_px))
+        p.setRenderHint(QPainter.Antialiasing, aa)
+        # 整列的 [min, max] 竖线：本来就是"宽 = 笔宽、高 = 极值间距"的实心条，
+        # 用矩形填充代替描边。同一片墨迹 fillRect 比 drawLines 快 2~2.5 倍
+        # （1130 列 × 70% 屏高：3.14ms vs 1.36ms）——描边每段都要过一次
+        # stroker，填充只是一次 span 铺色。噪声/跳变曲线里这类列几乎占满，
+        # 曲线占屏面积越大差得越多，正是"放大后卡顿与面积相关"的来源。
+        # 只在本来就没开抗锯齿时换（否则会把 AA 的柔边换成硬边）；
+        # 半透明笔色也不换（重叠处会二次加深，描边路径没这个问题）。
+        if eidx.size and not aa and color.alpha() >= 255:
+            # save/restore 一起带着笔和刷子：只把刷子还回去、把笔留在 NoPen，
+            # 后面那批趋势段会整批画不出来（正弦在带占屏大时只剩几条竖条）。
+            p.save()
+            p.setPen(Qt.NoPen)
+            p.setBrush(color)
+            # 几何用笔宽原样填充，不做"向外取整"补偿。描边关掉抗锯齿后会把
+            # 竖线铺到 2 个设备像素、上下各多咬 1 行，填充只占 1 列、按像素
+            # 中心取行，所以密集噪声带的墨量会少 0.3%~5%（带越矮相对越明显，
+            # 差的就是每条上下各 1 行的边）。试过补 0.5px/1.5px：密集带对上了，
+            # 稀疏的阶梯数据反而粗 11%——那 1 行来自"相邻两列的描边互相搭上"，
+            # 不是固定偏移。宁可略细，也不要更粗（粗了会显块状）。
+            half = width * 0.5
+            for x, ytop, ybot in zip(_mid.tolist(), _top.tolist(), _bot.tolist()):
+                p.fillRect(QRectF(x - half, ytop, width, max(1.0, ybot - ytop)),
+                           color)
+            p.restore()
+        elif eidx.size:
+            segs += [QLineF(float(_mid[k]), float(_top[k]),
+                            float(_mid[k]), float(_bot[k]))
+                     for k in range(eidx.size)]
         p.drawLines(segs)
 
     p.restore()
@@ -495,20 +576,6 @@ def _patch_fast_paint(curve, on: bool) -> None:
     elif getattr(curve, "_fast_paint", False):
         curve.paint = curve._fast_orig
         curve._fast_paint = False
-
-
-def _patch_fast_paint(curve, on: bool) -> None:
-    """给单条曲线换上/换下按列绘制；原方法留着，随时能还回去。"""
-    if on:
-        if getattr(curve, "_fast_paint", False):
-            return
-        curve._fast_orig = curve.paint
-        curve.paint = _fast_curve_paint.__get__(curve, type(curve))
-        curve._fast_paint = True
-    elif getattr(curve, "_fast_paint", False):
-        curve.paint = curve._fast_orig
-        curve._fast_paint = False
-
 
 
 def _clamp_label_x(x: float, w: float, left: float, right: float,
