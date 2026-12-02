@@ -2909,8 +2909,24 @@ preflight 31/0/1，ruff 零告警。
 指标见上一节两张表（面积-耗时、真实主窗口 433.5ms→10.1ms）。自测 **1606 PASS / 0 FAIL**，
 preflight 31/0/1，ruff 零告警，`--project` 直启 20 秒无异常。
 
-**打包（v1.4.17 已出包）**：`dist/PingPlot/`（313 文件、exe 6.34MB、版本信息 1.4.17）
-与 `PingPlot_portable_v1.4.17.zip`（61.6MB，顶层 `PingPlot/`）。
+**打包（v1.4.17 已出包）**：`dist/PingPlot/`（313 文件、exe 6.34MB、版本信息 1.4.17）、
+`PingPlot_portable_v1.4.17.zip`（61.6MB，顶层 `PingPlot/`）、
+`dist_installer/PingPlot_setup_1.4.17.exe`（42.9MB，Inno Setup，LZMA2/ultra64）。
+
+注意 `dist_installer` 里**只放安装包**，不含程序本体——它把 `..\dist\PingPlot` 整个
+压进 setup.exe。所以 `build_exe.bat` 之后必须再跑 `build_installer.bat`，否则安装包
+会停在上一版（这次就漏了 1.4.17，`dist_installer` 里一直是 1.4.16）。
+
+ISCC 的参数有个 Git Bash 坑：`/DMyAppVersion=1.4.17` 会被 MSYS 当成路径转换，
+报 "You may not specify more than one script filename"。用 PowerShell 调用，或加
+`MSYS_NO_PATHCONV=1`。直接调用（非交互，避开 .bat 里的 `pause`）：
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" `
+  "/DMyAppVersion=1.4.17" "/DMyAppVersion4=1.4.17.0" "installer\pingplot.iss"
+```
+
+（ISCC 常在用户级 `%LOCALAPPDATA%\Programs\Inno Setup 6\`，不一定是 `Program Files`。）
 
 打包流程有个新踩的坑：`build_exe.bat` 里 `rmdir /s /q dist\%APPNAME%` 与 PyInstaller
 COLLECT 阶段自己的 `Removing dir dist\PingPlot` 都会被会话的安全删除钩子拦下
