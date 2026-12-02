@@ -114,13 +114,27 @@ _CJK_FALLBACK = "SimSun"
 # drawPolyline 263ms、drawLines 6.9ms——stoker 在密集折返上会爆。
 _FULL_COL_RATIO = 0.5      # 列内极差超过纵轴量程这个比例，才算"满幅列"
 _FULL_MID_FRAC = 0.30      # 满幅列还要求列内中段点数占比低于它（排正弦/斜坡）
-# 列内除首末点之外还有这么多设备像素的余量，才补一根极值竖线：平滑斜线的
-# 余量接近 0（补了只是把线加粗），尖峰/噪声的余量很大（必须保住）。
+# 列内除首末点之外还有这么多像素的余量，才补一根极值竖线：平滑斜线的余量
+# 接近 0（补了只是把线加粗），尖峰/噪声的余量很大（必须保住）。
+#
+# "像素"的单位跟着 painter 的用户坐标系走，**不恒定**（实测过，别凭直觉推）：
+#   · 屏幕绘制：QPainter 的 world transform 不含 devicePixelRatio，DPR 在
+#     deviceTransform 里由 Qt 统一放大，所以 1 单位 = 1 逻辑像素；
+#   · 2 倍导出：QGraphicsView.render() 把倍率乘进了 world transform
+#     （同一视图 m11 0.2563 → 0.5125、w/vbw = 2.0），1 单位 = 1 设备像素。
+# 于是同一个 1.5 在 2x 导出图里只相当于 0.75 逻辑像素——判定偏严，只会把
+# 更多列当"有余量"去画整列竖线（那与趋势段+补缝是同一片墨），不会漏墨。
+#
+# **不要**为了"单位统一"改成 `_EXTRA_EXTENT_PX * scale`：那会把 2x 导出的门槛
+# 放宽一倍，导出图与现在不同，而需要修的"漏补缝"本身并不存在。
 _EXTRA_EXTENT_PX = 1.5
 # 抗锯齿按"本次实际要画多少像素"决定，不按点数。实测 drawLines 1300 段：
 # 总长 2.6 万像素时 AA 开 2.0ms、关 0.5ms；5.2 万像素时开 21.9ms、关 0.7ms
 # ——跨过某个密度之后 AA 的光栅化成本陡增，而那时线段已经密到看不出边缘
 # 柔化。超过这个长度就关掉。
+#
+# 单位与 `_EXTRA_EXTENT_PX` 同一套（跟随 painter 坐标系）：2x 导出时算进来的
+# 是设备像素，等于把门槛收紧一半，AA 关得更早、边缘略硬，几何不受影响。
 _AA_SEG_PX_LIMIT = 30_000.0
 
 
@@ -380,9 +394,11 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         # 绘图区窄到只有一列，按列聚合没有意义，交回原实现
         return self._fast_orig(p, opt, widget)
 
-    # 笔宽是"逻辑像素"（QPen 的 widthF），而下面统一换成设备坐标画了：2 倍
-    # 超采样导出、高 DPI 屏上设备像素比不是 1，照抄 pen.widthF() 会把竖条画
-    # 成一半宽、线也变细。用绘图区的场景宽度反推这个比例。
+    # 笔宽是"逻辑像素"（QPen 的 widthF），而下面的几何按 painter 当前坐标系
+    # 算：屏幕上就是逻辑像素（比例为 1），2 倍导出时 QGraphicsView.render() 把
+    # 倍率乘进了 world transform（比例为 2），几何变成设备像素。两种情况下都
+    # 得先把笔宽换到同一套单位，否则 2x 导出会把竖条画成一半宽、线也变细。
+    # 比例用绘图区反推：vbw 是控件的逻辑宽度，w 是当前坐标系下的宽度。
     try:
         vbw = float(vb.width())
     except (AttributeError, TypeError, ValueError):

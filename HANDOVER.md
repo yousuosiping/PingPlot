@@ -2931,7 +2931,12 @@ COLLECT 阶段自己的 `Removing dir dist\PingPlot` 都会被会话的安全删
 2. 回退路径（`fillLevel`/`stepMode`/虚线/NaN 断点）静默走 `_fast_orig`，卡顿回来时
    界面上无任何提示——可在回退处加一条 `cvlog` 去重日志。
 3. 非单调横轴每帧 `lexsort`（见"已知限制"）：100 万点 151ms/帧，排序与视图无关，可缓存。
-4. `_EXTRA_EXTENT_PX` 注释写"设备像素"，实际 `p.transform()` 不含 DPR、几何全在逻辑
-   像素空间，`setDevicePixelRatio(2.0)` 导出时行为正确、**不该**乘 scale——措辞要改，
-   否则下个人会"顺手修"成乘 scale 而引入真 bug。
+4. **像素单位口径（注释已改，这里是结论，别再自己推一遍）**：裸 `QPainter` 的
+   `transform()` 确实不含 DPR（实测 4×4 逻辑方块落在 16/64/25 个设备像素上，
+   m11 恒为 1.0），但导出走的 `QGraphicsView.render(painter)` 会把倍率乘进 world
+   transform——同一视图 1x/2x 下 m11 是 0.2563 / 0.5125，`w/vbw` 正好 2.0。所以
+   `_EXTRA_EXTENT_PX` 这组几何量在屏幕上是逻辑像素、在 2x 导出里是设备像素，
+   1.5 在导出图里只相当于 0.75 逻辑像素（判得偏严，只会多画整列竖线，不漏墨）。
+   **不要**改成 `_EXTRA_EXTENT_PX * scale`：那会放宽导出门槛、改变导出图，而需要
+   修的"漏补缝"并不存在。
 5. 多子图同时跳变的总帧时间没测过（单图已测）。
