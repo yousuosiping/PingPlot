@@ -3060,3 +3060,7 @@ COLLECT 阶段自己的 `Removing dir dist\PingPlot` 都会被会话的安全删
 "报告替换成功"却没生效——务必用断言逐条确认、失败就整批停。另：不要并发跑
 两个自测进程，收尾时互相删对方的 `_t_date.csv` 等临时文件，会报
 `FileNotFoundError`，与代码无关。
+
+**产物**：`dist/PingPlot`（1.4.20）、`PingPlot_portable_v1.4.20.zip`（61.6MB）、
+`dist_installer/PingPlot_setup_1.4.20.exe`（43.0MB，版本字段 1.4.20.0）。
+无头 `--export-png` 已走通打包版渲染链路。
