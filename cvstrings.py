@@ -36,23 +36,21 @@ _RAW: dict[str, tuple[str, str]] = {
     "menu.file": ("文件", "File"),
     "menu.file.import": ("导入数据…", "Import data…"),
     "menu.file.save_proj": ("保存绘图…", "Save plot…"),
-    "tip.file.save_proj": (
-        "把当前的文件列表、子图布局、数据范围、A-B 区间、颜色线型等存成一个工程",
-        "Save file list, layout, ranges, A-B interval, colors and line styles "
-        "to a project file"),
+    "tip.file.save_proj": ("保存文件/布局/范围/样式为工程",
+                        "Save files, layout, ranges and styles to a project"),
     "menu.file.load_proj": ("载入绘图…", "Load plot…"),
     "tip.file.load_proj": ("打开工程文件：自动载入数据并还原绘图",
                            "Open a project file: auto-load data and restore the plot"),
     "menu.file.derived": ("自定义数据…", "Custom data…"),
-    "tip.file.derived": ("生成新数据：表达式计算，或滤波/平滑/重采样",
-                         "Generate data: expressions or filtering/smoothing/resampling"),
+    "tip.file.derived": ("表达式计算或滤波/重采样生成新数据",
+                         "Generate data by expression or filtering/resampling"),
     "menu.file.export_data": ("导出数据…", "Export data…"),
-    "tip.file.export_data": ("导出勾选的曲线数据为 CSV（可选 A-B 区间）",
-                             "Export selected curves to CSV (optional A-B range)"),
+    "tip.file.export_data": ("导出勾选曲线为 CSV",
+                             "Export selected curves to CSV"),
     "menu.file.quit": ("退出", "Exit"),
     "menu.style": ("绘图样式", "Plot style"),
-    "tip.style": ("字体、字号、网格线、刻度线、边框、轴标题、对数 Y、线宽",
-                  "Font, size, grid, ticks, border, axis titles, log Y, line width"),
+    "tip.style": ("字体/网格/刻度/边框/轴标题/线宽",
+                  "Font, grid, ticks, border, axis title, line width"),
     "menu.export_img": ("导出图片", "Export image"),
     "menu.export_img.current": ("导出当前绘图区…", "Export current plot area…"),
     "tip.export_img.current": ("导出当前绘图区为图片",
@@ -66,7 +64,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "menu.view.side": ("左栏（文件 / 工作区）", "Left panel (Files / Workspace)"),
     "tip.view.side": ("显示/隐藏左侧面板，快捷键 F9", "Toggle left panel (F9)"),
     "menu.view.bottom": ("底栏（A-B 区间统计）", "Bottom panel (A-B statistics)"),
-    "tip.view.bottom": ("显示/隐藏底部统计面板，快捷键 F10", "Toggle bottom panel (F10)"),
+    "tip.view.bottom": ("显示/隐藏底部统计面板（F10）", "Toggle bottom panel (F10)"),
     "menu.view.theme": ("界面主题", "Theme"),
     "theme.light": ("浅色", "Light"),
     "theme.dark": ("深色", "Dark"),
@@ -136,8 +134,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "dlg.addcurve.count_group": ("这一组 {n} 列 · 工作区共 {all} 条候选",
                                  "{n} columns in this group · "
                                  "{all} candidates total"),
-    "tip.addcurve.group_dyn": ("{tag}\n曲线取自这个数据文件",
-                               "{tag}\nThis data file provides the curve"),
+    "tip.addcurve.group_dyn": ("{tag} · 数据文件", "{tag} · data file"),
 
     # ---- P2 ColumnSelectDialog
     "dlg.cols.window": ("选择要载入的列", "Select columns to load"),
@@ -217,28 +214,20 @@ _RAW: dict[str, tuple[str, str]] = {
     "dlg.addevent.edit.window": ("编辑定位条件", "Edit condition"),
     "dlg.addevent.name_ph": ("可留空：竖线旁不显示名字",
                              "May be blank: no name shown by the line"),
-    "tip.addevent.moment": ("标记在横轴上的位置；勾选条件时以条件算出的点为准",
-                            "X position of the point; if condition is checked, "
-                            "the located point wins"),
+    "tip.addevent.moment": ("标记位置；按条件时取条件定位的点",
+                            "Mark position; by condition when enabled"),
     "chk.addevent.by_cond": ("按条件定位：取第一个满足条件的点",
                              "Locate by condition: use the first matching point"),
-    "tip.addevent.col": ("按条件定位所用的变量（可输入关键字过滤）",
-                         "Variable used to locate the point (type to filter)"),
+    "tip.addevent.col": ("条件定位用的变量",
+                         "Variable for condition-based locating"),
     "chk.addevent.readout": ("显示曲线读数", "Show curve readout"),
-    "tip.addevent.readout": (
-        "读数框贴曲线交点，时刻块贴横轴刻度行（与 A-B 的 A 一致）",
-        "Readout box at the curve crossing, time block at the X tick row "
-        "(like A-B's A)"),
-    "tip.addevent.readout_simple": (
-        "简化形态：读数框有名字时三行（名称 / X / Y）、没名字时两行（X / Y）；"
-        "关掉后只剩交点圆点",
-        "Simplified: readout has three lines with a name (name / X / Y), two "
-        "without (X / Y); turning it off leaves just the crossing dot"),
+    "tip.addevent.readout": ("读数贴交点，时刻贴横轴",
+                              "Readout at crossing, time at X axis"),
+    "tip.addevent.readout_simple": ("读数只留名称/X/Y，关掉只剩交点",
+                                    "Name/X/Y readout; off leaves just the dot"),
     "chk.addevent.simple": ("简化显示（不画竖线）", "Simplified (no vertical line)"),
-    "tip.addevent.simple": (
-        "不画竖线与轴下时刻块，读数框换成三行：名称 / X: … / Y: …",
-        "No vertical line or time block; the readout becomes "
-        "name / X: … / Y: …"),
+    "tip.addevent.simple": ("不画竖线，读数改为三行文本",
+                             "No vertical line; readout as three text lines"),
     "hint.addevent.no_cols": ("当前没有可用的数据列，只能按时刻添加。",
                               "No usable data columns; add by time only."),
     "err.addevent.pick": ("先选一列。", "Select a column first."),
@@ -276,10 +265,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "hdr.filter.v2": ("值 2", "Value 2"),
     "btn.filter.add": ("添加条件", "Add condition"),
     "btn.filter.del": ("删除所选", "Delete selected"),
-    "tip.filter.pick": ("勾选=条件生效；取消勾选只是暂时停用。"
-                        "删除请先点行，再按「删除所选」",
-                        "Checked = condition active; uncheck to pause it. "
-                        "Select a row before 'Delete selected'"),
+    "tip.filter.pick": ("勾选生效，取消勾选暂停；选中行才能删",
+                        "Checked = active; unchecked = paused; select to delete"),
     # v2 是有值/无值两种说法，各占一条；不要用 f-string 拼，切语言时拼不回来
     "tip.filter.v2": ("介于/不介于的第二个值",
                       "Second value for between/not-between"),
@@ -312,8 +299,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "lbl.spec.output": ("输出", "Output"),
     "lbl.spec.segments": ("平均段数", "Welch segments"),
     "lbl.spec.overlap": ("分段重叠", "Segment overlap"),
-    "tip.spec.segments": ("1 = 整段；>1 用 Welch 分段平均（重叠 50%）",
-                          "1 = whole segment; >1 uses Welch averaging (50% overlap)"),
+    "tip.spec.segments": ("1=整段，>1 为 Welch 分段（重叠 50%）",
+                          "1=whole, >1=Welch segments (50% overlap)"),
     "dlg.spec.tip": ("分段 >1 时按 Welch 平均，频谱更平滑、频率分辨率下降。\n"
                      "PSD 单位是 值²/Hz；dB 以 1 为参考。",
                      "Segments > 1 average by Welch: smoother spectrum, "
@@ -390,23 +377,18 @@ _RAW: dict[str, tuple[str, str]] = {
         "这条曲线来自哪个文件；换了会取该文件里的同名那一列",
         "Which file this curve comes from; "
         "switching picks the same-named column"),
-    "tip.cc.row_group_n": ("{path}\n{n} 列", "{path}\n{n} columns"),
+    "tip.cc.row_group_n": ("{path} · {n} 列", "{path} · {n} cols"),
     "tip.cc.row_y": ("这条曲线画哪一列（纵轴数据）",
                      "Which column this curve plots (Y data)"),
-    "tip.cc.row_y_span": ("{name}：{n} 点，范围 {lo} ~ {hi}",
-                          "{name}: {n} points, range {lo} ~ {hi}"),
-    "tip.cc.row_x": ("这条曲线的横轴列；“跟随子图”= 用子图自己的横轴",
-                     "This curve's X column; "
-                     "'Follow subplot' uses the subplot's own X axis"),
-    "tip.cc.row_legend": (
-        "这一条在图例里显示的名字；留空＝用列名。"
-        "只改图例文字，不影响导出与数据组归属",
-        "Legend text for this curve; blank uses the column name. "
-        "Does not affect export or group membership"),
+    "tip.cc.row_y_span": ("{name} · {n} 点 [{lo}, {hi}]",
+                          "{name} · {n} pts [{lo}, {hi}]"),
+    "tip.cc.row_x": ("横轴列；跟随子图＝用子图横轴",
+                     "X column; Follow subplot = use subplot X"),
+    "tip.cc.row_legend": ("图例显示名；留空用列名，不改数据归属",
+                          "Legend name; blank uses column name, data unchanged"),
     "tip.cc.row_color": ("改颜色", "Change color"),
-    "tip.cc.row_mark": ("数据点标记的形状（总开关在「绘图样式 → 数据点」）",
-                        "Marker shape (master switch in "
-                        "'Plot style → Data points')"),
+    "tip.cc.row_mark": ("标记形状（总开关在绘图样式）",
+                        "Marker shape (master switch in plot style)"),
     "tip.cc.row_del": ("从本子图移除（工作区数据保留）",
                        "Remove from this subplot (workspace data kept)"),
     "cc.follow": ("跟随子图", "Follow subplot"),
@@ -420,13 +402,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "ph.derived.name": ("新列名，如 Alt_ft", "New column name, e.g. Alt_ft"),
     "lbl.derived.expr": ("表达式", "Expression"),
     "ph.derived.expr": ("如 Alt*3.28084 或 deriv(Alt)", "e.g. Alt*3.28084 or deriv(Alt)"),
-    "tip.derived.expr": (
-        "可用：列名直接写；col(\"列名\") 取带空格/中文的列；"
-        "sin/cos/sqrt/abs/exp/log/where/clip；"
-        "deriv(y)/integ(y)/smooth(y,n) 默认用该组横轴。",
-        "Usable: write column names directly; col(\"name\") for names with "
-        "spaces or non-ASCII; sin/cos/sqrt/abs/exp/log/where/clip; "
-        "deriv(y)/integ(y)/smooth(y,n) use the group's X axis by default."),
+    "tip.derived.expr": ("函数名 + 列名直接写，复杂列名用 col(\"列名\")",
+                         "Functions and column names; col(\"name\") for special names"),
     "tab.derived.expr": ("表达式", "Expression"),
     "tab.derived.proc": ("滤波与重采样", "Filter & resample"),
     "lbl.derived.src": ("源曲线", "Source curve"),
@@ -465,10 +442,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "lbl.derived.insert_op": ("运算符", "Operator"),
     "lbl.derived.insert_fn": ("函数", "Function"),
     "btn.derived.insert": ("插入", "Insert"),
-    "tip.derived.insert": (
-        "插到表达式框的光标处；带空格、单位或与函数重名的列会自动包成 col(\"列名\")。",
-        "Inserted at the caret; names with spaces, units or clashing with a "
-        "function are wrapped as col(\"name\")."),
+    "tip.derived.insert": ("插到光标处；特殊列名自动包 col()",
+                           "Insert at caret; special names wrapped as col()"),
     "tab.derived.manage": ("已定义", "Defined"),
     "col.derived.name": ("名称", "Name"),
     "col.derived.type": ("类型", "Type"),
@@ -509,11 +484,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "chk.style.bold": ("粗体", "Bold"),
     "chk.style.italic": ("斜体", "Italic"),
     "lbl.style.size": ("字号", "Font size"),
-    "tip.style.size": (
-        "相对字号：100 = 按子图大小自动\n"
-        "单格时自动偏大、多格时自动偏小，保持各布局下观感一致",
-        "Relative size: 100 = auto by subplot size\n"
-        "larger for single-cell, smaller for multi-cell layouts"),
+    "tip.style.size": ("相对字号：100 = 按子图大小自动",
+                       "Relative size: 100 = auto by subplot size"),
     "lbl.style.grid": ("网格线", "Grid lines"),
     "lbl.style.ticks": ("刻度线", "Tick marks"),
     "lbl.style.alpha": ("网格线深浅", "Grid opacity"),
@@ -527,12 +499,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "chk.style.axis": ("显示轴标题", "Show axis titles"),
     "chk.style.logy": ("对数 Y 轴", "Log Y axis"),
     "chk.style.legend": ("图例前带数据名", "Prefix legend with data name"),
-    "tip.style.legend": (
-        "多组同格显示「文件名/列名」以区分同名曲线；单组不加前缀\n"
-        "关掉只写列名",
-        "Multiple groups: 'file/column' to tell same-named curves apart; "
-        "single group: no prefix\n"
-        "Off: column names only"),
+    "tip.style.legend": ("多组叠加时加文件名前缀，关掉只写列名",
+                         "Prefix with file name for overlapping groups; off = column only"),
     "lbl.style.row_box": ("边框", "Border"),
     "lbl.style.row_axis": ("轴标题", "Axis titles"),
     "lbl.style.row_axes": ("坐标轴", "Axes"),
@@ -542,16 +510,18 @@ _RAW: dict[str, tuple[str, str]] = {
                             "Relative width: 100 = auto by subplot size"),
     "lbl.style.row_marks": ("数据点", "Data points"),
     "chk.style.marks": ("显示数据点标记", "Show data-point markers"),
-    "tip.style.marks": (
-        "在每条曲线的采样点上打标记。\n"
-        "当前视野超过 {n} 个点时先不画，放大后自动恢复。",
-        "Draws markers on each curve's samples.\n"
-        "Skipped when the current view exceeds {n} points; "
-        "zoom in and they come back."),
+    "tip.style.marks": ("视野超 {n} 点时不画，放大后恢复",
+                        "Hidden above {n} visible points; returns on zoom-in"),
     "lbl.style.marksize": ("标记大小", "Marker size"),
     "tip.style.marksize": (
         "相对大小：100 = 随子图大小自动，和线宽同一口径",
         "Relative size: 100 = auto by subplot size, same scale as line width"),
+    "lbl.style.readout_digits": ("读数小数位", "Readout decimals"),
+    "tip.style.readout_digits": ("图上 A-B / 标记 / 游标读数的小数位",
+                                 "Decimals for A-B / mark / cursor readouts"),
+    "lbl.style.stat_digits": ("统计小数位", "Statistics decimals"),
+    "tip.style.stat_digits": ("底部统计表与统计导出的小数位",
+                              "Decimals for the statistics table and export"),
     "lbl.style.scope": ("应用范围", "Apply to"),
     "scope.sub": ("当前子图", "Current subplot"),
     "scope.area": ("整个绘图区", "Entire plot area"),
@@ -632,8 +602,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "area.copy_no_derived": ("频谱等派生绘图区不能复制", "Derived areas can't be duplicated"),
     "area.close": ("关闭本绘图区（至少保留一个）",
                    "Close this plot area (keep at least one)"),
-    "area.combo_tip": ("切换绘图区\n右键：重命名 / 新建 / 关闭",
-                       "Switch plot area\nRight-click: rename / new / close"),
+    "area.combo_tip": ("切换绘图区（右键可重命名/新建/关闭）",
+                       "Switch area (right-click: rename / new / close)"),
     "area.layout": ("布局", "Layout"),
     "area.times": ("×", "×"),
     "area.rows_tip": ("子图行数", "Subplot rows"),
@@ -681,11 +651,10 @@ _RAW: dict[str, tuple[str, str]] = {
         "复制整个绘图区到剪贴板：2 倍分辨率位图＋SVG 矢量，可直接粘贴进 Word/WPS",
         "Copy the whole plot area to the clipboard: 2x bitmap + SVG vector, "
         "ready to paste into Word/WPS"),
-    "area.clear_tip": ("清空本绘图区所有子图的曲线（数据仍留在工作区）",
-                       "Remove every curve in this plot area "
-                       "(data stays in the workspace)"),
-    "area.scale_tip": ("自动缩放：把本绘图区所有子图缩放到各自数据的范围",
-                       "Auto-scale: fit every subplot in this area to its data"),
+    "area.clear_tip": ("清空本区曲线（数据保留）",
+                       "Clear curves in this area (data kept)"),
+    "area.scale_tip": ("把所有子图缩放到各自数据范围",
+                       "Fit every subplot to its data"),
     # ===== 子图右键菜单（P3-2）。每次弹出重建，用 tr() 直接渲染 =====
     "sub.edit_curves": ("更改曲线…", "Change curves…"),
     "sub.view3d": ("3D 视角", "3D view"),
@@ -700,10 +669,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "sub.norm": ("归一化 0-1", "Normalize 0-1"),
     "sub.stack": ("堆叠显示", "Stacked"),
     "sub.noautoy": ("取消自动缩放纵轴范围", "Don't auto-fit Y range"),
-    "tip.sub.noautoy": ("勾上后，横向缩放/框选不再自动把纵轴对到可见数据；"
-                        "手动缩放的纵轴保持不动",
-                        "When checked, zooming the x axis no longer refits the y "
-                        "axis to the visible data; your manual y zoom is kept"),
+    "tip.sub.noautoy": ("横轴缩放不再自动调整纵轴范围",
+                        "X zoom no longer refits the Y range"),
     "sub.extremes": ("峰谷值", "Peak / valley"),
     "sub.annotation": ("添加文字标注…", "Add text annotation…"),
     "sub.arrow": ("添加箭头", "Add arrow"),
@@ -812,11 +779,8 @@ _RAW.update({
     "main.path.parent": ("上一级目录", "Parent directory"),
     "main.path.browse": ("浏览目录…", "Browse…"),
     "tree.files.title": ("文件", "Files"),
-    "tree.files.tip": (
-        "点击折叠/展开文件区\n双击文件夹进入、双击数据文件载入、双击 json 载入绘图设置",
-        "Click to collapse/expand the Files section\n"
-        "Double-click a folder to open it, a data file to load it, "
-        "a json file to restore the plot"),
+    "tree.files.tip": ("点击折叠/展开；双击文件载入",
+                       "Click to fold; double-click a file to load"),
     "tree.size": ("大小", "Size"),
     "tree.modified": ("修改时间", "Modified"),
     "tree.files.tree_tip": (
@@ -833,9 +797,8 @@ _RAW.update({
     "tree.collapse_all": ("全部折叠", "Collapse all"),
     "tree.collapse_all.tip": ("折叠/展开所有文件分组", "Collapse/expand all file groups"),
     "tree.filter.ph": ("过滤列名…", "Filter column names…"),
-    "tree.tree.tip": ("勾选 → 画到当前子图；双击列名高亮；右键组名可移除文件",
-                      "Check → plot to current subplot; double-click column to highlight; "
-                      "right-click group to remove file"),
+    "tree.tree.tip": ("勾选列名画到当前子图",
+                      "Check a column to plot it in the current subplot"),
 })
 _RAW.update({
     # ===== P3-3：语言 / 关于 / A-B 面板 / 绘图区 =====
@@ -844,12 +807,11 @@ _RAW.update({
     # 与整窗换色本身就是反馈，右下角只留给需要解释的操作结果。
     "ab.title": ("A-B 区间统计", "A-B interval statistics"),
     "btn.truth": ("设置参考值", "Set reference"),
-    "tip.truth.button": ("为每条曲线分别设定 RMSE（均方根误差）的参考值：\n"
-                         "不设 / 手动输入常量 / 选数据里的某一列",
-                         "Set an RMSE reference per curve:\nnone / manual constant / select a data column"),
+    "tip.truth.button": ("逐条设 RMSE 参考：常量或某一列",
+                         "Set RMSE reference per curve: constant or column"),
     "btn.export_stats": ("导出统计", "Export stats"),
-    "tip.export_stats": ("把当前 A-B 统计表导出为 CSV（可用 Excel 打开）",
-                         "Export the A-B stats table to CSV (openable in Excel)"),
+    "tip.export_stats": ("导出 A-B 统计表为 CSV",
+                         "Export A-B statistics to CSV"),
     "ab.info": ("A = {a}    B = {b}    间隔 {span}    {n} 条曲线",
                 "A = {a}    B = {b}    span {span}    {n} curves"),
     "ab.hint": ("开启绘图区头部的「A-B 分析」后，这里给出区间统计",
@@ -897,16 +859,14 @@ _RAW.update({
     # ===== P3-3：文件区 / 载入 / 重载 / 自定义数据 / CLI =====
     "status.dir_missing": ("目录不存在：{path}", "Directory does not exist: {path}"),
     "status.dir_read_fail": ("读目录失败：{exc}", "Failed to read directory: {exc}"),
-    "tree.enter_dir": ("\n双击进入该目录", "\nDouble-click to enter this folder"),
+    "tree.enter_dir": (" · 双击进入", " · double-click to open"),
     "tree.parent_dir": ("..", ".."),
-    "tree.parent_dir_tip": ("上一级文件夹：{path}\n双击返回上层",
-                            "Parent folder: {path}\nDouble-click to go up"),
-    "tree.modified_tip": ("\n修改时间：{time}", "\nModified: {time}"),
-    "tree.not_data": ("\n不是数据文件，双击不载入", "\nNot a data file; double-click does not load"),
-    "tree.project_tip": ("\n绘图设置工程：双击载入（会重铺当前绘图区）",
-                         "\nPlot settings project: double-click to restore "
-                         "(rebuilds the current plots)"),
-    "tree.loaded": ("\n已载入", "\nLoaded"),
+    "tree.parent_dir_tip": ("上一级：{path}",
+                            "Parent: {path}"),
+    "tree.modified_tip": (" · 改于 {time}", " · modified {time}"),
+    "tree.not_data": (" · 非数据文件", " · not a data file"),
+    "tree.project_tip": (" · 工程文件", " · project file"),
+    "tree.loaded": (" · 已载入", " · loaded"),
     "tree.empty_dir": ("{path} 是空目录", "{path} is an empty directory"),
     "tree.no_data_files": ("{path} 下没有可载入的数据文件（{exts}）",
                            "{path} has no loadable data files ({exts})"),
@@ -1121,12 +1081,10 @@ _RAW.update({
 _RAW.update({
     "tree.cleared": ("工作区已清空", "Workspace cleared"),
     "tree.group": ("{arrow} {tag}  ({n} 列)", "{arrow} {tag}  ({n} columns)"),
-    "tree.group_tip": ("{path}\n双击展开/收起该组", "{path}\nDouble-click to expand/collapse"),
-    "tree.group_x_tip": ("{path}\nX 轴：{x}\n右键可改 X 轴数据列；双击展开/收起",
-                          "{path}\nX axis: {x}\nRight-click to change X; double-click to expand/collapse"),
+    "tree.group_tip": ("{path}", "{path}"),
+    "tree.group_x_tip": ("{path} · X={x}", "{path} · X={x}"),
     "tree.series_tip": ("{n} 点，范围 {lo} ~ {hi}", "{n} points, range {lo} ~ {hi}"),
-    "tree.x_mark_tip": ("\n当前用作 X 轴（右键组名可改）",
-                        "\nCurrently used as X axis (right-click group to change)"),
+    "tree.x_mark_tip": (" · 当前 X 轴", " · current X axis"),
     "tree.x_axis_title": ("X 轴数据列 — {tag}", "X-axis column — {tag}"),
     "tree.x_auto_restored": ("{tag}：横轴恢复为自动时间列", "{tag}: X-axis restored to auto time"),
     "tree.x_set": ("{tag}：横轴 = {label}", "{tag}: X axis = {label}"),

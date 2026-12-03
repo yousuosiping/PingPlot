@@ -3714,6 +3714,23 @@ class StyleDialog(QDialog):
         self.mark_size_spin.setMaximumWidth(110)
         _row("lbl.style.marksize", self.mark_size_spin)
 
+        # 读数小数位：图上（A-B / 标记 / 游标）与底栏统计表分开设。
+        # 0~6 位；0 表示取整，6 是精度上限（再多没有物理意义，还挤读数框）。
+        self.readout_digits = QSpinBox()
+        self.readout_digits.setRange(0, 6)
+        self.readout_digits.setValue(getattr(style, "readout_digits", 2))
+        i18n.set_text(self.readout_digits, "tip.style.readout_digits",
+                      slot="tooltip")
+        self.readout_digits.setMaximumWidth(110)
+        _row("lbl.style.readout_digits", self.readout_digits)
+
+        self.stat_digits = QSpinBox()
+        self.stat_digits.setRange(0, 6)
+        self.stat_digits.setValue(getattr(style, "stat_digits", 2))
+        i18n.set_text(self.stat_digits, "tip.style.stat_digits", slot="tooltip")
+        self.stat_digits.setMaximumWidth(110)
+        _row("lbl.style.stat_digits", self.stat_digits)
+
         # 点数提醒：报的是**当前可视范围**的点数，不是全部数据。超上限时
         # 不再"建议"，而是明说确定后会取消显示——别让人以为开了却看不到点。
         self.mark_hint = QLabel("", self)
@@ -3793,6 +3810,8 @@ class StyleDialog(QDialog):
             legend_tag=self.legend_tag.isChecked(),
             marks=self.marks_chk.isChecked(),
             mark_size=float(self.mark_size_spin.value()),
+            readout_digits=int(self.readout_digits.value()),
+            stat_digits=int(self.stat_digits.value()),
         )
 
     def scope_value(self) -> str:

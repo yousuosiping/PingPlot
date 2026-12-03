@@ -1847,6 +1847,10 @@ class PlotCanvas(pg.PlotWidget):
         d = max(120, min(self.width(), self.height()))
         return max(2.4, min(7.8, 3.6 * (d / 500.0) ** 0.34))
 
+    def _rd(self) -> int:
+        """图上读数的位数（绘图样式里设）。"""
+        return getattr(self._style, "readout_digits", 2)
+
     def eff_font_pt(self) -> int:
         return max(6, round(self._base_font_pt() * self._style.font_size / 100.0))
 
@@ -2989,7 +2993,8 @@ class PlotCanvas(pg.PlotWidget):
     def _fmt_x_value(self, v: float) -> str:
         return _fmt_ab_x(float(v), self._xkind,
                          _is_bj_time_col(self._xlabel),
-                         bool(getattr(self, "_x_date_only", False)))
+                         bool(getattr(self, "_x_date_only", False)),
+                         self._rd())
 
     def mark_extremes(self) -> None:
         """在当前可视 X 范围内标出每条可见曲线的最大/最小值及坐标。"""
@@ -3042,7 +3047,7 @@ class PlotCanvas(pg.PlotWidget):
             ax, ay = (1 if left else 0), (0 if low else 1)
             tx = xv - pad_x if left else xv + pad_x
             ty = yv - pad_y if low else yv + pad_y
-            text = f"{tag} ({self._fmt_x_value(xv)}, {_fmt_value(yv, 2)})"
+            text = f"{tag} ({self._fmt_x_value(xv)}, {_fmt_value(yv, self._rd())})"
             # 峰谷值跟着叠加层等比字号走（比标注略小一点），刻度那套 base_font_pt
             # 变化太弱、再加 8pt 下限，小图大图几乎一样大，看不出随图幅缩放。
             size = round(max(5.5, self._overlay_pt() * self._style.font_size
@@ -3609,10 +3614,10 @@ class PlotCanvas(pg.PlotWidget):
                 # 没起名字就别拿曲线名顶上：简化形态本来就是"只要一个数"，
                 # 再挂一列曲线名会挤成四行，和用户看到的那一片读数框对不上。
                 lines = ([name] if name else []) + [
-                    f"X: {_fmt_label(px) if pair else x_txt}",
-                    f"Y: {_fmt_label(py)}"]
+                    f"X: {_fmt_label(px, self._rd()) if pair else x_txt}",
+                    f"Y: {_fmt_label(py, self._rd())}"]
             else:
-                xy = self._fmt_xy(px, py) if pair else _fmt_label(py)
+                xy = self._fmt_xy(px, py) if pair else _fmt_label(py, self._rd())
                 # 点模式（自定义横轴）没有竖线与名字块，名字并入读数框，
                 # 和三维页的 "时间点 (x, y, z)" 一个写法
                 lines = [f"{name} {xy}" if (name and entry.get("point")) else xy]
@@ -4461,7 +4466,7 @@ class PlotCanvas(pg.PlotWidget):
 
     def _fmt_xy(self, x: float, y: float) -> str:
         """读数框里的 (x, y)：x/y 各自走与底栏一致的口径。"""
-        return f"({_fmt_label(x)}, {_fmt_label(y)})"
+        return f"({_fmt_label(x, self._rd())}, {_fmt_label(y, self._rd())})"
 
     def _refresh_ab_marks(self) -> None:
         """按横轴类型重建 A/B 标记。"""
@@ -4492,7 +4497,7 @@ class PlotCanvas(pg.PlotWidget):
                     fy = (dy - y0) / vspan
                     ax_y = 0.0 if fy > 0.9 else (1.0 if fy < 0.16 else 0.5)
                     r = self._ab_text_item(
-                        _fmt_label(py), color, anchor=(want_side, ax_y),
+                        _fmt_label(py, self._rd()), color, anchor=(want_side, ax_y),
                         fill=_label_brush(235),
                         border=pg.mkPen(color, width=1.0), z=27)
                     try:
@@ -4522,7 +4527,7 @@ class PlotCanvas(pg.PlotWidget):
             # 中间写区间长度：只要数字（"间隔"两字省掉），三块允许叠在一起
             mid = (a + b) / 2.0
             span_txt = (_fmt_ab_span(b - a, self._xkind) if self._xkind == "time"
-                        else _fmt_value(b - a, 2))
+                        else _fmt_value(b - a, self._rd()))
             self._ab_axis_pos.append((self._ab_axis_text(span_txt, style), mid))
             self._place_ab_axis_texts()
         else:
@@ -4711,7 +4716,7 @@ class PlotCanvas(pg.PlotWidget):
                 self.addItem(lab, ignoreBounds=True)
                 self._hover_labels[key] = lab
             size = max(7, self.eff_font_pt() - 1)
-            ink = self._fmt_xy(px, raw_py) if pair else _fmt_label(raw_py)
+            ink = self._fmt_xy(px, raw_py) if pair else _fmt_label(raw_py, self._rd())
             html = (f"<span style='font-size:{size}pt; color:{color}'>"
                     f"{ink}</span>")
             # 文本/配色没变就不重设 HTML：setHtml 会重建整个 QTextDocument，

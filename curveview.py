@@ -2121,7 +2121,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             it.setIcon(0, _glyph_icon("folder", 15))
             it.setData(0, Qt.UserRole, p)
             it.setData(0, Qt.UserRole + 1, "dir")
-            it.setToolTip(0, f"{name}\n{p}" + i18n.tr("tree.enter_dir"))
+            it.setToolTip(0, f"{name} · {p}" + i18n.tr("tree.enter_dir"))
             self.file_tree.addTopLevelItem(it)
 
         for name, size, mtime in files:
@@ -2144,7 +2144,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             it.setIcon(0, _glyph_icon(kind, 15, fg))
             it.setData(0, Qt.UserRole, p)
             it.setData(0, Qt.UserRole + 1, kind)
-            tip = f"{name}\n{p}" + i18n.tr("tree.modified_tip", time=_full_mtime(mtime))
+            # 一行：名称 · 路径 · 状态。修改时间不进这里——第 3 列已显示，
+            # 完整时间仍在第 3 列的 tooltip（下面一行），不重复塞在同一条里。
+            tip = f"{name} · {p}"
             if is_proj:
                 tip += i18n.tr("tree.project_tip")
             elif not is_data:

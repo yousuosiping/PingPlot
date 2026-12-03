@@ -85,6 +85,11 @@ class PlotStyle:
     # 纵轴标题。默认空——纵轴一律留空，名字统一交给图例，各格画幅才同宽；
     # 只有频谱这类"纵轴单位非写不可"的图才填（见 PlotArea.make_spectrum）。
     y_label: str = ""
+    # 读数小数位：readout 管图上的 A-B / 标记 / 游标读数，stat 管底部统计表
+    # 与统计导出。两者分开——图上的读数想看 4 位、导出表格想看 2 位是常事。
+    # 旧工程没有这两个字段，载入时 dataclass 默认值兜底为 2，行为与以前一致。
+    readout_digits: int = 2
+    stat_digits: int = 2
 
     def with_grid_lines(self) -> tuple[bool, bool]:
         on = self.grid != "none"
@@ -160,8 +165,11 @@ def _fmt_axis_time(v: float) -> str:
 
 
 def _fmt_ab_x(v: float, kind: str, bj: bool = False,
-             date_only: bool = False) -> str:
-    """AB 面板里的"时间"格，和图上刻度行的时间块**同格式**（2 位小数）。"""
+             date_only: bool = False, digits: int = 2) -> str:
+    """AB 面板里的"时间"格，和图上刻度行的时间块**同格式**。
+
+    digits 只作用于数值横轴；时间横轴有自己的刻度格式，不受它影响。
+    """
     if kind == "time":
         if bj:
             return _fmt_clock(v)
@@ -169,12 +177,12 @@ def _fmt_ab_x(v: float, kind: str, bj: bool = False,
             return datetime.fromtimestamp(float(v), tz=timezone.utc).strftime("%Y-%m-%d")
         return _fmt_axis_time(v)
     if kind == "value":
-        return _fmt_value(v, 2)
+        return _fmt_value(v, digits)
     return f"#{int(round(v))}"
 
 
 def _ab_field(d: dict, key: str, *, for_excel: bool,
-              kind: str, bj: bool, donly: bool):
+              kind: str, bj: bool, donly: bool, digits: int = 2):
     """按 AB_COLUMNS 的单个 key 从统计字典取一个字段。
 
     两处调用（Excel 导出 / 表格填充）原先各手写 21 字段，字段顺序与格式化
@@ -185,12 +193,12 @@ def _ab_field(d: dict, key: str, *, for_excel: bool,
     v = d.get(key)
     # 时间与间隔列：两条路径都格式化为字符串；None 时 Excel 给 None、表格给 "—"
     if key == "t0":
-        return _fmt_ab_x(d["t0"], kind, bj, donly)
+        return _fmt_ab_x(d["t0"], kind, bj, donly, digits)
     if key in ("t1", "vmax_x", "vmin_x"):
         if for_excel:
-            return (_fmt_ab_x(v, kind, bj, donly)
+            return (_fmt_ab_x(v, kind, bj, donly, digits)
                     if v is not None else None)
-        return "—" if v is None else _fmt_ab_x(v, kind, bj, donly)
+        return "—" if v is None else _fmt_ab_x(v, kind, bj, donly, digits)
     if key == "span":
         return (_fmt_ab_span(d["span"], kind) if d.get("span") is not None
                 else (None if for_excel else "—"))
@@ -203,8 +211,8 @@ def _ab_field(d: dict, key: str, *, for_excel: bool,
     if key == "n":
         return v if for_excel else _fmt_count(v)
     if key == "fdom":
-        return v if for_excel else _fmt_stat(v) + " Hz"
-    return v if for_excel else _fmt_stat(v)
+        return v if for_excel else _fmt_stat(v, digits) + " Hz"
+    return v if for_excel else _fmt_stat(v, digits)
 
 
 # ---------------------------------------------------------------- 时间与格式化

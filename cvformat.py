@@ -63,14 +63,14 @@ def _fmt_value(v: float, digits: int = 2) -> str:
     return f"{m}e{int(e)}"
 
 
-def _fmt_stat(v) -> str:
-    """底部统计的数值：最多 2 位小数；极端值用 2 位小数的科学计数。"""
+def _fmt_stat(v, digits: int = 2) -> str:
+    """底部统计的数值：最多 digits 位小数；极端值用 2 位小数的科学计数。"""
     if v is None or not np.isfinite(float(v)):
         return "—"
     v = float(v)
     if v != 0 and (abs(v) >= 1e6 or abs(v) < 1e-3):
         return f"{v:.2e}"
-    text = f"{v:.2f}".rstrip("0").rstrip(".")
+    text = f"{v:.{digits}f}".rstrip("0").rstrip(".")
     return _group4(text if text else "0")
 
 
@@ -100,11 +100,16 @@ def _fmt_small_at_least(v: float, digits: int = 2) -> str:
     return _group4(f"{v:.{max(digits, min(6, need))}f}")
 
 
-def _fmt_label(v: float) -> str:
-    """图上读数框（AB 读数、悬停读数）：与底栏口径一致。"""
+def _fmt_label(v: float, digits: int = 2) -> str:
+    """图上读数框（A-B / 标记 / 游标读数）：与底栏口径一致。
+
+    digits 由绘图样式给出；小于 1 的值仍保证至少 digits 位小数，免得
+    0.0012 在 2 位下变成 0.00 看起来像零。
+    """
     if v is None or not np.isfinite(float(v)):
         return "—"
-    return _fmt_small_at_least(v, 2) if abs(float(v)) < 1.0 else _fmt_value(v, 2)
+    return (_fmt_small_at_least(v, digits) if abs(float(v)) < 1.0
+            else _fmt_value(v, digits))
 
 
 def _html_escape(text: str) -> str:

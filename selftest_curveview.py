@@ -244,7 +244,7 @@ check("布局按钮改成图标（竖排时文字太占宽度）",
       and win.area().btn_layout.menu() is not None,
       repr(win.area().btn_layout.text()))
 check("绘图区保留自动缩放（图标按钮，说明在 tooltip）",
-      hasattr(win.area(), "btn_scale") and "自动缩放" in win.area().btn_scale.toolTip(),
+      hasattr(win.area(), "btn_scale") and "缩放" in win.area().btn_scale.toolTip(),
       win.area().btn_scale.toolTip())
 spx = win.area().subplots[0]
 check("子图无常驻下拉框/菜单按钮",
@@ -401,7 +401,7 @@ check("切子图后树同步", tree_on(win) == 0, f"{tree_on(win)}")
 check("组下不再有单独的 X 轴提示行",
       top0.childCount() == len(win._groups[0].series), str(top0.childCount()))
 _mark = [j for j in range(top0.childCount())
-         if "当前用作 X 轴" in top0.child(j).toolTip(0)]
+         if "当前 X 轴" in top0.child(j).toolTip(0)]
 _xidx = win._groups[0].x_idx
 check("X 轴那一列用图标上的 X 标记",
       (_xidx is None and not _mark)
@@ -409,7 +409,7 @@ check("X 轴那一列用图标上的 X 标记",
           and top0.child(_mark[0]).data(0, Qt.UserRole)[1].endswith(f"/{_xidx}")),
       f"mark={_mark} x_idx={_xidx}")
 check("组名 tooltip 里带着当前 X 轴",
-      "X 轴" in top0.toolTip(0), top0.toolTip(0))
+      "X=" in top0.toolTip(0), top0.toolTip(0))
 check("组名没有复选框", not bool(top0.flags() & Qt.ItemIsUserCheckable),
       str(top0.flags()))
 check("组名是加粗字体", top0.font(0).bold(), "")
@@ -1221,7 +1221,7 @@ c12 = sp12.canvas
 check("子图左下角无自动缩放按钮",
       bool(c12._plot.buttonsHidden) and not c12._plot.autoBtn.isVisible())
 check("绘图区工具条有「清空」（图标按钮）",
-      hasattr(a12, "btn_clear") and "清空本绘图区" in a12.btn_clear.toolTip())
+      hasattr(a12, "btn_clear") and "清空" in a12.btn_clear.toolTip())
 
 a12.apply_style(cv.PlotStyle(grid="both"), targets=[sp12])
 check("双向网格：主网格线可见", c12._grid_item.isVisible(), "")
@@ -11484,6 +11484,85 @@ check("菜单栏中部仍可拖动窗口（热区不吞普通拖动）",
       _w135._drag_off is not None, str(_w135._drag_off))
 
 _w135.deleteLater()
+app.processEvents()
+
+# ---------------------------------------------------------------- 136. 悬停提示单行 + 读数小数位
+# 提示文案：所有 tip.* 一行；动态后缀以 " · " 开头、不带换行。
+_tip_multi136 = [k for k, v in cvstrings.TEXT.items()
+                 if k.startswith("tip.") and isinstance(v, tuple)
+                 and isinstance(v[0], str) and "\n" in v[0]]
+check("悬停提示文案均为单行", not _tip_multi136, str(_tip_multi136))
+# 32 字上限：tip.derived.proc_def 是管理页展示的定义原文（源列+方法+参数），
+# 信息不可再压，属合理例外。
+_tip_long136 = [(k, len(v[0])) for k, v in cvstrings.TEXT.items()
+                if k.startswith("tip.") and isinstance(v, tuple)
+                and isinstance(v[0], str) and len(v[0]) > 32]
+check("悬停提示文案不过长（<=32 字）", not _tip_long136, str(_tip_long136))
+
+# 格式化：位数真的影响输出，0/2/4 至少各不同；从小到大不丢精度。
+check("读数位数 0/2/4 输出各异",
+      cv._fmt_label(1.23456, 0) == "1"
+      and cv._fmt_label(1.23456, 2) == "1.23"
+      and cv._fmt_label(1.23456, 4) == "1.2346",
+      str([cv._fmt_label(1.23456, d) for d in (0, 2, 4)]))
+check("统计位数 0/2/4 输出各异",
+      cv._fmt_stat(1.23456, 0) == "1"
+      and cv._fmt_stat(1.23456, 2) == "1.23"
+      and cv._fmt_stat(1.23456, 4) == "1.2346",
+      str([cv._fmt_stat(1.23456, d) for d in (0, 2, 4)]))
+check("小数值不丢有效数字（0.0012 在 4 位下可见）",
+      "0.0012" in cv._fmt_label(0.0012, 4)
+      and cv._fmt_stat(0.0012, 4) == "0.0012",
+      f"{cv._fmt_label(0.0012,4)} / {cv._fmt_stat(0.0012,4)}")
+
+# 默认值与旧工程兼容：不传新字段时仍是 2 位（老工程行为不变）。
+_st136 = cv.PlotStyle()
+check("PlotStyle 新字段默认 2 位（旧工程兼容）",
+      _st136.readout_digits == 2 and _st136.stat_digits == 2,
+      f"{_st136.readout_digits}/{_st136.stat_digits}")
+
+# 对话框回填与读取
+_dlg136 = cvd.StyleDialog(cv.PlotStyle(readout_digits=4, stat_digits=1))
+check("样式对话框回填新字段",
+      _dlg136.readout_digits.value() == 4
+      and _dlg136.stat_digits.value() == 1,
+      f"{_dlg136.readout_digits.value()}/{_dlg136.stat_digits.value()}")
+_dlg136.readout_digits.setValue(5)
+_dlg136.stat_digits.setValue(3)
+_res136 = _dlg136.result_style()
+check("样式对话框 result_style 带回新字段",
+      _res136.readout_digits == 5 and _res136.stat_digits == 3,
+      f"{_res136.readout_digits}/{_res136.stat_digits}")
+
+# 画布应用样式后：图上读数走 readout_digits；统计表走 stat_digits（含 X 值）。
+_win136 = cv.MainWindow()
+_win136.show()
+app.processEvents()
+_a136 = _win136.area()
+_a136.apply_style(cv.PlotStyle(readout_digits=5, stat_digits=3))
+check("画布读数位数跟随样式",
+      _a136.subplots[0].canvas._rd() == 5,
+      str(_a136.subplots[0].canvas._rd()))
+_row136 = {"sub": "S1", "name": "y", "xkind": "value",
+           "t0": 10.123456, "t1": 20.123456, "span": 10.0, "n": 11,
+           "y0": 1.23456789, "y1": 2.3456789, "delta": 1.1111111,
+           "vmax": 9.87654321, "vmin": 0.12345678,
+           "vmax_x": 15.123456, "vmin_x": 12.123456,
+           "bj": False, "date_only": False}
+_win136._global_style = cv.PlotStyle(stat_digits=4)
+_win136._fill_ab_table([_row136])
+_t136 = _win136.ab_table
+_v136 = [_t136.item(0, c).text() for c in range(_t136.columnCount())]
+check("统计表数值列跟随 stat_digits",
+      _v136[6] == "1.2346" and _v136[9] == "9.8765", str(_v136[:12]))
+check("统计表数值横轴也跟随 stat_digits",
+      _v136[2] == "10.1235" and _v136[11] == "15.1235", str(_v136[:12]))
+_win136._global_style = cv.PlotStyle(stat_digits=2)
+_win136._fill_ab_table([_row136])
+_v136b = [_t136.item(0, c).text() for c in range(_t136.columnCount())]
+check("统计表改回 2 位后数值跟着变",
+      _v136b[6] == "1.23" and _v136b[2] == "10.12", str(_v136b[:12]))
+_win136.deleteLater()
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

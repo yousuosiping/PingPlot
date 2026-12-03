@@ -38,7 +38,7 @@ import cvtheme
 import cvxlsx
 from cvapp import APP_NAME
 from cvdialogs import ExportDataDialog
-from cvformat import _fmt_value
+from cvformat import _fmt_stat, _fmt_value
 from cvmodel import (AB_COLUMNS, _ab_field, _fmt_ab_span, _fmt_ab_x,
                      resolve_x)
 from cvui import HAVE_SVG, QSvgGenerator, _activate_tree, _edge_is_clean
@@ -217,12 +217,13 @@ class ExportMixin:
 
 
     @staticmethod
-    def _ab_row_values(d: dict) -> list:
+    def _ab_row_values(d: dict, digits: int = 2) -> list:
         """AB 统计字典 → Excel 行（时间列保持可读字符串，数值列保留数字）。"""
         bj = bool(d.get("bj"))
         donly = bool(d.get("date_only"))
         kind = d["xkind"]
-        return [_ab_field(d, key, for_excel=True, kind=kind, bj=bj, donly=donly)
+        return [_ab_field(d, key, for_excel=True, kind=kind, bj=bj,
+                          donly=donly, digits=digits)
                 for _title, key in AB_COLUMNS]
 
     def export_report(self, path: str | None = None) -> str | None:
@@ -302,13 +303,14 @@ class ExportMixin:
             if not path:
                 return None
             self._last_export_dir = os.path.dirname(path)
+        # 小数位跟随绘图样式；空值留空（Excel 里当缺失，不当 0）。
+        _digits = getattr(getattr(self, "_global_style", None),
+                          "stat_digits", 2)
+
         def num(v):
             if v is None:
                 return ""
-            v = float(v)
-            if v != 0 and (abs(v) >= 1e6 or abs(v) < 1e-3):
-                return f"{v:.2e}"
-            return f"{v:.2f}".rstrip("0").rstrip(".") or "0"
+            return _fmt_stat(v, _digits)
         try:
             with open(path, "w", encoding="utf-8-sig", newline="") as f:
                 w = csvmod.writer(f)
@@ -318,15 +320,15 @@ class ExportMixin:
                     donly = bool(d.get("date_only"))
                     w.writerow([
                         d["sub"], d["name"],
-                        _fmt_ab_x(d["t0"], d["xkind"], bj, donly),
-                        _fmt_ab_x(d["t1"], d["xkind"], bj, donly),
+                        _fmt_ab_x(d["t0"], d["xkind"], bj, donly, _digits),
+                        _fmt_ab_x(d["t1"], d["xkind"], bj, donly, _digits),
                         _fmt_ab_span(d["span"], d["xkind"]),
                         int(d["n"]) if d.get("n") is not None else "",
                         num(d["y0"]), num(d["y1"]), num(d.get("delta")),
                         num(d["vmax"]), num(d["vmin"]),
-                        (_fmt_ab_x(d["vmax_x"], d["xkind"], bj, donly)
+                        (_fmt_ab_x(d["vmax_x"], d["xkind"], bj, donly, _digits)
                          if d.get("vmax_x") is not None else ""),
-                        (_fmt_ab_x(d["vmin_x"], d["xkind"], bj, donly)
+                        (_fmt_ab_x(d["vmin_x"], d["xkind"], bj, donly, _digits)
                          if d.get("vmin_x") is not None else ""),
                         num(d["mean"]), num(d.get("median")), num(d["std"]),
                         num(d.get("p2p")), num(d.get("slope")),
@@ -347,9 +349,12 @@ class ExportMixin:
             kind = d["xkind"]
             bj = bool(d.get("bj"))
             donly = bool(d.get("date_only"))
+            digits = getattr(getattr(self, "_global_style", None),
+                             "stat_digits", 2)
             texts = {
                 key: str(_ab_field(d, key, for_excel=False,
-                                   kind=kind, bj=bj, donly=donly))
+                                   kind=kind, bj=bj, donly=donly,
+                                   digits=digits))
                 for _title, key in AB_COLUMNS
             }
             for c, (_title, key) in enumerate(AB_COLUMNS):

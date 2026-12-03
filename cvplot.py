@@ -687,7 +687,9 @@ class Curve3DView(pg.PlotWidget):
                     boxes: list) -> None:
         """给一个三维点标 (x, y, z)；会和已有读数框重叠就跳过。"""
         pt = max(6, self._font_pt(0.85))
-        body = "(" + ", ".join(_fmt_label(float(v)) for v in p[:3]) + ")"
+        digits = getattr(getattr(self.owner_sub, "pstyle", None),
+                         "readout_digits", 2)
+        body = "(" + ", ".join(_fmt_label(float(v), digits) for v in p[:3]) + ")"
         head = tag.strip()[:8]          # 事件名太长会把读数挤到盒子外面
         text = f"{head} {body}" if head else body
         pos = (sx + 0.045, sy)
