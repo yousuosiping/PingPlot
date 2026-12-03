@@ -362,11 +362,12 @@ QMenuBar {{
 QMenuBar::item {{ padding: 4px 10px; border-radius: 5px; background: transparent; }}
 QMenuBar::item:selected {{ background: {c['HOVER_BG']}; }}
 QMenuBar::item:pressed {{ background: {c['PRESS_BG']}; }}
-/* 无边框窗口：菜单栏右端的窗口按钮。关闭键 hover 用系统红，形状不变， */
-/* 免得和普通按钮混在一起认不出来。 */
+/* 无边框窗口：菜单栏右端的窗口按钮。原来 26x18 / 13px 太小，放大到
+   40x30 / 17px（接近系统标题栏按钮的手感），菜单栏随之从 28px 撑到 32px。
+   关闭键 hover 用系统红，形状不变，免得和普通按钮混在一起认不出来。 */
 QToolButton#winBtn, QToolButton#winBtnClose {{
     border: none; background: transparent; color: {c['FG_MUTED']};
-    font-size: 13px; padding: 0; border-radius: 4px;
+    font-size: 17px; padding: 0; border-radius: 5px;
 }}
 QToolButton#winBtn:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}
 QToolButton#winBtnClose:hover {{ background: #C42B1C; color: #FFFFFF; }}

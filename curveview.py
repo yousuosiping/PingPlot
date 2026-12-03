@@ -709,6 +709,21 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
         """点绘图区以外的地方就把子图高亮收掉；顺带做无边框窗口的拖动。"""
+        # 右上角热区（必须先于拖动判定）：鼠标推到窗口右上角，落在关闭键
+        # 及其周边空白上的按下/双击一律算关闭。角落是"无限大"的按钮——
+        # 用户把鼠标甩到角上不必精确对准 glyph。原来那几像素空白会被下面的
+        # _drag_window 当成拖动，表现就是"移到右上角点不到关闭"。
+        # 必须限定 obj 属于本窗口：过滤器挂在 QApplication 上，别的窗口的
+        # 点击若恰好落在这块屏幕坐标里，不能把主窗口关掉。
+        if ev.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick) \
+                and ev.button() == Qt.LeftButton \
+                and isinstance(obj, QWidget) and obj.window() is self \
+                and getattr(self, "btn_close", None) is not None:
+            p = self.mapFromGlobal(ev.globalPosition().toPoint())
+            tl = self.btn_close.mapTo(self, QPoint(0, 0))
+            if p.x() >= tl.x() and p.y() <= self.menuBar().height():
+                self.close()
+                return True
         if ev.type() in (QEvent.MouseButtonPress, QEvent.MouseMove,
                          QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick) \
                 and obj in (self.menuBar(), getattr(self, "_path_bar", None)):
@@ -1440,15 +1455,20 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # —— 右端：窗口三键 ——
         box = QWidget(mb)
         box.setObjectName("winBox")
+        self._win_box = box
         lay = QHBoxLayout(box)
-        # 上下各留 4px：菜单栏比按钮高，不给边距时三键会贴顶
-        lay.setContentsMargins(6, 4, 4, 4)
+        # 右/下不留白：让关闭键贴住窗口右上角。上边留 2px 免得字形贴着菜单
+        # 栏顶；左边留 6px 和三键本身隔开。原来四周各 4px，加上 QMenuBar 自身
+        # 的 padding，最右上角有 8px 落在空白菜单栏上，点下去变成拖窗而不是
+        # 关闭——这是"鼠标移到右上角点不到关闭"的根因。
+        lay.setContentsMargins(6, 2, 0, 0)
         lay.setSpacing(2)
 
         def btn(glyph: str, key: str, slot, close: bool = False) -> QToolButton:
             b = QToolButton()
             b.setText(glyph)
-            b.setFixedSize(26, 18)
+            # 40x30 接近系统标题栏按钮；菜单栏被撑到 32px 高，仍只占一行。
+            b.setFixedSize(40, 30)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
             b.setObjectName("winBtnClose" if close else "winBtn")

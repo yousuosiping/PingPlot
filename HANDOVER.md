@@ -3007,3 +3007,28 @@ COLLECT 阶段自己的 `Removing dir dist\PingPlot` 都会被会话的安全删
 
 **产物**：`dist/PingPlot`（1.4.18）、`PingPlot_portable_v1.4.18.zip`、
 `dist_installer/PingPlot_setup_1.4.18.exe`。
+
+### v1.4.19：窗口三键放大 + 右上角关闭热区（2026-12-03）
+
+反馈两条：三键太小；鼠标推到右上角点不到关闭。
+
+**根因不只是按钮小**：三键 26×18，且 cornerWidget 的 lay 四周各留 4px，
+加上 QMenuBar 自己的 padding，窗口最右上角约 8px 落在菜单栏空白处——点下去
+被 `_drag_window` 当成拖动，而不是关闭。放大只是治标。
+
+**改动**：
+1. 三键 26×18 → 40×30，QSS 字号 13→17px；菜单栏 28→34px（仍一行，
+   多占 6px 换接近系统标题栏的手感）。放大前量过：最小窗宽 560 时三键占
+   128px，菜单项最右 323px，热区从 636px 起，无冲突。
+2. 关闭键贴右上角：lay 边距改成 `(6, 2, 0, 0)`，右/下留白去掉。
+3. `eventFilter` 加右上角热区，**先于拖动判定**：点落在 `x >= btn_close.left`
+   且 `y <= menuBar.height()` 就关窗。角落是"无限大"按钮——鼠标甩到角上
+   不必精确对准 ×。两个保护：限定 `obj.window() is self`（过滤器挂在
+   QApplication，别的窗口的点不能把主窗关掉）；只拦 Press/DblClick，普通
+   MouseMove 的拖动判定不受影响。
+
+**测试要点**：模拟点击必须带**全局坐标**——只给局部坐标时 Qt 把
+`globalPosition()` 当成同一个值，`mapFromGlobal` 换算错位，热区永远不命中，
+会误以为代码错了。用 `QMouseEvent(type, local, global, btn, buttons, mod)`。
+自测第 135 节 7 条：按钮尺寸、贴角、空白命中、键本体命中、最大化键/菜单项
+不误触、中部拖动照常。全绿，ruff 全绿。

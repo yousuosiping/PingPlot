@@ -11431,6 +11431,61 @@ _w134.deleteLater()
 shutil.rmtree(_r134, ignore_errors=True)
 app.processEvents()
 
+# ---------------------------------------------------------------- 135. 窗口三键放大 + 右上角热区
+_w135 = cv.MainWindow()
+_w135.show()
+app.processEvents()
+_mb135 = _w135.menuBar()
+_tl135 = _w135.btn_close.mapTo(_w135, QPoint(0, 0))
+
+check("窗口三键放大到 40x30（原来是 26x18）",
+      all((getattr(_w135, n).width(), getattr(_w135, n).height()) == (40, 30)
+          for n in ("btn_min", "btn_max", "btn_close")),
+      str([(getattr(_w135, n).width(), getattr(_w135, n).height())
+           for n in ("btn_min", "btn_max", "btn_close")]))
+check("关闭键贴住右上角（右边距 <= 4px），菜单栏只占一行",
+      _w135.width() - (_tl135.x() + _w135.btn_close.width()) <= 4
+      and _tl135.y() < _mb135.height() and _mb135.height() <= 36,
+      f"close=({_tl135.x()},{_tl135.y()}) mb_h={_mb135.height()}")
+
+# 用带全局坐标的事件走 eventFilter 路径：只验证"是否被当成关闭"，真关闭会
+# 触发 closeEvent 存设置，这里把 close 换成计数器。
+_closed135: list[int] = []
+_w135.close = lambda: _closed135.append(1)
+
+def _press135(widget, lx, ly, typ=QEvent.MouseButtonPress):
+    lp = QPointF(lx, ly)
+    gp = QPointF(widget.mapToGlobal(QPoint(lx, ly)))
+    QApplication.sendEvent(widget, QMouseEvent(typ, lp, gp,
+                                               Qt.LeftButton, Qt.LeftButton,
+                                               Qt.NoModifier))
+
+_press135(_mb135, _w135.width() - 2, 2)
+check("右上角空白点击 = 关闭（角落是无限大的按钮）",
+      len(_closed135) == 1, str(len(_closed135)))
+
+_press135(_w135.btn_close, 20, 15)
+check("关闭键本体点击 = 关闭", len(_closed135) == 2, str(len(_closed135)))
+
+_before135 = len(_closed135)
+_press135(_w135.btn_max, 20, 15)
+check("最大化键不误触右上角热区",
+      len(_closed135) == _before135, str(_closed135))
+
+_before135 = len(_closed135)
+_act135 = _mb135.actions()[0]
+_ag135 = _mb135.actionGeometry(_act135)
+_press135(_mb135, int(_ag135.center().x()), int(_ag135.center().y()))
+check("菜单栏左端菜单项不误触右上角热区",
+      len(_closed135) == _before135, str(_closed135))
+
+_press135(_mb135, 400, 15)
+check("菜单栏中部仍可拖动窗口（热区不吞普通拖动）",
+      _w135._drag_off is not None, str(_w135._drag_off))
+
+_w135.deleteLater()
+app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127, _xlsx127,
           _proj128, _gone128, _projcopy128):
