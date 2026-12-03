@@ -4669,9 +4669,9 @@ check("cvstats 斜率正确", abs(_s["slope"] - 0.9) < 1e-9, str(_s["slope"]))
 check("AB 列含变化量、不再有过零",
       "delta" in {k for _c, k in cv.AB_COLUMNS}
       and "zc" not in {k for _c, k in cv.AB_COLUMNS}, "")
-check("统计数值最多 2 位小数",
+check("统计数值固定 2 位小数（末尾 0 不省）",
       cv._fmt_stat(1.23456) == "1.23" and cv._fmt_stat(1234567) == "1.23e+06"
-      and cv._fmt_stat(1000) == "1000", "")
+      and cv._fmt_stat(1000) == "1000.00", "")
 
 print("\n=== 54. v55：3D 视角预设/平移 ===")
 w54 = cv.MainWindow()
@@ -6523,7 +6523,7 @@ try:
                                     bj=False, donly=False))
                 for _t, k in cv.AB_COLUMNS}
     check("#7 表格列全为字符串", all(isinstance(v, str) for v in _ab_text.values()), "")
-    check("#7 fdom 带 Hz 后缀", _ab_text["fdom"] == "2.5 Hz", _ab_text["fdom"])
+    check("#7 fdom 带 Hz 后缀", _ab_text["fdom"] == "2.50 Hz", _ab_text["fdom"])
     _ab_d2 = dict(_ab_d); _ab_d2.update(vmax_x=None, delta=None)
     check("#7 Excel None 保持 None", cv.MainWindow._ab_row_values(_ab_d2)[11] is None
           and cv.MainWindow._ab_row_values(_ab_d2)[8] is None, "")
@@ -11533,6 +11533,9 @@ check("数值跨度也跟统计位数走",
       and cv._fmt_ab_span(12.3456, "value", 4) == "12.3456",
       f"{cv._fmt_ab_span(12.3456,'value',2)} / "
       f"{cv._fmt_ab_span(12.3456,'value',4)}")
+check("整数型统计值也按位数补零（并非只对部分列生效）",
+      cv._fmt_stat(10, 2) == "10.00" and cv._fmt_stat(10, 4) == "10.0000",
+      f"{cv._fmt_stat(10,2)} / {cv._fmt_stat(10,4)}")
 check("时间跨度格式不随统计位数变（毫秒是刻度格式）",
       cv._fmt_ab_span(10.0, "time", 6) == "10.000 s",
       cv._fmt_ab_span(10.0, "time", 6))

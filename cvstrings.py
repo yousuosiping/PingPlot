@@ -527,8 +527,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "tip.style.readout_digits": ("图上 A-B / 标记 / 游标读数的小数位",
                                  "Decimals for A-B / mark / cursor readouts"),
     "lbl.style.stat_digits": ("统计小数位", "Statistics decimals"),
-    "tip.style.stat_digits": ("统计表数值列的小数位；时间与点数不算",
-                              "Decimals for numeric statistics columns; "
+    "tip.style.stat_digits": ("统计数值列固定小数位；时间与点数不适用",
+                              "Fixed decimals for numeric statistics; "
                               "time and counts excluded"),
     "lbl.style.scope": ("应用范围", "Apply to"),
     "scope.sub": ("当前子图", "Current subplot"),

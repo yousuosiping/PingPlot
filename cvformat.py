@@ -64,14 +64,17 @@ def _fmt_value(v: float, digits: int = 2) -> str:
 
 
 def _fmt_stat(v, digits: int = 2) -> str:
-    """底部统计的数值：最多 digits 位小数；极端值用 2 位小数的科学计数。"""
+    """底部统计的数值：固定 digits 位小数；极端值用 2 位小数的科学计数。
+
+    不省略末尾的 0——"统计小数位设为 4"就该看到 1.2300，而不是有的格
+    1.23、有的格 1.2346，让人以为设置只对一部分列生效。
+    """
     if v is None or not np.isfinite(float(v)):
         return "—"
     v = float(v)
     if v != 0 and (abs(v) >= 1e6 or abs(v) < 1e-3):
         return f"{v:.2e}"
-    text = f"{v:.{digits}f}".rstrip("0").rstrip(".")
-    return _group4(text if text else "0")
+    return _group4(f"{v:.{digits}f}")
 
 
 def _nearest_index(xs: np.ndarray, x: float, *, sorted_ok: bool | None) -> int:
