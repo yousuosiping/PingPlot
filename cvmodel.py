@@ -200,7 +200,8 @@ def _ab_field(d: dict, key: str, *, for_excel: bool,
                     if v is not None else None)
         return "—" if v is None else _fmt_ab_x(v, kind, bj, donly, digits)
     if key == "span":
-        return (_fmt_ab_span(d["span"], kind) if d.get("span") is not None
+        return (_fmt_ab_span(d["span"], kind, digits)
+                if d.get("span") is not None
                 else (None if for_excel else "—"))
     # sub/name：文本原样
     if key in ("sub", "name"):
@@ -373,7 +374,13 @@ def _x_sel_meta(g: Group, sel: str) -> tuple[int | None, str]:
     return idx, x_values(g, idx)[1]
 
 
-def _fmt_ab_span(v: float, kind: str) -> str:
+def _fmt_ab_span(v: float, kind: str, digits: int = 2) -> str:
+    """A-B 跨度：时间轴按"天/时:分:秒"读，数值轴跟统计小数位走。
+
+    数值轴原来固定走 _fmt_value(2)，所以统计小数位改到 4/6 时"跨度"这一格
+    不动，看起来像有的生效有的没生效。时间轴的 3 位毫秒是刻度格式的一部分，
+    不受统计小数位影响。
+    """
     if kind == "time":
         v = abs(v)
         # 超过一天就别再写成 192:00:00.000：日期轴的间隔按"天"读才直观
@@ -389,7 +396,7 @@ def _fmt_ab_span(v: float, kind: str) -> str:
             return f"{int(m)}:{s:06.3f}"
         h, m = divmod(int(m), 60)
         return f"{h}:{int(m):02d}:{s:06.3f}"
-    return _fmt_value(v)
+    return _fmt_stat(v, digits)
 
 # ---------------------------------------------------------------- 数据层
 @dataclass

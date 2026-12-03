@@ -480,8 +480,9 @@ _RAW: dict[str, tuple[str, str]] = {
     "dlg.style.window": ("绘图样式", "Plot style"),
     # 分组标题：一页拆成五组，标签对着各自的控件，不再一大条表单挤在一起
     "grp.style.font": ("字体", "Font"),
-    "grp.style.axes": ("网格与坐标", "Grid & axes"),
-    "grp.style.curve": ("曲线与标记", "Curves & markers"),
+    "grp.style.grid": ("网格与刻度", "Grid & ticks"),
+    "grp.style.show": ("显示选项", "Display"),
+    "grp.style.curve": ("曲线尺寸", "Curve size"),
     "grp.style.digits": ("读数与统计", "Readouts & statistics"),
     "grp.style.scope": ("应用范围", "Apply to"),
     "lbl.style.font": ("字体", "Font"),
@@ -526,8 +527,9 @@ _RAW: dict[str, tuple[str, str]] = {
     "tip.style.readout_digits": ("图上 A-B / 标记 / 游标读数的小数位",
                                  "Decimals for A-B / mark / cursor readouts"),
     "lbl.style.stat_digits": ("统计小数位", "Statistics decimals"),
-    "tip.style.stat_digits": ("底部统计表与统计导出的小数位",
-                              "Decimals for the statistics table and export"),
+    "tip.style.stat_digits": ("统计表数值列的小数位；时间与点数不算",
+                              "Decimals for numeric statistics columns; "
+                              "time and counts excluded"),
     "lbl.style.scope": ("应用范围", "Apply to"),
     "scope.sub": ("当前子图", "Current subplot"),
     "scope.area": ("整个绘图区", "Entire plot area"),

@@ -322,7 +322,7 @@ class ExportMixin:
                         d["sub"], d["name"],
                         _fmt_ab_x(d["t0"], d["xkind"], bj, donly, _digits),
                         _fmt_ab_x(d["t1"], d["xkind"], bj, donly, _digits),
-                        _fmt_ab_span(d["span"], d["xkind"]),
+                        _fmt_ab_span(d["span"], d["xkind"], _digits),
                         int(d["n"]) if d.get("n") is not None else "",
                         num(d["y0"]), num(d["y1"]), num(d.get("delta")),
                         num(d["vmax"]), num(d["vmin"]),

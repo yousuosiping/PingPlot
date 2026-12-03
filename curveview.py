@@ -707,6 +707,32 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         if hint is not None:
             hint.reposition()
 
+    def nativeEvent(self, event_type, message):      # noqa: N802
+        """Windows：菜单条上沿强制算客户区。
+
+        无边框窗口在屏幕/窗口最上沿仍有一圈非客户区（缩放边）。鼠标落在
+        那几像素里时，Windows 直接回 HTTOP/HTBORDER，WM_LBUTTONDOWN 根本
+        不会进 Qt——eventFilter 再怎么写也收不到。这里对菜单条高度内的
+        WM_NCHITTEST 一律回 HTCLIENT，把上边沿的按下交给 Qt，再由
+        eventFilter 按 x 派给三键。窗口本来就没有原生边框缩放（右下角用
+        QSizeGrip），让出上边沿的缩放语义没有副作用。
+        """
+        if sys.platform == "win32" and bytes(event_type) == b"windows_generic_MSG":
+            import ctypes
+            from ctypes import wintypes
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x0084:            # WM_NCHITTEST
+                x = ctypes.c_short(msg.lParam & 0xFFFF).value
+                y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
+                pt = wintypes.POINT(x, y)
+                ctypes.windll.user32.ScreenToClient(int(self.winId()),
+                                                   ctypes.byref(pt))
+                dpr = float(self.devicePixelRatioF()) or 1.0
+                mb_h = self.menuBar().height() * dpr
+                if 0 <= pt.y <= mb_h and 0 <= pt.x <= self.width() * dpr:
+                    return True, 1               # HTCLIENT
+        return super().nativeEvent(event_type, message)
+
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
         """点绘图区以外的地方就把子图高亮收掉；顺带做无边框窗口的拖动。"""
         # 右上角热区（必须先于拖动判定）：菜单条上沿那一整条都归窗口三键，
@@ -721,7 +747,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 and isinstance(obj, QWidget) and obj.window() is self \
                 and getattr(self, "btn_close", None) is not None:
             p = self.mapFromGlobal(ev.globalPosition().toPoint())
-            if 0 <= p.y() <= self.menuBar().height():
+            # y 允许略微为负：窗口贴屏幕顶边时，个别 DPI/边框组合会把
+            # 最上沿换算成 -1/-2，卡在 0 上反而漏掉"贴边"的那一下。
+            if -8 <= p.y() <= self.menuBar().height():
                 btn = self._top_strip_button(p)
                 # 双击只保留角落关闭的老习惯；min/max 的双击就是两次按下。
                 if btn is not None and not (
@@ -1480,11 +1508,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         box.setObjectName("winBox")
         self._win_box = box
         lay = QHBoxLayout(box)
-        # 右/下不留白：让关闭键贴住窗口右上角。上边留 2px 免得字形贴着菜单
-        # 栏顶；左边留 6px 和三键本身隔开。原来四周各 4px，加上 QMenuBar 自身
-        # 的 padding，最右上角有 8px 落在空白菜单栏上，点下去变成拖窗而不是
-        # 关闭——这是"鼠标移到右上角点不到关闭"的根因。
-        lay.setContentsMargins(6, 2, 0, 0)
+        # 右/下不留白：让关闭键贴住窗口右上角。上边也留 0——原来留 2px，
+        # 那 2px 正好在窗口最上沿，Windows 会把它当无边框窗口的缩放边
+        # （非客户区），点击根本到不了 Qt，表现就是"贴着上边沿点不到三键"。
+        # 左边留 6px 和三键本身隔开。
+        lay.setContentsMargins(6, 0, 0, 0)
         lay.setSpacing(2)
 
         def btn(glyph: str, key: str, slot, close: bool = False) -> QToolButton:
@@ -1568,11 +1596,14 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             kind = rows[0]["xkind"]
             bj = bool(rows[0].get("bj"))
             donly = bool(rows[0].get("date_only"))
+            # 顶栏这行也是"区间统计"的一部分：A/B 与跨度跟统计小数位走，
+            # 否则表格里已经改了、抬眼一看顶栏还是 2 位，很像没生效。
+            digits = getattr(self._global_style, "stat_digits", 2)
             self.ab_info.setText(i18n.tr(
                 "ab.info",
-                a=_fmt_ab_x(a.ab_a, kind, bj, donly),
-                b=_fmt_ab_x(a.ab_b, kind, bj, donly),
-                span=_fmt_ab_span(abs(a.ab_b - a.ab_a), kind),
+                a=_fmt_ab_x(a.ab_a, kind, bj, donly, digits),
+                b=_fmt_ab_x(a.ab_b, kind, bj, donly, digits),
+                span=_fmt_ab_span(abs(a.ab_b - a.ab_a), kind, digits),
                 n=len(rows)))
         except (KeyError, IndexError, TypeError):
             pass

@@ -3601,15 +3601,21 @@ class StyleDialog(QDialog):
             root.addWidget(box)
             return form
 
+        self._form_labels: list[QLabel] = []
+
         def _row(form: QFormLayout, key: str, w: QWidget) -> None:
             """表单一行：标签自己建（addRow 传字符串只会生成匿名 QLabel，
             拿不到引用也就绑不了 key）。"""
             lab = QLabel()
             i18n.set_text(lab, key)
+            self._form_labels.append(lab)
             form.addRow(lab, w)
 
+        # 按"控件形态"分组：下拉/数字框各归一堆，开关项单独一堆。原来一格里
+        # 输入框和复选框交替出现，从上往下看节奏很乱；分开后每组内部形态一致。
         form_font = _section("grp.style.font")
-        form_axes = _section("grp.style.axes")
+        form_grid = _section("grp.style.grid")
+        form_show = _section("grp.style.show")
         form_curve = _section("grp.style.curve")
         form_digits = _section("grp.style.digits")
         form_scope = _section("grp.style.scope")
@@ -3668,7 +3674,7 @@ class StyleDialog(QDialog):
         gi = self.grid.findData(style.grid)
         self.grid.setCurrentIndex(gi if gi >= 0 else 1)
         self.grid.setMaximumWidth(180)
-        _row(form_axes, "lbl.style.grid", self.grid)
+        _row(form_grid, "lbl.style.grid", self.grid)
 
         self.ticks = QComboBox()
         for _i, (_k, _v) in enumerate(TICK_CHOICES):
@@ -3677,14 +3683,14 @@ class StyleDialog(QDialog):
         ti = self.ticks.findData(style.ticks)
         self.ticks.setCurrentIndex(ti if ti >= 0 else 1)
         self.ticks.setMaximumWidth(180)
-        _row(form_axes, "lbl.style.ticks", self.ticks)
+        _row(form_grid, "lbl.style.ticks", self.ticks)
 
         self.alpha = QSpinBox()
         self.alpha.setRange(5, 100)
         self.alpha.setValue(int(round(style.grid_alpha * 100)))
         self.alpha.setSuffix(" %")
         self.alpha.setMaximumWidth(110)
-        _row(form_axes, "lbl.style.alpha", self.alpha)
+        _row(form_grid, "lbl.style.alpha", self.alpha)
 
         def chk(label_key: str, on: bool, tip_key: str = "") -> QCheckBox:
             c = QCheckBox()
@@ -3703,7 +3709,7 @@ class StyleDialog(QDialog):
                              ("lbl.style.row_axis", self.axis_labels),
                              ("lbl.style.row_axes", self.log_y),
                              ("lbl.style.row_legend", self.legend_tag)):
-            _row(form_axes, label_key, w)
+            _row(form_show, label_key, w)
 
         self.lw_spin = QDoubleSpinBox()
         self.lw_spin.setRange(20, 300)
@@ -3722,7 +3728,7 @@ class StyleDialog(QDialog):
         self.marks_chk.setChecked(style.marks)
         # 不再给标记加提示：点多了画布自己不画、放大了自己回来，
         # 对话框里再摆一行橙色说明只会把这一页撑得又长又乱。
-        _row(form_curve, "lbl.style.row_marks", self.marks_chk)
+        _row(form_show, "lbl.style.row_marks", self.marks_chk)
 
         self.mark_size_spin = QSpinBox()
         self.mark_size_spin.setRange(30, 300)
@@ -3762,6 +3768,14 @@ class StyleDialog(QDialog):
             self.scope.setCurrentIndex(di)
         self.scope.setMaximumWidth(180)
         _row(form_scope, "lbl.style.scope", self.scope)
+
+        # 每个 QGroupBox 有自己的 QFormLayout，标签列各算各的宽——不统一时
+        # 六组的左边缘会参差。取全表最宽标签统一宽度，标签与控件从同一条
+        # 竖线起，扫视时不会一格一个缩进。
+        _lab_w = max((lab.sizeHint().width() for lab in self._form_labels),
+                     default=0)
+        for lab in self._form_labels:
+            lab.setFixedWidth(_lab_w)
 
         box = _ok_cancel(self)
         box.accepted.connect(self.accept)

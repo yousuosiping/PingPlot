@@ -11437,6 +11437,9 @@ check("关闭键贴住右上角（右边距 <= 4px），菜单栏只占一行",
       _w135.width() - (_tl135.x() + _w135.btn_close.width()) <= 4
       and _tl135.y() < _mb135.height() and _mb135.height() <= 36,
       f"close=({_tl135.x()},{_tl135.y()}) mb_h={_mb135.height()}")
+check("三键顶边贴住菜单栏上沿（不留非客户区）",
+      _tl135.y() <= 2,
+      f"close_y={_tl135.y()}")
 
 # 用带全局坐标的事件走 eventFilter 路径：只验证"是否被当成关闭"，真关闭会
 # 触发 closeEvent 存设置，这里把 close 换成计数器。
@@ -11453,9 +11456,12 @@ def _press135(widget, lx, ly, typ=QEvent.MouseButtonPress):
 _press135(_mb135, _w135.width() - 2, 2)
 check("右上角空白点击 = 关闭（角落是无限大的按钮）",
       len(_closed135) == 1, str(len(_closed135)))
+_press135(_mb135, _w135.width() - 2, -1)
+check("窗口上沿外 1px 的按下也归关闭（DPI/边框容差）",
+      len(_closed135) == 2, str(len(_closed135)))
 
 _press135(_w135.btn_close, 20, 15)
-check("关闭键本体点击 = 关闭", len(_closed135) == 2, str(len(_closed135)))
+check("关闭键本体点击 = 关闭", len(_closed135) == 3, str(len(_closed135)))
 
 _before135 = len(_closed135)
 _press135(_w135.btn_max, 20, 15)
@@ -11522,6 +11528,14 @@ check("小数值不丢有效数字（0.0012 在 4 位下可见）",
       "0.0012" in cv._fmt_label(0.0012, 4)
       and cv._fmt_stat(0.0012, 4) == "0.0012",
       f"{cv._fmt_label(0.0012,4)} / {cv._fmt_stat(0.0012,4)}")
+check("数值跨度也跟统计位数走",
+      cv._fmt_ab_span(12.3456, "value", 2) == "12.35"
+      and cv._fmt_ab_span(12.3456, "value", 4) == "12.3456",
+      f"{cv._fmt_ab_span(12.3456,'value',2)} / "
+      f"{cv._fmt_ab_span(12.3456,'value',4)}")
+check("时间跨度格式不随统计位数变（毫秒是刻度格式）",
+      cv._fmt_ab_span(10.0, "time", 6) == "10.000 s",
+      cv._fmt_ab_span(10.0, "time", 6))
 
 # 默认值与旧工程兼容：不传新字段时仍是 2 位（老工程行为不变）。
 _st136 = cv.PlotStyle()
@@ -11576,12 +11590,16 @@ app.processEvents()
 # ---------------------------------------------------------------- 137. 样式分组 + 统计位数即时刷新
 _dlg137 = cvd.StyleDialog(cv.PlotStyle())
 _groups137 = _dlg137.findChildren(QGroupBox)
-check("绘图样式按五组重新排布",
-      len(_groups137) == 5 and all(g.title() for g in _groups137),
+check("绘图样式按六组重新排布（输入/开关分开）",
+      len(_groups137) == 6 and all(g.title() for g in _groups137),
       str([g.title() for g in _groups137]))
 check("标记复选框不带提示、对话框无说明行",
       not hasattr(_dlg137, "mark_hint")
       and _dlg137.marks_chk.toolTip() == "", "")
+_lab_w137 = {lab.width() for lab in _dlg137._form_labels}
+check("六组标签列宽统一（左边缘不参差）",
+      len(_lab_w137) == 1 and _dlg137._form_labels[0].width() > 0,
+      str(_lab_w137))
 _dlg137.deleteLater()
 
 _win137 = cv.MainWindow()
@@ -11633,6 +11651,14 @@ check("子图范围改位数也刷新底栏统计",
       and _win137.ab_table.item(0, 6).text() == "1.2346",
       f"digits={_win137._global_style.stat_digits} "
       f"cell={_win137.ab_table.item(0, 6).text()}")
+
+# 顶栏那行也是区间统计：A/B 与跨度不能停留在默认 2 位
+_win137._global_style = cv.PlotStyle(stat_digits=4)
+_area137.ab_a, _area137.ab_b = 10.123456, 20.987654
+_win137._set_ab_info(_area137, [_row136])
+_info137 = _win137.ab_info.text()
+check("顶栏区间提示的 A/B 与跨度也跟统计位数",
+      "10.1235" in _info137 and "10.8642" in _info137, _info137)
 _win137.deleteLater()
 app.processEvents()
 
