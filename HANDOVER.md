@@ -3101,3 +3101,5 @@ QGroupBox：字体 / 网格与坐标 / 曲线与标记 / 读数与统计 / 应�
 AttributeError——`open_style_dialog` 的超限 toast 仍要用它，自测也按
 `cv.MARK_POINT_MAX` 打补丁，导入不能顺手删。另：自测进程偶发退出阶段 segfault
 （全部 PASS 之后），重跑一次即 0，属已知的 PySide 析构问题。
+
+**提交**：`500be56`。旧产物 `dist/PingPlot_old_1.4.20` 与布局核对截图已移到系统临时目录，仓库工作区干净。
