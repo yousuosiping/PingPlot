@@ -3064,3 +3064,40 @@ COLLECT 阶段自己的 `Removing dir dist\PingPlot` 都会被会话的安全删
 **产物**：`dist/PingPlot`（1.4.20）、`PingPlot_portable_v1.4.20.zip`（61.6MB）、
 `dist_installer/PingPlot_setup_1.4.20.exe`（43.0MB，版本字段 1.4.20.0）。
 无头 `--export-png` 已走通打包版渲染链路。
+
+### v1.4.21：上边沿三键热区 + 样式分组 + 统计位数即时刷新（2026-12-03）
+
+反馈三条：①鼠标贴着窗口上边沿时点不到最小化/最大化/关闭；②绘图样式一长条
+表单太乱，标记的提示想取消；③改了统计小数位后底部区间统计数字没跟着变。
+
+**1. 上边沿热区扩到三键**。v1.4.19 的热区只覆盖关闭键右侧；按钮本体只有
+40px 宽，贴着上边沿（键与键的空隙或键上方空白）按下去还是被 `_drag_window`
+吃掉。改成 `eventFilter` 在菜单条上沿那一整条里，按 x 到三个按钮中心的
+距离就近派发（`_top_strip_button`）：从最小化键左沿到窗口右沿都有落点，
+左边仍归菜单项；`obj.window() is self` 与只拦 Press/DblClick 两条保护
+保留。双击仅保留角落关闭的老习惯；按下时直接派发动作并吞掉事件，避免
+press/release 双触发。自测 135 节补两条：贴边沿按 min/max 的 x 各自命中，
+关闭计数不动。
+
+**2. 样式对话框改分组布局**。StyleDialog 从一条 QFormLayout 拆成五个
+QGroupBox：字体 / 网格与坐标 / 曲线与标记 / 读数与统计 / 应用范围，标签
+统一右对齐，三组标题走词表 `grp.style.*`（中英齐全）。实拍高度 940→659px。
+删掉 `mark_hint`（那行"当前视野约…这一屏不画标记"）和标记复选框的 tooltip；
+`points` / `scope_points` 参数保留兼容老调用但不再数点。确定后超上限的
+橙色 toast **保留**——用户要取消的是对话框里的常驻提示，不是操作反馈。
+
+**3. 统计位数即时生效**。`_fill_ab_table` 读的是 `_global_style.stat_digits`，
+而"当前子图 / 整个绘图区"两档只改了局部样式，底栏自然不跟着变。现在
+`open_style_dialog` 应用样式后，无论哪一档都把位数同步进 `_global_style`，
+再调 `_emit_ab_stats()`（或缓存重放）重画表格。底栏只有一份，跟最近一次
+样式设定走是可接受口径；CSV 导出也跟着一致。
+
+**自测**：135 节扩展，新增 137 节分组数量/标题、无标记提示、sub 与 all
+两档位数即时刷新（用替身绕过模态 exec）。1640 PASS、退出码 0；ruff 生产
+模块全绿。版本号三处 1.4.21；绿色版 / 便携 zip 61.6MB / 安装包 43.0MB
+（版本字段 1.4.21.0）均已校验，打包版无头导出 PNG 通过。
+
+**踩坑**：删 `cv.MARK_POINT_MAX` 导入会让自测第 65 节的 patch 报
+AttributeError——`open_style_dialog` 的超限 toast 仍要用它，自测也按
+`cv.MARK_POINT_MAX` 打补丁，导入不能顺手删。另：自测进程偶发退出阶段 segfault
+（全部 PASS 之后），重跑一次即 0，属已知的 PySide 析构问题。

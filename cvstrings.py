@@ -478,6 +478,12 @@ _RAW: dict[str, tuple[str, str]] = {
 
     # ---- P2-8 StyleDialog（绘图样式）
     "dlg.style.window": ("绘图样式", "Plot style"),
+    # 分组标题：一页拆成五组，标签对着各自的控件，不再一大条表单挤在一起
+    "grp.style.font": ("字体", "Font"),
+    "grp.style.axes": ("网格与坐标", "Grid & axes"),
+    "grp.style.curve": ("曲线与标记", "Curves & markers"),
+    "grp.style.digits": ("读数与统计", "Readouts & statistics"),
+    "grp.style.scope": ("应用范围", "Apply to"),
     "lbl.style.font": ("字体", "Font"),
     "dlg.style.font_default": ("（跟随应用默认）", "(follow app default)"),
     "lbl.style.shape": ("字形", "Font style"),

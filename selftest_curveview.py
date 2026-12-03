@@ -34,9 +34,9 @@ from PySide6.QtGui import (QColor, QDropEvent, QFont, QFontInfo, QImage,
                            QKeyEvent, QMouseEvent,
                            QPainter, QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHeaderView,
-                               QLabel, QListWidget, QMessageBox, QPushButton,
-                               QStatusBar, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGroupBox,
+                               QHeaderView, QLabel, QListWidget, QMessageBox,
+                               QPushButton, QStatusBar, QVBoxLayout)
 
 import curveview as cv
 import cvi18n as i18n
@@ -6082,34 +6082,24 @@ check("关掉标记后图例也不画形状",
 _rt_cv.drop_curves()
 _rt_cv.deleteLater()
 
-_mk_dlg = cv.StyleDialog(cv.PlotStyle(marks=True, mark_size=180.0), points=30000)
+_mk_dlg = cv.StyleDialog(cv.PlotStyle(marks=True, mark_size=180.0))
 _mk_rs = _mk_dlg.result_style()
 check("样式对话框读回标记设置",
       _mk_rs.marks and int(_mk_rs.mark_size) == 180,
       f"{_mk_rs.marks}/{_mk_rs.mark_size}")
-check("超过上限时说明这一屏不画、放大自动恢复",
-      "超过上限" in _mk_dlg.mark_hint.text()
-      and "自动恢复" in _mk_dlg.mark_hint.text()
-      and "30,000" in _mk_dlg.mark_hint.text(),
-      _mk_dlg.mark_hint.text())
+check("标记提示已取消（对话框不再塞说明行）",
+      not hasattr(_mk_dlg, "mark_hint")
+      and _mk_dlg.marks_chk.toolTip() == "",
+      str(hasattr(_mk_dlg, "mark_hint")))
 _mk_dlg.marks_chk.setChecked(False)
-check("提示与勾选无关（说的是视野里的点数）",
-      "自动恢复" in _mk_dlg.mark_hint.text(),
-      _mk_dlg.mark_hint.text())
 check("勾掉开关就走 result_style",
       _mk_dlg.result_style().marks is False, "")
-# 提示按"应用范围"报点数：本格不多、整区超了，也要说会取消
-_mk_dlg3 = cv.StyleDialog(cv.PlotStyle(marks=True), points=100,
+# 老调用还传 points / scope_points：兼容但不显示，也不影响取值
+_mk_dlg3 = cv.StyleDialog(cv.PlotStyle(marks=True), points=30000,
                           scope_points={"sub": 100, "area": 9999, "all": 9999})
-check("点数按当前应用范围报（默认所有绘图区 → 超上限）",
-      "超过上限" in _mk_dlg3.mark_hint.text(), _mk_dlg3.mark_hint.text())
-_mk_dlg3.scope.setCurrentIndex(_mk_dlg3.scope.findData("sub"))
-check("切到当前子图就不提超限",
-      "超过上限" not in _mk_dlg3.mark_hint.text(), _mk_dlg3.mark_hint.text())
-_mk_dlg2 = cv.StyleDialog(cv.PlotStyle(marks=True), points=500)
-check("点不多时不劝退",
-      "建议不要开启" not in _mk_dlg2.mark_hint.text(),
-      _mk_dlg2.mark_hint.text())
+check("超上限点数也不再弹标记提示",
+      not hasattr(_mk_dlg3, "mark_hint")
+      and _mk_dlg3.result_style().marks is True, "")
 
 # 改标记样式不能动缩放：用户放大看细节，改个形状就跳回全局很烦
 _sp_y = cv.SubPlot()
@@ -6141,7 +6131,7 @@ check("点形状按钮就换形状（result_style 仍是二元组、旧调用不
       _mk_csd.result_mark() == "d"
       and _mk_csd.result_style() == ("#123456", "dash"), str(_mk_csd.result_mark()))
 _mk_dlg.deleteLater()
-_mk_dlg2.deleteLater()
+_mk_dlg3.deleteLater()
 _mk_csd.deleteLater()
 _mk_cv.deleteLater()
 app.processEvents()
@@ -11483,6 +11473,24 @@ _press135(_mb135, 400, 15)
 check("菜单栏中部仍可拖动窗口（热区不吞普通拖动）",
       _w135._drag_off is not None, str(_w135._drag_off))
 
+# 上边沿空白：贴着窗口顶端按下，按 x 就近落到对应按钮（不必对准 glyph）
+_min_calls: list[int] = []
+_max_calls: list[int] = []
+_w135.btn_min.click = lambda: _min_calls.append(1)
+_w135.btn_max.click = lambda: _max_calls.append(1)
+_pmin135 = _w135.btn_min.mapTo(_w135, QPoint(20, 15))
+_pmax135 = _w135.btn_max.mapTo(_w135, QPoint(20, 15))
+_before135 = len(_closed135)
+_press135(_mb135, _pmin135.x(), 2)
+check("贴着上边沿按最小化键所在 x = 最小化",
+      len(_min_calls) == 1 and not _max_calls and len(_closed135) == _before135,
+      f"min={_min_calls} max={_max_calls} closed={len(_closed135)}")
+_press135(_mb135, _pmax135.x(), 2)
+check("贴着上边沿按最大化键所在 x = 最大化",
+      len(_max_calls) == 1 and len(_min_calls) == 1
+      and len(_closed135) == _before135,
+      f"min={_min_calls} max={_max_calls} closed={len(_closed135)}")
+
 _w135.deleteLater()
 app.processEvents()
 
@@ -11563,6 +11571,69 @@ _v136b = [_t136.item(0, c).text() for c in range(_t136.columnCount())]
 check("统计表改回 2 位后数值跟着变",
       _v136b[6] == "1.23" and _v136b[2] == "10.12", str(_v136b[:12]))
 _win136.deleteLater()
+app.processEvents()
+
+# ---------------------------------------------------------------- 137. 样式分组 + 统计位数即时刷新
+_dlg137 = cvd.StyleDialog(cv.PlotStyle())
+_groups137 = _dlg137.findChildren(QGroupBox)
+check("绘图样式按五组重新排布",
+      len(_groups137) == 5 and all(g.title() for g in _groups137),
+      str([g.title() for g in _groups137]))
+check("标记复选框不带提示、对话框无说明行",
+      not hasattr(_dlg137, "mark_hint")
+      and _dlg137.marks_chk.toolTip() == "", "")
+_dlg137.deleteLater()
+
+_win137 = cv.MainWindow()
+_win137.show()
+app.processEvents()
+_area137 = _win137.area()
+_win137._global_style = cv.PlotStyle(stat_digits=2)
+_win137._last_ab_rows = [_row136]
+_area137.ab_mode = "two"
+_area137.ab_on = True
+_area137._ab_rows = lambda: [_row136]
+
+class _StyleStub137:
+    """替身：绕过模态 exec，只模拟'改了统计位数后确定'。"""
+    def __init__(self, *a, **kw):
+        pass
+    def exec(self):
+        return QDialog.Accepted
+    def result_style(self):
+        return cv.PlotStyle(stat_digits=4)
+    def scope_value(self):
+        return "all"
+
+_orig_style_dlg137 = cv.StyleDialog
+cv.StyleDialog = _StyleStub137
+try:
+    _win137.open_style_dialog()
+finally:
+    cv.StyleDialog = _orig_style_dlg137
+_cells137 = [_win137.ab_table.item(0, c).text()
+             for c in range(_win137.ab_table.columnCount())]
+check("改统计小数位后区间统计立即刷新",
+      _win137._global_style.stat_digits == 4
+      and _cells137[6] == "1.2346" and _cells137[2] == "10.1235",
+      f"digits={_win137._global_style.stat_digits} cells={_cells137[:12]}")
+
+# 只改当前子图：底栏是全局一份，位数也要同步跟上
+_win137._global_style = cv.PlotStyle(stat_digits=2)
+class _StyleSubStub137(_StyleStub137):
+    def scope_value(self):
+        return "sub"
+cv.StyleDialog = _StyleSubStub137
+try:
+    _win137.open_style_dialog()
+finally:
+    cv.StyleDialog = _orig_style_dlg137
+check("子图范围改位数也刷新底栏统计",
+      _win137._global_style.stat_digits == 4
+      and _win137.ab_table.item(0, 6).text() == "1.2346",
+      f"digits={_win137._global_style.stat_digits} "
+      f"cell={_win137.ab_table.item(0, 6).text()}")
+_win137.deleteLater()
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

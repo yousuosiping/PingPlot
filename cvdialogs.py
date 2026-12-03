@@ -21,7 +21,7 @@ from PySide6.QtGui import (QColor, QFontDatabase, QIcon, QPainter, QPen,
                            QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
                                QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-                               QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+                               QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QRadioButton, QSpinBox,
                                QStackedWidget, QTabWidget,
@@ -34,7 +34,7 @@ import cvstrings
 from cvexpr import _eval_derived, col_token, expr_refs
 from cvdata import COLUMN_PICK_THRESHOLD, _parse_time
 from cvformat import _fmt_value
-from cvmodel import (MARK_POINT_MAX, MARK_UNSET, MARKER_STYLES, X_AUTO,
+from cvmodel import (MARK_UNSET, MARKER_STYLES, X_AUTO,
                      X_INDEX, Curve3DRow, Group, PlotStyle, Series,
                      _MARK_CYCLE, _color_for, _mark_parts, _next_free_mark,
                      assign_3d_colors, group_x_choices)
@@ -3575,25 +3575,44 @@ class DerivedDialog(QDialog):
 
 
 class StyleDialog(QDialog):
-    """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽。"""
+    """绘图属性：字体、网格、边框、轴标签、对数 Y、线宽、读数位数。"""
 
     def __init__(self, style: PlotStyle, parent: QWidget | None = None,
                  scopes: tuple[str, ...] = ("sub", "area", "all"),
                  points: int = 0, scope_points: dict[str, int] | None = None) -> None:
+        # points / scope_points 只为兼容老调用保留：标记提示已取消，画布
+        # 自己按视野决定画不画点，这里不再数点、不再往对话框里塞说明。
         super().__init__(parent)
         i18n.set_text(self, "dlg.style.window", slot="window_title")
-        self.setMinimumWidth(360)
+        self.setMinimumWidth(440)
 
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        form.setSpacing(8)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 10, 12, 10)
+        root.setSpacing(8)
 
-        def _row(key: str, w: QWidget) -> None:
+        def _section(key: str) -> QFormLayout:
+            """一个分组：标题固定，里面的表单行标签右对齐、宽度一致。"""
+            box = QGroupBox()
+            i18n.set_text(box, key, slot="title")
+            form = QFormLayout(box)
+            form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            form.setSpacing(6)
+            form.setContentsMargins(10, 8, 10, 8)
+            root.addWidget(box)
+            return form
+
+        def _row(form: QFormLayout, key: str, w: QWidget) -> None:
             """表单一行：标签自己建（addRow 传字符串只会生成匿名 QLabel，
             拿不到引用也就绑不了 key）。"""
             lab = QLabel()
             i18n.set_text(lab, key)
             form.addRow(lab, w)
+
+        form_font = _section("grp.style.font")
+        form_axes = _section("grp.style.axes")
+        form_curve = _section("grp.style.curve")
+        form_digits = _section("grp.style.digits")
+        form_scope = _section("grp.style.scope")
 
 
         # 名字别用 font/size/width：QWidget 自带同名方法，被实例属性遮住后
@@ -3616,7 +3635,7 @@ class StyleDialog(QDialog):
         # 字体多到几百项：可输入子串过滤，点箭头弹完整列表（第15条）。
         # currentData() 对用户输入的新字体返回 None，取值处回退 currentText。
         self.font_combo.setMaximumWidth(220)
-        _row("lbl.style.font", self.font_combo)
+        _row(form_font, "lbl.style.font", self.font_combo)
 
         # 字形独立于字体家族：变体家族不进上面的列表，粗斜体在这里勾
         shape = QWidget()
@@ -3632,7 +3651,7 @@ class StyleDialog(QDialog):
         sl.addWidget(self.bold_chk)
         sl.addWidget(self.italic_chk)
         sl.addStretch(1)
-        _row("lbl.style.shape", shape)
+        _row(form_font, "lbl.style.shape", shape)
 
         self.size_spin = QSpinBox()
         self.size_spin.setRange(50, 300)
@@ -3640,7 +3659,7 @@ class StyleDialog(QDialog):
         self.size_spin.setSuffix(" %")
         i18n.set_text(self.size_spin, "tip.style.size", slot="tooltip")
         self.size_spin.setMaximumWidth(110)
-        _row("lbl.style.size", self.size_spin)
+        _row(form_font, "lbl.style.size", self.size_spin)
 
         self.grid = QComboBox()
         for _i, (_k, _v) in enumerate(GRID_CHOICES):
@@ -3649,7 +3668,7 @@ class StyleDialog(QDialog):
         gi = self.grid.findData(style.grid)
         self.grid.setCurrentIndex(gi if gi >= 0 else 1)
         self.grid.setMaximumWidth(180)
-        _row("lbl.style.grid", self.grid)
+        _row(form_axes, "lbl.style.grid", self.grid)
 
         self.ticks = QComboBox()
         for _i, (_k, _v) in enumerate(TICK_CHOICES):
@@ -3658,14 +3677,14 @@ class StyleDialog(QDialog):
         ti = self.ticks.findData(style.ticks)
         self.ticks.setCurrentIndex(ti if ti >= 0 else 1)
         self.ticks.setMaximumWidth(180)
-        _row("lbl.style.ticks", self.ticks)
+        _row(form_axes, "lbl.style.ticks", self.ticks)
 
         self.alpha = QSpinBox()
         self.alpha.setRange(5, 100)
         self.alpha.setValue(int(round(style.grid_alpha * 100)))
         self.alpha.setSuffix(" %")
         self.alpha.setMaximumWidth(110)
-        _row("lbl.style.alpha", self.alpha)
+        _row(form_axes, "lbl.style.alpha", self.alpha)
 
         def chk(label_key: str, on: bool, tip_key: str = "") -> QCheckBox:
             c = QCheckBox()
@@ -3684,7 +3703,7 @@ class StyleDialog(QDialog):
                              ("lbl.style.row_axis", self.axis_labels),
                              ("lbl.style.row_axes", self.log_y),
                              ("lbl.style.row_legend", self.legend_tag)):
-            _row(label_key, w)
+            _row(form_axes, label_key, w)
 
         self.lw_spin = QDoubleSpinBox()
         self.lw_spin.setRange(20, 300)
@@ -3694,16 +3713,16 @@ class StyleDialog(QDialog):
         self.lw_spin.setSuffix(" %")
         i18n.set_text(self.lw_spin, "tip.style.linewidth", slot="tooltip")
         self.lw_spin.setMaximumWidth(110)
-        _row("lbl.style.linewidth", self.lw_spin)
+        _row(form_curve, "lbl.style.linewidth", self.lw_spin)
 
         # 数据点标记：这里只有"画不画 / 多大"，形状逐条在
         # 「更改曲线 → Y 轴」里定——和颜色一样，形状是曲线自己的身份。
         self.marks_chk = QCheckBox()
         i18n.set_text(self.marks_chk, "chk.style.marks")
         self.marks_chk.setChecked(style.marks)
-        i18n.set_text(self.marks_chk, "tip.style.marks", slot="tooltip",
-                      n=f"{MARK_POINT_MAX:,}")
-        _row("lbl.style.row_marks", self.marks_chk)
+        # 不再给标记加提示：点多了画布自己不画、放大了自己回来，
+        # 对话框里再摆一行橙色说明只会把这一页撑得又长又乱。
+        _row(form_curve, "lbl.style.row_marks", self.marks_chk)
 
         self.mark_size_spin = QSpinBox()
         self.mark_size_spin.setRange(30, 300)
@@ -3712,7 +3731,7 @@ class StyleDialog(QDialog):
         self.mark_size_spin.setSuffix(" %")
         i18n.set_text(self.mark_size_spin, "tip.style.marksize", slot="tooltip")
         self.mark_size_spin.setMaximumWidth(110)
-        _row("lbl.style.marksize", self.mark_size_spin)
+        _row(form_curve, "lbl.style.marksize", self.mark_size_spin)
 
         # 读数小数位：图上（A-B / 标记 / 游标）与底栏统计表分开设。
         # 0~6 位；0 表示取整，6 是精度上限（再多没有物理意义，还挤读数框）。
@@ -3722,25 +3741,14 @@ class StyleDialog(QDialog):
         i18n.set_text(self.readout_digits, "tip.style.readout_digits",
                       slot="tooltip")
         self.readout_digits.setMaximumWidth(110)
-        _row("lbl.style.readout_digits", self.readout_digits)
+        _row(form_digits, "lbl.style.readout_digits", self.readout_digits)
 
         self.stat_digits = QSpinBox()
         self.stat_digits.setRange(0, 6)
         self.stat_digits.setValue(getattr(style, "stat_digits", 2))
         i18n.set_text(self.stat_digits, "tip.style.stat_digits", slot="tooltip")
         self.stat_digits.setMaximumWidth(110)
-        _row("lbl.style.stat_digits", self.stat_digits)
-
-        # 点数提醒：报的是**当前可视范围**的点数，不是全部数据。超上限时
-        # 不再"建议"，而是明说确定后会取消显示——别让人以为开了却看不到点。
-        self.mark_hint = QLabel("", self)
-        self.mark_hint.setWordWrap(True)
-        self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
-        form.addRow("", self.mark_hint)
-        self.marks_chk.toggled.connect(self._sync_mark_hint)
-        self._points = int(points)
-        self._scope_points = dict(scope_points or {})
-        self._sync_mark_hint()
+        _row(form_digits, "lbl.style.stat_digits", self.stat_digits)
 
         self.scope = QComboBox()
         # 顺序就是 scopes 的顺序，绑定按下标；未登记的范围值原样显示（数据）
@@ -3753,36 +3761,13 @@ class StyleDialog(QDialog):
         if di >= 0:
             self.scope.setCurrentIndex(di)
         self.scope.setMaximumWidth(180)
-        self.scope.currentIndexChanged.connect(self._sync_mark_hint)
-        _row("lbl.style.scope", self.scope)
-        self._sync_mark_hint()       # 范围定了才知道该报哪一档的点数
+        _row(form_scope, "lbl.style.scope", self.scope)
 
         box = _ok_cancel(self)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
-
-        lay = QVBoxLayout(self)
-        lay.addLayout(form)
-        lay.addSpacing(4)
-        lay.addWidget(box)
-
-    def _cur_points(self) -> int:
-        """当前"应用范围"下、可视范围内的采样点数。"""
-        scope = getattr(self, "scope", None)
-        key = scope.currentData() if scope is not None else None
-        return int(getattr(self, "_scope_points", {}).get(key, self._points))
-
-    def _sync_mark_hint(self) -> None:
-        """点数提醒：超上限时说明这一屏先不画，放大后会自己回来。"""
-        pts = self._cur_points()
-        over = pts > MARK_POINT_MAX
-        if over:
-            i18n.set_text(self.mark_hint, "hint.marks_budget",
-                          n=f"{pts:,}", max=f"{MARK_POINT_MAX:,}")
-            self.mark_hint.setStyleSheet("color:#d9822b; font-size:11px;")
-        else:
-            i18n.set_text(self.mark_hint, "hint.style.mark_shape")
-            self.mark_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        root.addStretch(1)
+        root.addWidget(box)
 
     def result_style(self) -> PlotStyle:
         _idx = self.font_combo.currentIndex()

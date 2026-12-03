@@ -709,21 +709,29 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
         """点绘图区以外的地方就把子图高亮收掉；顺带做无边框窗口的拖动。"""
-        # 右上角热区（必须先于拖动判定）：鼠标推到窗口右上角，落在关闭键
-        # 及其周边空白上的按下/双击一律算关闭。角落是"无限大"的按钮——
-        # 用户把鼠标甩到角上不必精确对准 glyph。原来那几像素空白会被下面的
-        # _drag_window 当成拖动，表现就是"移到右上角点不到关闭"。
+        # 右上角热区（必须先于拖动判定）：菜单条上沿那一整条都归窗口三键，
+        # 鼠标贴着窗口上边沿时不必精确对准 glyph——按 x 就近落到最小化 /
+        # 最大化 / 关闭；关闭键右侧到窗口边缘仍是"无限大的关闭按钮"。
+        # 原来只有关闭键右边有热区，上面那条按下去会被 _drag_window 当拖动，
+        # 表现就是"贴着上边沿点不到最小化 / 最大化 / 关闭"。
         # 必须限定 obj 属于本窗口：过滤器挂在 QApplication 上，别的窗口的
-        # 点击若恰好落在这块屏幕坐标里，不能把主窗口关掉。
+        # 点击若恰好落在这块屏幕坐标里，不能按到本窗口的键。
         if ev.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick) \
                 and ev.button() == Qt.LeftButton \
                 and isinstance(obj, QWidget) and obj.window() is self \
                 and getattr(self, "btn_close", None) is not None:
             p = self.mapFromGlobal(ev.globalPosition().toPoint())
-            tl = self.btn_close.mapTo(self, QPoint(0, 0))
-            if p.x() >= tl.x() and p.y() <= self.menuBar().height():
-                self.close()
-                return True
+            if 0 <= p.y() <= self.menuBar().height():
+                btn = self._top_strip_button(p)
+                # 双击只保留角落关闭的老习惯；min/max 的双击就是两次按下。
+                if btn is not None and not (
+                        ev.type() == QEvent.MouseButtonDblClick
+                        and btn is not self.btn_close):
+                    if btn is self.btn_close:
+                        self.close()
+                    else:
+                        btn.click()
+                    return True
         if ev.type() in (QEvent.MouseButtonPress, QEvent.MouseMove,
                          QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick) \
                 and obj in (self.menuBar(), getattr(self, "_path_bar", None)):
@@ -737,6 +745,21 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     for ar in self.areas():
                         ar.clear_active_highlight()
         return super().eventFilter(obj, ev)
+
+    def _top_strip_button(self, p: QPoint) -> QToolButton | None:
+        """菜单栏上沿那一条：按 x 最近的原则把点击派给三键之一。
+
+        三个键本体只有 40px 宽，用户把鼠标甩到窗口上边沿时常常落在键与键
+        之间的 2px 空隙或键上方。以按钮中心划分归属，整条从最小化键左沿
+        到窗口右沿都有落点；左边留给菜单项，不吞普通拖动。
+        """
+        btns = (self.btn_min, self.btn_max, self.btn_close)
+        left = btns[0].mapTo(self, QPoint(0, 0)).x()
+        if p.x() < left:
+            return None
+        centers = [(b.mapTo(self, QPoint(b.width() // 2, b.height() // 2)).x(), b)
+                   for b in btns]
+        return min(centers, key=lambda it: abs(p.x() - it[0]))[1]
 
     def _drag_window(self, obj, ev) -> None:
         """无边框窗口的拖动：按住菜单栏/路径栏的空白处移动整个窗口。
@@ -2016,8 +2039,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         if sp is None:
             return
         pts = sp.canvas.visible_point_count()
-        # 三档范围各数一遍"当前可视范围"里的点数：对话框里换范围时提示要
-        # 跟着变，确定时也按选中的那一档判断要不要取消标记。
+        # 三档范围各数一遍：对话框里不再提示点数，但确定后超限仍要说明
+        # 这一屏为什么看不到标记（画布自己会在点够少时恢复）。
         scope_targets = {
             "sub": [sp],
             "area": list(a.subplots),
@@ -2025,15 +2048,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         }
         scope_pts = {k: sum(t.canvas.visible_point_count() for t in v)
                      for k, v in scope_targets.items()}
-        dlg = StyleDialog(sp.pstyle, self, points=pts, scope_points=scope_pts)
+        dlg = StyleDialog(sp.pstyle, self)
         if dlg.exec() != QDialog.Accepted:
             return
         style = dlg.result_style()
         scope = dlg.scope_value()
         total = scope_pts.get(scope, pts)
         dense = bool(style.marks) and total > MARK_POINT_MAX
-        # 超上限不再把开关悄悄关掉：画不画交给画布按视野实时判断，
-        # 缩到点数够少的地方标记会自己回来。
         if scope == "sub":
             sp.set_style(style)
         elif scope == "area":
@@ -2042,6 +2063,16 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self._global_style = replace(style)
             for ar in self.areas():
                 ar.apply_style(style)
+        # 底栏统计表是全局一份，位数取最近一次样式设定：只改当前子图时也要
+        # 跟着变，不能让表格继续按旧位数显示。
+        if scope != "all":
+            self._global_style = replace(self._global_style,
+                                         stat_digits=style.stat_digits)
+        # 改了小数位立刻重画区间统计，不等下一次 A-B 重算。
+        if a.ab_mode == "two":
+            a._emit_ab_stats()
+        else:
+            self._fill_ab_table(getattr(self, "_last_ab_rows", None) or [])
         if dense:
             self._flash(i18n.tr("hint.marks_budget", n=f"{total:,}",
                                 max=f"{MARK_POINT_MAX:,}"), 9000)
