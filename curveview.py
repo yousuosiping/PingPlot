@@ -1936,6 +1936,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         new_sp.indep_keys = set(sp.indep_keys)
         new_sp.refresh()
         new_sp.canvas.set_annotations(sp.canvas.annotation_state())
+        new_sp.canvas.set_tips(sp.canvas.tip_state())
         # 横纵范围都照搬：放大后一眼就是同一段数据。以前只搬纵轴，
         # `refresh()` 会把横轴自动拟合成全量，用户放大好的窗口一复制就丢。
         (_x0, _x1), (y0, y1) = sp.canvas.getPlotItem().vb.viewRange()

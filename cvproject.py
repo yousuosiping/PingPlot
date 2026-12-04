@@ -85,6 +85,9 @@ class ProjectStoreMixin:
             "indep": [ref for k in sp.indep_keys
                       if (ref := self._series_ref_of_key(k))],
             "annotations": sp.canvas.annotation_state(),
+            # 数据提示：key/行号 + 落点坐标。载入时若行号因换筛选失效，
+            # 按 x 找回最近的一行（见 Canvas.set_tips）。
+            "data_tips": sp.canvas.tip_state(),
             "view": sp.view_mode,
             "stack": bool(sp.stack),
             # 关掉"纵向自动跟随"：横向缩放不再重设纵轴（老工程没有这个键 = 开）
@@ -312,6 +315,8 @@ class ProjectStoreMixin:
         hidden = {self._key_for_ref(r) for r in sd.get("hidden", [])}
         sp.hidden_keys = {k for k in hidden if k} - sp.visible
         sp.refresh()
+        # 提示必须在曲线喂进来之后再落地：key→数据的映射是 refresh 建的
+        sp.canvas.set_tips(sd.get("data_tips") or [])
         d3r = sd.get("3d_rows")
         if d3r:
             # 逐行配置：按字段名过滤，老工程多出来的键不会把构造打挂

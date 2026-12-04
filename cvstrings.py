@@ -1064,6 +1064,10 @@ _RAW.update({
     "plot.stacked_norm": ("归一化（堆叠）", "Normalized (stacked)"),
     "hint.marks_budget": ("当前视野约 {n} 个点，超过上限 {max}：这一屏不画标记，放大后自动恢复",
                           "About {n} points in view, over the {max} limit: markers are hidden this screen and return when you zoom in"),
+    "hint.tip.miss": ("按住 Shift 点击曲线上的数据点即可添加数据提示",
+                      "Shift-click a data point on a curve to add a data tip"),
+    "hint.tip.added": ("已添加数据提示：拖动或方向键移动，Delete 删除",
+                       "Data tip added: drag or use the arrow keys to move it, Delete to remove"),
     "dlg.annotation.edit": ("编辑文字标注", "Edit text annotation"),
     "btn.annotation": ("标注", "Annotation"),
 })

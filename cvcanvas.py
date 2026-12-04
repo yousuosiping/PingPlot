@@ -1209,6 +1209,12 @@ class PlotCanvas(pg.PlotWidget):
         self._hover_labels: dict[str, pg.TextItem] = {}   # 悬停读数（按曲线复用）
         self._ann_items: list[dict] = []
         self._selected_ann: dict | None = None
+        # 数据提示（MATLAB 式 datatip）：Shift+左键加点，拖动吸附到最近采样点，
+        # 选中后方向键沿数据走、Delete 删除。条目记住 key + 行号，
+        # 画的是"曲线颜色的小方块 + 简化标记同款读数框"。
+        self._tips: list[dict] = []
+        self._selected_tip: dict | None = None
+        self._tip_drag: dict | None = None
         self._event_items: list[dict] = []   # 时间点竖线（全区共享，各格各画一条）
         self._selected_event: int | None = None   # 当前选中时间点（方向键微调对象）
         # 鼠标悬停在某条竖线上时，方向键就递给那条线（悬停优先于"上次拖过"）；
@@ -1947,6 +1953,13 @@ class PlotCanvas(pg.PlotWidget):
         # 峰谷值文字块：开着就按新字号重建
         if getattr(self, "_extremes_on", False):
             self.mark_extremes()
+        # 数据提示的读数框也吃字号：清掉文本缓存，让 _refresh_tip 重写 HTML
+        if getattr(self, "_tips", None):
+            for entry in list(self._tips):
+                lab = entry.get("label")
+                if lab is not None:
+                    lab._cv_text_ink = None
+            self._refresh_tips()
 
     def _refit_fonts(self) -> None:
         """尺寸稳定后按新短边重排字号：刻度/标题/标注/极值一起更新。"""
@@ -2584,6 +2597,9 @@ class PlotCanvas(pg.PlotWidget):
         # peak，而 peak 每列固定 (max, min)，平滑斜线也会画成锯齿。
         self._apply_fast_all()
         self._drawn[key] = sig
+        # 数据重喂/换筛选后行数可能变了：提示按存下的 x 重新定位
+        if getattr(self, "_tips", None):
+            self._refresh_tips()
 
     def disp_y(self, key: str, x: float, raw: float,
                row: int | None = None) -> float:
@@ -2753,12 +2769,17 @@ class PlotCanvas(pg.PlotWidget):
         if item is not None and not item.isVisible():
             item.setVisible(True)
             self._apply_symbol(key)      # 形状可能在这期间被改过
+            self._refresh_tips()         # 提示跟着这条曲线的显隐亮/灭
 
     def hide_curve(self, key: str) -> None:
         """只切可见性，量程缓存留着——再勾回来时不必重新切片。"""
         item = self._curves.get(key)
         if item is not None:
             item.setVisible(False)
+            tip = self._selected_tip
+            if tip is not None and tip.get("key") == key:
+                self._select_tip(None)   # 看不见的提示不该继续占着方向键
+            self._refresh_tips()
 
     def drop_curves(self, keys: set[str] | None = None) -> None:
         """删掉曲线（会话结束/组被移除时）。keys 为 None 表示全删。"""
@@ -2780,6 +2801,11 @@ class PlotCanvas(pg.PlotWidget):
             self._xrange.pop(k, None)
             self._drawn.pop(k, None)
             self._xsorted.pop(k, None)
+        # 曲线没了，挂在它上面的数据提示也留不住：先按 key 清掉，避免
+        # 留下"点还在、曲线不在"的孤儿条目。
+        for entry in list(getattr(self, "_tips", [])):
+            if entry.get("key") in targets:
+                self.remove_data_tip(entry, notify=False)
         self._highlight = None if self._highlight in targets else self._highlight
         # 悬停读数框是按曲线 key 复用的：曲线删了要一起删，否则这些 TextItem
         # 成了"挂在字典里、不在场景里"的孤儿，同名 key 再出现时不会重建，
@@ -2947,6 +2973,10 @@ class PlotCanvas(pg.PlotWidget):
             lab.update()
 
     def _select_annotation(self, entry) -> None:
+        if entry is not None and getattr(self, "_selected_tip", None) is not None:
+            # 提示与标注不是同一类东西，但方向键只能有一个归属：点了标注
+            # 就把提示的选中态收掉，Delete 才不会删错对象。
+            self._select_tip(None)
         if self._selected_ann is entry:
             return
         self._apply_ann_selection(self._selected_ann, False)
@@ -3275,6 +3305,10 @@ class PlotCanvas(pg.PlotWidget):
             return False
         if self._arrow_handle_drag is not None or self._ann_drag is not None:
             return False
+        if self._tip_at(pos) is not None:
+            # 悬在提示上：整块可拖，给"抓取"手型
+            self.setCursor(Qt.OpenHandCursor)
+            return True
         handle = self._arrow_handle_at(pos)
         if handle is not None:
             self.setCursor(self._handle_cursor(handle[0]))
@@ -3393,6 +3427,387 @@ class PlotCanvas(pg.PlotWidget):
                 out.append({"kind": "text", "text": ann.text,
                             "x": x, "y": y, "color": ann.color})
         return out
+
+    # -- 数据提示（datatip）---------------------------------------------
+    # 交互口径：
+    #   添加  Shift + 左键点曲线附近；吸附到最近的采样点
+    #   移动  按住提示拖动（拖动中实时吸附）；选中后 ←/→ 沿本曲线逐点走，
+    #         ↑/↓ 换到相邻曲线同一位置
+    #   删除  选中后 Delete / Backspace；Esc 取消选中
+    # 读数框与"简化"时间点标记同一套：有名字三行（名称 / X: … / Y: …），
+    # 没名字两行；贴点右侧、靠边自动翻面，颜色跟着曲线。
+
+    def _tip_ink(self, key: str) -> str:
+        return str(self._color.get(key, PALETTE[0]))
+
+    def _tip_lines(self, key: str, row: int) -> list[str]:
+        """读数文本：X 的口径与简化标记一致（数值轴用小数位，时间轴用刻度式）。"""
+        pair = self._data.get(key)
+        if pair is None:
+            return []
+        xs, ys = pair
+        i = int(row)
+        if not (0 <= i < min(xs.size, ys.size)):
+            return []
+        px, py = float(xs[i]), float(ys[i])
+        name = self._meta.get(key, (key, ""))[0]
+        x_txt = (_fmt_label(px, self._rd()) if self._pair_readout()
+                 else self._ab_fmt_x(px))
+        return ([name] if name else []) + [
+            f"X: {x_txt}", f"Y: {_fmt_label(py, self._rd())}"]
+
+    def _tip_row_near(self, key: str, x: float, fallback: int = 0) -> int:
+        """按 x 找最近行；用于工程载入/行数变化后的兜底。"""
+        pair = self._data.get(key)
+        if pair is None or pair[0].size == 0:
+            return -1
+        xs = pair[0]
+        n = min(xs.size, pair[1].size)
+        if n == 0:
+            return -1
+        try:
+            xv = float(x)
+        except (TypeError, ValueError):
+            xv = float("nan")
+        if not np.isfinite(xv):
+            return min(max(int(fallback), 0), n - 1)
+        return int(_nearest_index(xs[:n], xv, sorted_ok=self._xsorted.get(key)))
+
+    def _nearest_sample(self, pos, tol: float = 14.0):
+        """光标附近的最近采样点：(key, 行号, 屏幕距离)；超出 tol 返回 None。
+
+        每条曲线先按 x 二分到最近行，再在邻域里按**屏幕距离**挑——只看 x
+        会在陡坡/折返段取到上下错开的点，拖出来的读数跟鼠标下的点不是同一个。
+        """
+        scene = self.mapToScene(pos)
+        try:
+            xv = float(self._plot.vb.mapSceneToView(scene).x())
+        except RuntimeError:
+            return None
+        best: tuple[str, int, float] | None = None
+        for key, item in self._curves.items():
+            if not item.isVisible():
+                continue
+            pair = self._data.get(key)
+            if pair is None or pair[0].size == 0:
+                continue
+            xs, ys = pair
+            n = min(xs.size, ys.size)
+            if n == 0:
+                continue
+            i = int(_nearest_index(xs[:n], xv, sorted_ok=self._xsorted.get(key)))
+            # 折返的航迹轴按 x 找不到正确的段，邻域放宽一些再靠屏幕距离裁决
+            k = 3 if self._xsorted.get(key) else 40
+            for j in range(max(0, i - k), min(n, i + k + 1)):
+                x, y = float(xs[j]), float(ys[j])
+                if not (np.isfinite(x) and np.isfinite(y)):
+                    continue
+                sp = self._plot.vb.mapViewToScene(
+                    QPointF(x, self.disp_y(key, x, y, j)))
+                d = math.hypot(sp.x() - scene.x(), sp.y() - scene.y())
+                if best is None or d < best[2]:
+                    best = (key, j, d)
+        if best is None:
+            return None
+        if tol is not None and best[2] > float(tol):
+            return None
+        return best
+
+    def _refresh_tip(self, entry: dict) -> None:
+        """按当前视野重贴读数框与方点（缩放/平移/换数据后都要走一趟）。"""
+        lab, dot = entry.get("label"), entry.get("dot")
+        key = entry.get("key")
+        pair = self._data.get(key) if key else None
+        item = self._curves.get(key) if key else None
+        if pair is None or item is None or lab is None or dot is None:
+            if lab is not None:
+                lab.setVisible(False)
+            if dot is not None:
+                dot.setVisible(False)
+            return
+        xs, ys = pair
+        n = min(xs.size, ys.size)
+        row = int(entry.get("row", -1))
+        # 行号还可能"在范围内但已经不是那个点"（筛选后行数变短）：拿存下的 x
+        # 对一下，偏了就按 x 重新找。正常缩放/移动时两者完全相等，不会误触发。
+        saved_x = entry.get("x")
+        if 0 <= row < n and saved_x is not None:
+            try:
+                sx = float(saved_x)
+                cx = float(xs[row])
+            except (TypeError, ValueError):
+                sx = cx = float("nan")
+            if (np.isfinite(sx) and np.isfinite(cx)
+                    and abs(cx - sx) > 1e-9 * max(1.0, abs(sx))):
+                row = self._tip_row_near(key, sx, row)
+                entry["row"] = row
+        if not (0 <= row < n):
+            row = self._tip_row_near(key, entry.get("x", 0.0), row)
+            entry["row"] = row
+        visible = bool(item.isVisible()) and 0 <= row < n
+        if not visible:
+            lab.setVisible(False)
+            dot.setVisible(False)
+            return
+        x, y = float(xs[row]), float(ys[row])
+        entry["x"], entry["y"] = x, y
+        if not (np.isfinite(x) and np.isfinite(y)):
+            lab.setVisible(False)
+            dot.setVisible(False)
+            return
+        dy = self.disp_y(key, x, y, row)
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        span = max(1e-12, x1 - x0)
+        vspan = max(1e-12, y1 - y0)
+        fx = (x - x0) / span
+        fy = (dy - y0) / vspan
+        # 贴点右侧；靠近右/上/下边界时翻到反方向——与简化标记的读数框同一规则
+        side = 1.0 if fx > 0.85 else 0.0
+        ay = 0.0 if fy > 0.88 else (1.0 if fy < 0.12 else 0.5)
+        lab.setAnchor((side, ay))
+        lab.setPos(x + (-span * 0.008 if side else span * 0.008),
+                   dy + (-vspan * 0.02 if fy > 0.88 else 0.0))
+
+        ink = self._tip_ink(key)
+        size = max(7, self.eff_font_pt() - 1)
+        lines = self._tip_lines(key, row)
+        plain = "\n".join(lines)
+        if (lab.toPlainText() != plain
+                or getattr(lab, "_cv_text_ink", None) != ink):
+            lab.setHtml("<br>".join(
+                f"<span style='font-size:{size}pt; color:{ink}'>"
+                f"{_html_escape(t)}</span>" for t in lines))
+            lab._cv_text_ink = ink
+        selected = entry is self._selected_tip
+        lab.border = pg.mkPen(ink, width=2.0 if selected else 1.0)
+        lab.fill = _sel_brush(245) if selected else _label_brush(235)
+        lab.update()
+        lab.setVisible(True)
+        dot.setData(
+            x=[x], y=[dy], brush=pg.mkBrush(ink),
+            pen=pg.mkPen(ACCENT if selected else MARKER_OUTLINE,
+                         width=2.0 if selected else 1.2))
+        dot.setVisible(True)
+
+    def _refresh_tips(self) -> None:
+        for entry in list(getattr(self, "_tips", [])):
+            self._refresh_tip(entry)
+
+    def _select_tip(self, entry: dict | None) -> None:
+        if entry is self._selected_tip:
+            return
+        old = self._selected_tip
+        self._selected_tip = entry
+        if old is not None:
+            self._refresh_tip(old)
+        if entry is not None:
+            self._refresh_tip(entry)
+
+    def _tip_at(self, pos):
+        """视口坐标命中的提示：方点（10px）或读数框范围内。"""
+        scene = self.mapToScene(pos)
+        for entry in reversed(getattr(self, "_tips", [])):
+            dot, lab = entry.get("dot"), entry.get("label")
+            if dot is None or not dot.isVisible():
+                continue
+            data = dot.getData()
+            xs, ys = data[0], data[1]
+            if len(xs):
+                sp = self._plot.vb.mapViewToScene(
+                    QPointF(float(xs[0]), float(ys[0])))
+                if math.hypot(sp.x() - scene.x(), sp.y() - scene.y()) <= 10.0:
+                    return entry
+            if lab is not None and lab.isVisible() \
+                    and lab.sceneBoundingRect().contains(scene):
+                return entry
+        return None
+
+    def _flash_tip_hint(self, key: str, timeout: int) -> None:
+        win = self.window()
+        if hasattr(win, "_flash"):
+            win._flash(i18n.tr(key), timeout)
+
+    def _record_tip_change(self) -> None:
+        owner = getattr(self, "owner_sub", None)
+        if owner is not None:
+            owner.changed.emit()
+
+    def add_data_tip(self, pos=None, key: str = "", row: int = -1,
+                     select: bool = True, notify: bool = True) -> dict | None:
+        """加一个数据提示。给了 key/row 就直接落点，否则按 pos 吸附最近采样点。"""
+        if key:
+            if key not in self._curves or key not in self._data:
+                return None
+            row = int(row)
+            if not (0 <= row < min(self._data[key][0].size,
+                                   self._data[key][1].size)):
+                row = self._tip_row_near(key, 0.0, row)
+            if row < 0:
+                return None
+        else:
+            hit = self._nearest_sample(pos) if pos is not None else None
+            if hit is None:
+                if notify:
+                    self._flash_tip_hint("hint.tip.miss", 3200)
+                return None
+            key, row, _dist = hit
+        entry: dict = {"key": key, "row": int(row), "label": None, "dot": None}
+        dot = pg.ScatterPlotItem(size=11, symbol="s")
+        dot.setZValue(32)
+        self.addItem(dot, ignoreBounds=True)
+        lab = pg.TextItem("", anchor=(0, 0.5), fill=_label_brush(235),
+                          border=pg.mkPen(self._tip_ink(key), width=1.0))
+        lab.setZValue(33)
+        self.addItem(lab, ignoreBounds=True)
+        entry["dot"], entry["label"] = dot, lab
+        self._tips.append(entry)
+        self._refresh_tip(entry)
+        if select:
+            self._select_tip(entry)
+            self.setFocus()
+        if notify:
+            self._record_tip_change()
+            if not getattr(self, "_tip_hint_done", False):
+                self._tip_hint_done = True
+                self._flash_tip_hint("hint.tip.added", 5000)
+        return entry
+
+    def remove_data_tip(self, entry: dict | None, notify: bool = True) -> None:
+        if entry is None or entry not in getattr(self, "_tips", []):
+            return
+        for k in ("dot", "label"):
+            it = entry.get(k)
+            if it is not None:
+                try:
+                    self.removeItem(it)
+                except RuntimeError:
+                    pass
+        self._tips.remove(entry)
+        if self._selected_tip is entry:
+            self._selected_tip = None
+        if self._tip_drag is entry:
+            self._tip_drag = None
+        if notify:
+            self._record_tip_change()
+
+    def delete_selected_tip(self) -> None:
+        self.remove_data_tip(self._selected_tip)
+
+    def clear_tips(self, notify: bool = False) -> None:
+        for entry in list(getattr(self, "_tips", [])):
+            self.remove_data_tip(entry, notify=False)
+        self._tips = []
+        self._selected_tip = None
+        self._tip_drag = None
+        if notify:
+            self._record_tip_change()
+
+    def _step_tip(self, step: int) -> bool:
+        """←/→：沿本曲线逐点走；跳过 NaN/断点，走到头就停住。"""
+        entry = self._selected_tip
+        if entry is None:
+            return False
+        key = entry.get("key")
+        pair = self._data.get(key)
+        if pair is None:
+            return False
+        xs, ys = pair
+        n = min(xs.size, ys.size)
+        i = int(entry.get("row", -1))
+        j = i + (1 if step > 0 else -1)
+        while 0 <= j < n:
+            if np.isfinite(xs[j]) and np.isfinite(ys[j]):
+                break
+            j += 1 if step > 0 else -1
+        if not (0 <= j < n):
+            return False
+        entry["row"] = j
+        entry["x"] = float(xs[j])
+        self._refresh_tip(entry)
+        self._record_tip_change()
+        return True
+
+    def _switch_tip_curve(self, up: bool) -> bool:
+        """↑/↓：在同一横向位置换到相邻曲线（按屏幕上的上下关系找最近一条）。"""
+        entry = self._selected_tip
+        if entry is None:
+            return False
+        key = entry.get("key")
+        pair = self._data.get(key)
+        if pair is None:
+            return False
+        xs, ys = pair
+        row = int(entry.get("row", 0))
+        if not (0 <= row < min(xs.size, ys.size)):
+            return False
+        cur_y = self._plot.vb.mapViewToScene(
+            QPointF(float(xs[row]),
+                    self.disp_y(key, float(xs[row]), float(ys[row]), row))).y()
+        best: tuple[str, int, float] | None = None
+        for other, item in self._curves.items():
+            if other == key or not item.isVisible():
+                continue
+            opair = self._data.get(other)
+            if opair is None or opair[0].size == 0:
+                continue
+            oxs, oys = opair
+            n = min(oxs.size, oys.size)
+            if n == 0:
+                continue
+            i = int(_nearest_index(oxs[:n], float(xs[row]),
+                                   sorted_ok=self._xsorted.get(other)))
+            ox, oy = float(oxs[i]), float(oys[i])
+            if not (np.isfinite(ox) and np.isfinite(oy)):
+                continue
+            sy = self._plot.vb.mapViewToScene(
+                QPointF(ox, self.disp_y(other, ox, oy, i))).y()
+            dy = sy - cur_y          # 屏幕 y 越小越靠上
+            if (up and dy < -1.0) or ((not up) and dy > 1.0):
+                if best is None or abs(dy) < abs(best[2]):
+                    best = (other, i, dy)
+        if best is None:
+            return False
+        entry["key"], entry["row"] = best[0], best[1]
+        entry["x"] = float(self._data[best[0]][0][best[1]])
+        # 换曲线要换字色/框色，清掉缓存让 _refresh_tip 重建 HTML
+        lab = entry.get("label")
+        if lab is not None:
+            lab._cv_text_ink = None
+        self._refresh_tip(entry)
+        self._record_tip_change()
+        return True
+
+    def tip_state(self) -> list[dict]:
+        """工程保存用：key + 行号，另存 x/y 以便行号失效时按位置找回。"""
+        out: list[dict] = []
+        for entry in getattr(self, "_tips", []):
+            key = entry.get("key")
+            pair = self._data.get(key) if key else None
+            if pair is None:
+                continue
+            row = int(entry.get("row", -1))
+            if not (0 <= row < min(pair[0].size, pair[1].size)):
+                continue
+            out.append({"key": key, "row": row,
+                        "x": float(pair[0][row]), "y": float(pair[1][row])})
+        return out
+
+    def set_tips(self, states: list[dict] | None) -> None:
+        self.clear_tips(notify=False)
+        for d in states or []:
+            key = str(d.get("key", ""))
+            if key not in self._data:
+                continue
+            try:
+                row = int(d.get("row", -1))
+            except (TypeError, ValueError):
+                row = -1
+            n = min(self._data[key][0].size, self._data[key][1].size)
+            if not (0 <= row < n):
+                row = self._tip_row_near(key, d.get("x", 0.0), 0)
+            if row < 0:
+                continue
+            self.add_data_tip(key=key, row=row, select=False, notify=False)
 
     # -- 时间点标记（全区共享的时刻竖线）---------------------------------
     # 时间点竖线颜色来自主题（模块级 EVENT_COLOR），切主题时随全局名更新
@@ -3869,6 +4284,7 @@ class PlotCanvas(pg.PlotWidget):
 
     def _on_event_line_clicked(self, index: int) -> None:
         """点中时间点竖线 → 记为当前时间点，左右方向键即可微调。"""
+        self._select_tip(None)       # 方向键改归时间点，别被提示截走
         self._selected_event = index
         self._last_touch = "event"
         if 0 <= index < len(self._event_items):
@@ -3904,6 +4320,34 @@ class PlotCanvas(pg.PlotWidget):
             owner.changed.emit()
 
     def keyPressEvent(self, ev) -> None:      # noqa: N802
+        # 选中数据提示时，方向键/Delete 优先归它：这是用户刚点过的东西，
+        # 不该再跑去微调 A/B（否则"按方向键没反应"）。
+        if self._selected_tip is not None:
+            key = ev.key()
+            if key in (Qt.Key_Delete, Qt.Key_Backspace):
+                self.delete_selected_tip()
+                ev.accept()
+                return
+            if key == Qt.Key_Escape:
+                self._select_tip(None)
+                ev.accept()
+                return
+            if key == Qt.Key_Left:
+                self._step_tip(-1)
+                ev.accept()
+                return
+            if key == Qt.Key_Right:
+                self._step_tip(1)
+                ev.accept()
+                return
+            if key == Qt.Key_Up:
+                self._switch_tip_curve(True)
+                ev.accept()
+                return
+            if key == Qt.Key_Down:
+                self._switch_tip_curve(False)
+                ev.accept()
+                return
         if ev.key() == Qt.Key_Escape and (self._arrow_pending
                                           or self._arrow_draw_entry is not None):
             self.cancel_arrow_draw()
@@ -3961,6 +4405,22 @@ class PlotCanvas(pg.PlotWidget):
             return
         pos = ev.position().toPoint()
         if ev.button() == Qt.LeftButton:
+            # 数据提示优先：点在方点/读数框上就选中并开始拖动，免得
+            # 被下面的"框选/平移"吃掉。
+            tip = self._tip_at(pos)
+            if tip is not None:
+                self._select_tip(tip)
+                self._tip_drag = tip
+                self._hide_cursor()
+                ev.accept()
+                return
+            # Shift+左键 = 加数据提示（MATLAB 的口径）。没点中曲线就照常
+            # 往下走，让 Shift 的其它习惯（例如拖选）不受影响。
+            if ev.modifiers() & Qt.ShiftModifier:
+                if self.add_data_tip(pos) is not None:
+                    self._hide_cursor()
+                    ev.accept()
+                    return
             # 端点优先：先看有没有点中某支箭头的尖/尾
             handle = self._arrow_handle_at(pos)
             if handle is not None:
@@ -3984,11 +4444,28 @@ class PlotCanvas(pg.PlotWidget):
             self._ann_drag_off = p - entry["group"].scenePos()
             ev.accept()
             return
+        self._select_tip(None)
         self._select_annotation(None)
         super().mousePressEvent(ev)
 
     @cvprof.timed('mouseMoveEvent')
     def mouseMoveEvent(self, ev) -> None:     # noqa: N802
+        # 拖数据提示：实时吸附到光标附近的采样点（MATLAB 的 datatip 也是这样
+        # 沿曲线滑），不在附近就保持原位，别让提示跟着鼠标飘到空白处。
+        if self._tip_drag is not None and (ev.buttons() & Qt.LeftButton):
+            entry = self._tip_drag
+            hit = self._nearest_sample(ev.position().toPoint(), tol=40.0)
+            if hit is not None:
+                old_key = entry.get("key")
+                entry["key"], entry["row"] = hit[0], hit[1]
+                entry["x"] = float(self._data[hit[0]][0][hit[1]])
+                if entry["key"] != old_key:
+                    lab = entry.get("label")
+                    if lab is not None:
+                        lab._cv_text_ink = None
+                self._refresh_tip(entry)
+            ev.accept()
+            return
         if self._arrow_move(ev):
             return
         if self._arrow_handle_move(ev):
@@ -4012,6 +4489,12 @@ class PlotCanvas(pg.PlotWidget):
         if self._arrow_release(ev):
             return
         if self._arrow_handle_release(ev):
+            return
+        if self._tip_drag is not None:
+            # 拖动落定：把最终位置写回 x（行号变化时兜底用），并记一次改动
+            self._tip_drag = None
+            self._record_tip_change()
+            ev.accept()
             return
         if self._ann_drag is not None:
             entry = self._ann_drag
@@ -4226,6 +4709,7 @@ class PlotCanvas(pg.PlotWidget):
     def _on_ab_move(self, which: str) -> None:
         if self._ab_sync:
             return
+        self._select_tip(None)       # 拖 A/B 时方向键归竖线
         line = self._ab_a if which == "a" else self._ab_b
         if line is None or not line.isVisible():
             return
@@ -4574,6 +5058,9 @@ class PlotCanvas(pg.PlotWidget):
 
     def _on_ab_view_change(self, *_a) -> None:
         """纵轴范围变了：轴下的时间标签要跟着贴到新的轴线上。"""
+        # 数据提示是贴点画的：缩放/平移后照样要重算贴边与翻面
+        if getattr(self, "_tips", None):
+            self._refresh_tips()
         if self._event_items:
             self._refresh_event_label_y()
         if getattr(self, "_time_chip", None) is not None \

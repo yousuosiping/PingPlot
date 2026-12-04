@@ -10559,6 +10559,10 @@ for _ in range(4):
     app.processEvents()
 _nvis128 = sum(len(sp.canvas.visible_keys())
                for a in _win128.areas() for sp in a.subplots)
+# 数据提示也要进工程：记在子图快照的 data_tips 里
+_tip_sp128 = _a128.subplots[0]
+_tip_key128 = _tip_sp128.canvas.visible_keys()[0]
+_tip_sp128.canvas.add_data_tip(key=_tip_key128, row=10, notify=False)
 
 _proj128 = "_t_cli_proj.json"
 _gone128 = "_t_cli_proj_gone.json"
@@ -10635,6 +10639,10 @@ _vis128b = sum(len(sp.canvas.visible_keys())
 check("载入后可见曲线数与存盘前一致",
       _vis128b == _nvis128 == 2, f"{_nvis128} → {_vis128b}")
 _a128b = _win128b.area()
+_tips128b = _a128b.subplots[0].canvas.tip_state()
+check("数据提示随工程还原",
+      len(_tips128b) == 1 and _tips128b[0]["row"] == 10
+      and _tips128b[0]["key"] == _tip_key128, str(_tips128b))
 check("A-B 区间随工程还原",
       _a128b.ab_on and _a128b.ab_mode == "two"
       and abs(_a128b.ab_a - _a128.ab_a) < 1e-6
@@ -11663,6 +11671,140 @@ _info137 = _win137.ab_info.text()
 check("顶栏区间提示的 A/B 与跨度也跟统计位数",
       "10.1235" in _info137 and "10.8642" in _info137, _info137)
 _win137.deleteLater()
+app.processEvents()
+
+# ---------------------------------------------------------------- 138 数据提示
+# MATLAB 式 datatip：Shift+左键加、拖动吸附、方向键走动、Delete 删除；
+# 读数框与"简化"时间点标记同一套（名称 / X: … / Y: …，曲线色、贴点翻面）。
+_tip_canvas = cv.PlotCanvas()
+_tip_canvas.resize(900, 520)
+_tip_canvas.show()
+_tip_canvas.set_x_axis("value", "X")
+_tx138 = np.linspace(0.0, 100.0, 501)
+_ty138 = np.sin(_tx138 / 10.0) * 3.0 + 5.0
+_tip_canvas.set_curve("t138/a", _tx138, _ty138, "#d93b3b", "Alpha")
+_tip_canvas.set_curve("t138/b", _tx138, _ty138 + 4.0, "#2f7fd1", "Beta")
+_tip_canvas._auto_x()
+_tip_canvas._auto_y()
+app.processEvents()
+
+
+def _tip_scr138(key, row):
+    px = float(_tip_canvas._data[key][0][row])
+    py = float(_tip_canvas._data[key][1][row])
+    sp = _tip_canvas._plot.vb.mapViewToScene(
+        QPointF(px, _tip_canvas.disp_y(key, px, py, row)))
+    return _tip_canvas.mapFromScene(sp)
+
+
+def _tip_press138(pos, mods=Qt.ShiftModifier):
+    _tip_canvas.mousePressEvent(QMouseEvent(
+        QEvent.MouseButtonPress, QPointF(pos), QPointF(pos),
+        Qt.LeftButton, Qt.LeftButton, mods))
+
+
+def _tip_key138(key):
+    _tip_canvas.keyPressEvent(QKeyEvent(QEvent.KeyPress, key, Qt.NoModifier))
+
+
+# Shift+左键点在曲线上 → 加点，读数三行，与简化标记同款
+_tip_press138(_tip_scr138("t138/a", 250))
+app.processEvents()
+check("Shift+左键加数据提示",
+      len(_tip_canvas._tips) == 1
+      and _tip_canvas._tips[0]["row"] == 250,
+      str(_tip_canvas.tip_state()))
+_tip_lines138 = (_tip_canvas._tips[0]["label"].toPlainText().split("\n")
+                 if _tip_canvas._tips else [])
+check("数据提示读数是名称 / X / Y 三行（与简化标记一致）",
+      _tip_lines138 == ["Alpha", "X: 50.00", "Y: 2.12"],
+      str(_tip_lines138))
+
+# 读数小数位跟着绘图样式走
+_tip_canvas.apply_style(cv.PlotStyle(readout_digits=4))
+app.processEvents()
+_tip_lines138b = (_tip_canvas._tips[0]["label"].toPlainText().split("\n")
+                  if _tip_canvas._tips else [])
+check("数据提示读数跟绘图样式的位数",
+      _tip_lines138b[-2:] == ["X: 50.0000", "Y: 2.1232"],
+      str(_tip_lines138b))
+_tip_canvas.apply_style(cv.PlotStyle(readout_digits=2))
+
+# 方向键：←/→ 沿本曲线走，↑ 换到上面那条
+_tip_key138(Qt.Key_Right)
+_tip_key138(Qt.Key_Right)
+check("→ 沿曲线逐点移动",
+      _tip_canvas._tips[0]["row"] == 252,
+      str(_tip_canvas._tips[0]["row"]))
+_tip_key138(Qt.Key_Up)
+check("↑ 换到相邻曲线",
+      _tip_canvas._tips[0]["key"] == "t138/b"
+      and "Beta" in _tip_canvas._tips[0]["label"].toPlainText(),
+      _tip_canvas._tips[0]["key"])
+
+# 拖动：按在方点上，拖到另一条曲线 → 边拖边吸附
+_tip_entry138 = _tip_canvas._tips[0]
+_d138 = _tip_entry138["dot"].getData()
+_dot_pos138 = _tip_canvas.mapFromScene(_tip_canvas._plot.vb.mapViewToScene(
+    QPointF(float(_d138[0][0]), float(_d138[1][0]))))
+_tip_press138(_dot_pos138, Qt.NoModifier)
+check("按在数据提示上进入拖动（不新建）",
+      _tip_canvas._tip_drag is _tip_entry138
+      and len(_tip_canvas._tips) == 1, "")
+_drag_pos138 = _tip_scr138("t138/a", 180)
+_tip_canvas.mouseMoveEvent(QMouseEvent(
+    QEvent.MouseMove, QPointF(_drag_pos138), QPointF(_drag_pos138),
+    Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+check("拖动时吸附到光标下的采样点",
+      _tip_entry138["key"] == "t138/a"
+      and abs(int(_tip_entry138["row"]) - 180) <= 1,
+      f"{_tip_entry138['key']}/{_tip_entry138['row']}")
+_tip_canvas.mouseReleaseEvent(QMouseEvent(
+    QEvent.MouseButtonRelease, QPointF(_drag_pos138), QPointF(_drag_pos138),
+    Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+check("松开后拖动状态清掉", _tip_canvas._tip_drag is None, "")
+
+# 工程存取：key/行号 + 坐标能原样回来
+_tip_state138 = _tip_canvas.tip_state()
+_tip_canvas.set_tips(_tip_state138)
+check("数据提示可随工程存取",
+      len(_tip_canvas._tips) == 1
+      and _tip_canvas.tip_state()[0]["key"] == _tip_state138[0]["key"]
+      and _tip_canvas.tip_state()[0]["row"] == _tip_state138[0]["row"],
+      str(_tip_canvas.tip_state()))
+
+# 空白处 Shift+左键不硬加一个没数据的提示
+_tip_before138 = len(_tip_canvas._tips)
+_tip_press138(_tip_canvas.mapFromScene(
+    _tip_canvas._plot.vb.mapViewToScene(QPointF(500.0, 500.0))))
+app.processEvents()
+check("Shift+左键点空白处不加提示",
+      len(_tip_canvas._tips) == _tip_before138, "")
+
+# Delete 删除选中的提示
+_tip_canvas._select_tip(_tip_canvas._tips[0])
+_tip_key138(Qt.Key_Delete)
+app.processEvents()
+check("Delete 删除数据提示", not _tip_canvas._tips, "")
+
+# 曲线被隐藏/删除时提示跟着收起/清掉
+_tip_press138(_tip_scr138("t138/a", 100))
+app.processEvents()
+_tip_entry138 = _tip_canvas._tips[0]
+_tip_canvas.hide_curve("t138/a")
+check("曲线隐藏后提示跟着隐藏",
+      not _tip_entry138["dot"].isVisible(), "")
+_tip_canvas.show_curve("t138/a")
+check("曲线再显示时提示回来",
+      _tip_entry138["dot"].isVisible(), "")
+_tip_canvas.drop_curves({"t138/a"})
+check("曲线删掉后提示一并清掉",
+      all(e["key"] != "t138/a" for e in _tip_canvas._tips),
+      str(_tip_canvas.tip_state()))
+_tip_canvas.clear_tips()
+_tip_canvas.drop_curves(None)
+_tip_canvas.close()
+_tip_canvas.deleteLater()
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
