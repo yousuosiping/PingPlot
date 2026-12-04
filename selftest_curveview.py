@@ -11675,7 +11675,8 @@ app.processEvents()
 
 # ---------------------------------------------------------------- 138 数据提示
 # MATLAB 式 datatip：Shift+左键加、拖动吸附、方向键走动、Delete 删除；
-# 读数框与"简化"时间点标记同一套（名称 / X: … / Y: …，曲线色、贴点翻面）。
+# 读数只有 X/Y 两行（不带列名），框角贴点、无边框无底色；拖方点沿线滑、
+# 拖文字绕点换四角。
 _tip_canvas = cv.PlotCanvas()
 _tip_canvas.resize(900, 520)
 _tip_canvas.show()
@@ -11716,9 +11717,20 @@ check("Shift+左键加数据提示",
       str(_tip_canvas.tip_state()))
 _tip_lines138 = (_tip_canvas._tips[0]["label"].toPlainText().split("\n")
                  if _tip_canvas._tips else [])
-check("数据提示读数是名称 / X / Y 三行（与简化标记一致）",
-      _tip_lines138 == ["Alpha", "X: 50.00", "Y: 2.12"],
+check("数据提示只读 X/Y 两行，不带列名",
+      _tip_lines138 == ["X: 50.00", "Y: 2.12"],
       str(_tip_lines138))
+
+# 框的角贴在点上（不是边框中线对齐），且全透明：无边框、无底色
+_tip_lab138 = _tip_canvas._tips[0]["label"]
+check("读数框用角贴点（锚点必是四角之一）",
+      (_tip_lab138.anchor.x(), _tip_lab138.anchor.y())
+      in ((0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)),
+      f"{_tip_lab138.anchor.x()},{_tip_lab138.anchor.y()}")
+check("读数框无边框、无底色（全透明）",
+      _tip_lab138.border.style() == Qt.PenStyle.NoPen
+      and _tip_lab138.fill.style() == Qt.BrushStyle.NoBrush,
+      f"{_tip_lab138.border.style()}/{_tip_lab138.fill.style()}")
 
 # 读数小数位跟着绘图样式走
 _tip_canvas.apply_style(cv.PlotStyle(readout_digits=4))
@@ -11737,9 +11749,10 @@ check("→ 沿曲线逐点移动",
       _tip_canvas._tips[0]["row"] == 252,
       str(_tip_canvas._tips[0]["row"]))
 _tip_key138(Qt.Key_Up)
-check("↑ 换到相邻曲线",
+check("↑ 换到相邻曲线（读数里不带列名）",
       _tip_canvas._tips[0]["key"] == "t138/b"
-      and "Beta" in _tip_canvas._tips[0]["label"].toPlainText(),
+      and _tip_canvas._tips[0]["label"].toPlainText().split("\n")[0]
+      .startswith("X: "),
       _tip_canvas._tips[0]["key"])
 
 # 拖动：按在方点上，拖到另一条曲线 → 边拖边吸附
@@ -11762,15 +11775,59 @@ check("拖动时吸附到光标下的采样点",
 _tip_canvas.mouseReleaseEvent(QMouseEvent(
     QEvent.MouseButtonRelease, QPointF(_drag_pos138), QPointF(_drag_pos138),
     Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
-check("松开后拖动状态清掉", _tip_canvas._tip_drag is None, "")
+check("松开后拖动状态清掉",
+      _tip_canvas._tip_drag is None and _tip_canvas._tip_grab == "", "")
+
+# 拖文字 = 换贴角：点钉住不动，框绕点落在左上 / 左下 / 右上 / 右下
+_tip_press138(_tip_scr138("t138/a", 157))
+app.processEvents()
+_tip_e138 = _tip_canvas._tips[-1]
+_tip_lab138b = _tip_e138["label"]
+_tip_row138 = int(_tip_e138["row"])
+_tip_cen138 = _tip_canvas.mapFromScene(_tip_lab138b.sceneBoundingRect().center())
+_tip_press138(_tip_cen138, Qt.NoModifier)
+check("按在读数框上进入换角拖动", _tip_canvas._tip_grab == "label",
+      _tip_canvas._tip_grab)
+
+
+def _tip_aim138(dx, dy):
+    """把鼠标挪到点的 (dx,dy) 像素处，返回框当前的锚点（等价于贴哪只角）。"""
+    sp = _tip_canvas._plot.vb.mapViewToScene(QPointF(
+        float(_tip_e138["x"]),
+        _tip_canvas.disp_y(_tip_e138["key"], _tip_e138["x"],
+                           _tip_e138["y"], _tip_e138["row"])))
+    vp = _tip_canvas.mapFromScene(QPointF(sp.x() + dx, sp.y() + dy))
+    _tip_canvas.mouseMoveEvent(QMouseEvent(
+        QEvent.MouseMove, QPointF(vp), QPointF(vp),
+        Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+    return (_tip_lab138b.anchor.x(), _tip_lab138b.anchor.y())
+
+
+check("拖到左下 → 框在点左下（锚点 1,0）", _tip_aim138(-40, 30) == (1.0, 0.0),
+      str(_tip_lab138b.anchor))
+check("拖到右下 → 框在点右下（锚点 0,0）", _tip_aim138(40, 30) == (0.0, 0.0),
+      str(_tip_lab138b.anchor))
+check("拖到右上 → 框在点右上（锚点 0,1）", _tip_aim138(40, -30) == (0.0, 1.0),
+      str(_tip_lab138b.anchor))
+check("拖到左上 → 框在点左上（锚点 1,1）", _tip_aim138(-40, -30) == (1.0, 1.0),
+      str(_tip_lab138b.anchor))
+check("换角时点钉住不动", int(_tip_e138["row"]) == _tip_row138,
+      f"{_tip_row138} → {_tip_e138['row']}")
+_tip_canvas.mouseReleaseEvent(QMouseEvent(
+    QEvent.MouseButtonRelease, QPointF(_tip_cen138), QPointF(_tip_cen138),
+    Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+check("松开后换角状态清掉", _tip_canvas._tip_grab == "", "")
+# 后面按"一条提示"做状态回放：旧的那条先摘掉，留下刚换过角的这条
+_tip_canvas.remove_data_tip(_tip_canvas._tips[0], notify=False)
 
 # 工程存取：key/行号 + 坐标能原样回来
 _tip_state138 = _tip_canvas.tip_state()
 _tip_canvas.set_tips(_tip_state138)
-check("数据提示可随工程存取",
+check("数据提示可随工程存取（含贴角）",
       len(_tip_canvas._tips) == 1
       and _tip_canvas.tip_state()[0]["key"] == _tip_state138[0]["key"]
-      and _tip_canvas.tip_state()[0]["row"] == _tip_state138[0]["row"],
+      and _tip_canvas.tip_state()[0]["row"] == _tip_state138[0]["row"]
+      and _tip_canvas.tip_state()[0].get("corner") == "lu",
       str(_tip_canvas.tip_state()))
 
 # 空白处 Shift+左键不硬加一个没数据的提示

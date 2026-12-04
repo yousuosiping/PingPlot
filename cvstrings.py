@@ -1066,8 +1066,8 @@ _RAW.update({
                           "About {n} points in view, over the {max} limit: markers are hidden this screen and return when you zoom in"),
     "hint.tip.miss": ("按住 Shift 点击曲线上的数据点即可添加数据提示",
                       "Shift-click a data point on a curve to add a data tip"),
-    "hint.tip.added": ("已添加数据提示：拖动或方向键移动，Delete 删除",
-                       "Data tip added: drag or use the arrow keys to move it, Delete to remove"),
+    "hint.tip.added": ("已添加数据提示：拖方点沿线滑动，拖文字换贴角，Delete 删除",
+                       "Data tip added: drag the square along the curve, drag the text to change its corner, Delete to remove"),
     "dlg.annotation.edit": ("编辑文字标注", "Edit text annotation"),
     "btn.annotation": ("标注", "Annotation"),
 })

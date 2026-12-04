@@ -1215,6 +1215,7 @@ class PlotCanvas(pg.PlotWidget):
         self._tips: list[dict] = []
         self._selected_tip: dict | None = None
         self._tip_drag: dict | None = None
+        self._tip_grab = ""          # "dot" 沿线滑 / "label" 绕点换角
         self._event_items: list[dict] = []   # 时间点竖线（全区共享，各格各画一条）
         self._selected_event: int | None = None   # 当前选中时间点（方向键微调对象）
         # 鼠标悬停在某条竖线上时，方向键就递给那条线（悬停优先于"上次拖过"）；
@@ -3450,11 +3451,11 @@ class PlotCanvas(pg.PlotWidget):
         if not (0 <= i < min(xs.size, ys.size)):
             return []
         px, py = float(xs[i]), float(ys[i])
-        name = self._meta.get(key, (key, ""))[0]
         x_txt = (_fmt_label(px, self._rd()) if self._pair_readout()
                  else self._ab_fmt_x(px))
-        return ([name] if name else []) + [
-            f"X: {x_txt}", f"Y: {_fmt_label(py, self._rd())}"]
+        # 只留 X/Y 两行：框是全透明的，多一行列名会压在曲线上还读不清，
+        # 颜色本身已经能区分是哪条曲线。
+        return [f"X: {x_txt}", f"Y: {_fmt_label(py, self._rd())}"]
 
     def _tip_row_near(self, key: str, x: float, fallback: int = 0) -> int:
         """按 x 找最近行；用于工程载入/行数变化后的兜底。"""
@@ -3556,18 +3557,6 @@ class PlotCanvas(pg.PlotWidget):
             dot.setVisible(False)
             return
         dy = self.disp_y(key, x, y, row)
-        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
-        span = max(1e-12, x1 - x0)
-        vspan = max(1e-12, y1 - y0)
-        fx = (x - x0) / span
-        fy = (dy - y0) / vspan
-        # 贴点右侧；靠近右/上/下边界时翻到反方向——与简化标记的读数框同一规则
-        side = 1.0 if fx > 0.85 else 0.0
-        ay = 0.0 if fy > 0.88 else (1.0 if fy < 0.12 else 0.5)
-        lab.setAnchor((side, ay))
-        lab.setPos(x + (-span * 0.008 if side else span * 0.008),
-                   dy + (-vspan * 0.02 if fy > 0.88 else 0.0))
-
         ink = self._tip_ink(key)
         size = max(7, self.eff_font_pt() - 1)
         lines = self._tip_lines(key, row)
@@ -3578,16 +3567,88 @@ class PlotCanvas(pg.PlotWidget):
                 f"<span style='font-size:{size}pt; color:{ink}'>"
                 f"{_html_escape(t)}</span>" for t in lines))
             lab._cv_text_ink = ink
-        selected = entry is self._selected_tip
-        lab.border = pg.mkPen(ink, width=2.0 if selected else 1.0)
-        lab.fill = _sel_brush(245) if selected else _label_brush(235)
+        # 先落文字再定角：框的宽高要按当前文字量算，否则换数据后翻面会晚一帧。
+        corner = self._tip_corner(entry, x, dy, lab)
+        vps = self._plot.vb.viewPixelSize()
+        gapx, gapy = 6.0 * float(vps[0]), 6.0 * float(vps[1])
+        lab.setAnchor((0.0 if corner[0] == "r" else 1.0,
+                       1.0 if corner[1] == "u" else 0.0))
+        lab.setPos(x + (gapx if corner[0] == "r" else -gapx),
+                   dy + (gapy if corner[1] == "u" else -gapy))
         lab.update()
         lab.setVisible(True)
+        selected = entry is self._selected_tip
         dot.setData(
             x=[x], y=[dy], brush=pg.mkBrush(ink),
             pen=pg.mkPen(ACCENT if selected else MARKER_OUTLINE,
                          width=2.0 if selected else 1.2))
         dot.setVisible(True)
+
+    def _tip_corner(self, entry: dict, x: float, dy: float, lab) -> str:
+        """读数框贴点的那只角：'lu' / 'ld' / 'ru' / 'rd'。
+
+        l/r 表示框在点的左侧还是右侧，u/d 表示在点的上方还是下方；框的
+        这个**角**落在点上（留 6px 缝隙给方点），不是边框中线与点对齐。
+        拖动时 entry["corner"] 由鼠标方向决定；没定过就默认右上，碰到视野
+        边界再翻面，保证整块框留在图里。
+        """
+        (x0, x1), (y0, y1) = self._plot.vb.viewRange()
+        span = max(1e-12, x1 - x0)
+        vspan = max(1e-12, y1 - y0)
+        corner = entry.get("corner")
+        if corner not in ("lu", "ld", "ru", "rd"):
+            fx = (x - x0) / span
+            fy = (dy - y0) / vspan
+            h = "l" if fx > 0.85 else "r"
+            v = "d" if fy > 0.86 else "u"
+            corner = h + v
+        h, v = corner[0], corner[1]
+        vps = self._plot.vb.viewPixelSize()
+        px_w, px_h = float(vps[0]), float(vps[1])
+        br = lab.boundingRect()
+        w, hgt = float(br.width()) * px_w, float(br.height()) * px_h
+        gx, gy = 6.0 * px_w, 6.0 * px_h
+        padx, pady = span * 0.01, vspan * 0.01
+        if h == "r" and x + gx + w > x1 - padx:
+            h = "l"
+        elif h == "l" and x - gx - w < x0 + padx:
+            h = "r"
+        if v == "u" and dy + gy + hgt > y1 - pady:
+            v = "d"
+        elif v == "d" and dy - gy - hgt < y0 + pady:
+            v = "u"
+        return h + v
+
+    def _aim_tip(self, entry: dict, pos) -> bool:
+        """拖文字时按鼠标在点的哪一侧，换框贴的角（左上/左下/右上/右下）。
+
+        两轴各留 8px 死区：只朝一个方向拖时另一轴不动，斜着拖就两轴一起
+        换。拖多远都算——文字只负责"摆框"，点由方点拖，不会被带跑。
+        """
+        key = entry.get("key")
+        pair = self._data.get(key) if key else None
+        row = int(entry.get("row", -1))
+        if pair is None or not (0 <= row < min(pair[0].size, pair[1].size)):
+            return False
+        x, y = float(pair[0][row]), float(pair[1][row])
+        if not (np.isfinite(x) and np.isfinite(y)):
+            return False
+        sp = self._plot.vb.mapViewToScene(
+            QPointF(x, self.disp_y(key, x, y, row)))
+        cur = self.mapToScene(pos)
+        dx, dyy = cur.x() - sp.x(), cur.y() - sp.y()   # 屏幕 y 向下
+        if math.hypot(dx, dyy) < 3.0:
+            return False
+        old = entry.get("corner") or ""
+        # 两轴各留 8px 死区：只朝一个方向拖时另一个轴保持原样，斜着拖则
+        # 两个轴一起换——斜着拖到左下就该落到左下，不能因为横向位移大
+        # 而把纵向留在上面。
+        h = ("r" if dx > 0 else "l") if abs(dx) > 8.0 else (old[:1] or "r")
+        v = ("d" if dyy > 0 else "u") if abs(dyy) > 8.0 else (old[1:] or "u")
+        if h + v == old:
+            return False
+        entry["corner"] = h + v
+        return True
 
     def _refresh_tips(self) -> None:
         for entry in list(getattr(self, "_tips", [])):
@@ -3603,8 +3664,12 @@ class PlotCanvas(pg.PlotWidget):
         if entry is not None:
             self._refresh_tip(entry)
 
-    def _tip_at(self, pos):
-        """视口坐标命中的提示：方点（10px）或读数框范围内。"""
+    def _tip_hit(self, pos):
+        """视口坐标命中的提示：返回 (条目, "dot"/"label")，没命中返回 None。
+
+        方点优先（点小、通常是拖动它的意图），其次读数框——框和点重叠时
+        也算抓点，沿线滑动更常用。
+        """
         scene = self.mapToScene(pos)
         for entry in reversed(getattr(self, "_tips", [])):
             dot, lab = entry.get("dot"), entry.get("label")
@@ -3616,11 +3681,15 @@ class PlotCanvas(pg.PlotWidget):
                 sp = self._plot.vb.mapViewToScene(
                     QPointF(float(xs[0]), float(ys[0])))
                 if math.hypot(sp.x() - scene.x(), sp.y() - scene.y()) <= 10.0:
-                    return entry
+                    return entry, "dot"
             if lab is not None and lab.isVisible() \
                     and lab.sceneBoundingRect().contains(scene):
-                return entry
+                return entry, "label"
         return None
+
+    def _tip_at(self, pos):
+        hit = self._tip_hit(pos)
+        return None if hit is None else hit[0]
 
     def _flash_tip_hint(self, key: str, timeout: int) -> None:
         win = self.window()
@@ -3655,8 +3724,9 @@ class PlotCanvas(pg.PlotWidget):
         dot = pg.ScatterPlotItem(size=11, symbol="s")
         dot.setZValue(32)
         self.addItem(dot, ignoreBounds=True)
-        lab = pg.TextItem("", anchor=(0, 0.5), fill=_label_brush(235),
-                          border=pg.mkPen(self._tip_ink(key), width=1.0))
+        # 全透明：无边框、无底色（mkPen/mkBrush 收到 None 就是 NoPen/NoBrush），
+        # 只留曲线色的字。锚点由 _refresh_tip 按四角现算，这里给个右上做初值。
+        lab = pg.TextItem("", anchor=(0.0, 1.0), fill=None, border=None)
         lab.setZValue(33)
         self.addItem(lab, ignoreBounds=True)
         entry["dot"], entry["label"] = dot, lab
@@ -3788,8 +3858,12 @@ class PlotCanvas(pg.PlotWidget):
             row = int(entry.get("row", -1))
             if not (0 <= row < min(pair[0].size, pair[1].size)):
                 continue
-            out.append({"key": key, "row": row,
-                        "x": float(pair[0][row]), "y": float(pair[1][row])})
+            state = {"key": key, "row": row,
+                     "x": float(pair[0][row]), "y": float(pair[1][row])}
+            corner = entry.get("corner")
+            if corner in ("lu", "ld", "ru", "rd"):
+                state["corner"] = corner
+            out.append(state)
         return out
 
     def set_tips(self, states: list[dict] | None) -> None:
@@ -3807,7 +3881,12 @@ class PlotCanvas(pg.PlotWidget):
                 row = self._tip_row_near(key, d.get("x", 0.0), 0)
             if row < 0:
                 continue
-            self.add_data_tip(key=key, row=row, select=False, notify=False)
+            entry = self.add_data_tip(key=key, row=row, select=False,
+                                      notify=False)
+            corner = d.get("corner")
+            if entry is not None and corner in ("lu", "ld", "ru", "rd"):
+                entry["corner"] = corner
+                self._refresh_tip(entry)
 
     # -- 时间点标记（全区共享的时刻竖线）---------------------------------
     # 时间点竖线颜色来自主题（模块级 EVENT_COLOR），切主题时随全局名更新
@@ -4407,10 +4486,11 @@ class PlotCanvas(pg.PlotWidget):
         if ev.button() == Qt.LeftButton:
             # 数据提示优先：点在方点/读数框上就选中并开始拖动，免得
             # 被下面的"框选/平移"吃掉。
-            tip = self._tip_at(pos)
+            tip = self._tip_hit(pos)
             if tip is not None:
-                self._select_tip(tip)
-                self._tip_drag = tip
+                self._select_tip(tip[0])
+                self._tip_drag = tip[0]
+                self._tip_grab = tip[1]
                 self._hide_cursor()
                 ev.accept()
                 return
@@ -4454,7 +4534,15 @@ class PlotCanvas(pg.PlotWidget):
         # 沿曲线滑），不在附近就保持原位，别让提示跟着鼠标飘到空白处。
         if self._tip_drag is not None and (ev.buttons() & Qt.LeftButton):
             entry = self._tip_drag
+            if self._tip_grab == "label":
+                # 拖文字 = 给框换角：点钉住不动，鼠标在点的哪个象限，
+                # 框就贴哪只角（左上/左下/右上/右下）。想沿线滑动请拖方点。
+                if self._aim_tip(entry, ev.position().toPoint()):
+                    self._refresh_tip(entry)
+                ev.accept()
+                return
             hit = self._nearest_sample(ev.position().toPoint(), tol=40.0)
+            moved = False
             if hit is not None:
                 old_key = entry.get("key")
                 entry["key"], entry["row"] = hit[0], hit[1]
@@ -4463,6 +4551,12 @@ class PlotCanvas(pg.PlotWidget):
                     lab = entry.get("label")
                     if lab is not None:
                         lab._cv_text_ink = None
+                moved = True
+            # 鼠标在点的哪一侧，框就贴哪只角：拖到左边/下边能换到左下，
+            # 不必等它自己翻面。点没吸附到新采样点时也照样允许换角。
+            if self._aim_tip(entry, ev.position().toPoint()):
+                moved = True
+            if moved:
                 self._refresh_tip(entry)
             ev.accept()
             return
@@ -4493,6 +4587,7 @@ class PlotCanvas(pg.PlotWidget):
         if self._tip_drag is not None:
             # 拖动落定：把最终位置写回 x（行号变化时兜底用），并记一次改动
             self._tip_drag = None
+            self._tip_grab = ""
             self._record_tip_change()
             ev.accept()
             return
