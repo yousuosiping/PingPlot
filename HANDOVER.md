@@ -3215,3 +3215,7 @@ v1.4.23 的 datatip 观感与操作反馈三条：
 **自测**：138 节改"两行、不带列名"，新增锚点必为四角、无边框无底色、
 四象限各一条、换角时点钉住不动、corner 随工程存取。1671 PASS；生产
 模块 ruff 全绿。
+
+**产物**：`dist/PingPlot`（1.4.24）、`PingPlot_portable_v1.4.24.zip`（61.6MB）、
+`dist_installer/PingPlot_setup_1.4.24.exe`（43.0MB，版本字段 1.4.24.0）。
+打包版无头导出 PNG 通过；提交 `493d017`。
