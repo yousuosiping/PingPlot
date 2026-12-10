@@ -267,9 +267,19 @@ class TreeControllerMixin:
         vis = sp.visible if sp is not None else set()
         self._syncing = True
         try:
+            # 重建前先把"哪些分组是收起的"取回来：树的 item 全部作废，
+            # 光靠 _ws_folded 这个全局开关会把用户单独收起的几组一起展开。
+            shut = set(getattr(self, "_ws_shut", set()))
+            for i in range(self.tree.topLevelItemCount()):
+                it = self.tree.topLevelItem(i)
+                data = it.data(0, Qt.UserRole)
+                if data and data[0] == "group" and not it.isExpanded():
+                    shut.add(data[1])
+            self._ws_shut = shut
             self.tree.clear()
             for g in self._groups:
-                arrow = "▸" if self._ws_folded else "▾"
+                folded = g.uid in shut
+                arrow = "▸" if folded else "▾"
                 top = QTreeWidgetItem([i18n.tr("tree.group", arrow=arrow, tag=g.tag,
                                                n=len(g.series))])
                 top.setFlags(top.flags() & ~Qt.ItemIsUserCheckable)
@@ -316,7 +326,7 @@ class TreeControllerMixin:
                         ch.setToolTip(0, ch.toolTip(0) + i18n.tr("tree.x_mark_tip"))
                     ch.setIcon(0, QIcon(pm))
                     top.addChild(ch)
-                top.setExpanded(not self._ws_folded)
+                top.setExpanded(not folded)
         finally:
             self._syncing = False
         self.btn_fold.setEnabled(bool(self._groups))
@@ -365,6 +375,14 @@ class TreeControllerMixin:
         g = self._group_by_uid(data[1])
         if g is None:
             return
+        # 记进"收起的分组"：树下一次重建（勾曲线、切子图、改筛选都会触发）
+        # 要照这份记录还原，不能又按全局开关一把展开。
+        if not getattr(self, "_ws_shut", None):
+            self._ws_shut = set()
+        if item.isExpanded():
+            self._ws_shut.discard(data[1])
+        else:
+            self._ws_shut.add(data[1])
         arrow = "▾" if item.isExpanded() else "▸"
         item.setText(0, i18n.tr("tree.group", arrow=arrow, tag=g.tag,
                                      n=len(g.series)))
@@ -372,6 +390,12 @@ class TreeControllerMixin:
     def _toggle_fold_all(self) -> None:
         """一键折叠 / 展开工作区里所有文件分组。"""
         self._ws_folded = not self._ws_folded
+        # 全局开关也写进逐组记录：否则下一次树重建（点曲线、切子图）又按
+        # "没记录 = 展开"把刚折叠的一整片重新铺开。
+        if self._ws_folded:
+            self._ws_shut = {g.uid for g in self._groups}
+        else:
+            self._ws_shut.clear()
         # 折叠态文字按当前语言现取现渲染（切语言后首次点按即生效）。
         # P4 后走稳定 key 通道；旧 i18n.t()/show 扫树机制已删除。
         self.btn_fold.setText(i18n.tr("tree.expand_all" if self._ws_folded

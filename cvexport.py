@@ -55,6 +55,23 @@ _TOKEN_KEYS = ("PLOT_BG",)
 cvtheme.watch_tokens(globals(), _TOKEN_KEYS)
 
 
+def _boost_frame_lines(target: QWidget, on: bool) -> None:
+    """出图期间把每个子图的轴线/方框加粗一档（出图完复位）。
+
+    为什么需要：贴进 Word 的图会被缩到版心宽度（约 0.6~0.7 倍），1px 的
+    框线缩完再叠上 Word 自己的抗锯齿，看着就是一条发灰的细线（用户原话
+    "复制到 Word 之后边框太细，颜色看起来淡"）。这里只在渲染这一瞬间把
+    线宽乘上倍数，屏幕上和工程里都不受影响。
+    """
+    boost = EXPORT_LINE_BOOST if on else 1.0
+    widgets = [target]
+    widgets.extend(target.findChildren(QWidget))
+    for w in widgets:
+        setter = getattr(w, "set_export_line_boost", None)
+        if setter is not None:
+            setter(boost)
+
+
 def _vectorize_scatters(target: QWidget) -> list:
     """导出期间让 ScatterPlotItem 走矢量路径，不用预渲染的位图图集。
 
@@ -116,8 +133,10 @@ def render_svg(target: QWidget, margin: int = 14) -> QByteArray:
     p = QPainter(dev)
     try:
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        _boost_frame_lines(target, True)
         target.render(p, QPoint(margin, margin))
     finally:
+        _boost_frame_lines(target, False)
         p.end()
         for item in _scatters:
             item.setExportMode(False)
@@ -152,6 +171,10 @@ _EXT2FMT = {
 # 导出图片时，绘图区小于这个尺寸就没有导出价值（说明窗口/分隔条把画布压没了）
 MIN_EXPORT_W = 120
 MIN_EXPORT_H = 90
+
+# 出图时轴线/方框的加粗倍数。图会被 Word 缩到版心宽度（约 0.6~0.7 倍），
+# 1.6 倍缩完仍是 1px 实线；再大就显得比屏幕上"糊"了。
+EXPORT_LINE_BOOST = 1.6
 
 
 
@@ -595,8 +618,10 @@ class ExportMixin:
         p = QPainter(img)
         try:
             p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+            _boost_frame_lines(target, True)
             target.render(p, QPoint(margin, margin))
         finally:
+            _boost_frame_lines(target, False)
             p.end()
         if not _edge_is_clean(img):
             # 外圈被画到了，说明内容比画布大——出图会缺边，宁可不留白边也先提醒
@@ -677,8 +702,10 @@ class ExportMixin:
             p = QPainter(dev)
             try:
                 p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+                _boost_frame_lines(target, True)
                 target.render(p, QPoint(margin, margin))
             finally:
+                _boost_frame_lines(target, False)
                 p.end()
         try:
             ok = os.path.getsize(path) > 0

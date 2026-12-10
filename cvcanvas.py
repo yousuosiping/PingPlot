@@ -271,30 +271,26 @@ def _col_mid_frac(y: np.ndarray, starts: np.ndarray, counts: np.ndarray,
     return np.add.reduceat(mid.astype(np.float64), starts) / np.maximum(counts, 1)
 
 
-def _gap_pairs(nf: np.ndarray, nl: np.ndarray, extra: np.ndarray,
-               min_px: float = 0.5) -> np.ndarray:
+def _gap_columns(sxl: np.ndarray, sxr: np.ndarray,
+                 first: np.ndarray, last: np.ndarray,
+                 min_px: float = 0.5) -> np.ndarray:
     """补缝要连的列对：返回下标 k，表示连"第 k 列末"→"第 k+1 列首"。
 
-    只连**相邻**的两列，且两列都得是"纯趋势列"（列内没有超出首末的余量，
-    即 ``extra <= _EXTRA_EXTENT_PX``）：
+    判据只看**屏幕上的空隙**：第 k+1 列的左沿离开第 k 列右沿超过半像素，
+    说明中间夹着若干"没有采样点"的像素列。折线在那些列上是线性插值，
+    不补就断成一截截短横（跳变曲线尤其明显：两个平台列各自是满幅竖条，
+    中间隔着一片空白）。
 
-      · 有余量的列自己画了整条 [min, max] 竖线，缝已经被它盖住，再补是白画
-        （噪声曲线因此省掉一整轮补缝）；
-      · 相邻以"有数据的列"为准，不能按"纯趋势列之间"去连。噪声数据里绝大
-        多数列都有余量，纯趋势列只是零星几个，两个相邻的纯趋势列可能隔着几
-        百个像素列，一按后者连就被连成一根横跨半屏的长斜线——屏幕上就是
-        "曲线里出现不明原因的直线"（2026-12-01 用户截图报的正是这个）。
-
-    跨空列（采样点没落进那几列）仍然连：那一段正是折线本身的线性插值，
-    不连才会断成一截截短横。
+    这里对**所有有数据的列**一视同仁，包括满幅列。以前只连"纯趋势列"，
+    满幅列（0↔360 的跳变列、方波的竖边）被排除在外，于是跳变两侧平台之间
+    留下空白段——用户报的"跳变曲线会出现空白段"。按数据列顺序连不会再把
+    零星列连成横跨半屏的长斜线，因为相邻数据列之间本来就是折线的一笔。
     """
-    if extra.size < 2:
+    if sxl.size < 2:
         return np.empty(0, dtype=np.int64)
-    pure = extra <= _EXTRA_EXTENT_PX
-    pair = np.flatnonzero(pure[:-1] & pure[1:])
-    if pair.size == 0:
-        return pair
-    return pair[np.abs(nf[pair + 1] - nl[pair]) > min_px]
+    gap = sxl[1:] - sxr[:-1]
+    vgap = np.abs(first[1:] - last[:-1])
+    return np.flatnonzero((gap > min_px) & (vgap > min_px))
 
 
 def _draw_window_polyline(p, xs, ys, tr, m11, m22, dx, dy,
@@ -532,12 +528,14 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         # 的长斜线——就是"曲线里出现不明原因的直线"。跨空列（采样点没落进那
         # 几列）仍然连，那一段正是折线本身的插值。
         gap_px = 0.0
-        sel = _gap_pairs(nf, nl, extra)
+        # 补缝按**所有数据列**连，不再只管"纯趋势列"：跳变曲线的满幅列之间
+        # 隔着没有采样点的像素列，排除满幅列就会留下一段空白。
+        sel = _gap_columns(sxl, sxr, sy_first, sy_last)
         if sel.size:
-            segs += [QLineF(float(nb[k]), float(nl[k]),
-                            float(na[k + 1]), float(nf[k + 1]))
+            segs += [QLineF(float(sxr[k]), float(sy_last[k]),
+                            float(sxl[k + 1]), float(sy_first[k + 1]))
                      for k in sel]
-            gap_px = float(np.sum(np.abs(nf[sel + 1] - nl[sel])))
+            gap_px = float(np.sum(np.abs(sy_first[sel + 1] - sy_last[sel])))
         # 抗锯齿按实际路径长度决定：密集长段打开就是几十毫秒，短段很便宜。
         # 只算这一帧真画了的部分（趋势段已只画 pidx 列）。
         path_px = (float(np.sum(nb[pidx] - na[pidx]))
@@ -1308,16 +1306,25 @@ class PlotCanvas(pg.PlotWidget):
 
         # 图例（画在图内，不进 UI 控件）。一条也显示——名字统一放这里，
         # 纵轴标题就不再随变量名长短变宽（那会让并排的子图宽度参差不齐）。
-        # 半透明白底 + 可拖动：图例挡曲线时直接拖走，比去改布局快。
+        # 全透明 + 无边框 + 可拖动：图例挡曲线时直接拖走，压在曲线上也不糊
+        # 一块底色（以前是半透明白底配方框，看着像贴了张便签）。
         self._legend = self._plot.addLegend(
             offset=(10, 6), labelTextColor=QColor(PLOT_FG), labelTextSize="9pt",
-            brush=_alpha_brush(LEGEND_BG, LEGEND_ALPHA),
-            pen=pg.mkPen(BORDER, width=1),
+            brush=pg.mkBrush(None), pen=pg.mkPen(None),
             sampleType=_MarkLegendSample,
         )
         self._legend.setZValue(18)
         self._legend.setFlag(QGraphicsItem.ItemIsMovable, True)
         self._legend.setFlag(QGraphicsItem.ItemSendsGeometryChanges, True)
+        # 改挂到 PlotItem 上：addLegend 默认把图例塞进 ViewBox，而 ViewBox 开了
+        # ItemClipsChildrenToShape——图例被拖出绘图区就被整块裁掉（用户报的
+        # "拖到子图外面就看不见了"）。PlotItem 不裁剪子项，拖到哪都还在，
+        # 而且 z=18 也压得住坐标轴和曲线。
+        self._legend.setParentItem(self._plot)
+        self._legend_moved = False     # 用户拖过就按他摆的位置放，不再自动归位
+        self._sync_legend_pos()
+        self._plot.vb.sigResized.connect(self._sync_legend_pos)
+        self._plot.geometryChanged.connect(self._sync_legend_pos)
         self._legend.setVisible(False)
 
         # 主/次网格都自己铺（NaN 断开的折线，跟着视野重算）。
@@ -1471,7 +1478,10 @@ class PlotCanvas(pg.PlotWidget):
                         # 不能直接 setPos：图例挂在 GraphicsWidgetAnchor 上，
                         # 每次几何变化都会按锚点重置位置（setPos 当场就被盖掉）。
                         # 走 autoAnchor：它会把"最近的角"重新锚到新位置。
+                        # 拖过之后就不再自动归位（_legend_moved），否则窗口
+                        # 一改大小图例又跳回左上角。
                         self._legend.autoAnchor(self._legend.pos() + d)
+                        self._legend_moved = True
                     self._legend_last = now
                     return True
                 if ev.buttons() & (Qt.LeftButton | Qt.RightButton):
@@ -1873,8 +1883,7 @@ class PlotCanvas(pg.PlotWidget):
         # 轴线宽固定 1px（细线）：原先随子图尺寸在 1.0~2.6 间变，首帧缓存
         # 未刷新时会画出粗轴、缩放后才恢复（第2/12条）。轴是边框，恒定细线
         # 既消除跳变，也让 3×3 与单图的观感一致。曲线/标记线宽仍随尺寸走。
-        axis_lw = 1.0
-        # 刻度文字与轴的间距随字号缩放（写死 3px 时，大字号下数字会挤到轴/标题）。
+        # （出图时这一条会乘上导出加粗倍数，见 set_export_line_boost。）
         tick_offset = max(3, round(self.eff_font_pt() * 0.35))
         for side in ("left", "bottom"):
             ax = self._plot.getAxis(side)
@@ -1884,9 +1893,9 @@ class PlotCanvas(pg.PlotWidget):
                          and not isinstance(ax, _ClockAxisItem))
             ax.setStyle(tickFont=tick_font, tickTextOffset=tick_offset,
                         maxTextLevel=2 if date_axis else 0)
-            ax.setPen(pg.mkPen(GRID, width=axis_lw))
             ax.setTextPen(pg.mkPen(PLOT_FG))
             ax.enableAutoSIPrefix(False)
+        self._apply_axis_pens()
 
         gx, gy = style.with_grid_lines()
         self._apply_grid(gx, gy, style.grid_alpha)
@@ -1989,8 +1998,8 @@ class PlotCanvas(pg.PlotWidget):
         # 暗色后图例仍是深色字，看着"没跟着主题走"。
         for _sample, _lab in self._legend.items:
             _lab.setText(_lab.text)
-        self._legend.setBrush(_alpha_brush(LEGEND_BG, LEGEND_ALPHA))
-        self._legend.setPen(pg.mkPen(BORDER, width=1))
+        self._legend.setBrush(pg.mkBrush(None))
+        self._legend.setPen(pg.mkPen(None))
         self._dots.setPen(pg.mkPen(MARKER_OUTLINE, width=1.5))
         self._refresh_vline_pens()
         # 清空悬停读数的 HTML 缓存：配色变了，下次悬停要按新色重建。
@@ -2250,13 +2259,34 @@ class PlotCanvas(pg.PlotWidget):
         else:
             self._minor_grid_item.setVisible(False)
 
+    def _apply_axis_pens(self) -> None:
+        """两条坐标轴的线宽：屏幕上恒定 1px，出图时乘上导出加粗倍数。"""
+        lw = 1.0 * getattr(self, "_line_boost", 1.0)
+        for side in ("left", "bottom"):
+            self._plot.getAxis(side).setPen(pg.mkPen(GRID, width=lw))
+
+    def set_export_line_boost(self, boost: float = 1.0) -> None:
+        """出图/复制时临时把轴线与方框加粗一档（1.0 = 屏幕上的观感）。
+
+        图贴进 Word 时会被缩到版心宽度（约 0.6~0.7 倍），1px 的框线缩完再叠上
+        Word 自己的抗锯齿，看着就是一条发灰的细线——用户报的"复制到 Word 后
+        边框太细、颜色淡"。出图这一刻按倍数加粗，缩完正好还是 1px 的实线。
+        屏幕上的显示不受影响：调用方渲染完必须复位成 1.0。
+        """
+        boost = max(1.0, float(boost))
+        if abs(boost - getattr(self, "_line_boost", 1.0)) < 1e-6:
+            return
+        self._line_boost = boost
+        self._apply_axis_pens()
+        self._apply_box_pen()
+
     def _apply_box_pen(self) -> None:
         """坐标框线：这条线就是子图的边界，灰色即可。"""
         # ViewBox 自带的 border 以边界为中线，贴不准轴线，关掉
         self._plot.vb.border = None
         self._plot.vb.borderRect.setPen(pg.mkPen(None))
         # 方框与坐标轴同粗：轴线固定 1px，方框也固定 1px（第3条）
-        pen = pg.mkPen(GRID, width=1.0)
+        pen = pg.mkPen(GRID, width=1.0 * getattr(self, "_line_boost", 1.0))
         self._box.set_frame_pen(pen if self._style.box else pg.mkPen(None))
 
     def _visible_items(self) -> list[tuple[str, pg.PlotDataItem]]:
@@ -2294,6 +2324,24 @@ class PlotCanvas(pg.PlotWidget):
         else:
             left = self._style.y_label or ""
         return self._xlabel or "", left
+
+    def _sync_legend_pos(self, *_a) -> None:
+        """把图例钉在绘图区左上角（用户拖过之后就按他摆的位置，不再归位）。
+
+        图例现在挂在 PlotItem 上（为了拖出绘图区不被裁），而 PlotItem 的原点
+        是整块控件的左上角：纵轴要留多宽、标题占多高，每次重排都会把 ViewBox
+        往右下推一点。所以每次重排都要按 ViewBox 的当前位置重算一次锚点，
+        否则图例会一点点往左上"漂"。
+        """
+        leg = getattr(self, "_legend", None)
+        if leg is None or getattr(self, "_legend_moved", False):
+            return
+        try:
+            origin = self._plot.vb.mapToParent(QPointF(0.0, 0.0))
+        except RuntimeError:
+            return
+        leg.anchor((0.0, 0.0), (0.0, 0.0),
+                   offset=(origin.x() + 10.0, origin.y() + 6.0))
 
     def _refresh_legend(self) -> None:
         """图例跟着可见集合走，一条也显示；集合没变就不动它。"""
@@ -3474,6 +3522,39 @@ class PlotCanvas(pg.PlotWidget):
             return min(max(int(fallback), 0), n - 1)
         return int(_nearest_index(xs[:n], xv, sorted_ok=self._xsorted.get(key)))
 
+    def _tip_exact_row(self, key: str, x, row) -> int:
+        """提示钉住的那个点还在不在当前数据里：在就返回行号，不在返回 -1。
+
+        x 必须是**同一个采样值**（相对误差 1e-12，远小于任何采样间隔）。
+        行号失效、按 x 也只能找到"相邻的另一个点"时，说明原来那个点已经被
+        筛选掉了——这时整条提示应当消失，而不是贴到区间边界上。
+        """
+        pair = self._data.get(key)
+        if pair is None:
+            return -1
+        xs = pair[0]
+        n = min(xs.size, pair[1].size)
+        if n == 0:
+            return -1
+        try:
+            r = int(row)
+        except (TypeError, ValueError):
+            r = -1
+        try:
+            xv = float(x)
+        except (TypeError, ValueError):
+            xv = float("nan")
+        if not np.isfinite(xv):
+            return r if 0 <= r < n else -1
+
+        def _same(v: float) -> bool:
+            return abs(v - xv) <= 1e-12 * max(1.0, abs(xv))
+
+        if 0 <= r < n and _same(float(xs[r])):
+            return r
+        i = int(_nearest_index(xs[:n], xv, sorted_ok=self._xsorted.get(key)))
+        return i if _same(float(xs[i])) else -1
+
     def _nearest_sample(self, pos, tol: float = 14.0):
         """光标附近的最近采样点：(key, 行号, 屏幕距离)；超出 tol 返回 None。
 
@@ -3528,24 +3609,20 @@ class PlotCanvas(pg.PlotWidget):
             return
         xs, ys = pair
         n = min(xs.size, ys.size)
-        row = int(entry.get("row", -1))
-        # 行号还可能"在范围内但已经不是那个点"（筛选后行数变短）：拿存下的 x
-        # 对一下，偏了就按 x 重新找。正常缩放/移动时两者完全相等，不会误触发。
-        saved_x = entry.get("x")
-        if 0 <= row < n and saved_x is not None:
-            try:
-                sx = float(saved_x)
-                cx = float(xs[row])
-            except (TypeError, ValueError):
-                sx = cx = float("nan")
-            if (np.isfinite(sx) and np.isfinite(cx)
-                    and abs(cx - sx) > 1e-9 * max(1.0, abs(sx))):
-                row = self._tip_row_near(key, sx, row)
-                entry["row"] = row
-        if not (0 <= row < n):
-            row = self._tip_row_near(key, entry.get("x", 0.0), row)
-            entry["row"] = row
-        visible = bool(item.isVisible()) and 0 <= row < n
+        # 筛选范围一变，行号会前移；"按最近的 x 找回一行"会把提示挪到区间
+        # 边界上，看起来像钉在了一个错误的位置。这里只认 x 对得上的那一行，
+        # 找不到就把整条提示收起来（筛选恢复后它会自己回来）。
+        row = self._tip_exact_row(key, entry.get("x"), entry.get("row", -1))
+        if row < 0:
+            # 标记为"当前数据里没有这个点"：工程存盘时跳过它，别把一个
+            # 已经被筛掉的时刻写成一行看似有效的提示。
+            entry["stale"] = True
+            lab.setVisible(False)
+            dot.setVisible(False)
+            return
+        entry.pop("stale", None)
+        entry["row"] = row
+        visible = bool(item.isVisible()) and row < n
         if not visible:
             lab.setVisible(False)
             dot.setVisible(False)
@@ -3851,6 +3928,8 @@ class PlotCanvas(pg.PlotWidget):
         """工程保存用：key + 行号，另存 x/y 以便行号失效时按位置找回。"""
         out: list[dict] = []
         for entry in getattr(self, "_tips", []):
+            if entry.get("stale"):
+                continue
             key = entry.get("key")
             pair = self._data.get(key) if key else None
             if pair is None:

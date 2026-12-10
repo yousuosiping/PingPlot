@@ -79,6 +79,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "cursor.scope": ("作用范围", "Scope"),
     "cursor.scope.all": ("所有子图", "All subplots"),
     "cursor.scope.sub": ("当前子图", "Current subplot"),
+    "cursor.off_all": ("全部关闭", "Turn all off"),
     "menu.about": ("关于", "About"),
     # 无边框窗口的窗口按钮（标题栏已去掉，这三颗挂在菜单栏右端）
     "win.min": ("最小化", "Minimize"),
@@ -686,6 +687,10 @@ _RAW: dict[str, tuple[str, str]] = {
                         "Drag on the canvas to draw an arrow; drag either end to "
                         "adjust it later. Esc cancels"),
     "sub.titles": ("更改标题…", "Change titles…"),
+    "sub.clear_tips": ("清除数据提示", "Clear data tips"),
+    "sub.clear_tips_all": ("清除本区所有数据提示（{n} 个）",
+                           "Clear all data tips in this area ({n})"),
+    "hint.tips.cleared": ("已清除 {n} 个数据提示", "Cleared {n} data tips"),
     "sub.clear": ("清空本子图", "Clear this subplot"),
     "sub.copy": ("复制子图到剪贴板", "Copy subplot to clipboard"),
     "sub.copy_new": ("复制到新绘图区", "Copy to new plot area"),

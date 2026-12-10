@@ -782,7 +782,16 @@ class Curve3DView(pg.PlotWidget):
         self._legend_off[0] = max(-3.2, min(0.6, self._legend_off[0]))
         self._legend_off[1] = max(-3.4, min(0.2, self._legend_off[1]))
         ox, oy = self._legend_off
-        x0, x1 = 1.30 + ox, 1.46 + ox
+        # 样例线长度按**像素**定：三维页固定显示 ±2.1，view 单位到像素的换算
+        # 随子图宽度变——写死 0.16 在窄格子里只剩十几像素，颜色和线型都分不清。
+        # 右端（文字起点）保持不动，只把线往左伸长。
+        try:
+            px_x = abs(float(self._plot.vb.viewPixelSize()[0])) or 0.01
+        except (TypeError, ValueError, ZeroDivisionError):
+            px_x = 4.2 / max(120, int(self.viewport().width()))
+        seg = min(0.34, max(0.20, 34.0 * px_x))
+        x1 = 1.46 + ox
+        x0 = x1 - seg
         y0, step = 1.82 + oy, 0.23
         shown = self._curves[:11]           # 再多就顶出盒子，留个"…"
         right = x1
@@ -1540,6 +1549,19 @@ class SubPlot(QFrame):
         if not self._in_3d:
             m.addAction(i18n.tr("sub.arrow"), self._start_arrow)
         m.addAction(i18n.tr("sub.titles"), self._ask_titles)
+        # 数据提示一键清空：本格清一条也跟着这里是同一个入口，用户不用
+        # 逐个 Delete（提示多了按 Delete 点到手软）。
+        n_tips = len(getattr(self.canvas, "_tips", []) or [])
+        act_tips = m.addAction(i18n.tr("sub.clear_tips"), self.clear_data_tips)
+        act_tips.setEnabled(bool(n_tips))
+        area = getattr(self, "owner_area", None)
+        n_area = sum(len(getattr(q.canvas, "_tips", []) or [])
+                     for q in getattr(area, "subplots", ()))
+        # 别的格子也有提示时才多给一条"本区全部清掉"：只有本格有的话，
+        # 上面那一条就已经是"全部"了，再来一条是废话。
+        if area is not None and n_area > n_tips:
+            m.addAction(i18n.tr("sub.clear_tips_all", n=n_area),
+                        area.clear_all_tips)
         m.addAction(i18n.tr("sub.clear"), self.clear_curves)
         m.addAction(i18n.tr("sub.copy"), self._copy_self)
         # 复制逻辑的入口（截图脚本直接调方法，所以没露馅）。
@@ -1653,7 +1675,8 @@ class SubPlot(QFrame):
                           self._col_values(g, zi))
             if xv is None or yv is None or zv is None:
                 continue
-            mask = self._fmask.get(g.uid)
+            # 时刻窗口也要生效：别的子图缩到某段时间时，三维点云只留那段
+            mask = self._rows_mask(g, self._fmask.get(g.uid))
             m = np.isfinite(xv) & np.isfinite(yv) & np.isfinite(zv)
             if mask is not None and mask.size == m.size:
                 m &= mask
@@ -2122,11 +2145,15 @@ class SubPlot(QFrame):
                     self.canvas.hide_curve(s.key)
                     continue
                 sig = (xi, s.color, s.lstyle, s.mark, s.name, s.legend, tag,
-                       self._filter_ver, xgen[id(g)], self.view_mode, self.stack)
+                       self._filter_ver, xgen[id(g)], self.view_mode, self.stack,
+                       # 时刻窗口也算"这一笔要重切"的理由：窗口一变，
+                       # 行掩码就变，只看筛选版本号会把旧曲线原样留着
+                       # （看起来像"别的子图缩放了，这格没跟着筛"）。
+                       getattr(self, "_twin", None))
                 if self.canvas.has_curve(s.key, sig):
                     self.canvas.show_curve(s.key)
                     continue
-                mask = self._fmask.get(g.uid)
+                mask = self._rows_mask(g, self._fmask.get(g.uid))
                 x, y = g.xy(s.idx, xi, mask)
                 feeds.append((s, x, y, g.gap_positions(s.idx, xi, mask), tag, sig))
         for i, (s, x, y, gaps, tag, sig) in enumerate(feeds):
@@ -2158,7 +2185,16 @@ class SubPlot(QFrame):
             if area is not None:
                 area._link_guard = True
             try:
-                self.canvas._auto_x()
+                # 从空格子里长出来的图：先看一眼同区别的格子已经缩到哪一段，
+                # 照他们的横轴窗口对齐（用户报的"新增子图曲线时横轴范围要和
+                # 已有子图一致"）。照搬会让图空白时才退回全量自动量程。
+                took = self._sibling_x_range(area) if was_empty else None
+                if took is not None:
+                    self.canvas.getPlotItem().vb.setXRange(took[0], took[1],
+                                                           padding=0)
+                    self.canvas._arm_yfit()
+                else:
+                    self.canvas._auto_x()
             finally:
                 if area is not None:
                     area._link_guard = old_guard
@@ -2176,6 +2212,101 @@ class SubPlot(QFrame):
                 self.set_ab3d(self._ab3d, self._ab3d_b)
         self._sync_events_here()
         self.axes_dirty.emit()      # 刻度位数变了，同列子图要重新取齐
+
+    def _sibling_x_range(self, area) -> tuple[float, float] | None:
+        """同区里"已经缩放到某一段"的兄弟格子的横轴窗口；没有就返回 None。
+
+        只在"这一格原本是空图、刚加进第一根曲线"时用。判据三条：横轴同一个
+        量（类型+标签一致）、那格真有可见曲线、以及新数据确实落得进那个窗口
+        ——最后一条是为了防止照搬一个完全不覆盖新数据的窗口，那样加完曲线
+        图上还是一片空白。
+        """
+        lo = hi = None
+        for k, r in getattr(self.canvas, "_xrange", {}).items():
+            it = self.canvas._curves.get(k)
+            if it is None or not it.isVisible():
+                continue
+            try:
+                a, b = float(r[0]), float(r[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if not (np.isfinite(a) and np.isfinite(b)):
+                continue
+            lo = a if lo is None else min(lo, a)
+            hi = b if hi is None else max(hi, b)
+        if lo is None or hi is None or not hi > lo:
+            return None
+        mine = (self.canvas._xkind, self.canvas._xlabel)
+        for sp in getattr(area, "subplots", ()):
+            if sp is self or not hasattr(sp.canvas, "visible_keys"):
+                continue
+            if not sp.canvas.visible_keys():
+                continue
+            if (sp.canvas._xkind, sp.canvas._xlabel) != mine:
+                continue
+            try:
+                (x0, x1), _y = sp.canvas.getPlotItem().vb.viewRange()
+                x0, x1 = float(x0), float(x1)
+            except (TypeError, ValueError):
+                continue
+            if not (np.isfinite(x0) and np.isfinite(x1)) or x1 <= x0:
+                continue
+            if x1 <= lo or x0 >= hi:
+                continue          # 窗口和这一格的数据没有交集，别照搬
+            return x0, x1
+        return None
+
+    def clear_data_tips(self) -> None:
+        """一键清掉**本格**全部数据提示（子图右键菜单）。可撤销。"""
+        tips = getattr(self.canvas, "_tips", None)
+        if not tips:
+            return
+        win = self.window()
+        if hasattr(win, "_record_undo"):
+            win._record_undo()
+        n = len(tips)
+        self.canvas.clear_tips(notify=True)
+        if hasattr(win, "_flash"):
+            win._flash(i18n.tr("hint.tips.cleared", n=n), 3000)
+
+    def set_time_window(self, win) -> None:
+        """设本格的"时刻窗口"（None = 不筛）：只留这段时间里的行。
+
+        横轴是经度/空速这类别的量的格子、以及三维页，没法靠横轴联动跟别的
+        子图对齐；用户缩放别的子图时，它们应该看到"同一段时间的数据"，
+        所以按时刻筛行（见 PlotArea._push_time_window）。
+        """
+        old = getattr(self, "_twin", None)
+        if win is None:
+            if old is None:
+                return
+            self._twin = None
+        else:
+            t0, t1 = float(win[0]), float(win[1])
+            if not (np.isfinite(t0) and np.isfinite(t1)) or t1 <= t0:
+                return
+            if (old is not None
+                    and abs(old[0] - t0) <= 1e-9 * max(1.0, abs(t0))
+                    and abs(old[1] - t1) <= 1e-9 * max(1.0, abs(t1))):
+                return
+            self._twin = (t0, t1)
+        self.refresh()
+
+    def _rows_mask(self, g, mask: np.ndarray | None) -> np.ndarray | None:
+        """行掩码 = 筛选规则掩码 ∩ 时刻窗口掩码（没有窗口就原样返回）。"""
+        win = getattr(self, "_twin", None)
+        if not win or mask is not None and mask.size == 0:
+            return mask
+        tarr = group_time_arr(g)[0]
+        if tarr is None or tarr.size == 0:
+            return mask
+        try:
+            flt = (tarr >= win[0]) & (tarr <= win[1])
+        except (TypeError, ValueError):
+            return mask
+        if mask is None or mask.size != flt.size:
+            return flt
+        return mask & flt
 
     def _ensure_mark(self, key: str) -> bool:
         """这条曲线在本格的形状要是空的、或和别的可见曲线撞了，就换一个空位。
@@ -2279,7 +2410,7 @@ class SubPlot(QFrame):
                     continue
                 if tarr is None:
                     tarr = group_time_arr(g)[0]
-                mask = self._fmask.get(g.uid)
+                mask = self._rows_mask(g, self._fmask.get(g.uid))
                 # 与 g.xy() 完全同一套过滤：y 非有限 / x 非有限 / 被筛选的行
                 xi = resolve_x(g, self._eff_xsel(s))
                 xa, xkind, _ = g.x_arr(xi)
@@ -2310,6 +2441,11 @@ class SubPlot(QFrame):
 
     # -- 样式 ----------------------------------------------------------
     def set_style(self, style: PlotStyle) -> None:
+        # 样式一模一样就直接返回：撤销/载入播放快照时，每个子图会被
+        # "区域样式 + 子图样式"连着下发两次，apply_style 里有几百次
+        # setHtml/轴标签重排，白跑一遍就是肉眼可见的卡顿。
+        if style == self.pstyle:
+            return
         log_before = bool(self.canvas._style.log_y)
         y_before = self.canvas.y_view()
         font_before = (self.pstyle.font_family, self.pstyle.font_size,
@@ -2555,6 +2691,26 @@ class _VertCombo(QComboBox):
                           tr.height(), tr.width()),
                    Qt.AlignCenter, text)
         p.restore()
+
+
+class _StayOpenMenu(QMenu):
+    """点勾选项不下拉收起：游标那几个开关经常要连着调两三项。
+
+    Qt 的菜单默认"点一下就关"，用户报的正是这个：想同时打开竖线和时间块，
+    得点开菜单→勾一项→再点开→再勾一项。这里拦下鼠标释放事件，自己把
+    勾选项触发掉（QAction.activate 会照常翻转勾选、发 triggered），
+    菜单保持打开；点普通项（非勾选）还是照常收起并执行。
+    """
+
+    def mouseReleaseEvent(self, ev) -> None:     # noqa: N802
+        act = self.activeAction()
+        if act is not None and act.isEnabled() and act.isCheckable():
+            pos = ev.position().toPoint() if hasattr(ev, "position") else ev.pos()
+            if self.actionGeometry(act).contains(pos):
+                act.trigger()
+                ev.accept()
+                return
+        super().mouseReleaseEvent(ev)
 
 
 class SharedMarkStore:
@@ -2806,7 +2962,7 @@ class PlotArea(QWidget):
         # 放在绘图区工具条就近操作——它调的是这一个区的显示，不该藏在主窗口
         # 的视图菜单里。勾选状态来自全局配置，多个绘图区各有一份菜单但共用
         # 同一份设置（主窗口 set_cursor_effect 负责同步所有区的勾选）。
-        _cmenu = QMenu(bar)
+        _cmenu = _StayOpenMenu(bar)
         self._cursor_acts: dict[str, QAction] = {}
         _cfg0 = cursor_cfg()
         for _k, _lk in (("vline", "cursor.vline"),
@@ -2834,6 +2990,12 @@ class PlotArea(QWidget):
                 lambda _c=False, k=_k: self._set_cursor_effect("scope", k))
             _cgrp.addAction(_act)
             self._cursor_scope_acts[_k] = _act
+        # 一键关闭：三项显示效果一起关（不想看游标时不用挨个取消勾选）
+        _cmenu.addSeparator()
+        _act_off = _cmenu.addAction("")
+        i18n.set_text(_act_off, "cursor.off_all")
+        _act_off.triggered.connect(lambda _c=False: self._hide_cursor_all())
+        self._cursor_off_act = _act_off
         self.btn_cursor = icon_menu_btn("cursor", "area.cursor_tip", _cmenu)
 
         # 游标只有 A-B 一档（单线 A 已取消）：点一下开启，再点一下关闭。
@@ -2925,6 +3087,21 @@ class PlotArea(QWidget):
             canvas = getattr(sp, "canvas", None)
             if canvas is not None and hasattr(canvas, "apply_cursor_config"):
                 canvas.apply_cursor_config()
+
+    def _hide_cursor_all(self) -> None:
+        """游标菜单的"全部关闭"：竖线/读数/时间块一次性关掉。
+
+        走 set_cursor_effect 的统一通道，所以偏好文件、其它绘图区的菜单勾选
+        状态都会一起跟上；顺带把已经画在画面上的十字线和读数收掉。
+        """
+        for key in ("vline", "readout", "timeblock"):
+            self._set_cursor_effect(key, False)
+        for sp in list(self.subplots) + list(getattr(self, "_parked", [])):
+            canvas = getattr(sp, "canvas", None)
+            if canvas is not None:
+                canvas._hide_cursor()
+                if hasattr(canvas, "show_guide"):
+                    canvas.show_guide(None)
 
     @staticmethod
     def _icon_btn(kind: str, key: str) -> QPushButton:
@@ -3476,7 +3653,8 @@ class PlotArea(QWidget):
             return
         self._link_guard = True
         try:
-            for sp in self._link_targets(self._link_src):
+            targets = self._link_targets(self._link_src)
+            for sp in targets:
                 vb = sp.canvas.getPlotItem().vb
                 vb.setXRange(lo, hi, padding=0)
                 # 被联动的格子也在"动"，一样走快速路径，否则它们仍按抗锯齿
@@ -3486,8 +3664,57 @@ class PlotArea(QWidget):
                     # 横轴一起缩放了，纵轴也得按新窗口重新取范围：
                     # 否则兄弟子图里峰值的尖顶会跑出画面（只剩一段平线）
                     sp.canvas._arm_yfit()
+            self._push_time_window(self._link_src, targets)
         finally:
             self._link_guard = False
+
+    def _time_window_from(self, canvas) -> tuple[float, float] | None:
+        """某格当前视野对应的**时刻**窗口；换算不出来返回 None。
+
+        横轴本身就是时间，视野就是时刻；横轴是经度/空速这类自定义列时，
+        按行反查两端对应的时刻（TIME-5 那套 time_at_x）。
+        """
+        try:
+            (x0, x1), _y = canvas.getPlotItem().vb.viewRange()
+            x0, x1 = float(x0), float(x1)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if not (np.isfinite(x0) and np.isfinite(x1)) or x1 <= x0:
+            return None
+        if getattr(canvas, "_ab_is_time_axis", lambda: False)():
+            return x0, x1
+        time_at_x = getattr(canvas, "time_at_x", None)
+        if time_at_x is None:
+            return None
+        try:
+            t0, t1 = time_at_x(x0), time_at_x(x1)
+        except (TypeError, ValueError):
+            return None
+        if t0 is None or t1 is None:
+            return None
+        t0, t1 = float(t0), float(t1)
+        if not (np.isfinite(t0) and np.isfinite(t1)) or t0 == t1:
+            return None
+        return (t0, t1) if t0 < t1 else (t1, t0)
+
+    def _push_time_window(self, src, targets) -> None:
+        """把源视野的时刻窗口发给"没法靠横轴对齐"的格子和三维页。
+
+        横轴同一个量的子图靠 setXRange 就对齐了（看到的是同一段数据）；
+        横轴是别的量（经度/空速…）的二维图和三维页没法这么对齐——它们的
+        横轴不是时间。这里按时刻把行筛掉，效果是"同一段时间，换个坐标看"。
+        """
+        win = self._time_window_from(src)
+        linked = {id(sp.canvas) for sp in targets}
+        for sp in list(self.subplots) + list(getattr(self, "_parked", [])):
+            if sp.canvas is src:
+                # 源自己就是"那个视野"，再按时刻筛一遍等于自己减自己：
+                # 时间轴格子会被筛成一段（甚至筛空、曲线被藏起来）。
+                sp.set_time_window(None)
+            elif getattr(sp, "_in_3d", False) or id(sp.canvas) not in linked:
+                sp.set_time_window(win)
+            else:
+                sp.set_time_window(None)
 
     def sync_link_now(self) -> None:
         """按当前活动子图对齐其余子图（新开格子、切区时调用）。"""
@@ -3722,11 +3949,15 @@ class PlotArea(QWidget):
         self._masks = masks
         return masks
 
-    def _push_filter(self, masks: dict[str, np.ndarray] | None = None) -> None:
+    def _push_filter(self, masks: dict[str, np.ndarray] | None = None,
+                     refresh: bool = True) -> None:
+        """把行掩码下发到每格。``refresh=False`` 用于"紧接着反正要重放快照"
+        的场合（撤销/载入）：那次 refresh 会按新掩码切一遍，这里再刷就是白刷。"""
         masks = masks if masks is not None else self._compute_filter_masks()
         for sp in self.subplots:
             sp.set_filter(masks, self._filter_ver)
-            sp.refresh()
+            if refresh:
+                sp.refresh()
 
     def _open_filter_dialog(self) -> None:
         g = self.filter_source()
@@ -4937,6 +5168,20 @@ class PlotArea(QWidget):
     def _on_sub_changed(self) -> None:
         self.changed.emit()
         self._ab_update()       # AB 开着时统计要跟着曲线/筛选变化重算
+
+    def clear_all_tips(self) -> None:
+        """一键清掉本区所有子图的数据提示（右键菜单里那条带格数的入口）。"""
+        n = sum(len(getattr(q.canvas, "_tips", []) or []) for q in self.subplots)
+        if not n:
+            return
+        win = self.window()
+        if hasattr(win, "_record_undo"):
+            win._record_undo()
+        for q in self.subplots:
+            q.canvas.clear_tips(notify=False)
+        self.changed.emit()
+        if hasattr(win, "_flash"):
+            win._flash(i18n.tr("hint.tips.cleared", n=n), 3000)
 
     def clear_all_curves(self) -> None:
         """一键清掉本区所有子图的曲线。"""

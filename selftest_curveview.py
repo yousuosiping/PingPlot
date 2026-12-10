@@ -213,17 +213,20 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       str(menu_titles))
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 _view_actions = [a.text() for a in _view_menu.actions() if a.text()]
-check("视图菜单含左栏/底栏/界面主题/语言（游标效果已移到绘图区顶部）",
-      _view_actions == ["左栏（文件 / 工作区）", "底栏（A-B 区间统计）",
-                        "界面主题", "语言"],
+check("视图菜单含撤销/重做 + 左栏/底栏/界面主题/语言",
+      _view_actions == ["撤销", "重做", "左栏（文件 / 工作区）",
+                        "底栏（A-B 区间统计）", "界面主题", "语言"],
       str(_view_actions))
-check("撤销/重做不在菜单里，但作为窗口动作保留",
-      not any(a.text() in ("撤销", "重做") for a in _view_menu.actions())
-      and {a.text(): a.shortcut().toString() for a in win.actions()
-           if a.text() in ("撤销", "重做")}
+# 1.4.25 起撤销/重做进菜单（原来只在窗口上挂快捷键，用户找不到入口）
+check("撤销/重做在菜单里且有快捷键",
+      {a.text(): a.shortcut().toString() for a in _view_menu.actions()
+       if a.text() in ("撤销", "重做")}
       == {"撤销": "Ctrl+Z", "重做": "Ctrl+Shift+Z"},
-      str([(a.text(), a.shortcut().toString()) for a in win.actions()
+      str([(a.text(), a.shortcut().toString()) for a in _view_menu.actions()
            if a.text() in ("撤销", "重做")]))
+check("撤销/重做菜单项可用态跟着栈走",
+      win.act_undo.isEnabled() == bool(win._undo_stack)
+      and win.act_redo.isEnabled() == bool(win._redo_stack), "")
 check("菜单栏无 X 轴下拉", not hasattr(win, "x_combo"))
 _file_menu = next(m.menu() for m in mb.actions() if m.text() == "文件")
 _file_actions = [a.text() for a in _file_menu.actions() if a.text()]
@@ -1235,10 +1238,16 @@ a12.apply_style(cv.PlotStyle(grid="both", ticks="both"), targets=[sp12])
 check("网格选「主次」时次网格项可见", c12._minor_grid_item.isVisible(), "")
 check("主次刻度：轴至少两级刻度", len(snap) >= 1, str(snap))
 
-check("图例半透明白底", 180 <= c12._legend.opts["brush"].color().alpha() < 255,
-      str(c12._legend.opts["brush"].color().getRgb()))
-check("图例有描边", c12._legend.opts["pen"].style() != Qt.NoPen,
+# 1.4.25：图例改全透明无边框（压在曲线上不再糊一块半透明白底）
+check("图例全透明（无填充）",
+      c12._legend.opts["brush"].style() == Qt.NoBrush,
+      str(c12._legend.opts["brush"].style()))
+check("图例无边框", c12._legend.opts["pen"].style() == Qt.NoPen,
       str(c12._legend.opts["pen"].style()))
+# 拖出绘图区还要看得见 → 图例必须挂在 PlotItem 上（ViewBox 会裁子项）
+check("图例挂在 PlotItem 上（不被 ViewBox 裁剪）",
+      c12._legend.parentItem() is c12.getPlotItem(),
+      str(type(c12._legend.parentItem()).__name__))
 check("图例可拖动",
       bool(c12._legend.flags() & cv.QGraphicsItem.ItemIsMovable), "")
 
@@ -6777,9 +6786,10 @@ print("\n=== 89. UI 修复批次一：i18n 残留与配色（7/8/9/10） ===")
 _src89 = inspect.getsource(cv.MainWindow.set_language)
 check("切语言重建工作区树", "_rebuild_tree()" in _src89, "")
 check("切语言重建文件树", "_refresh_files()" in _src89, "")
-# 重建不能丢展开态：工作区树靠 _ws_folded 恢复
-check("工作区树重建恢复折叠态",
-      "not self._ws_folded" in inspect.getsource(cvt.TreeControllerMixin._rebuild_tree), "")
+# 重建不能丢展开态：逐组记"收起的 uid"（_ws_shut），不再只看全局开关
+_src_rt = inspect.getsource(cvt.TreeControllerMixin._rebuild_tree)
+check("工作区树重建恢复逐组折叠态",
+      "_ws_shut" in _src_rt and "top.setExpanded(not folded)" in _src_rt, "")
 
 # 9：频谱提示不再以偏概全说"单边幅值谱"，覆盖四种输出且写明 A-B 裁剪
 _tip89 = cvstrings.TEXT["area.spec_tip"]
@@ -6816,9 +6826,10 @@ check("双击上层入口调用_go_up",
 # 缩放才恢复，故统一固定细线）
 _srcbox90 = inspect.getsource(cvc.PlotCanvas._apply_box_pen)
 _srccstyle_lw = inspect.getsource(cvc.PlotCanvas.apply_style)
+# 1.4.25：宽度统一走 "1.0 * _line_boost"（出图时按倍数加粗，屏幕仍是 1px）
 check("边框与轴线都固定1px（同粗）",
-      "pg.mkPen(GRID, width=1.0)" in _srcbox90
-      and "axis_lw = 1.0" in _srccstyle_lw, "")
+      "1.0 * getattr(self, \"_line_boost\", 1.0)" in _srcbox90
+      and "_apply_axis_pens()" in _srccstyle_lw, "")
 
 # 4：图例前缀（数据名）开关——多数据源时 tag 非空，图例显示"文件名/列名"。
 # 单数据源没有第二个名字可区分，tag 为空是既有设计（A-B 统计表也读同一 tag，
@@ -6985,9 +6996,11 @@ _sp91.deleteLater()
 
 print("\n=== 92. UI 修复批次四：轴线宽与刻度（2/12/17） ===")
 # 2/12：轴线宽固定 1px，消除首帧粗、缩放才恢复的跳变
+_srcaxis92 = inspect.getsource(cvc.PlotCanvas._apply_axis_pens)
 check("轴线宽固定1px（不再随尺寸跳变）",
-      "axis_lw = 1.0" in _srccstyle_lw
-      and "ax.setPen(pg.mkPen(GRID, width=axis_lw))" in _srccstyle_lw, "")
+      "_apply_axis_pens()" in _srccstyle_lw
+      and 'width=lw' in _srcaxis92
+      and "getattr(self, \"_line_boost\", 1.0)" in _srcaxis92, "")
 # 实测不同布局轴线 pen 一致
 _w92 = cv.MainWindow()
 try:
@@ -8214,29 +8227,29 @@ check("中段占比：候选列 >256（不连续）时与整段结果一致且�
       f"候选 {_jcand.size} 个 / 返回 {_via_big.size} 个 / "
       f"最大差 {float(np.max(np.abs(_via_big - _via_ref))):.2e}")
 
-# 补缝选列：只能连"相邻的两个纯趋势列"。噪声数据里纯趋势列是零星几个，
-# 按"纯趋势列之间"连会连出横跨半屏的长斜线（用户截图里"不明原因的直线"）。
-_g_nf = np.array([0.0, 80.0, 0.0, 0.0, 0.0])
-_g_nl = np.array([0.0, 80.0, 0.0, 0.0, 0.0])
-_g_adj = cvc._gap_pairs(_g_nf + 10.0, _g_nl, np.zeros(5))
-check("补缝：相邻且有高度差的列照常连", 0 in list(_g_adj), f"连了 {list(_g_adj)}")
-# 纯趋势列只有首尾两个、中间几列都有余量：不能把首尾连成一根长斜线
-_g_sparse = np.array([10.0, 10.0, 10.0, 10.0, 90.0])
-_g_sel2 = cvc._gap_pairs(_g_sparse, np.array([0.0, 0.0, 0.0, 0.0, 10.0]),
-                         np.array([0.0, 40.0, 40.0, 40.0, 0.0]))
-check("补缝：纯趋势列被有余量的列隔开时不跨着连",
-      _g_sel2.size == 0, f"连了 {list(_g_sel2)}")
-_g_flat_f = np.full(5, 10.0)
-check("补缝：相邻两列首末一样高（趋势水平）不补",
-      cvc._gap_pairs(_g_flat_f, _g_flat_f, np.zeros(5)).size == 0)
-_g_extra = np.array([0.0, 40.0, 0.0])
-check("补缝：有余量的列不参与（竖线已经把缝盖住）",
-      cvc._gap_pairs(np.array([0.0, 50.0, 0.0]), np.array([0.0, 50.0, 0.0]),
-                     _g_extra).size == 0,
-      str(list(cvc._gap_pairs(np.array([0.0, 50.0, 0.0]),
-                              np.array([0.0, 50.0, 0.0]), _g_extra))))
-check("补缝：只有一列时不连",
-      cvc._gap_pairs(_g_nf[:1], _g_nl[:1], np.zeros(1)).size == 0)
+# 补缝选列（1.4.25 改判据）：只看**屏幕上的空隙**——第 k+1 列的左沿离开
+# 第 k 列右沿超过半像素、且两端的纵向差也超过半像素，就在两者之间连一笔。
+# 以前只管"纯趋势列"，跳变曲线的满幅列被排除在外，两侧平台之间就空一段。
+_g_adj = cvc._gap_columns(np.array([10.5, 20.0]), np.array([20.0, 29.5]),
+                          np.array([0.0, 80.0]), np.array([0.0, 80.0]))
+check("补缝：列与列紧挨着（无空隙）不补", _g_adj.size == 0, f"连了 {list(_g_adj)}")
+_g_gap = cvc._gap_columns(np.array([10.5, 24.0]), np.array([20.0, 33.0]),
+                          np.array([0.0, 80.0]), np.array([0.0, 80.0]))
+check("补缝：中间夹着无采样的像素列且两端有高差就补",
+      list(_g_gap) == [0], f"连了 {list(_g_gap)}")
+_g_flat = cvc._gap_columns(np.array([10.5, 24.0]), np.array([20.0, 33.0]),
+                           np.full(2, 40.0), np.full(2, 40.0))
+check("补缝：有横向空隙但纵向几乎不差（看不出断口）不补",
+      _g_flat.size == 0, f"连了 {list(_g_flat)}")
+# 跳变曲线：两个平台列各自是满幅竖条，中间隔着一片空列——这正是用户报的
+# "跳变曲线会出现空白段"，必须连上（以前"纯趋势列"判据把它们排除了）
+_g_jump = cvc._gap_columns(np.array([10.5, 40.0]), np.array([20.0, 49.0]),
+                           np.array([360.0, 0.0]), np.array([360.0, 0.0]))
+check("补缝：满幅跳变列之间也要连（不再留空白段）",
+      list(_g_jump) == [0], f"连了 {list(_g_jump)}")
+check("补缝：只有一列时没有可连的对象",
+      cvc._gap_columns(np.array([10.0]), np.array([20.0]),
+                       np.array([0.0]), np.array([0.0])).size == 0)
 
 # 端到端：阶梯噪声（绝大多数列有余量、纯趋势列稀疏）放大后，墨迹必须落在
 # "数据本身占的纵带"里。长斜线会穿过那些列，落在自己列的 [min,max] 之外。
@@ -10763,10 +10776,12 @@ try:
     check("新增子图曲线不重置兄弟子图横轴范围",
           abs(_after129[0] - 210.0) < 1e-6 and abs(_after129[1] - 250.0) < 1e-6,
           f"{_before129} -> {_after129}")
-    check("新加曲线的子图自己仍按数据自动量程",
+    # 1.4.25：新加曲线的格子改成"跟随兄弟格已经缩到的那一段"——
+    # 以前它自己按全量自动量程，和旁边放大好的窗口对不上，得再缩一次。
+    check("新加曲线的子图沿用兄弟格的横轴窗口",
           _sp129b.canvas.visible_keys()
-          and abs(_sp129b.canvas._plot.vb.viewRange()[0][1]
-                  - _sp129a.canvas._plot.vb.viewRange()[0][1]) > 1.0,
+          and abs(_sp129b.canvas._plot.vb.viewRange()[0][0] - 210.0) < 1e-6
+          and abs(_sp129b.canvas._plot.vb.viewRange()[0][1] - 250.0) < 1e-6,
           str([round(v, 2) for v in
                _sp129b.canvas._plot.vb.viewRange()[0]]))
     # 用户主动缩放依然联动，别把正常联动一起挡掉
@@ -11862,6 +11877,218 @@ _tip_canvas.clear_tips()
 _tip_canvas.drop_curves(None)
 _tip_canvas.close()
 _tip_canvas.deleteLater()
+app.processEvents()
+
+# ---------------------------------------------------------------- 139. 1.4.25 十一项反馈
+print("\n=== 139. 1.4.25：图例/撤销/折叠/时间窗/复制/提示/游标 十一项 ===")
+
+_w139 = cv.MainWindow()
+_w139.resize(1200, 760)
+_w139.show()
+app.processEvents()
+try:
+    _w139.set_workdir(os.path.dirname(os.path.abspath(NUM)))
+    _w139.load_paths([NUM])
+    app.processEvents()
+    _g139 = _w139._groups[0]
+    _by139 = {x.name: x.key for x in _g139.series}
+    _a139 = _w139.area()
+    _s139 = _a139.subplots[0]
+    _s139.visible = {_by139["Roll"], _by139["Pitch"]}
+    _s139.refresh()
+    app.processEvents()
+
+    # --- ⑩ 图例拖出子图仍可见（挂在 PlotItem 上，不被 ViewBox 裁剪）
+    _leg139 = _s139.canvas._legend
+    check("图例挂在 PlotItem 上（拖出绘图区不被裁）",
+          _leg139.parentItem() is _s139.canvas.getPlotItem(),
+          type(_leg139.parentItem()).__name__)
+    _vb139 = _s139.canvas.getPlotItem().vb
+    check("图例仍贴在绘图区左上角",
+          abs(_leg139.pos().x() - (_vb139.pos().x() + 10)) < 1.5
+          and abs(_leg139.pos().y() - (_vb139.pos().y() + 6)) < 1.5,
+          f"{_leg139.pos()} / vb {_vb139.pos()}")
+    # --- ⑫ 图例全透明无边框
+    check("图例全透明（NoBrush）", _leg139.brush().style() == Qt.NoBrush,
+          str(_leg139.brush().style()))
+    check("图例无边框（NoPen）", _leg139.pen().style() == Qt.NoPen,
+          str(_leg139.pen().style()))
+
+    # --- ⑬ 3D 图例样例线加长（右端不动，只往左伸长）
+    _s139._show_3d("SysTime", "Roll", "Alt")
+    app.processEvents()
+    _v3139 = _s139.view3d
+    _lsegs139 = [it for it in _v3139._pool.get("legend", []) if it.isVisible()]
+    _lx139 = (float(_lsegs139[0].xData[0]), float(_lsegs139[0].xData[1])) \
+        if _lsegs139 else (0.0, 0.0)
+    check("3D 图例线段变长（>0.18 视图单位）", _lx139[1] - _lx139[0] > 0.18,
+          f"{_lx139[1] - _lx139[0]:.3f}")
+    check("3D 图例右端（文字起点）不动", abs(_lx139[1] - 1.46) < 0.02,
+          f"x1={_lx139[1]:.3f}")
+    _s139._back_to_2d()
+    app.processEvents()
+
+    # --- ① 新加曲线的格子沿用兄弟格的横轴窗口
+    _a139.set_layout(1, 2)
+    app.processEvents()
+    _s139a, _s139b = _a139.subplots[0], _a139.subplots[1]
+    _s139a.visible = {_by139["Roll"]}
+    _s139a.refresh()
+    app.processEvents()
+    _s139a.canvas.getPlotItem().vb.setXRange(210.0, 250.0, padding=0)
+    settle(_a139)
+    _s139b.visible = {_by139["Pitch"]}
+    _s139b.refresh()
+    app.processEvents()
+    settle(_a139)
+    _x139 = _s139b.canvas.getPlotItem().vb.viewRange()[0]
+    check("新加曲线沿用兄弟格窗口",
+          abs(_x139[0] - 210.0) < 1e-6 and abs(_x139[1] - 250.0) < 1e-6, str(_x139))
+    # 窗口完全不含新数据时不许照搬（否则加完曲线图上还是空白）
+    _s139b.visible = set()
+    _s139b.refresh()
+    app.processEvents()
+    _s139a.canvas.getPlotItem().vb.setXRange(900.0, 950.0, padding=0)
+    settle(_a139)
+    _s139b.visible = {_by139["Pitch"]}
+    _s139b.refresh()
+    app.processEvents()
+    check("窗口不含新数据时退回全量量程",
+          _s139b._sibling_x_range(_a139) is None,
+          str(_s139b.canvas.getPlotItem().vb.viewRange()[0]))
+
+    # --- ⑤ 别的子图缩放后，非时间横轴的格子和三维页按时刻筛行
+    _a139.set_layout(1, 3)
+    app.processEvents()
+    _sp139, _sq139, _sr139 = _a139.subplots[0], _a139.subplots[1], _a139.subplots[2]
+    for _x in (_sp139, _sq139, _sr139):
+        _x.visible = {_by139["Roll"]}
+    _sq139.x_sel = "Id"          # 非默认横轴：和 SysTime 不是同一个量
+    _sp139.refresh()
+    _sq139.refresh()
+    _sr139._show_3d("SysTime", "Roll", "Alt")
+    app.processEvents()
+    _full139 = len(_sq139.canvas._data[_by139["Roll"]][0])
+    _full3d139 = len(_sr139._3d_curves[0][1]) if _sr139._3d_curves else 0
+    _sp139.canvas.getPlotItem().vb.setXRange(210.0, 250.0, padding=0)
+    settle(_a139)
+    app.processEvents()
+    _win139 = len(_sq139.canvas._data[_by139["Roll"]][0])
+    _win3d139 = len(_sr139._3d_curves[0][1]) if _sr139._3d_curves else 0
+    check("非时间横轴的子图按时间窗筛行", 0 < _win139 < _full139,
+          f"{_win139}/{_full139}")
+    check("三维页按时间窗筛点", 0 < _win3d139 < _full3d139,
+          f"{_win3d139}/{_full3d139}")
+    check("源子图自己不被时刻窗二次筛选",
+          len(_sp139.canvas._data[_by139["Roll"]][0]) == _full139,
+          f"{len(_sp139.canvas._data[_by139['Roll']][0])}/{_full139}")
+    _sp139.canvas.getPlotItem().vb.setXRange(150.0, 350.0, padding=0)
+    settle(_a139)
+    app.processEvents()
+    check("放开窗口后恢复全量",
+          len(_sq139.canvas._data[_by139["Roll"]][0]) == _full139,
+          f"{len(_sq139.canvas._data[_by139['Roll']][0])}/{_full139}")
+
+    # --- ⑦ 一键清除数据提示（本格 / 本区）
+    _sr139._back_to_2d()
+    _w139.tabs.setCurrentWidget(_a139)
+    _a139.set_active(_sp139)
+    app.processEvents()
+    _sp139.canvas.add_data_tip(key=_by139["Roll"], row=10)
+    _sp139.canvas.add_data_tip(key=_by139["Roll"], row=20)
+    check("提示已加", len(_sp139.canvas._tips) == 2, "")
+    _menu139 = [x.text() for x in _sp139._build_menu().actions()]
+    check("子图菜单有「清除数据提示」", "清除数据提示" in _menu139, str(_menu139))
+    check("只有本格有提示时不出现跨格入口",
+          not any("所有数据提示" in t for t in _menu139), str(_menu139))
+    _sq139.canvas.add_data_tip(key=_by139["Roll"], row=30)
+    _n_undo139 = len(_w139._undo_stack)
+    _sp139.clear_data_tips()
+    check("本格提示清空、兄弟格保留",
+          not _sp139.canvas._tips and len(_sq139.canvas._tips) == 1, "")
+    check("清除动作可撤销（进了撤销栈）",
+          len(_w139._undo_stack) == _n_undo139 + 1, "")
+    _sq139.canvas.add_data_tip(key=_by139["Roll"], row=40)
+    _sr139.canvas.add_data_tip(key=_by139["Roll"], row=50)
+    _menu139b = [x.text() for x in _sq139._build_menu().actions()]
+    check("别的格子也有提示时给出本区批量入口",
+          any("所有数据提示" in t for t in _menu139b), str(_menu139b))
+    _a139.clear_all_tips()
+    check("本区提示全部清空",
+          not any(sp.canvas._tips for sp in _a139.subplots), "")
+
+    # --- ⑪ 游标菜单：连续勾选 + 一键关闭
+    _cm139 = _a139.btn_cursor.menu()
+    check("游标菜单是常开式（点勾选不收起）",
+          isinstance(_cm139, cvp._StayOpenMenu), type(_cm139).__name__)
+    check("游标菜单有一键关闭项", _a139._cursor_off_act is not None, "")
+    _a139._hide_cursor_all()
+    app.processEvents()
+    check("一键关闭后三项全关",
+          all(not act.isChecked() for act in _a139._cursor_acts.values()),
+          str({k: act.isChecked() for k, act in _a139._cursor_acts.items()}))
+    _a139._set_cursor_effect("vline", True)
+    app.processEvents()
+    check("关闭后单项仍可再打开", _a139._cursor_acts["vline"].isChecked(), "")
+
+    # --- ③ 工作区折叠状态不被其它操作重置
+    _w139._rebuild_tree()
+    app.processEvents()
+    _w139.tree.topLevelItem(0).setExpanded(False)
+    app.processEvents()
+    _w139._rebuild_tree()
+    app.processEvents()
+    check("单独折叠的分组在树重建后仍是收起的",
+          not _w139.tree.topLevelItem(0).isExpanded(), "")
+    _w139._toggle_fold_all()          # 折叠全部
+    _w139._toggle_fold_all()          # 展开全部
+    _w139._rebuild_tree()
+    app.processEvents()
+    check("一键展开后重建仍展开", _w139.tree.topLevelItem(0).isExpanded(), "")
+
+    # --- ② 撤销/重做进菜单 + 可用态跟随栈
+    _vm139 = next(m.menu() for m in _w139.menuBar().actions() if m.text() == "视图")
+    _vt139 = [x.text() for x in _vm139.actions() if x.text()]
+    check("视图菜单前两项是撤销/重做",
+          _vt139[:2] == ["撤销", "重做"], str(_vt139))
+    check("撤销/重做可用态跟着栈走",
+          _w139.act_undo.isEnabled() == bool(_w139._undo_stack)
+          and _w139.act_redo.isEnabled() == bool(_w139._redo_stack), "")
+    _w139._record_undo()
+    check("记录一步后撤销项可用", _w139.act_undo.isEnabled(), "")
+
+    # --- ⑨ 出图时框线/轴线按倍数加粗，出图后复位
+    _c139 = _sp139.canvas
+    _lw_before139 = _c139._plot.getAxis("left").pen().widthF()
+    cve._boost_frame_lines(_sp139, True)
+    _lw_during139 = _c139._plot.getAxis("left").pen().widthF()
+    _fr_during139 = _c139._box._pen.widthF()
+    cve._boost_frame_lines(_sp139, False)
+    _lw_after139 = _c139._plot.getAxis("left").pen().widthF()
+    check("出图时轴线加粗到倍数",
+          abs(_lw_during139 - _lw_before139 * cve.EXPORT_LINE_BOOST) < 1e-6,
+          f"{_lw_before139} -> {_lw_during139}")
+    check("出图时方框同步加粗",
+          abs(_fr_during139 - _lw_before139 * cve.EXPORT_LINE_BOOST) < 1e-6,
+          f"{_fr_during139}")
+    check("出图后线宽复位", abs(_lw_after139 - _lw_before139) < 1e-6,
+          f"{_lw_after139}")
+
+    # --- ⑥ 三维子图复制到新绘图区（不能落回空白的二维页）
+    _sp139._show_3d("SysTime", "Roll", "Alt")
+    app.processEvents()
+    _new139 = _w139.copy_subplot_to_new_area(_sp139)
+    _w139.tabs.setCurrentWidget(_new139)
+    app.processEvents()
+    _nsp139 = _new139.subplots[0]
+    check("复制出的子图仍停在三维页",
+          _nsp139._in_3d and _nsp139._stack.currentWidget() is _nsp139.view3d, "")
+    check("三维曲线配置一起复制过去",
+          len(_nsp139._3d_curves) == len(_sp139._3d_curves) > 0,
+          f"{len(_nsp139._3d_curves)}")
+finally:
+    _w139.close()
+    _w139.deleteLater()
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

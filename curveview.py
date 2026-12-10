@@ -597,6 +597,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 否则新建的区/子图会退回出厂样式（第14条）
         self._global_style = PlotStyle()
         self._ws_folded = False         # 工作区树是否被"全部折叠"了
+        # 逐个分组记"被用户收起了"。树每次重建都会清空重来，以前只看上面
+        # 那一个全局开关，于是点一下别的子图、勾一条曲线，手动收好的分组
+        # 又全展开了（用户报的"折叠状态被其他操作重置"）。这里存"收起的
+        # uid"而不是"展开的"：新载入的分组默认就是展开的。
+        self._ws_shut: set[str] = set()
         self._project_path: str | None = None   # 最近一次存/载的工程文件
         self._dirty = False                    # 有未保存改动
         self._loading = False                  # 正在载入工程（不标脏）
@@ -866,10 +871,14 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         if len(self._undo_stack) > self._undo_limit:
             self._undo_stack.pop(0)
         self._redo_stack.clear()
+        # 菜单项的置灰状态跟着栈走：只在弹出菜单时同步的话，用户在菜单
+        # 打开着的情况下按 Ctrl+Z，条目状态会停在旧值。
+        self._sync_undo_actions()
 
     def _restore_ui(self, snap: dict) -> bool:
         self._undo_loading = True
         self._loading = True
+        prev_groups = list(self._groups)
         try:
             recs = list(snap.get("groups") or [])
             if recs:
@@ -908,12 +917,15 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 self.add_area()
             while len(self.areas()) > narea:
                 self._close_area(len(self.areas()) - 1)
-            for a in self.areas():
-                a.set_groups(self._groups)
-            for idx, ad in enumerate(snap.get("areas") or []):
-                # 共享项（筛选/标记/书签）只认第一份，避免逐区覆盖
-                self._apply_area_dict(self.areas()[idx], idx, ad,
-                                      write_shared=(idx == 0))
+            # 数据源没变就别重挂：set_groups 每区都要重算一遍筛选掩码、
+            # 再把每格重切一次曲线（27 格时约 90ms）。撤销的绝大多数动作
+            # （改样式/改筛选/换布局）都不动数据源，这一遍纯属白干。
+            if [id(g) for g in prev_groups] != [id(g) for g in self._groups]:
+                for a in self.areas():
+                    a.set_groups(self._groups)
+            # 逐条曲线的颜色/线型/显示名先落下来，再重放各区的子图状态：
+            # 反过来的话，refresh() 里已经按旧颜色切好曲线了，后面又没人重画
+            # （以前靠最后统一 refresh 兜底，那一遍正是卡顿的来源）。
             for rec in snap.get("series") or []:
                 ap = os.path.abspath(str(rec.get("group", "")))
                 for g in self._groups:
@@ -922,17 +934,28 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     for s in g.series:
                         if s.name == rec.get("name"):
                             cvmodel.apply_series_record(s, rec)
+            for idx, ad in enumerate(snap.get("areas") or []):
+                # 共享项（筛选/标记/书签）只认第一份，避免逐区覆盖
+                self._apply_area_dict(self.areas()[idx], idx, ad,
+                                      write_shared=(idx == 0))
             cur = int(snap.get("current", 0))
             self.tabs.setCurrentIndex(max(0, min(cur, self.tabs.count() - 1)))
-            for a in self.areas():
-                for sp in a.subplots:
-                    sp.refresh()
+            # 不再统一 refresh 一遍：_apply_area_dict 里每格已经按快照刷过了，
+            # 再刷一遍等于把整个工程重切两次曲线（撤销卡顿的主因）。
             self._rebuild_tree()
             self._mark_dirty()
             return True
         finally:
             self._loading = False
             self._undo_loading = False
+
+    def _sync_undo_actions(self) -> None:
+        """菜单弹出时刷新撤销/重做的可用态：栈空就置灰，别点了没反应。"""
+        for name, stack in (("act_undo", self._undo_stack),
+                            ("act_redo", self._redo_stack)):
+            act = getattr(self, name, None)
+            if act is not None:
+                act.setEnabled(bool(stack))
 
     def undo(self) -> None:
         if not self._undo_stack:
@@ -942,6 +965,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         cur = self._ui_snapshot()
         if self._restore_ui(snap):
             self._redo_stack.append(cur)
+            self._sync_undo_actions()
             self._flash(i18n.tr("main.status.undone"), 2000)
 
     def redo(self) -> None:
@@ -952,6 +976,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         cur = self._ui_snapshot()
         if self._restore_ui(snap):
             self._undo_stack.append(cur)
+            self._sync_undo_actions()
             self._flash(i18n.tr("main.status.redone"), 2000)
 
     def _mark_dirty(self) -> None:
@@ -1405,16 +1430,25 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.addAction(act_batch)
 
         m_view = _menu("menu.view")
-        # 撤销/重做不进菜单，只靠快捷键：QAction 仍挂在窗口上，Ctrl+Z /
-        # Ctrl+Shift+Z 才能生效；菜单里不放，视图菜单就只剩两项显隐开关。
+        # 撤销/重做：既挂在窗口上当快捷键，也进菜单——纯快捷键在菜单里
+        # 看不到，用户不知道这版有没有（原注释"不进菜单"已按反馈改掉）。
+        # 可撤销/可重做的状态在菜单弹出时现取，别让菜单项一直亮着。
         act_undo = _act("menu.view.undo")
         act_undo.setShortcut(QKeySequence("Ctrl+Z"))
         act_undo.triggered.connect(self.undo)
+        m_view.addAction(act_undo)
         self.addAction(act_undo)
+        self.act_undo = act_undo
         act_redo = _act("menu.view.redo")
         act_redo.setShortcut(QKeySequence("Ctrl+Shift+Z"))
         act_redo.triggered.connect(self.redo)
+        m_view.addAction(act_redo)
         self.addAction(act_redo)
+        self.act_redo = act_redo
+        m_view.aboutToShow.connect(self._sync_undo_actions)
+        act_undo.setEnabled(bool(getattr(self, "_undo_stack", None)))
+        act_redo.setEnabled(bool(getattr(self, "_redo_stack", None)))
+        m_view.addSeparator()
         self.act_side = _act("menu.view.side", "tip.view.side")
         self.act_side.setCheckable(True)
         self.act_side.setChecked(True)
@@ -1952,6 +1986,19 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 [replace(r) for r in sp._3d_rows], switch=False)
         elif sp._in_3d and sp._3d_cols:
             new_sp._show_3d(*sp._3d_cols)
+        if sp._in_3d and getattr(new_sp, "view3d", None) is not None:
+            # _apply_3d_config(switch=False) 只备数据、不切页：源子图停在三维
+            # 页时，复制出来的那格必须一起切过去，否则得到一张空的二维图
+            # ——用户报的"复制子图到新绘图区好像失效了"就是这个。
+            if new_sp._3d_curves:
+                # 视角/缩放也照搬：复制过来一眼是同一个角度，不用再转一遍
+                for attr in ("_yaw", "_pitch", "_zoom", "_panx", "_pany"):
+                    if hasattr(sp.view3d, attr):
+                        setattr(new_sp.view3d, attr, getattr(sp.view3d, attr))
+                new_sp.view3d._redraw()
+            new_sp._stack.setCurrentWidget(new_sp.view3d)
+            new_sp._in_3d = True
+            new_sp._sync_3d_marks()
         if src is not None and src.ab_on:
             area.set_ab_mode(src.ab_mode)
             area.set_ab(src.ab_a, src.ab_b)

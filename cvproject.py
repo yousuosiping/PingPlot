@@ -370,21 +370,12 @@ class ProjectStoreMixin:
         st = ad.get("style")
         if st:
             a.apply_style(PlotStyle(**self._style_kw(st)))
-        # 筛选延后到子图状态恢复之后再算：x_sel 可能来自工程
-        for sp, sd in zip(a.subplots, ad.get("subplots") or []):
-            self._apply_subplot_state(sp, sd)
-        for sd in (ad.get("parked") or []):
-            sp = a._new_subplot()
-            self._apply_subplot_state(sp, sd)
-            sp.hide()
-            a._parked.append(sp)
-        if a.subplots:
-            try:
-                ai = int(ad.get("active", 0))
-            except (TypeError, ValueError):
-                ai = 0
-            a.set_active(a.subplots[max(0, min(ai, len(a.subplots) - 1))])
         # v56：整区跨源筛选。旧工程 filter_by_src 取第一份非空规则 + 对应源。
+        #
+        # 顺序有讲究：筛选规则与行掩码**先**算好并下发，然后才重放每格的
+        # 子图状态。子图状态里那次 refresh() 就顺手按新掩码切好曲线了；
+        # 反过来（先重放状态、再 push 掩码）等于每格切两遍曲线——撤销 27 格
+        # 的工程时，这一处就是两百多毫秒里的主要一截。
         recs = ad.get("filter") or []
         src_path = str(ad.get("filter_source") or "")
         by_src = ad.get("filter_by_src") or {}
@@ -402,10 +393,31 @@ class ProjectStoreMixin:
         if write_rules:
             a.filter_rules = _dedupe_rules(rules)
         a._filter_source_path = src_path
+        # 筛选"依据的横轴"要用快照里的值：子图状态重放前读 subplots[0].x_sel
+        # 拿到的是旧选择。
+        sd0 = (ad.get("subplots") or [{}])
         a._filter_x_sel = str(ad.get("filter_x") or
-                              (a.subplots[0].x_sel if a.subplots else X_AUTO))
+                              (sd0[0].get("x") if sd0 else X_AUTO) or X_AUTO)
         a._filter_ver += 1
-        a._push_filter(a._compute_filter_masks())
+        masks = a._compute_filter_masks()
+        for sp in a.subplots:
+            sp.set_filter(masks, a._filter_ver)
+        for sp, sd in zip(a.subplots, ad.get("subplots") or []):
+            self._apply_subplot_state(sp, sd)
+        for sd in (ad.get("parked") or []):
+            sp = a._new_subplot()
+            self._apply_subplot_state(sp, sd)
+            sp.hide()
+            a._parked.append(sp)
+        if a.subplots:
+            try:
+                ai = int(ad.get("active", 0))
+            except (TypeError, ValueError):
+                ai = 0
+            a.set_active(a.subplots[max(0, min(ai, len(a.subplots) - 1))])
+        # 补上这一步之后才建出来的格子（set_layout 扩容出来的）也要拿到掩码；
+        # refresh=False：上面每格都已经按新掩码刷过了。
+        a._push_filter(masks, refresh=False)
         a._sync_filter_btn()
 
         if write_marks:
