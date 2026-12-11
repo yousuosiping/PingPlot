@@ -3352,3 +3352,14 @@ z 序再高，超出视口也一律裁掉。现在越过边界就把真图例藏
 断言。1724 PASS、退出码 0；生产模块 ruff 全绿（`cvgrpbar.py` 走 `cv*.py` 通配）。
 
 **版本**：三处 1.4.26。
+
+**产物**（2026-12-11 23:37 打包，`python tools/preflight.py all` 全绿）：
+- `dist/PingPlot/`（313 文件 / 155 MB），`PingPlot.exe` 6.71 MB，版本资源 1.4.26
+- `PingPlot_portable_v1.4.26.zip`（313 条 / 61.7 MB，顶层 `PingPlot/`）
+- `dist_installer/PingPlot_setup_1.4.26.exe`（43 MB，FileVersion 1.4.26.0）
+
+产物冒烟 18 项通过（绿色版与便携版都真跑 `--list-columns`、无头出图 1200×700、
+`--size 0x0` 退 2、zip 条目对齐）。这次 PyInstaller 只用 1 分 42 秒、ISCC 1 分
+09 秒——上一轮那次 14 小时的耗时是机器休眠挂住了进程，不是构建本身慢。旧产物
+按惯例先 `mv` 成 `dist/_PingPlot_v1425_backup`（`_v1424_backup` 仍在，两个各
+155 MB，确认新版没问题后可删）。
