@@ -251,8 +251,16 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.16**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.16.zip`、
-> `dist_installer/PingPlot_setup_1.4.16.exe`）。
+> 当前版本是 **1.4.25**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.25.zip`、
+> `dist_installer/PingPlot_setup_1.4.25.exe`）。
+> v1.4.25 按一批 13 条反馈落地：新增子图/曲线沿用兄弟子图的横轴窗口；撤销重做
+> 提速（27 格 6 万行 undo 0.46s→0.12~0.21s）并进「视图」菜单；工作区折叠态不再
+> 被勾曲线/点子图重置；按列绘制的跳变空白段按屏幕空隙补缝；3D 子图与非默认 x 轴
+> 子图按其他子图缩放后的**时间范围**筛数据；「复制子图到新绘图区」对 3D 子图生效；
+> 右键可一键清除本格/全区数据提示；筛选范围改小后越界提示隐藏而非贴边；出图线宽
+> ×1.6 让 Word 里不再发细发淡；图例可拖到子图外仍在最上层、且全透明无边框；游标
+> 菜单支持连续勾选并加「全部关闭」；3D 图例线段加长。
+> v1.4.24 加数据提示（Shift+左键在曲线上打点）：角贴点、可拖动、无列名。
 > v1.4.16 汇总自 1.4.15 打包后的一批改动：SVG 导出保真（汉字轮廓/字距、虚线实体化、
 > 散点与标记矢量）、标记/筛选/书签跨绘图区共享、整区与子图复制保留坐标范围、
 > 数据组与列名重命名（不改原文件）、设置关闭保存下次沿用、边界读数布局、
@@ -273,7 +281,7 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 发版只改一处：
 
 ```python
-APP_VERSION = "1.4.16"     # cvapp.py 顶部
+APP_VERSION = "1.4.25"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -285,8 +293,8 @@ APP_VERSION = "1.4.16"     # cvapp.py 顶部
 | 产物 | 体积 | 用途 |
 |---|---|---|
 | `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.16.zip` | 61.5 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.16.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `PingPlot_portable_v1.4.25.zip` | 61.6 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.25.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
 zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
 

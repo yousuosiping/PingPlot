@@ -3301,3 +3301,20 @@ ViewBox，而 ViewBox 开了 `ItemClipsChildrenToShape`——拖出去就被整�
 单测重写为 `_gap_columns` 口径。1706 PASS、退出码 0；生产模块 ruff 全绿。
 
 **版本**：三处 1.4.25。
+
+**产物**（2026-12-11 打包，`python tools/preflight.py all` 全绿）：
+- `dist/PingPlot/`（313 文件 / 155 MB），`PingPlot.exe` 6.69 MB，版本资源 1.4.25
+- `PingPlot_portable_v1.4.25.zip`（313 条 / 61.6 MB，顶层 `PingPlot/`）
+- `dist_installer/PingPlot_setup_1.4.25.exe`（43 MB，LZMA2，FileVersion 1.4.25.0）
+
+产物冒烟 18 项通过：绿色版与便携版都真跑了 `--list-columns`（中文正常）、
+无头 `--export-png --stats-out --json`（1200×700 精确、统计 3 行）、
+`--size 0x0` 退 2 并给中文原因；zip 条目数与目录文件数一致。安装包只核对
+版本资源，实际装卸仍需人工确认（会改注册表与程序目录）。
+
+踩坑两条：① PyInstaller 的 COLLECT 会先 `rmtree(dist\PingPlot)`，313 个
+文件触发批量删除确认而中断构建——改成先把旧目录 `mv` 成
+`dist/_PingPlot_v1424_backup` 再打，构建即过；② Git Bash 会把
+`/DMyAppVersion=1.4.25` 当成路径转换成 `D:\...`，ISCC 于是看到两个脚本名并报
+"You may not specify more than one script filename"，改用 PowerShell 工具调用
+（或设 `MSYS2_ARG_CONV_EXCL=*`）。README 里的版本号与产物体积同步到 1.4.25。
