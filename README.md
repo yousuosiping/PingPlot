@@ -251,8 +251,12 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.25**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.25.zip`、
-> `dist_installer/PingPlot_setup_1.4.25.exe`）。
+> 当前版本是 **1.4.26**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.26.zip`、
+> `dist_installer/PingPlot_setup_1.4.26.exe`）。
+> v1.4.26 修 4 条反馈：按列绘制补缝同时看"横向缝"和"同一 x 上的纵向跳"，
+> 陡坡/跳变处不再断成一串短划；工作区顶部新增常驻组名条（列出所有数据组，
+> 滚到哪点亮哪组，点一下跳过去）；图例拖出子图后改由绘图区浮层绘制，压在
+> 其他子图之上，双击收回；3D 图例样例线再加长一倍到约 72 像素。
 > v1.4.25 按一批 13 条反馈落地：新增子图/曲线沿用兄弟子图的横轴窗口；撤销重做
 > 提速（27 格 6 万行 undo 0.46s→0.12~0.21s）并进「视图」菜单；工作区折叠态不再
 > 被勾曲线/点子图重置；按列绘制的跳变空白段按屏幕空隙补缝；3D 子图与非默认 x 轴
@@ -281,7 +285,7 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 发版只改一处：
 
 ```python
-APP_VERSION = "1.4.25"     # cvapp.py 顶部
+APP_VERSION = "1.4.26"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -293,8 +297,8 @@ APP_VERSION = "1.4.25"     # cvapp.py 顶部
 | 产物 | 体积 | 用途 |
 |---|---|---|
 | `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.25.zip` | 61.6 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.25.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `PingPlot_portable_v1.4.26.zip` | 61.6 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.26.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
 zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
 

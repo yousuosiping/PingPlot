@@ -22,8 +22,8 @@ import pyqtgraph as pg
 from pyqtgraph.graphicsItems.LegendItem import ItemSample as _LegendSample
 from pyqtgraph.graphicsItems.ScatterPlotItem import drawSymbol as _draw_symbol
 from pyqtgraph.icons import invisibleEye as _invisible_eye
-from PySide6.QtCore import (QEvent, QLineF, QPoint, QPointF, QRectF, QTimer, Qt,
-                            Signal)
+from PySide6.QtCore import (QEvent, QLineF, QPoint, QPointF, QRect, QRectF,
+                            QTimer, Qt, Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath,
                            QPainterPathStroker, QPen)
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsView,
@@ -276,21 +276,24 @@ def _gap_columns(sxl: np.ndarray, sxr: np.ndarray,
                  min_px: float = 0.5) -> np.ndarray:
     """补缝要连的列对：返回下标 k，表示连"第 k 列末"→"第 k+1 列首"。
 
-    判据只看**屏幕上的空隙**：第 k+1 列的左沿离开第 k 列右沿超过半像素，
-    说明中间夹着若干"没有采样点"的像素列。折线在那些列上是线性插值，
-    不补就断成一截截短横（跳变曲线尤其明显：两个平台列各自是满幅竖条，
-    中间隔着一片空白）。
+    判据两条，满足任一就补：
 
-    这里对**所有有数据的列**一视同仁，包括满幅列。以前只连"纯趋势列"，
-    满幅列（0↔360 的跳变列、方波的竖边）被排除在外，于是跳变两侧平台之间
-    留下空白段——用户报的"跳变曲线会出现空白段"。按数据列顺序连不会再把
-    零星列连成横跨半屏的长斜线，因为相邻数据列之间本来就是折线的一笔。
+      · **横向有缝**：第 k+1 列的左沿离开第 k 列右沿超过半像素，说明中间夹着
+        若干"没有采样点"的像素列，折线在那些列上是线性插值；
+      · **纵向有跳**：第 k+1 列的首点离开第 k 列的末点超过半像素。列宽只有
+        一像素、曲线又陡时，两列在**同一个 x 上**错开十几像素，屏幕上是断口。
+        原来只看横向缝隙，这种"同列接缝"一律判成"不用补"，于是陡坡和跳变处
+        断成一串短划——2026-12-11 用户截图报的"跳变曲线还是会中断"正是它。
+
+    这里对**所有有数据的列**一视同仁，包括满幅列（以前只连"纯趋势列"，跳变
+    两侧平台之间就留空白）。按数据列顺序连不会再把零星列连成横跨半屏的长
+    斜线：相邻数据列之间本来就是折线的一笔。
     """
     if sxl.size < 2:
         return np.empty(0, dtype=np.int64)
     gap = sxl[1:] - sxr[:-1]
     vgap = np.abs(first[1:] - last[:-1])
-    return np.flatnonzero((gap > min_px) & (vgap > min_px))
+    return np.flatnonzero((gap > min_px) | (vgap > min_px))
 
 
 def _draw_window_polyline(p, xs, ys, tr, m11, m22, dx, dy,
@@ -510,7 +513,17 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         # 趋势段只给"列内没有余量"的列。有余量的列画的是整条 [min, max]
         # 竖线，首末之间那一截本来就被它盖住，再画一遍纯属重复——噪声曲线
         # 1200 列因此多出 1200 段（drawLines 1200 段 2.7ms、2400 段 4.4ms）。
-        segs = [QLineF(float(na[k]), float(nf[k]), float(nb[k]), float(nl[k]))
+        #
+        # 单点列（列内只有一个采样点）首末同点，趋势段长度 0，drawLines 遇到
+        # 零长线段直接跳过——那一列就整根空着。一屏 800 列、2000 个点时约三分
+        # 之一的列只有一个点，叠起来正是"曲线断成一串短划"（2026-12-11 用户
+        # 截图报的"跳变曲线还是会中断"，平滑正弦也一样）。这类列补一根**横跨
+        # 整列**的短线：列宽就 1 设备像素，接上左右两列，墨量与相邻列一样。
+        # 高差不到半像素的多点列本来画出来也是水平短线，一并用同一个表达式。
+        flat = trend_px <= 0.5
+        nl_at = np.where(flat, nf, nl)
+        segs = [QLineF(float(na[k]), float(nf[k]),
+                       float(nb[k]), float(nl_at[k]))
                 for k in pidx]
         # 先把要用的列取成一维数组再进推导。写成 ntop[eidx][k] 会让花式
         # 索引在**每次迭代**里重做一遍——1900 列就是 1900×1900 次元素搬运，
@@ -1127,6 +1140,8 @@ class PlotCanvas(pg.PlotWidget):
     event_dragged = Signal(object, int, float)          # 本画布, 时间点索引, 新 x
     event_selected = Signal(object, int)                # 本画布, 时间点索引（方向键微调用）
     fonts_refit = Signal()                              # 字号按新尺寸重排完（轴宽需重算）
+    legend_out = Signal(object)      # 图例被拖出子图：交给绘图区做成浮层（压在别格之上）
+    legend_changed = Signal(object)  # 浮起状态下图例内容/样式变了，浮层要跟着重画
 
     def __init__(self, parent: QWidget | None = None) -> None:
         # 用自定义 ViewBox：左键框选缩放、右键拖动平移（见 RubberViewBox）
@@ -1322,6 +1337,9 @@ class PlotCanvas(pg.PlotWidget):
         # 而且 z=18 也压得住坐标轴和曲线。
         self._legend.setParentItem(self._plot)
         self._legend_moved = False     # 用户拖过就按他摆的位置放，不再自动归位
+        # 拖到子图外面之后，真图例交出去、改由绘图区的浮层画（QGraphicsView
+        # 只画自己那一格，拖出边界就整块不见了——用户报的"拖到子图外还是消失"）
+        self._legend_floating = False
         self._sync_legend_pos()
         self._plot.vb.sigResized.connect(self._sync_legend_pos)
         self._plot.geometryChanged.connect(self._sync_legend_pos)
@@ -1482,6 +1500,7 @@ class PlotCanvas(pg.PlotWidget):
                         # 一改大小图例又跳回左上角。
                         self._legend.autoAnchor(self._legend.pos() + d)
                         self._legend_moved = True
+                        self._check_legend_out()
                     self._legend_last = now
                     return True
                 if ev.buttons() & (Qt.LeftButton | Qt.RightButton):
@@ -2362,7 +2381,10 @@ class PlotCanvas(pg.PlotWidget):
             name, tag = self._meta.get(k, (k, ""))
             pairs.append((k, item, f"{tag}/{name}" if (tag_on and tag) else name))
         sig = (style_sig, tuple((k, text) for k, _it, text in pairs))
-        if sig == self._legend_sig and self._legend.isVisible() == bool(items):
+        # 浮起时真图例是藏着的（画在绘图区浮层上），"该不该显示"要按浮起状态
+        # 算，否则每次刷新都判成"状态不一致"，白白重建一遍。
+        want = bool(items) and not getattr(self, "_legend_floating", False)
+        if sig == self._legend_sig and self._legend.isVisible() == want:
             return
         self._legend_sig = sig
         self._legend.clear()
@@ -2387,13 +2409,67 @@ class PlotCanvas(pg.PlotWidget):
             label.setAttr("bold", bool(st.font_bold))
             label.setAttr("italic", bool(st.font_italic))
             label.setText(label.text)
-        self._legend.setVisible(True)
+        self._legend.setVisible(want)
         # 文字变长变短都要立刻重排：只靠 update() 时，图例盒子的尺寸有时
         # 要等下一次视野变化才跟着改，看着就像"设置没生效"。
         layout = getattr(self._legend, "layout", None)
         if layout is not None:
             layout.activate()
         self._legend.update()
+        if getattr(self, "_legend_floating", False):
+            # 浮层上的那份是另画的，内容、字号、颜色都得跟着重来一遍
+            self.legend_changed.emit(self)
+
+    # -- 图例浮层（拖出子图后由绘图区接管）---------------------------------
+    def legend_rows(self) -> list[tuple[QPen, object, str]]:
+        """浮层要画的内容：[(笔, 标记信息, 文字)]——与真图例同源同序。"""
+        rows = []
+        tag_on = bool(self._style.legend_tag)
+        for k, item in self._visible_items():
+            name, tag = self._meta.get(k, (k, ""))
+            text = f"{tag}/{name}" if (tag_on and tag) else name
+            pen = QPen(pg.mkPen(item.opts.get("pen")))
+            rows.append((pen, getattr(item, "_legend_mark", None), text))
+        return rows
+
+    def legend_box(self) -> QRect:
+        """图例在画布视口里的矩形（不可见时给空矩形）。"""
+        leg = getattr(self, "_legend", None)
+        if leg is None or not leg.isVisible():
+            return QRect()
+        r = leg.sceneBoundingRect()
+        tl = self.mapFromScene(r.topLeft())
+        br = self.mapFromScene(r.bottomRight())
+        return QRect(tl, br).normalized()
+
+    def _check_legend_out(self) -> None:
+        """图例被拖到子图之外：交出去做浮层（本格只画自己，拖出就整块消失）。"""
+        if getattr(self, "_legend_floating", False):
+            return
+        box = self.legend_box()
+        if box.isNull():
+            return
+        vp = self.viewport().rect()
+        # 留 1px 容差：贴边拖的时候不该反复"浮起—收回"
+        if (box.left() >= vp.left() - 1 and box.top() >= vp.top() - 1
+                and box.right() <= vp.right() + 1
+                and box.bottom() <= vp.bottom() + 1):
+            return
+        self.legend_out.emit(self)
+
+    def set_legend_floating(self, on: bool) -> None:
+        """浮起/收回：浮起时藏掉真图例；收回时按默认锚点重新摆回左上角。"""
+        on = bool(on)
+        if on == getattr(self, "_legend_floating", False):
+            return
+        self._legend_floating = on
+        if on:
+            self._legend.setVisible(False)
+            return
+        self._legend_moved = False
+        self._legend_sig = ()
+        self._sync_legend_pos()
+        self._refresh_legend()
 
     def set_title(self, text: str) -> None:
         """子图标题。默认空——不显示"子图 3"这种占位字样，只在人工命名后出现。"""

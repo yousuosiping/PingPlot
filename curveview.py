@@ -184,6 +184,7 @@ from cvexport import (  # noqa: F401
 # 第九刀：工作区树（组增删/配色/树条目/右键菜单）下沉 cvtree，同样是 export
 # mixin 的兄弟——self 语义不变，win.remove_group() 等调用点不用改。
 from cvtree import TreeControllerMixin
+from cvgrpbar import GroupNameBar
 # 第十刀：工程存取（.cvproj 序列化/反序列化 + 派生列重建）下沉 cvproject。
 from cvproject import ProjectStoreMixin, project_files
 
@@ -1314,6 +1315,12 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.filter.textChanged.connect(self._apply_filter)
         wlay.addWidget(self.filter)
 
+        # 常驻组名条：树是缩进 0 的扁平列表，一滚起来就分不清行属于哪份数据。
+        # 这条不进树的滚动区，始终列出所有组，并点亮"最上面那一行所属的组"。
+        self.grp_bar = GroupNameBar()
+        self.grp_bar.picked.connect(self._jump_to_group)
+        wlay.addWidget(self.grp_bar)
+
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(0)
@@ -1326,6 +1333,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.tree.itemDoubleClicked.connect(self._on_tree_double_clicked)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._on_tree_menu)
+        # 滚动条一动就重算"最上面那一行属于哪一组"（组名条点亮的依据）
+        self.tree.verticalScrollBar().valueChanged.connect(self._sync_group_bar_active)
         i18n.set_text(self.tree, "tree.tree.tip", slot="tooltip")
         wlay.addWidget(self.tree, 1)
 
@@ -1574,6 +1583,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def set_theme(self, name: str) -> None:
         """切换界面主题：立即生效、写进偏好文件，下次启动沿用。"""
         key = apply_theme(name, QApplication.instance(), self)
+        bar = getattr(self, "grp_bar", None)
+        if bar is not None:
+            bar.refresh_theme()      # 内联样式不跟窗口样式表，得自己重刷
         save_settings(theme=key)
         act = self._theme_acts.get(key)
         if act is not None:

@@ -33,8 +33,8 @@ import cv3dmath
 import cvlog
 import cvstats
 import cvtheme
-from cvcanvas import (PlotCanvas, _OneStepSpinBox, _ui_font, cursor_cfg,
-                      cursor_effects_on, set_cursor_config)
+from cvcanvas import (PlotCanvas, _OneStepSpinBox, _draw_symbol, _ui_font,
+                      cursor_cfg, cursor_effects_on, set_cursor_config)
 from cvdialogs import (AddEventDialog, BookmarkDialog, CurveConfigDialog,
                        EventDialog, FilterDialog, FilterRule,
                        SpectrumDialog, SpectrumOptions, TitleDialog,
@@ -785,11 +785,14 @@ class Curve3DView(pg.PlotWidget):
         # 样例线长度按**像素**定：三维页固定显示 ±2.1，view 单位到像素的换算
         # 随子图宽度变——写死 0.16 在窄格子里只剩十几像素，颜色和线型都分不清。
         # 右端（文字起点）保持不动，只把线往左伸长。
+        # 1.4.26：34px 仍嫌短（用户第二次反馈），加倍到 ~72px：这个长度才看得
+        # 出实线/虚线、粗细与标记形状；右端钉在文字起点，加长只往左伸，窄格子
+        # 由 0.40 的下限兜住，不会缩成一个小点。
         try:
             px_x = abs(float(self._plot.vb.viewPixelSize()[0])) or 0.01
         except (TypeError, ValueError, ZeroDivisionError):
             px_x = 4.2 / max(120, int(self.viewport().width()))
-        seg = min(0.34, max(0.20, 34.0 * px_x))
+        seg = min(0.72, max(0.40, 72.0 * px_x))
         x1 = 1.46 + ox
         x0 = x1 - seg
         y0, step = 1.82 + oy, 0.23
@@ -1296,6 +1299,124 @@ class _DragGrip(QToolButton):
     def mouseReleaseEvent(self, ev) -> None:    # noqa: N802
         self._press = None
         super().mouseReleaseEvent(ev)
+
+
+class _FloatLegend(QWidget):
+    """把图例拖出子图之后的那块"浮层"：直接画在绘图区上，压过所有子图。
+
+    子图就是一块 QGraphicsView，只画自己那一格——图例拖出边界后，场景里画得
+    再靠前也会被视口裁掉（用户报的"拖到子图外还是会消失，应该显示在子图图层
+    上方"）。所以越过边界就把真图例藏起来，由这一层在**绘图区**坐标系里重画：
+    没有边框、没有底色，位置由用户拖着走，双击收回子图。
+    """
+
+    def __init__(self, area: "PlotArea") -> None:
+        super().__init__(area.body)
+        self.setObjectName("floatLegend")
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAutoFillBackground(False)
+        self.setStyleSheet("background:transparent;")
+        self.setCursor(Qt.OpenHandCursor)
+        self.setToolTip(i18n.tr("legend.float_tip"))
+        self._area = area
+        self._rows: list[tuple[QPen, object, str]] = []
+        self._font_pt = 9
+        self._font_family = ""
+        self._bold = False
+        self._italic = False
+        self._drag: QPoint | None = None
+        self.hide()
+
+    # -- 内容 ---------------------------------------------------------
+    def set_rows(self, rows, font_pt: float, family: str,
+                 bold: bool, italic: bool) -> None:
+        self._rows = list(rows)
+        self._font_pt = float(font_pt)
+        self._font_family = family or ""
+        self._bold = bool(bold)
+        self._italic = bool(italic)
+        self._resize_to_content()
+        self.update()
+
+    def _font(self) -> QFont:
+        f = _ui_font(self._font_family, self._font_pt, self._bold, self._italic)
+        return f
+
+    def _row_h(self) -> int:
+        return max(14, QFontMetrics(self._font()).height() + 2)
+
+    def _resize_to_content(self) -> None:
+        if not self._rows:
+            self.resize(1, 1)
+            return
+        fm = QFontMetrics(self._font())
+        widest = max(fm.horizontalAdvance(r[2]) for r in self._rows)
+        h = len(self._rows) * self._row_h() + 4
+        self.resize(int(widest) + 20 + 12, h)
+
+    def paintEvent(self, ev) -> None:         # noqa: N802 (Qt 命名)
+        if not self._rows:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setFont(self._font())
+        row_h = self._row_h()
+        for i, (pen, mark, text) in enumerate(self._rows):
+            cy = 2 + i * row_h + row_h // 2
+            p.setPen(pen)
+            p.drawLine(2, cy, 18, cy)
+            if mark:
+                try:
+                    symbol, size, mpen, mbrush = mark
+                    p.save()
+                    p.translate(10, cy)
+                    _draw_symbol(p, symbol, size, mpen, mbrush)
+                    p.restore()
+                except (TypeError, ValueError):
+                    pass
+            p.setPen(QPen(QColor(PLOT_FG)))
+            p.drawText(22, cy + QFontMetrics(self._font()).ascent() // 2 - 1, text)
+        p.end()
+
+    # -- 交互 ---------------------------------------------------------
+    def mousePressEvent(self, ev) -> None:     # noqa: N802
+        if ev.button() == Qt.LeftButton:
+            self._drag = ev.globalPosition().toPoint() - self.pos()
+            self.setCursor(Qt.ClosedHandCursor)
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev) -> None:      # noqa: N802
+        if self._drag is not None:
+            self.move(ev.globalPosition().toPoint() - self._drag)
+            self._clamp()
+            ev.accept()
+            return
+        super().mouseMoveEvent(ev)
+
+    def mouseReleaseEvent(self, ev) -> None:   # noqa: N802
+        if self._drag is not None:
+            self._drag = None
+            self.setCursor(Qt.OpenHandCursor)
+            ev.accept()
+            return
+        super().mouseReleaseEvent(ev)
+
+    def mouseDoubleClickEvent(self, ev) -> None:   # noqa: N802
+        """双击收回子图（回到绘图区左上角，之后又跟着子图走）。"""
+        if self._area is not None:
+            self._area.dock_float_legend()
+        ev.accept()
+
+    def _clamp(self) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        x = min(max(0, self.x()), max(0, parent.width() - self.width()))
+        y = min(max(0, self.y()), max(0, parent.height() - self.height()))
+        if (x, y) != (self.x(), self.y()):
+            self.move(x, y)
 
 
 class SubPlot(QFrame):
@@ -2786,6 +2907,9 @@ class PlotArea(QWidget):
         self._parked: list[SubPlot] = []
         self.cells: list[tuple[int, int, int, int]] = []
         self._grid_dims = (1, 1)
+        # 图例浮层：拖出子图后由绘图区自己画一层（见 _FloatLegend）
+        self._float_legend: _FloatLegend | None = None
+        self._float_owner = None
         self.default_style = PlotStyle()
 
         # 数据筛选：**按数据源各存一套规则**（列名跟着各自的文件走）。
@@ -3186,10 +3310,64 @@ class PlotArea(QWidget):
         sp.canvas.ab_dragged.connect(self._on_ab_dragged)
         sp.canvas.event_dragged.connect(self._on_event_dragged)
         sp.canvas.event_selected.connect(self._on_event_selected)
+        sp.canvas.legend_out.connect(self._on_legend_out)
+        sp.canvas.legend_changed.connect(self._on_legend_changed)
         sp.update_groups(self._groups)
         if self.event_marks and hasattr(sp.canvas, "set_events"):
             sp.canvas.set_events(self.event_marks)
         return sp
+
+    # -- 图例浮层 ------------------------------------------------------
+    def _on_legend_out(self, canvas) -> None:
+        """某个子图的图例被拖出了边界：改由绘图区画（压在别的子图之上）。"""
+        sp = next((q for q in self.subplots if q.canvas is canvas), None)
+        if sp is None or sp._in_3d:
+            return
+        leg = canvas.legend_box()
+        if leg.isNull():
+            return
+        if self._float_legend is None:
+            self._float_legend = _FloatLegend(self)
+        top_left = self.body.mapFromGlobal(canvas.mapToGlobal(leg.topLeft()))
+        self._float_owner = canvas
+        canvas.set_legend_floating(True)
+        self._sync_float_legend()
+        self._float_legend.move(top_left)
+        self._float_legend._clamp()
+        self._float_legend.show()
+        self._float_legend.raise_()          # 后加进 body 的子图会盖在它上面
+
+    def _on_legend_changed(self, canvas) -> None:
+        """浮起的那份图例内容变了（勾选/改名/换主题）：浮层跟着重画。"""
+        if canvas is self._float_owner:
+            self._sync_float_legend()
+
+    def _sync_float_legend(self) -> None:
+        """浮层内容与样式跟着来源子图走（勾选、改名、换主题都会到这儿）。"""
+        canvas = self._float_owner
+        if self._float_legend is None or canvas is None:
+            return
+        st = canvas._style
+        self._float_legend.set_rows(canvas.legend_rows(),
+                                    max(7, canvas.eff_font_pt()),
+                                    st.font_family, st.font_bold, st.font_italic)
+
+    def dock_float_legend(self) -> None:
+        """把浮层收回子图：图例回到绘图区左上角，重新跟着那格走。"""
+        canvas = self._float_owner
+        self._float_owner = None
+        if self._float_legend is not None:
+            self._float_legend.hide()
+        if canvas is not None:
+            canvas.set_legend_floating(False)
+
+    def _drop_float_legend_if_orphan(self) -> None:
+        """来源那格被删/被收进 _parked 时，浮层跟着收掉，别留一块孤儿。"""
+        canvas = self._float_owner
+        if canvas is None:
+            return
+        if all(sp.canvas is not canvas for sp in self.subplots):
+            self.dock_float_legend()
 
     def _plan_keep_positions(self, rows: int, cols: int):
         """等分网格改行列时，尽量让原有子图留在原来的行/列上。
@@ -3463,6 +3641,11 @@ class PlotArea(QWidget):
         # 行列数变了但 body 总尺寸可能没变（2×2→3×3），resizeEvent 不会来，
         # 这里显式下发一次全区统一线宽，保证时间点竖线在各格一样粗。
         self._uniform_vline_lw_and_apply()
+        # 重排后新格子会盖在浮层上面（后加的子 widget 天然在上），抬回来；
+        # 来源那格被收起/删掉的话，浮层就没有主人了
+        self._drop_float_legend_if_orphan()
+        if self._float_legend is not None and self._float_legend.isVisible():
+            self._float_legend.raise_()
         # 布局重排不改变"哪些曲线可见/勾选"，工作区树没必要整棵重建。
         # 调栏数时那次重建是肉眼可见卡顿的一大来源，这里临时挡一下。
         _win = self.window()

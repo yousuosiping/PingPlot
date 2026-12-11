@@ -8227,20 +8227,27 @@ check("中段占比：候选列 >256（不连续）时与整段结果一致且�
       f"候选 {_jcand.size} 个 / 返回 {_via_big.size} 个 / "
       f"最大差 {float(np.max(np.abs(_via_big - _via_ref))):.2e}")
 
-# 补缝选列（1.4.25 改判据）：只看**屏幕上的空隙**——第 k+1 列的左沿离开
-# 第 k 列右沿超过半像素、且两端的纵向差也超过半像素，就在两者之间连一笔。
-# 以前只管"纯趋势列"，跳变曲线的满幅列被排除在外，两侧平台之间就空一段。
+# 补缝选列（1.4.26 改判据）：**横向有缝**（第 k+1 列左沿离开第 k 列右沿超过
+# 半像素，中间夹着无采样的像素列）**或 纵向有跳**（第 k+1 列首点离开第 k 列
+# 末点超过半像素）。后者是 1.4.25 漏掉的那一半：列宽只有一像素、曲线又陡时，
+# 两列在同一个 x 上错开十几像素，屏幕上是断口，而横向缝隙是 0——用户 12-11
+# 截图报的"跳变曲线还是会中断"就是它。
 _g_adj = cvc._gap_columns(np.array([10.5, 20.0]), np.array([20.0, 29.5]),
-                          np.array([0.0, 80.0]), np.array([0.0, 80.0]))
-check("补缝：列与列紧挨着（无空隙）不补", _g_adj.size == 0, f"连了 {list(_g_adj)}")
+                          np.array([40.0, 40.2]), np.array([40.2, 40.3]))
+check("补缝：紧挨着且两端几乎同高，不用连",
+      _g_adj.size == 0, f"连了 {list(_g_adj)}")
+_g_step = cvc._gap_columns(np.array([10.5, 20.0]), np.array([20.0, 29.5]),
+                           np.array([300.0, 120.0]), np.array([280.0, 100.0]))
+check("补缝：紧挨着但同一 x 上纵向跳了十几像素（陡坡/跳变）要连",
+      list(_g_step) == [0], f"连了 {list(_g_step)}")
 _g_gap = cvc._gap_columns(np.array([10.5, 24.0]), np.array([20.0, 33.0]),
                           np.array([0.0, 80.0]), np.array([0.0, 80.0]))
 check("补缝：中间夹着无采样的像素列且两端有高差就补",
       list(_g_gap) == [0], f"连了 {list(_g_gap)}")
 _g_flat = cvc._gap_columns(np.array([10.5, 24.0]), np.array([20.0, 33.0]),
                            np.full(2, 40.0), np.full(2, 40.0))
-check("补缝：有横向空隙但纵向几乎不差（看不出断口）不补",
-      _g_flat.size == 0, f"连了 {list(_g_flat)}")
+check("补缝：横向有空隙但两端同高，也要连一笔（折线在这里本来就是平的一段）",
+      list(_g_flat) == [0], f"连了 {list(_g_flat)}")
 # 跳变曲线：两个平台列各自是满幅竖条，中间隔着一片空列——这正是用户报的
 # "跳变曲线会出现空白段"，必须连上（以前"纯趋势列"判据把它们排除了）
 _g_jump = cvc._gap_columns(np.array([10.5, 40.0]), np.array([20.0, 49.0]),
@@ -11921,8 +11928,8 @@ try:
     _lsegs139 = [it for it in _v3139._pool.get("legend", []) if it.isVisible()]
     _lx139 = (float(_lsegs139[0].xData[0]), float(_lsegs139[0].xData[1])) \
         if _lsegs139 else (0.0, 0.0)
-    check("3D 图例线段变长（>0.18 视图单位）", _lx139[1] - _lx139[0] > 0.18,
-          f"{_lx139[1] - _lx139[0]:.3f}")
+    check("3D 图例线段变长（>0.36 视图单位，1.4.26 再加倍）",
+          _lx139[1] - _lx139[0] > 0.36, f"{_lx139[1] - _lx139[0]:.3f}")
     check("3D 图例右端（文字起点）不动", abs(_lx139[1] - 1.46) < 0.02,
           f"x1={_lx139[1]:.3f}")
     _s139._back_to_2d()
@@ -12089,6 +12096,185 @@ try:
 finally:
     _w139.close()
     _w139.deleteLater()
+app.processEvents()
+
+
+# ---------------------------------------------------------------- 140
+print("\n=== 140. 1.4.26：陡坡补缝 / 工作区组名条 / 图例浮层 / 3D 图例再加长 ===")
+
+
+def _col_runs(rgb, x_from: int, x_to: int, y_from: int, y_to: int):
+    """把图上某片矩形里"每一列有墨的行区间"取出来，供断口判定。"""
+    out = {}
+    for x in range(x_from, x_to):
+        rows = [y for y in range(y_from, y_to) if rgb[y][x]]
+        if rows:
+            out[x] = (rows[0], rows[-1])
+    return out
+
+
+def _max_col_break(runs) -> tuple[int, int]:
+    """相邻两列行区间的最大纵向断口（像素）与出现位置。"""
+    xs = sorted(runs)
+    worst, where = 0, -1
+    for a, b in zip(xs[:-1], xs[1:]):
+        if b != a + 1:
+            continue
+        lo_a, hi_a = runs[a]
+        lo_b, hi_b = runs[b]
+        gap = max(0, lo_b - hi_a, lo_a - hi_b)
+        if gap > worst:
+            worst, where = gap, a
+    return worst, where
+
+
+def _ink_map(img) -> list:
+    """QImage → 每行每列的"是不是墨"布尔表（按背景亮度差判，不认具体颜色）。"""
+    img = img.convertToFormat(QImage.Format_RGB32)
+    w, h = img.width(), img.height()
+    buf = img.constBits()
+    arr = np.frombuffer(bytes(buf), dtype=np.uint8).reshape(
+        h, img.bytesPerLine() // 4, 4)[:, :w, :3].astype(int)
+    # 背景是浅色（主题里 PLOT_BG），曲线是深色：按比背景暗 40 以上算墨
+    bg = int(np.median(arr.reshape(-1, 3).mean(axis=1)))
+    dark = arr.mean(axis=2) < bg - 40
+    return dark, buf is not None
+
+
+# --- ① 陡坡/跳变：相邻列之间不能再有纵向断口（1.4.25 只补横向缝，陡坡漏了）
+_stv = cv.PlotCanvas()
+_stv.resize(620, 500)
+_stv.show()
+_xt = np.linspace(0.0, 10.0, 1600)
+_yt = np.where(_xt < 5.0, 0.0, 100.0) + np.sin(_xt * 40.0) * 6.0
+_stv.set_curve("st", _xt, _yt, "#c2185b", "Step", "")
+app.processEvents()
+_dark, _ = _ink_map(_stv.grab().toImage())
+_runs = _col_runs(_dark, 1, 619, 1, 499)
+_worst, _where = _max_col_break(_runs)
+check("陡坡/方波：相邻列之间没有 >3px 的纵向断口",
+      _worst <= 3, f"最大断口 {_worst}px @x={_where}，覆盖 {len(_runs)} 列")
+check("陡坡/方波：视野内每一列都落了墨（不再是虚点线）",
+      len(_runs) >= 600, f"{len(_runs)} 列")
+_stv.close()
+_stv.deleteLater()
+app.processEvents()
+
+# --- ② 工作区组名条：常驻列出所有组，滚动点亮当前组，点击跳转
+_w140 = cv.MainWindow()
+_w140.resize(1200, 760)
+_w140.show()
+app.processEvents()
+try:
+    _grp140 = []
+    for _j in range(12):
+        _paths140 = os.path.abspath(f"_{_j}_140.csv")
+        _x140 = np.arange(0, 40, 0.2)
+        with open(_paths140, "w", encoding="utf-8") as _f:
+            _f.write("t,Roll,Pitch\n")
+            for _xv in _x140:
+                _f.write(f"{_xv:.2f},{np.sin(_xv + _j):.4f},{np.cos(_xv):.4f}\n")
+        _grp140.append(_paths140)
+        _w140.load_paths([_paths140])
+    app.processEvents()
+    _bar140 = _w140.grp_bar
+    check("组名条常驻显示（不进树的滚动区）",
+          _bar140.isVisible() and _bar140.height() >= 20 and all(
+              _w140.tree.parentWidget().isAncestorOf(_bar140) for _ in (0,)),
+          f"h={_bar140.height()}")
+    check("组名条列出全部数据组（一个不少）",
+          len(_bar140._btns) == len(_w140._groups) == 12,
+          f"{len(_bar140._btns)}/{len(_w140._groups)}")
+    check("组名条上写的就是组名",
+          [b.text() for b in _bar140._btns]
+          == [(g.tag_custom or g.tag or "")[:14] for g in _w140._groups],
+          str([b.text() for b in _bar140._btns]))
+    check("组名条初始点亮第一组", _bar140._active == _w140._groups[0].uid,
+          _bar140._active)
+    _sb140 = _w140.tree.verticalScrollBar()
+    _sb140.setValue(_sb140.maximum())
+    app.processEvents()
+    _top140 = _w140._top_visible_group_uid()
+    # 滚到底时顶边那一行不一定是最后一组（末组只有三行，填不满一屏），
+    # 判据是"点亮的就是顶边那一组"，且已经不是第一组
+    check("滚到底后点亮的是当前顶部那一组",
+          _bar140._active == _top140 and _top140 != _w140._groups[0].uid,
+          f"active={_bar140._active} top={_top140}")
+    _iact140 = _bar140._uids.index(_bar140._active)
+    _ioth140 = 0 if _iact140 else 1
+    check("点亮样式与其它组不同（加粗 + 底色的药丸）",
+          "font-weight:600" in _bar140._btns[_iact140].styleSheet()
+          and "background:transparent" in _bar140._btns[_ioth140].styleSheet()
+          and "font-weight:600" not in _bar140._btns[_ioth140].styleSheet(),
+          _bar140._btns[_iact140].styleSheet())
+    _bar140.picked.emit(_w140._groups[0].uid)
+    app.processEvents()
+    check("点组名条跳到该组（滚回顶部并点亮它）",
+          _sb140.value() == 0 and _bar140._active == _w140._groups[0].uid,
+          f"scroll={_sb140.value()} active={_bar140._active}")
+
+    # --- ③ 图例拖出子图：改成绘图区浮层，压在别的子图之上
+    _a140 = _w140.area()
+    _a140.set_layout(1, 2)
+    app.processEvents()
+    _sp140 = _a140.subplots[0]
+    _sp140.visible = {sr.key for g in _w140._groups for sr in g.series}
+    _sp140.refresh()
+    app.processEvents()
+    _c140 = _sp140.canvas
+    check("浮层初始不存在", _a140._float_legend is None, "")
+    _vbr140 = _c140.getPlotItem().vb.sceneBoundingRect()
+    _leg140 = _c140._legend
+    _leg140.autoAnchor(QPointF(_vbr140.right() + 40, _vbr140.top() + 30))
+    _c140._legend_moved = True
+    _c140._check_legend_out()
+    app.processEvents()
+    _fl140 = _a140._float_legend
+    check("拖出边界后浮层接管（真图例让位）",
+          _fl140 is not None and _fl140.isVisible()
+          and _a140._float_owner is _c140 and not _leg140.isVisible(),
+          f"float={_fl140 is not None}")
+    check("浮层内容与图例同源（逐条对得上）",
+          len(_fl140._rows) == len(_c140.legend_rows()) == len(_sp140.visible),
+          f"{len(_fl140._rows)}/{len(_c140.legend_rows())}")
+    check("浮层是透明无边框的一层（不是画在子图里）",
+          _fl140.parentWidget() is _a140.body
+          and _fl140.testAttribute(Qt.WA_NoSystemBackground), "")
+    check("浮层画在子图之上（z 序在 body 里最靠前）",
+          _a140.body.children()[-1] is _fl140
+          or _a140.body.children().index(_fl140)
+          > _a140.body.children().index(_a140.subplots[1]),
+          "")
+    _a140.dock_float_legend()
+    app.processEvents()
+    check("双击/收回后图例回到子图里（浮层隐藏、格内图例再现）",
+          not _fl140.isVisible() and _leg140.isVisible() and _a140._float_owner is None,
+          f"float_vis={_fl140.isVisible()} leg_vis={_leg140.isVisible()}")
+    check("收回后图例仍贴在绘图区左上角",
+          abs(_leg140.pos().x() - (_c140.getPlotItem().vb.pos().x() + 10)) < 1.5,
+          f"{_leg140.pos()}")
+    # 来源子图被收起（布局缩到 1 格）时，浮层不能留在那
+    _sp140b = _a140.subplots[1]            # 1×1 会把这格收起，浮层就没有主人了
+    _sp140b.visible = {sr.key for g in _w140._groups for sr in g.series}
+    _sp140b.refresh()
+    app.processEvents()
+    _c140b = _sp140b.canvas
+    _vb140b = _c140b.getPlotItem().vb.sceneBoundingRect()
+    _c140b._legend.autoAnchor(QPointF(_vb140b.right() + 40, _vb140b.top() + 30))
+    _c140b._legend_moved = True
+    _c140b._check_legend_out()
+    app.processEvents()
+    _a140.set_layout(1, 1)
+    app.processEvents()
+    check("来源那格被收起后浮层跟着收掉",
+          _a140._float_legend is None or not _a140._float_legend.isVisible(),
+          "")
+finally:
+    _w140.close()
+    _w140.deleteLater()
+    for _p in locals().get("_grp140", []):
+        if os.path.exists(_p):
+            os.remove(_p)
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

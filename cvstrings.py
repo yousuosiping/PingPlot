@@ -691,6 +691,8 @@ _RAW: dict[str, tuple[str, str]] = {
     "sub.clear_tips_all": ("清除本区所有数据提示（{n} 个）",
                            "Clear all data tips in this area ({n})"),
     "hint.tips.cleared": ("已清除 {n} 个数据提示", "Cleared {n} data tips"),
+    "legend.float_tip": ("按住拖到任意位置；双击收回本子图",
+                         "Drag anywhere; double-click to put it back"),
     "sub.clear": ("清空本子图", "Clear this subplot"),
     "sub.copy": ("复制子图到剪贴板", "Copy subplot to clipboard"),
     "sub.copy_new": ("复制到新绘图区", "Copy to new plot area"),
