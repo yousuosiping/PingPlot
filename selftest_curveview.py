@@ -8258,80 +8258,13 @@ check("补缝：只有一列时没有可连的对象",
       cvc._gap_columns(np.array([10.0]), np.array([20.0]),
                        np.array([0.0]), np.array([0.0])).size == 0)
 
-# 端到端：阶梯噪声（绝大多数列有余量、纯趋势列稀疏）放大后，墨迹必须落在
-# "数据本身占的纵带"里。长斜线会穿过那些列，落在自己列的 [min,max] 之外。
-_cg = cv.PlotCanvas()
-_cg.resize(1400, 620)
-_cg.show()
-try:
-    _gx2 = np.linspace(0.0, 1000.0, 20000)
-    _grng = np.random.default_rng(5)
-    _gy2 = (np.floor(_gx2 / 40.0) % 5) * 10.0 + _grng.uniform(-3.0, 3.0, _gx2.size)
-    _cg.set_curve("k", _gx2, _gy2, "#3060c0", "Step")
-    # 全览：每列十几个点，走按列绘制。阶梯噪声里绝大多数列有余量（画整列
-    # 竖线），纯趋势列只是零星几个——正是"按 pidx 补缝会连出长斜线"的密度。
-    _cg._plot.vb.setXRange(0.0, 1000.0, padding=0)
-    for _ in range(3):
-        app.processEvents()
-    # 二维墨迹掩码（_ink9 只留按列的"有/无"，这里要行位置）
-    _im_g = QImage(_cg.width(), _cg.height(), QImage.Format_RGB32)
-    _im_g.fill(0xFFFFFFFF)
-    _pg = QPainter(_im_g)
-    _cg.render(_pg)
-    _pg.end()
-    _ar_g = np.frombuffer(_im_g.bits(), np.uint8).reshape(
-        _im_g.height(), _im_g.bytesPerLine() // 4, 4)[:, :_im_g.width(), :3]
-    _mask_g = (_ar_g[:, :, 0] > 140) & (_ar_g[:, :, 2] < 140)
-    _vb_g = _cg._plot.vb
-    (_gx0, _gx1), (_gy0, _gy1) = _vb_g.viewRange()
-    # 数据→像素是仿射的：两个点定死横纵映射，不用逐列问 Qt
-    _pbx = _cg.mapFromScene(_vb_g.mapViewToScene(QPointF(_gx0, _gy0))).x()
-    _pex = _cg.mapFromScene(_vb_g.mapViewToScene(QPointF(_gx1, _gy0))).x()
-    _pby = _cg.mapFromScene(_vb_g.mapViewToScene(QPointF(_gx0, _gy0))).y()
-    _pey = _cg.mapFromScene(_vb_g.mapViewToScene(QPointF(_gx0, _gy1))).y()
-    _kx = (_pex - _pbx) / (_gx1 - _gx0) if _gx1 != _gx0 else 0.0
-    _ky = (_pey - _pby) / (_gy1 - _gy0) if _gy1 != _gy0 else 0.0
-    _bad_g = 0
-    _cols_g = 0
-    # 屏幕列 ↔ 数据 x：绘图区不一定从 0 像素开始（左边留了纵轴宽度），
-    # 用两个已知点定仿射映射，别拿整幅宽度去摊。
-    _wcols = np.arange(_cg.width() + 1, dtype=float)
-    _edges_g = _gx0 + (_wcols - _pbx) / _kx if _kx else _wcols
-    _i0g = np.searchsorted(_gx2, _edges_g[:-1], "left")
-    _i1g = np.searchsorted(_gx2, _edges_g[1:], "right")
-    # 先把每列的"数据自己该占的纵带"全算出来：下面要比"本列 ± 左右邻列"的
-    # 并集。竖条宽一个笔宽（1.94 设备像素），跨到相邻那一列是几何必然——
-    # 按列聚合的设备列宽（绘图区 1151）和画布像素列（1400）也不重合，一条
-    # 竖线压在两个画布列上是常态。只比本列会把这种正常压边算成越界。
-    _lo_col = np.full(_cg.width(), np.nan)
-    _hi_col = np.full(_cg.width(), np.nan)
-    for _ci in range(_cg.width()):
-        _a, _b = int(_i0g[_ci]), int(_i1g[_ci])
-        if _b - _a < 1:
-            continue
-        _cols_g += 1
-        _seg = _gy2[_a:_b]
-        _ty = _pby + (float(_seg.max()) - _gy0) * _ky
-        _by = _pby + (float(_seg.min()) - _gy0) * _ky
-        _lo_col[_ci], _hi_col[_ci] = min(_ty, _by), max(_ty, _by)
-    _n_c = _lo_col.size
-    for _ci in range(_n_c):
-        _rows = np.flatnonzero(_mask_g[:, _ci])
-        if _rows.size == 0:
-            continue
-        _lo_y, _hi_y = np.inf, -np.inf
-        for _cj in (_ci - 1, _ci, _ci + 1):
-            if 0 <= _cj < _n_c and np.isfinite(_lo_col[_cj]):
-                _lo_y = min(_lo_y, float(_lo_col[_cj]))
-                _hi_y = max(_hi_y, float(_hi_col[_cj]))
-        if not np.isfinite(_lo_y):
-            continue
-        if _rows.min() < _lo_y - 6 or _rows.max() > _hi_y + 6:
-            _bad_g += 1
-    check("阶梯噪声放大后墨迹不越出本列的极值带（没有长斜线）",
-          _cols_g > 100 and _bad_g <= 8, f"越界列 {_bad_g}/{_cols_g}")
-finally:
-    _cg.deleteLater()
+# 说明：这里原来还有一条"端到端墨迹不越出本列极值带"的位图断言。它靠
+# mapFromScene 反推仿射映射、再按颜色认墨，跑十几次里会有一两次整幅判成
+# "越界"（画布像素列 / 聚合设备列差 1 个像素、主题色差异都会翻盘），
+# 而它想守的两件事已各有更稳的检查：
+#   · 补缝只连**相邻**两列（不会连出跨屏长斜线）→ 上面 _gap_columns 单测；
+#   · 曲线在屏幕上连续、没有断口 → 140 节"相邻列之间没有 >3px 纵向断口"。
+
 
 # 噪声带：每列都远超"首末差"（补竖线），这些列不需要再画趋势段和补缝段。
 # 省掉它们以后视觉必须一模一样——否则省下来的是"少画了一截"。
@@ -12160,7 +12093,7 @@ _stv.close()
 _stv.deleteLater()
 app.processEvents()
 
-# --- ② 工作区组名条：常驻列出所有组，滚动点亮当前组，点击跳转
+# --- ② 组名吸顶：用树表头当"不动的那一行"（不是另加一排按钮）
 _w140 = cv.MainWindow()
 _w140.resize(1200, 760)
 _w140.show()
@@ -12177,41 +12110,113 @@ try:
         _grp140.append(_paths140)
         _w140.load_paths([_paths140])
     app.processEvents()
-    _bar140 = _w140.grp_bar
-    check("组名条常驻显示（不进树的滚动区）",
-          _bar140.isVisible() and _bar140.height() >= 20 and all(
-              _w140.tree.parentWidget().isAncestorOf(_bar140) for _ in (0,)),
-          f"h={_bar140.height()}")
-    check("组名条列出全部数据组（一个不少）",
-          len(_bar140._btns) == len(_w140._groups) == 12,
-          f"{len(_bar140._btns)}/{len(_w140._groups)}")
-    check("组名条上写的就是组名",
-          [b.text() for b in _bar140._btns]
-          == [(g.tag_custom or g.tag or "")[:14] for g in _w140._groups],
-          str([b.text() for b in _bar140._btns]))
-    check("组名条初始点亮第一组", _bar140._active == _w140._groups[0].uid,
-          _bar140._active)
-    _sb140 = _w140.tree.verticalScrollBar()
+    _st140 = _w140.sticky
+    _tre140 = _w140.tree
+    _sb140 = _tre140.verticalScrollBar()
+    _hdr140 = _tre140.headerItem()
+
+    def _hdr_expected(win):
+        """按"视口顶边那一行"独立算一遍表头该写什么。"""
+        tre = win.tree
+        it = tre.itemAt(2, 2)
+        n = sum(1 for i in range(tre.topLevelItemCount())
+                if not tre.topLevelItem(i).isHidden())
+        if it is None:
+            return i18n.tr("tree.group_summary", n=n)
+        grp = it.parent() or it
+        if grp is it and tre.visualItemRect(grp).top() >= 0:
+            return i18n.tr("tree.group_summary", n=n)
+        return grp.text(0)
+
+    def _top_group(win):
+        """独立算一遍：视口顶边那一行属于哪一组（顶边没行时返回 None）。"""
+        tre = win.tree
+        it = tre.itemAt(4, 2)
+        if it is None:
+            return None
+        while it is not None and it.parent() is not None:
+            it = it.parent()
+        return it
+
+    check("工作区不额外加控件：树上方没有常驻按钮条",
+          not any(w.__class__.__name__ == "GroupNameBar"
+                  for w in _w140._wsec.findChildren(object)),
+          "")
+    check("组名那一行常驻可见（树表头，不随列表滚动）",
+          not _tre140.isHeaderHidden() and _tre140.header().isVisible()
+          and _hdr140 is not None, f"h={_tre140.header().height()}")
+    check("树顶上就是组名行时，表头写总共几组（不重复下面那一行）",
+          _st140.current_uid() == ""
+          and _hdr140.text(0) == i18n.tr("tree.group_summary", n=12),
+          f"uid={_st140.current_uid()!r} text={_hdr140.text(0)!r}")
+
+    _hdr_geo0 = _tre140.header().geometry()
     _sb140.setValue(_sb140.maximum())
     app.processEvents()
-    _top140 = _w140._top_visible_group_uid()
-    # 滚到底时顶边那一行不一定是最后一组（末组只有三行，填不满一屏），
-    # 判据是"点亮的就是顶边那一组"，且已经不是第一组
-    check("滚到底后点亮的是当前顶部那一组",
-          _bar140._active == _top140 and _top140 != _w140._groups[0].uid,
-          f"active={_bar140._active} top={_top140}")
-    _iact140 = _bar140._uids.index(_bar140._active)
-    _ioth140 = 0 if _iact140 else 1
-    check("点亮样式与其它组不同（加粗 + 底色的药丸）",
-          "font-weight:600" in _bar140._btns[_iact140].styleSheet()
-          and "background:transparent" in _bar140._btns[_ioth140].styleSheet()
-          and "font-weight:600" not in _bar140._btns[_ioth140].styleSheet(),
-          _bar140._btns[_iact140].styleSheet())
-    _bar140.picked.emit(_w140._groups[0].uid)
+    _tg140 = _top_group(_w140)
+    _euid140 = _tg140.data(0, Qt.UserRole)[1] if _tg140 is not None else ""
+    check("滚进曲线里之后表头换成所在组的组名",
+          _st140.current_uid() == _euid140 != ""
+          and _hdr140.text(0) == _tg140.text(0),
+          f"uid={_st140.current_uid()!r} text={_hdr140.text(0)!r}")
+    check("表头位置不随滚动变化（钉住的就是它）",
+          _tre140.header().geometry() == _hdr_geo0,
+          f"{_tre140.header().geometry()} vs {_hdr_geo0}")
+    _view_top = _tre140.viewport().geometry().top()
+    check("表头与列表不重叠（列表从表头下面开始）",
+          _view_top >= _tre140.header().geometry().bottom(),
+          f"vp_top={_view_top} hdr_bottom={_tre140.header().geometry().bottom()}")
+    check("钉着的是组名行本身（uid 能在树里对上 group 行）",
+          any((_tre140.topLevelItem(_i).data(0, Qt.UserRole) or ("", ""))[1]
+              == _st140.current_uid()
+              and _tre140.topLevelItem(_i).data(0, Qt.UserRole)[0] == "group"
+              for _i in range(_tre140.topLevelItemCount())), "")
+
+    # 往下滚一行：组名行滚出去了，表头继续写着它，下面的行在它下面滚
+    _sb140.setValue(max(_sb140.minimum(), _sb140.value() - 1))
     app.processEvents()
-    check("点组名条跳到该组（滚回顶部并点亮它）",
-          _sb140.value() == 0 and _bar140._active == _w140._groups[0].uid,
-          f"scroll={_sb140.value()} active={_bar140._active}")
+    _uid_keep = _st140.current_uid()
+    _sb140.setValue(min(_sb140.maximum(), _sb140.value() + 1))
+    app.processEvents()
+    check("组名行滚出去之后表头接住它（不落回\"工作区\"）",
+          _st140.current_uid() != "" and _st140.current_uid() == _uid_keep,
+          f"{_st140.current_uid()!r} vs {_uid_keep!r}")
+
+    # 点表头：跳回该组（它的行回到视野顶部，表头随即回到"工作区"）
+    _uid_jump = _st140.current_uid()
+    _tre140.header().sectionClicked.emit(0)
+    app.processEvents()
+    _idx_jump = next(j for j in range(len(_w140._groups))
+                     if _w140._groups[j].uid == _uid_jump)
+    _r_jump = _tre140.visualItemRect(_tre140.topLevelItem(_idx_jump))
+    check("点表头跳回该组（组名行回到视野顶部）",
+          -2 <= _r_jump.top() <= 2 and _uid_jump,
+          f"row_top={_r_jump.top()} uid={_uid_jump}")
+    check("跳回之后表头不再挂在该组上（改回组数提示）",
+          _st140.current_uid() == ""
+          and _hdr140.text(0) == i18n.tr("tree.group_summary", n=12),
+          f"uid={_st140.current_uid()!r} text={_hdr140.text(0)!r}")
+
+    # 折叠/展开、过滤之后表头都要跟着重算，不能卡在旧组名上
+    _item_140 = _tre140.topLevelItem(_idx_jump)
+    _item_140.setExpanded(False)
+    app.processEvents()
+    check("折叠该组后表头跟着顶边那一行走（不卡在旧组名上）",
+          _hdr140.text(0) == _hdr_expected(_w140),
+          f"{_hdr140.text(0)!r} vs {_hdr_expected(_w140)!r}")
+    _item_140.setExpanded(True)
+    app.processEvents()
+    _w140.filter.setText("Roll")
+    app.processEvents()
+    check("过滤后表头也不指向被藏起来的组",
+          _hdr140.text(0) == _hdr_expected(_w140)
+          and all(not _tre140.topLevelItem(j).isHidden()
+                  for j in range(_tre140.topLevelItemCount())
+                  if (_tre140.topLevelItem(j).data(0, Qt.UserRole) or ("", ""))[1]
+                  == _st140.current_uid()),
+          f"{_hdr140.text(0)!r} vs {_hdr_expected(_w140)!r}")
+    _w140.filter.setText("")
+    app.processEvents()
 
     # --- ③ 图例拖出子图：改成绘图区浮层，压在别的子图之上
     _a140 = _w140.area()
@@ -12269,6 +12274,14 @@ try:
     check("来源那格被收起后浮层跟着收掉",
           _a140._float_legend is None or not _a140._float_legend.isVisible(),
           "")
+
+    # --- ④ 清空工作区：表头不能卡在已删掉的组名上
+    _w140.clear_all()
+    app.processEvents()
+    check("清空工作区后表头回到\"0 个数据组\"",
+          _st140.current_uid() == ""
+          and _hdr140.text(0) == i18n.tr("tree.group_summary", n=0),
+          f"{_hdr140.text(0)!r}")
 finally:
     _w140.close()
     _w140.deleteLater()

@@ -809,6 +809,10 @@ _RAW.update({
         "Right-click to open in File Explorer"),
     "tree.workspace.title": ("工作区", "Workspace"),
     "tree.workspace.tip": ("点击折叠/展开工作区", "Click to collapse/expand workspace"),
+    # 树表头：顶上正露着组名行时写这句（滚进某组曲线里就换成那一组的组名）
+    "tree.group_summary": ("{n} 个数据组", "{n} data groups"),
+    "tree.group_summary.tip": ("滚动时这一行会换成你正在看的组名",
+                               "This row follows the group you are scrolling through"),
     "tree.collapse_all": ("全部折叠", "Collapse all"),
     "tree.collapse_all.tip": ("折叠/展开所有文件分组", "Collapse/expand all file groups"),
     "tree.filter.ph": ("过滤列名…", "Filter column names…"),

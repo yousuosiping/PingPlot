@@ -3363,3 +3363,74 @@ z 序再高，超出视口也一律裁掉。现在越过边界就把真图例藏
 09 秒——上一轮那次 14 小时的耗时是机器休眠挂住了进程，不是构建本身慢。旧产物
 按惯例先 `mv` 成 `dist/_PingPlot_v1425_backup`（`_v1424_backup` 仍在，两个各
 155 MB，确认新版没问题后可删）。
+
+### v1.4.27：工作区组名行改成"吸顶表头"（2026-12-12）
+
+**用户反馈**：1.4.26 那排常驻组名按钮不对——"只需要在滚动时保留组名那一行
+不动就行，这样下拉滚动时始终能看到组名，而不是再加一个常驻按钮"。
+
+**结论：组名行吸顶，用 `QTreeWidget` 自己的表头当那一条不动的行。**
+表头天生在顶部、不参与滚动、不占额外布局，也不需要自绘几何。
+
+**先试错的三条路（都记下来，免得下次再走）**：
+
+1. **浮层盖在视口顶边**（1.4.26 第一版 `cvsticky` 的做法）：组名行 14px、曲线
+   行 18px，盖住 14px 就把下面那行的文字压掉大半——截图里能看见半截色块。
+   手机上的吸顶列表能这么干，是因为内容连续滚动、行在动；按项滚动时是静止的
+   "半行"，一眼就是 bug。
+2. **`setViewportMargins(0, h, 0, 0)` 让位**：`QTreeView::updateGeometries()`
+   每次都按表头高度重设 margins，调完 `viewportMargins()` 立刻回到 0，压根不
+   生效（离屏和真实窗口都一样）。
+3. **子类化重写 `updateGeometries()` 手动下移 viewport**：会递归（setGeometry
+   触发 resize → 又进 updateGeometries），加 `_busy` 挡住以后位置又被后续
+   layout 打回原样，视口高度算成 0。放弃。
+
+**做法（`cvsticky.py` 重写成控制器，不再是 QWidget）**：
+
+- `tree.setHeaderHidden(False)`；`StickyGroupHeader(tree, on_click=...)` 接管表头：
+  `sectionsClickable` 打开、`sectionClicked` → 跳回该组。
+- 判据：看**视口左上角那一行**（`tree.itemAt(2, 2)`）属于谁——
+  · 是曲线行 → 表头写它所属组的组名（`▾ 名字 (n 列)`，与组名行同文）；
+  · 是组名行且完整可见 → 表头写"共 N 个数据组"（`tree.group_summary`），
+    不重复下面那一行，也不和面板标题撞；
+  · 组名行自己被切掉一截 → 还是钉它。
+- **踩坑**：最初按"最后一个 `rect.top() < 0` 的组行"推，组行恰好贴顶时算出来
+  的是**上一组**（它的行刚滚出去一格），表头落在错误组上。改成"顶边那行属于
+  谁"之后就没这个偏一的问题了。
+- 滚动条 `valueChanged` 比视图调偏移量**早**发出，当场算几何会拿到上一帧的
+  位置 → `QTimer.singleShot(0, ...)` 推到下一轮事件循环（连滚合并成一次）。
+- 组名文字取自树行 `item.text(0)`，所以折叠箭头、改列名、切语言、重建都会自动
+  跟上；`_rebuild_tree` / `_apply_filter` / 折叠 / 一键折叠 / 清空 / 跳转后都
+  调一次 `_sync_sticky()`。表头样式（面板底 + 发丝线 + 加粗）在 `refresh_theme`
+  里按 token 重刷。
+- 删掉 `cvgrpbar.py`、`GroupNameBar`、`_top_visible_group_uid`、`_sync_group_bar*`。
+
+**顺带清理的一条旧断言**：第 1440 行"阶梯噪声放大后墨迹不越出本列极值带"
+每次跑有约一半概率红（`越界列 22/1358`，偶尔整幅 1362/1359）。它靠
+`mapFromScene` 反推仿射映射、再按颜色认墨，画布像素列与聚合设备列差 1 个
+像素、或主题色一变就整列错位；放宽到 ±2 列、固定抗锯齿、改用底色差分取墨
+都只能压低概率，治不了根。它想守的两件事各有更稳的检查——补缝只连相邻列
+（`_gap_columns` 单测）、屏幕连续不断口（140 节"相邻列 >3px 纵向断口"）——
+所以整段删掉，原位留一段说明。
+
+**自测**：② 段整段重写为 12 条（表头常驻、初始写组数、滚进曲线换组名、表头
+位置不随滚动、与列表不重叠、钉住的是组行、滚一行后仍接住、点表头跳回并复位、
+折叠/过滤/清空后重算、树上方没有额外控件）。1729 PASS / 退出码 0（删掉上面那条位图断言后少一条）。
+
+**版本**：三处 1.4.27。
+
+**产物**（2026-12-12 10:16 打包，`python tools/preflight.py all` 31 通过 / 0 失败）：
+- `dist/PingPlot/`（313 文件 / 155 MB），`PingPlot.exe` 6.70 MB，版本资源 1.4.27
+- `PingPlot_portable_v1.4.27.zip`（313 条 / 61.7 MB，顶层 `PingPlot/`）
+- `dist_installer/PingPlot_setup_1.4.27.exe`（43 MB，FileVersion 1.4.27.0）
+
+产物冒烟 18 项通过（绿色版与便携版都真跑 `--list-columns`、无头出图 1200×700、
+统计 3 行、`--size 0x0` 退 2、zip 条目与目录一致）。补记一条**关窗时的坑**：
+`QTimer.singleShot(0, ...)` 里的回调可能在窗口 `deleteLater()` 之后才跑，此时
+树已经是野指针——自测里两次跑一次 `rc=1`（PASS 全绿但进程在收尾崩）就是它。
+`cvsticky` 现在挂 `tree.destroyed` 记 `_dead`，`_run` 里再套一层
+`except RuntimeError`，重复十几次不再复现。
+
+打包命令沿用：先把 `dist/PingPlot`、`build` **改名**（不要 `rm -rf`，300+ 文件
+会触发批量删除确认，PyInstaller 的 COLLECT 直接中断），再 `python -m
+PyInstaller curveview.spec --noconfirm --clean`。

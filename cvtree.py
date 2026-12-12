@@ -19,7 +19,7 @@ import re
 import time
 import cvprof
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QMenu,
                                QMessageBox, QTreeWidgetItem)
@@ -253,9 +253,7 @@ class TreeControllerMixin:
                 sp.canvas.clear_data()
                 sp.canvas.set_x_axis("index", i18n.tr("x.index_label"))
         self.tree.clear()
-        bar = getattr(self, "grp_bar", None)
-        if bar is not None:
-            bar.clear()             # 组名条跟着清空，别留一排已删掉的组
+        self._sync_sticky()         # 清空后顶边那行组名不能还留着
         self.btn_fold.setEnabled(False)
         self._readout.setText("—")
         self.setWindowTitle(APP_TITLE)
@@ -336,46 +334,14 @@ class TreeControllerMixin:
         self.btn_fold.setEnabled(bool(self._groups))
         self._apply_filter(self.filter.text())
         self._tree_rebuilding = False
-        self._sync_group_bar()
+        self._sync_sticky()
 
-    # -- 顶部组名条 ----------------------------------------------------
-    def _sync_group_bar(self) -> None:
-        """组名条跟着数据组走：顺序与树上一致，名字取用户改过的显示名。"""
-        bar = getattr(self, "grp_bar", None)
-        if bar is None:
-            return
-        items = []
-        for g in self._groups:
-            name = (getattr(g, "tag_custom", "") or g.tag or g.short or "").strip()
-            if not name:
-                continue
-            items.append((g.uid, name, i18n.tr("tree.group_tip", path=g.path)))
-        bar.set_groups(items)
-        self._sync_group_bar_active()
-
-    def _sync_group_bar_active(self, *_a) -> None:
-        """点亮"最上面那一行所属的组"：一滚动就变，始终知道现在看的是谁。"""
-        bar = getattr(self, "grp_bar", None)
-        if bar is None or not self._groups:
-            return
-        uid = self._top_visible_group_uid()
-        if uid:
-            bar.set_active(uid)
-
-    def _top_visible_group_uid(self) -> str:
-        """树视口顶边那一行所属组的 uid（顶边是空行时退回第一组）。"""
-        tre = getattr(self, "tree", None)
-        if tre is None:
-            return ""
-        it = None
-        if tre.viewport().height() > 4:
-            it = tre.itemAt(QPoint(4, 2))
-        if it is None:
-            it = tre.topLevelItem(0)
-        while it is not None and it.parent() is not None:
-            it = it.parent()
-        data = it.data(0, Qt.UserRole) if it is not None else None
-        return data[1] if data and data[0] == "group" else ""
+    # -- 组名行吸顶 ----------------------------------------------------
+    def _sync_sticky(self, *_a) -> None:
+        """重算"哪一个组名行该钉在视口顶边"（滚动/折叠/重建/过滤后都要来一次）。"""
+        st = getattr(self, "sticky", None)
+        if st is not None:
+            st.sync()
 
     def _jump_to_group(self, uid: str) -> None:
         """点组名条：展开该组并滚到视野顶部（再点一次就把它收起/展开切换）。"""
@@ -390,7 +356,7 @@ class TreeControllerMixin:
             it.setExpanded(True)            # 收起状态下点组名，期望是"给我看这组的数据"
             tre.setCurrentItem(it)
             tre.scrollToItem(it, QAbstractItemView.PositionAtTop)
-            self._sync_group_bar_active()
+            self._sync_sticky()
             return
 
     def _group_by_uid(self, uid: str):
@@ -446,6 +412,7 @@ class TreeControllerMixin:
         arrow = "▾" if item.isExpanded() else "▸"
         item.setText(0, i18n.tr("tree.group", arrow=arrow, tag=g.tag,
                                      n=len(g.series)))
+        self._sync_sticky()
 
     def _toggle_fold_all(self) -> None:
         """一键折叠 / 展开工作区里所有文件分组。"""
@@ -462,6 +429,7 @@ class TreeControllerMixin:
                                        else "tree.collapse_all"))
         for i in range(self.tree.topLevelItemCount()):
             self.tree.topLevelItem(i).setExpanded(not self._ws_folded)
+        self._sync_sticky()
 
     def _apply_filter(self, text: str) -> None:
         key = text.strip().lower()
@@ -474,6 +442,7 @@ class TreeControllerMixin:
                 ch.setHidden(hide)
                 shown += 0 if hide else 1
             top.setHidden(shown == 0)
+        self._sync_sticky()
 
     @cvprof.timed('_on_tree_changed')
     def _on_tree_changed(self, item: QTreeWidgetItem, _col: int) -> None:
