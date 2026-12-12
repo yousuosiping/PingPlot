@@ -49,6 +49,7 @@ import cvexport as cve
 import cvexpr as cvex
 import cvproject as cvj
 import cvstrings
+import cvsticky
 import cvsvgfix
 import cvtheme
 
@@ -12033,7 +12034,7 @@ app.processEvents()
 
 
 # ---------------------------------------------------------------- 140
-print("\n=== 140. 1.4.26：陡坡补缝 / 工作区组名条 / 图例浮层 / 3D 图例再加长 ===")
+print("\n=== 140. 1.4.26→1.4.28：陡坡补缝 / 组名行栈 / 图例浮层 / 3D 图例 ===")
 
 
 def _col_runs(rgb, x_from: int, x_to: int, y_from: int, y_to: int):
@@ -12093,7 +12094,7 @@ _stv.close()
 _stv.deleteLater()
 app.processEvents()
 
-# --- ② 组名吸顶：用树表头当"不动的那一行"（不是另加一排按钮）
+# --- ② 组名行栈：滚出视口的组名摞在列表上方，点哪一行跳哪一组
 _w140 = cv.MainWindow()
 _w140.resize(1200, 760)
 _w140.show()
@@ -12113,110 +12114,181 @@ try:
     _st140 = _w140.sticky
     _tre140 = _w140.tree
     _sb140 = _tre140.verticalScrollBar()
-    _hdr140 = _tre140.headerItem()
 
-    def _hdr_expected(win):
-        """按"视口顶边那一行"独立算一遍表头该写什么。"""
+    def _settle140(n: int = 4) -> None:
+        """行栈高度变了会让列表视口跟着变，滚动条再调一次——多泵几帧才收敛。"""
+        for _ in range(n):
+            app.processEvents()
+
+    def _above140(win):
+        """独立算一遍：哪些组名行已经滚到视口上边去了（按列表顺序）。"""
         tre = win.tree
-        it = tre.itemAt(2, 2)
-        n = sum(1 for i in range(tre.topLevelItemCount())
-                if not tre.topLevelItem(i).isHidden())
-        if it is None:
-            return i18n.tr("tree.group_summary", n=n)
-        grp = it.parent() or it
-        if grp is it and tre.visualItemRect(grp).top() >= 0:
-            return i18n.tr("tree.group_summary", n=n)
-        return grp.text(0)
+        out = []
+        for i in range(tre.topLevelItemCount()):
+            it = tre.topLevelItem(i)
+            if it.isHidden():
+                continue
+            r = tre.visualItemRect(it)
+            if r.height() > 0 and r.top() < 0:
+                out.append(it)
+        return out
 
-    def _top_group(win):
-        """独立算一遍：视口顶边那一行属于哪一组（顶边没行时返回 None）。"""
+    def _stack_err140(win):
+        """按"视口上边那些组"独立推一遍行栈该长什么样；'' 表示对上了。"""
         tre = win.tree
-        it = tre.itemAt(4, 2)
-        if it is None:
-            return None
-        while it is not None and it.parent() is not None:
-            it = it.parent()
-        return it
+        exp = _above140(win)
+        rows = win.sticky.rows()
+        names = [t for _u, t in rows if _u]
+        if len(rows) > 5:
+            return f"行数 {len(rows)} 超过上限 5"
+        if not exp:
+            n = sum(1 for i in range(tre.topLevelItemCount())
+                    if not tre.topLevelItem(i).isHidden())
+            if rows != [("", i18n.tr("tree.group_summary", n=n))]:
+                return f"没有滚出去的组，却写了 {rows!r}"
+            return ""
+        want = [it.text(0) for it in exp]
+        if len(names) < len(want) and rows[0][0] == "":
+            # 摞不下：最上面折成一行「还有 N 组」
+            if names != want[-len(names):]:
+                return f"{names} vs {want}"
+            if rows[0][1] != i18n.tr("tree.sticky_more", n=len(want) - len(names)):
+                return f"折叠那行的数字不对：{rows[0][1]!r}"
+        elif names != want:
+            return f"{names} vs {want}"
+        if win.sticky.current_uid() != (exp[-1].data(0, Qt.UserRole) or ("", ""))[1]:
+            return f"栈底 {win.sticky.current_uid()!r} ≠ 顶边所属组"
+        return ""
 
-    check("工作区不额外加控件：树上方没有常驻按钮条",
-          not any(w.__class__.__name__ == "GroupNameBar"
-                  for w in _w140._wsec.findChildren(object)),
-          "")
-    check("组名那一行常驻可见（树表头，不随列表滚动）",
-          not _tre140.isHeaderHidden() and _tre140.header().isVisible()
-          and _hdr140 is not None, f"h={_tre140.header().height()}")
-    check("树顶上就是组名行时，表头写总共几组（不重复下面那一行）",
-          _st140.current_uid() == ""
-          and _hdr140.text(0) == i18n.tr("tree.group_summary", n=12),
-          f"uid={_st140.current_uid()!r} text={_hdr140.text(0)!r}")
+    check("组名行栈长在列表上方（占位，不盖住列表）",
+          _st140.parentWidget() is _tre140.parentWidget()
+          and _st140.geometry().bottom() + 1 == _tre140.geometry().top()
+          and _st140.x() == _tre140.x(),
+          f"sticky={_st140.geometry()} tree={_tre140.geometry()}")
+    check("树表头已藏掉，顶上那条改成能摞好几行的自绘行栈",
+          _tre140.isHeaderHidden(), "")
+    check("一行都没滚出去时只写「12 个数据组」，不重复下面那行组名",
+          _stack_err140(_w140) == "" and _st140.current_uid() == ""
+          and _st140.rows() == [("", i18n.tr("tree.group_summary", n=12))],
+          _stack_err140(_w140) or f"{_st140.rows()!r}")
 
-    _hdr_geo0 = _tre140.header().geometry()
+    # 沿路滚一遍：每个位置的"摞着的组"都要等于"已经滚出视口的组"
+    _bad140 = []
+    for _frac in (0.08, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0):
+        _sb140.setValue(int(_sb140.maximum() * _frac))
+        _settle140()
+        _err = _stack_err140(_w140)
+        if _err:
+            _bad140.append(f"{_frac:.2f}→{_err}")
+    check("滚到任意位置，摞着的组都等于已滚出视口的那些组（顺序/名字/折数都对）",
+          not _bad140, "; ".join(_bad140))
+
     _sb140.setValue(_sb140.maximum())
-    app.processEvents()
-    _tg140 = _top_group(_w140)
-    _euid140 = _tg140.data(0, Qt.UserRole)[1] if _tg140 is not None else ""
-    check("滚进曲线里之后表头换成所在组的组名",
-          _st140.current_uid() == _euid140 != ""
-          and _hdr140.text(0) == _tg140.text(0),
-          f"uid={_st140.current_uid()!r} text={_hdr140.text(0)!r}")
-    check("表头位置不随滚动变化（钉住的就是它）",
-          _tre140.header().geometry() == _hdr_geo0,
-          f"{_tre140.header().geometry()} vs {_hdr_geo0}")
-    _view_top = _tre140.viewport().geometry().top()
-    check("表头与列表不重叠（列表从表头下面开始）",
-          _view_top >= _tre140.header().geometry().bottom(),
-          f"vp_top={_view_top} hdr_bottom={_tre140.header().geometry().bottom()}")
-    check("钉着的是组名行本身（uid 能在树里对上 group 行）",
-          any((_tre140.topLevelItem(_i).data(0, Qt.UserRole) or ("", ""))[1]
-              == _st140.current_uid()
-              and _tre140.topLevelItem(_i).data(0, Qt.UserRole)[0] == "group"
-              for _i in range(_tre140.topLevelItemCount())), "")
+    _settle140()
+    _names140 = [t for _u, t in _st140.rows() if _u]
+    check("滚到底时前面好几组的名字一起摆着（不是只剩正在看的那一组）",
+          len(_names140) >= 3, f"{_names140}")
+    _rh140 = _tre140.visualItemRect(_tre140.topLevelItem(0)).height()
+    check("行栈行高与列表里的组名行一致（看着是同一条列表接着往上长）",
+          _rh140 > 0 and _st140.height() == len(_st140.rows()) * _rh140,
+          f"h={_st140.height()} n={len(_st140.rows())} row={_rh140}")
+    check("组太多时只摞 5 行，最上面折成「还有 N 组」",
+          len(_st140.rows()) == 5 and _st140.rows()[0][0] == ""
+          and len(_st140.more_uids()) == len(_above140(_w140)) - 4,
+          f"{_st140.rows()[0]!r} more={len(_st140.more_uids())}")
 
-    # 往下滚一行：组名行滚出去了，表头继续写着它，下面的行在它下面滚
-    _sb140.setValue(max(_sb140.minimum(), _sb140.value() - 1))
-    app.processEvents()
-    _uid_keep = _st140.current_uid()
-    _sb140.setValue(min(_sb140.maximum(), _sb140.value() + 1))
-    app.processEvents()
-    check("组名行滚出去之后表头接住它（不落回\"工作区\"）",
-          _st140.current_uid() != "" and _st140.current_uid() == _uid_keep,
-          f"{_st140.current_uid()!r} vs {_uid_keep!r}")
+    # 点中间某一行：那一组滚回视野顶部（它自己露出列表，行栈随即只剩它上面的）
+    _rows140 = _st140.rows()
+    _idx140 = 2
+    _click_uid, _click_txt = _rows140[_idx140]
+    _y140 = int(_st140.height() * (_idx140 + 0.5) / len(_rows140))
+    QTest.mouseClick(_st140, Qt.LeftButton, Qt.NoModifier, QPoint(30, _y140))
+    _settle140()
+    _gi140 = next(i for i, g in enumerate(_w140._groups) if g.uid == _click_uid)
+    _r140 = _tre140.visualItemRect(_tre140.topLevelItem(_gi140))
+    check("点行栈里的某一行：那一组展开并滚到视野顶部",
+          -2 <= _r140.top() <= 2 and _tre140.topLevelItem(_gi140).isExpanded(),
+          f"row_top={_r140.top()} uid={_click_uid}")
+    check("跳过去之后行栈只剩它上面那几组（它自己已经露在列表里）",
+          _stack_err140(_w140) == ""
+          and _click_uid not in [u for u, _t in _st140.rows()],
+          _stack_err140(_w140) or f"{_st140.rows()!r}")
 
-    # 点表头：跳回该组（它的行回到视野顶部，表头随即回到"工作区"）
-    _uid_jump = _st140.current_uid()
-    _tre140.header().sectionClicked.emit(0)
-    app.processEvents()
-    _idx_jump = next(j for j in range(len(_w140._groups))
-                     if _w140._groups[j].uid == _uid_jump)
-    _r_jump = _tre140.visualItemRect(_tre140.topLevelItem(_idx_jump))
-    check("点表头跳回该组（组名行回到视野顶部）",
-          -2 <= _r_jump.top() <= 2 and _uid_jump,
-          f"row_top={_r_jump.top()} uid={_uid_jump}")
-    check("跳回之后表头不再挂在该组上（改回组数提示）",
-          _st140.current_uid() == ""
-          and _hdr140.text(0) == i18n.tr("tree.group_summary", n=12),
-          f"uid={_st140.current_uid()!r} text={_hdr140.text(0)!r}")
+    # 「还有 N 组」：点开是菜单，挑一个也能直接跳（菜单用假的，别真弹）
+    _sb140.setValue(_sb140.maximum())
+    _settle140()
+    _pick140 = _st140.more_uids()[2]
 
-    # 折叠/展开、过滤之后表头都要跟着重算，不能卡在旧组名上
-    _item_140 = _tre140.topLevelItem(_idx_jump)
-    _item_140.setExpanded(False)
-    app.processEvents()
-    check("折叠该组后表头跟着顶边那一行走（不卡在旧组名上）",
-          _hdr140.text(0) == _hdr_expected(_w140),
-          f"{_hdr140.text(0)!r} vs {_hdr_expected(_w140)!r}")
-    _item_140.setExpanded(True)
-    app.processEvents()
+    class _FakeAct140:
+        def __init__(self, text):
+            self._t, self._d = text, None
+
+        def text(self):
+            return self._t
+
+        def data(self):
+            return self._d
+
+        def setData(self, d):
+            self._d = d
+
+    class _FakeMenu140:
+        def __init__(self, parent=None):
+            self.acts = []
+
+        def addAction(self, text):
+            a = _FakeAct140(text)
+            self.acts.append(a)
+            return a
+
+        def exec(self, *a, **k):
+            return next((x for x in self.acts if x.data() == _pick140), None)
+
+    _real_menu140 = cvsticky.QMenu
+    cvsticky.QMenu = _FakeMenu140
+    try:
+        _st140._open_more()
+        _settle140()
+    finally:
+        cvsticky.QMenu = _real_menu140
+    _gm140 = next(i for i, g in enumerate(_w140._groups) if g.uid == _pick140)
+    _rm140 = _tre140.visualItemRect(_tre140.topLevelItem(_gm140))
+    check("「还有 N 组」里挑一个也能直接跳过去，行栈跟着重算",
+          -2 <= _rm140.top() <= 2 and _stack_err140(_w140) == "",
+          f"row_top={_rm140.top()} err={_stack_err140(_w140)}")
+
+    # 折叠 / 过滤：行栈都要跟着重算，不能留着看不见的组
+    _sb140.setValue(_sb140.maximum())
+    _settle140()
+    _tre140.topLevelItem(0).setExpanded(False)
+    _settle140()
+    check("折叠一组后行栈跟着重算（顶边那一行的位置变了）",
+          _stack_err140(_w140) == "", _stack_err140(_w140))
+    _tre140.topLevelItem(0).setExpanded(True)
+    _settle140()
     _w140.filter.setText("Roll")
-    app.processEvents()
-    check("过滤后表头也不指向被藏起来的组",
-          _hdr140.text(0) == _hdr_expected(_w140)
-          and all(not _tre140.topLevelItem(j).isHidden()
-                  for j in range(_tre140.topLevelItemCount())
-                  if (_tre140.topLevelItem(j).data(0, Qt.UserRole) or ("", ""))[1]
-                  == _st140.current_uid()),
-          f"{_hdr140.text(0)!r} vs {_hdr_expected(_w140)!r}")
+    _settle140()
+    _stacked140 = [u for u, _t in _st140.rows()]
+    check("过滤后行栈里不会有被藏起来的组",
+          _stack_err140(_w140) == ""
+          and all(not _tre140.topLevelItem(i).isHidden()
+                  for i in range(_tre140.topLevelItemCount())
+                  if (_tre140.topLevelItem(i).data(0, Qt.UserRole) or ("", ""))[1]
+                  in _stacked140),
+          _stack_err140(_w140) or f"{_stacked140}")
     _w140.filter.setText("")
-    app.processEvents()
+    _settle140()
+
+    # 换主题：行栈是自绘的，颜色必须跟着 token 走（不能卡在旧底色上）
+    _tok140 = cvsticky.PANEL_BG
+    _cur140 = cvtheme.current()
+    cvtheme.set_current("dark" if _cur140 != "dark" else "light")
+    _settle140()
+    check("换主题后行栈按新 token 重画（不卡在旧底色）",
+          cvsticky.PANEL_BG == cvtheme.current_tokens()["PANEL_BG"] != _tok140,
+          f"{cvsticky.PANEL_BG} vs {cvtheme.current_tokens()['PANEL_BG']}")
+    cvtheme.set_current(_cur140)
+    _settle140()
 
     # --- ③ 图例拖出子图：改成绘图区浮层，压在别的子图之上
     _a140 = _w140.area()
@@ -12275,13 +12347,13 @@ try:
           _a140._float_legend is None or not _a140._float_legend.isVisible(),
           "")
 
-    # --- ④ 清空工作区：表头不能卡在已删掉的组名上
+    # --- ④ 清空工作区：行栈不能卡在已删掉的组名上
     _w140.clear_all()
     app.processEvents()
-    check("清空工作区后表头回到\"0 个数据组\"",
+    check("清空工作区后行栈回到\"0 个数据组\"",
           _st140.current_uid() == ""
-          and _hdr140.text(0) == i18n.tr("tree.group_summary", n=0),
-          f"{_hdr140.text(0)!r}")
+          and _st140.rows() == [("", i18n.tr("tree.group_summary", n=0))],
+          f"{_st140.rows()!r}")
 finally:
     _w140.close()
     _w140.deleteLater()

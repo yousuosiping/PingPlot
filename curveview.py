@@ -1317,9 +1317,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         wlay.addWidget(self.filter)
 
         self.tree = QTreeWidget()
-        # 表头保留：它就是"组名那一行"——不参与滚动，滚进某组曲线后显示那一组的
-        # 组名（见 cvsticky）。隐藏了就没有这条固定的行可用了。
-        self.tree.setHeaderHidden(False)
+        # 表头藏掉：顶上那几条"滚出去的组名"改由 cvsticky 自己画（表头只能写
+        # 一行，而滚到深处要把前面几组也一起摆出来，好一键点回去）。
+        self.tree.setHeaderHidden(True)
         self.tree.setIndentation(0)
         self.tree.setRootIsDecorated(False)
         self.tree.setIconSize(QSize(14, 14))
@@ -1331,11 +1331,18 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._on_tree_menu)
         i18n.set_text(self.tree, "tree.tree.tip", slot="tooltip")
-        wlay.addWidget(self.tree, 1)
 
-        # 组名行吸顶：树表头天生不参与滚动，滚进某组曲线后就把那一组的组名
-        # 写进去（点它跳回该组）。不另加按钮，也不在列表上盖浮条。
+        # 组名行栈：滚出视口的组名按顺序摞在列表上方（自己画的行，占位而不是
+        # 盖在列表上），点哪一行就展开并跳回哪一组。不另加常驻按钮。
+        # 行栈和列表之间不留缝——它俩是「粘住的表头 + 列表」，不是两块界面。
         self.sticky = StickyGroupHeader(self.tree, on_click=self._jump_to_group)
+        tree_box = QWidget()
+        box_lay = QVBoxLayout(tree_box)
+        box_lay.setContentsMargins(0, 0, 0, 0)
+        box_lay.setSpacing(0)
+        box_lay.addWidget(self.sticky, 0)
+        box_lay.addWidget(self.tree, 1)
+        wlay.addWidget(tree_box, 1)
 
         vsplit = QSplitter(Qt.Vertical)
         vsplit.setChildrenCollapsible(False)
@@ -1584,7 +1591,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         key = apply_theme(name, QApplication.instance(), self)
         sticky = getattr(self, "sticky", None)
         if sticky is not None:
-            sticky.refresh_theme()   # 浮层是自己画的，换主题后按新 token 重绘
+            sticky.refresh_theme()   # 行栈是自己画的，换主题后按新 token 重绘
         save_settings(theme=key)
         act = self._theme_acts.get(key)
         if act is not None:

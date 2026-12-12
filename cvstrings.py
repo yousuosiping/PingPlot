@@ -809,10 +809,14 @@ _RAW.update({
         "Right-click to open in File Explorer"),
     "tree.workspace.title": ("工作区", "Workspace"),
     "tree.workspace.tip": ("点击折叠/展开工作区", "Click to collapse/expand workspace"),
-    # 树表头：顶上正露着组名行时写这句（滚进某组曲线里就换成那一组的组名）
+    # 工作区顶上那条"组名行栈"：一行都没滚出去时写这句，滚进某组后
+    # 依次摞上"滚出视口的组名"，最后一行就是正在看的那一组（见 cvsticky）
     "tree.group_summary": ("{n} 个数据组", "{n} data groups"),
-    "tree.group_summary.tip": ("滚动时这一行会换成你正在看的组名",
-                               "This row follows the group you are scrolling through"),
+    "tree.group_summary.tip": ("往下滚时，滚出视口的组名会一行行摞在这里，点哪行跳哪组",
+                               "As you scroll, the groups above are stacked here; "
+                               "click a row to jump to that group"),
+    "tree.sticky_more": ("↑ 前面还有 {n} 组", "↑ {n} groups above"),
+    "tree.sticky_more.tip": ("点这里挑一个跳过去", "Click to pick one above"),
     "tree.collapse_all": ("全部折叠", "Collapse all"),
     "tree.collapse_all.tip": ("折叠/展开所有文件分组", "Collapse/expand all file groups"),
     "tree.filter.ph": ("过滤列名…", "Filter column names…"),
