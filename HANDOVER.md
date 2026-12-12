@@ -3540,3 +3540,82 @@ token 名（`PANEL_BG`/`FG`/`FG_MUTED`/`BORDER`/`ACCENT`/`HOVER_BG`），
 
 冒烟沿用：绿色版与解压后的便携版都真跑 `--list-columns`（中文列名）、无头出图
 1200×700、统计 3 行、`--size 0x0` 退 2；zip 条目 313 == 目录 313。
+
+### v1.4.30：三键符号退回 17px，菜单图标 / 菜单文字 / 三键三者对齐到中线 16（2026-12-12）
+
+**用户反馈**："字号又有些太大了，还是恢复原来的大小吧，不过左边的软件图标和
+菜单栏文字及右边的三个按钮现在水平不太齐，需要调整一下。"
+
+**① 字号回退**：`QToolButton#winBtn*` 的 `font-size: 26px` → **17px**，格子仍
+40x32。26px 在 32px 高的格子里太满，三个符号的墨迹底边被挤得不一致。
+
+**② 不齐的实测**（真实窗口、按墨迹扫描，不是几何估计）：
+
+| 元素 | 墨迹中线 |
+|---|---|
+| 品牌图标（16px，y=8..24） | 15.8 |
+| 菜单文字（item y=0 高 24） | **12.0** |
+| 三键 − / □ / × | 17.6 / 19.2 / 17.4 |
+
+即菜单文字偏上 4px，三键符号偏下 1.6~3.2px。
+
+**③ 菜单文字为什么动不了**：Qt 的菜单项几何由
+`QMenuBarPrivate::updateGeometries()` 用 `QStyle::sizeFromContents(CT_MenuBarItem)`
+算，item 一律**顶对齐**、文字在 item 内居中 → 中线恒等于 itemH/2 = 12。实测：
+- `QMenuBar::item` 的 `padding`（4/8/12）、`margin-top`、`min-height`、
+  `border: 4px solid transparent`——**全部无效**，item 恒 24 高、y=0；
+- 自建 `QProxyStyle` 重写 `sizeFromContents(CT_MenuBarItem)` → 返回 32 也不生效：
+  窗口有 QSS 时实际 style 是内部的 `QStyleSheetStyle`，它对 CT_MenuBarItem 自己
+  算尺寸、**不转发给 base style**（打了计数器，调用 0 次）；
+- 唯一有效的是 **`QMenuBar` 自身的 padding**：`padding: 4px 4px 0px 4px` 让
+  item y=0 → **4**，文字中线落到 16 ✓。
+
+**④ 代价与解法**：菜单栏 padding 会把 sizeHint 从 33 撑到 41，且 **cornerWidget
+会跟着下移 4px**——三键顶边离开 y=0，又回到"贴边点得到、不变色"的老问题。
+所以三键不再当 cornerWidget：
+
+- `mb.setCornerWidget(holder)`，holder 只是一个 `_WIN_BTN_W*3+6` 宽的透明占位，
+  用来让菜单项不排到三键底下（`WA_TransparentForMouseEvents`）；
+- 三键 `_win_box` 改成 **菜单栏的直接子控件**，`_place_window_buttons()` 里
+  `setGeometry(mb.width()-126, 0, 126, 32)` + `raise_()`，顶边恒为 y=0；
+- `menuBar().installEventFilter(self)`，`eventFilter` 里收 `QEvent.Resize` 重摆
+  （窗口缩放 / 最大化还原都跟得上，实测 close 右边距恒 0）；
+- `mb.setFixedHeight(max(32 + 1, sizeHint().height() - 8))`：压掉 padding 多算的
+  8px，厚度仍是 **33**（与 1.4.29 一致）；取 max 是为了系统字体调大时菜单项还能
+  撑高、不被裁。
+
+**⑤ 图标与符号的 1~2px 微调**：
+- 品牌图标的 `brand_box` 加了 4px 下边距（抵消菜单栏上 padding），16px 图标才落
+  回中线 16；
+- 三键加 `padding-bottom: 2px`：17px 的 − / × 字形在 em 框里偏下约 2px；
+- `□` 又比另两个天生低 1px → 给最大化键单独 `objectName="winBtnMax"` +
+  `padding-bottom: 3px`。
+
+**⑥ 复测**（真实窗口墨迹扫描）：菜单 16.0、图标 15.8、− 16.0、□ 16.2、× 16.0。
+`WM_NCHITTEST` 在 y=0/1/2/5/20/31 全部回 `HTCLIENT`；贴边 y=0 按下三键各自触发；
+最大化 / 还原后三键仍在右上角、顶边 y=0；贴边悬停的浅灰底与关闭键红底都正常。
+
+**自测**：135 节把"26px == 1.5 倍"换成"字号回到 17px"，新增 6 条——三者中线
+都在 16、菜单项确实下移 4px、菜单栏厚度仍 33、三键是菜单栏子控件且顶边 0 贴右沿、
+窗口变窄后仍贴右上角；126 节"三键是 cornerWidget"改成"三键是菜单栏子控件 +
+cornerWidget 占位仍在"。全量 **1739 PASS / 0 FAIL**。
+
+**版本**：三处 1.4.30（`cvapp.APP_VERSION` / `pyproject.toml` / `version_info.txt`）。
+
+**产物**（2026-12-12 12:37 打包，`python tools/preflight.py all` **31 通过 / 0 失败
+/ 1 警告**，警告仍是安装包未做实际装卸）：
+- `dist/PingPlot/`（313 文件 / 155 MB），`PingPlot.exe` 6.71 MB，版本资源 1.4.30
+- `PingPlot_portable_v1.4.30.zip`（313 条 / 61.7 MB，顶层 `PingPlot/`）
+- `dist_installer/PingPlot_setup_1.4.30.exe`（43 MB / 45,145,218 字节，FileVersion 1.4.30.0）
+
+冒烟沿用：绿色版与解压后的便携版都真跑 `--list-columns`（中文列名）、无头出图
+1200×700、统计 3 行、`--size 0x0` 退 2；zip 条目 313 == 目录 313。
+
+**产物**（2026-12-12 12:37 打包，`python tools/preflight.py all` **31 通过 / 0 失败
+/ 1 警告**，警告仍是安装包未做实际装卸）：
+- `dist/PingPlot/`（313 文件 / 155 MB），`PingPlot.exe` 6.71 MB，版本资源 1.4.30
+- `PingPlot_portable_v1.4.30.zip`（313 条 / 61.7 MB，顶层 `PingPlot/`）
+- `dist_installer/PingPlot_setup_1.4.30.exe`（43 MB / 45,145,218 字节，FileVersion 1.4.30.0）
+
+冒烟沿用：绿色版与解压后的便携版都真跑 `--list-columns`（中文列名）、无头出图
+1200×700、统计 3 行、`--size 0x0` 退 2；zip 条目 313 == 目录 313。

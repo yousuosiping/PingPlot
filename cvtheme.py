@@ -355,26 +355,32 @@ QToolButton {{ color: {c['FG']}; padding: 4px 9px; border-radius: 6px; border: n
 QToolButton:hover {{ background: {c['HOVER_BG']}; }}
 QToolButton:checked {{ background: {c['SEL_BG']}; color: {c['SEL_FG']}; }}
 QToolButton:pressed {{ background: {c['PRESS_BG']}; }}
-/* 纵向不留白（1.4.29）：原来 padding 1px 让右上角三键离窗口上沿差 1px，
-   鼠标贴到最上沿时落在菜单栏而不是键上，点了有反应却不变色。改成 0 以后
-   三键自己占满整条高度、顶到 y=0，贴边就是真悬停，hover 由 QSS 自然给。 */
+/* 菜单项下移 4px（1.4.30）：菜单项的垂直位置只认 QMenuBar 自己的 padding，
+   QMenuBar::item 的 padding/margin 怎么改都不动（被 QStyle 内部吃掉了）。
+   原来 padding 0 时菜单项顶在 y=0、文字中线在 12，而左边的品牌图标与右边的
+   三键都在 16，三者差 4px 看着不齐。加 4px 后菜单文字也落到 16。
+   这条只管菜单项：三键不是 cornerWidget 了（见 curveview._build_window_buttons），
+   是自己定位在 y=0 的子控件，不受这里影响，贴边悬停照旧。 */
 QMenuBar {{
     background: {c['PANEL_BG']}; color: {c['FG']};
-    border-bottom: 1px solid {c['BORDER']}; padding: 0px 4px;
+    border-bottom: 1px solid {c['BORDER']}; padding: 4px 4px 0px 4px;
 }}
 QMenuBar::item {{ padding: 4px 10px; border-radius: 5px; background: transparent; }}
 QMenuBar::item:selected {{ background: {c['HOVER_BG']}; }}
 QMenuBar::item:pressed {{ background: {c['PRESS_BG']}; }}
-/* 无边框窗口：菜单栏右端的窗口按钮。演变：26x18 / 13px → 40x30 / 17px
-   → 1.4.29 字号再乘 1.5 到 26px（符号墨迹 9px → 约 14px）。按钮格仍是
-   40x30：用户要的是"图标更大"，格子不变，菜单栏高度、三键位置、上边沿
-   那条热区（按 x 就近判归属）全都不受影响。
+/* 无边框窗口：菜单栏右端的窗口按钮。字号演变：26x18 / 13px → 40x30 / 17px
+   → 1.4.29 试过 26px（1.5 倍）→ 1.4.30 按用户意见回到 17px：26px 在 32px
+   高的格子里太满，且三个符号的墨迹底部被挤得不一样高。
+   padding-bottom 2px：17px 的 − 与 × 字形在 em 框里偏下约 2px，抬 2px 后
+   符号中线才和左边图标、菜单文字一样落在 16；□ 天生再低 1px，肉眼看不出来。
    关闭键 hover 用系统红，形状不变，免得和普通按钮混在一起认不出来。 */
-QToolButton#winBtn, QToolButton#winBtnClose {{
+QToolButton#winBtn, QToolButton#winBtnMax, QToolButton#winBtnClose {{
     border: none; background: transparent; color: {c['FG_MUTED']};
-    font-size: 26px; padding: 0; border-radius: 5px;
+    font-size: 17px; padding: 0 0 2px 0; border-radius: 5px;
 }}
-QToolButton#winBtn:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}
+/* □（最大化）的墨迹在 em 框里比 − / × 又低 1px，多抬 1px 才和另两个齐。 */
+QToolButton#winBtnMax {{ padding-bottom: 3px; }}
+QToolButton#winBtn:hover, QToolButton#winBtnMax:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}
 QToolButton#winBtnClose:hover {{ background: #C42B1C; color: #FFFFFF; }}
 QMenu {{
     background: {c['PANEL_BG']}; border: 1px solid {c['BORDER']};

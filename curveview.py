@@ -245,6 +245,12 @@ from cvapp import APP_NAME, APP_TITLE, APP_VERSION  # noqa: E402,F401
 # build_series 用 min/max 等价实现（见该处注释）；改大此值需同步改判断逻辑。
 CONST_UNIQUE_MAX = 1
 
+# 菜单栏右端窗口三键的格子尺寸（见 MainWindow._build_window_buttons）：
+# 高度取满菜单栏内容区（33px = 32 + 1px 下边框），顶边才能压在窗口 y=0，
+# 光标贴到最上沿就等于悬停在键上；宽度 40px 接近系统标题栏按钮。
+_WIN_BTN_W = 40
+_WIN_BTN_H = 32
+
 # 子图 X 轴选择器的哨兵值 X_AUTO / X_INDEX 随数据层搬到了 cvmodel（已 import 回来）。
 
 # 导出格式/最小导出尺寸/过滤器解析已随导出层搬到 cvexport（已 import 回来）。
@@ -742,6 +748,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
         """点绘图区以外的地方就把子图高亮收掉；顺带做无边框窗口的拖动。"""
+        # 菜单栏宽度变了（窗口缩放 / 最大化还原）就把三键重新摆回右上角：
+        # 它们不是 cornerWidget，位置得自己跟（见 _build_window_buttons）。
+        if ev.type() == QEvent.Resize and obj is self.menuBar():
+            self._place_window_buttons()
         # 右上角热区（必须先于拖动判定）：菜单条上沿那一整条都归窗口三键，
         # 鼠标贴着窗口上边沿时不必精确对准 glyph——按 x 就近落到最小化 /
         # 最大化 / 关闭；关闭键右侧到窗口边缘仍是"无限大的关闭按钮"。
@@ -1534,9 +1544,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def _build_window_buttons(self) -> None:
         """品牌图标贴菜单栏左端，最小化/最大化/关闭贴菜单栏右端。
 
-        无边框窗口自己管这一行：品牌放在「文件」菜单左边（cornerWidget
-        的 TopLeftCorner 就在菜单项之前），窗口按钮放在最右边。两处都用
-        菜单栏的 cornerWidget，不额外占一行。
+        无边框窗口自己管这一行。两端都用菜单栏的 cornerWidget，不额外占一行。
+        但三键（1.4.30 起）不是 cornerWidget，而是自己定位在 y=0 的子控件：
+        菜单栏为了让菜单文字与图标、三键对齐，加了 4px 的上 padding，cornerWidget
+        会跟着这 4px 一起往下掉，三键顶边就离开窗口上沿——贴边点击还在（有热区），
+        可贴边悬停不亮。定位成子控件后顶边恒在 y=0，padding 只作用在菜单项上。
         """
         mb = self.menuBar()
 
@@ -1545,6 +1557,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 就被回收，cornerWidget 会变成悬空指针（读回来是 None）。
         brand_box = QWidget(mb)
         bl = QHBoxLayout(brand_box)
+        # 下边距 4px 抵消菜单栏的上 padding：16px 图标才能在 32px 的内容区里
+        # 落到中线 16（不抵消就会低 2px，跟菜单文字、三键错开）。
         bl.setContentsMargins(6, 0, 4, 0)
         bl.setSpacing(0)
         self._brand = QLabel()
@@ -1559,36 +1573,57 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         box.setObjectName("winBox")
         self._win_box = box
         lay = QHBoxLayout(box)
-        # 右/下不留白：让关闭键贴住窗口右上角。上边也留 0——原来留 2px，
-        # 那 2px 正好在窗口最上沿，Windows 会把它当无边框窗口的缩放边
-        # （非客户区），点击根本到不了 Qt，表现就是"贴着上边沿点不到三键"。
-        # 左边留 6px 和三键本身隔开。
-        # 键间也不留缝（1.4.29）：原 spacing 2px 是两块"死区"——点得到键、
-        # 但光标停在那儿哪个键都不亮。设 0 后从最小化键左沿到窗口右沿是连续
-        # 的三个键，贴边、停缝里都是真悬停，hover 由 QSS 自然给。
+        # 右/下不留白：让关闭键贴住窗口右上角。左边留 6px 和三键隔开。
+        # 键间不留缝（1.4.29）：从最小化键左沿到窗口右沿是连续三个键，贴边、
+        # 停在键缝里都是真悬停，hover 由 QSS 自然给。
         lay.setContentsMargins(6, 0, 0, 0)
         lay.setSpacing(0)
 
-        def btn(glyph: str, key: str, slot, close: bool = False) -> QToolButton:
+        def btn(glyph: str, key: str, slot, close: bool = False,
+                name: str = "winBtn") -> QToolButton:
             b = QToolButton()
             b.setText(glyph)
-            # 40x32：占满菜单栏内容高度（padding 0，32 + 1px 下边框 = 33），
-            # 顶边直接落在窗口 y=0，光标贴到最上沿就等于悬停在键上。
-            # 符号字号在样式表里（1.4.29 起 26px，是 17px 的 1.5 倍）：只放大
-            # 图标、不动格子，三键位置与上边沿那条热区的几何都不变。
-            b.setFixedSize(40, 32)
+            # 40x32：占满菜单栏内容高度（32 + 1px 下边框 = 33），顶边落在
+            # 窗口 y=0，光标贴到最上沿就等于悬停在键上。符号字号在样式表里。
+            b.setFixedSize(_WIN_BTN_W, _WIN_BTN_H)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
-            b.setObjectName("winBtnClose" if close else "winBtn")
+            b.setObjectName(name)
             i18n.set_text(b, key, slot="tooltip")
             b.clicked.connect(slot)
             lay.addWidget(b)
             return b
 
         self.btn_min = btn("−", "win.min", self.showMinimized)
-        self.btn_max = btn("□", "win.max", self._toggle_max)
-        self.btn_close = btn("×", "win.close", self.close, True)
-        mb.setCornerWidget(box, Qt.TopRightCorner)
+        # 最大化键单独一个 objectName：□ 的墨迹天生比 − / × 低 1px，
+        # 样式表里给它多抬 1px，三个符号的中线才落在同一条线上。
+        self.btn_max = btn("□", "win.max", self._toggle_max, name="winBtnMax")
+        self.btn_close = btn("×", "win.close", self.close, True, "winBtnClose")
+
+        # 只靠 cornerWidget 占住右侧这一段的宽度，让菜单项不会排到三键底下；
+        # 三键本体是菜单栏的子控件，几何由 _place_window_buttons() 管。
+        holder = QWidget(mb)
+        holder.setFixedWidth(_WIN_BTN_W * 3 + 6)
+        holder.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        mb.setCornerWidget(holder, Qt.TopRightCorner)
+
+        # 菜单栏定高：QSS 的上 padding 会被算进 sizeHint（33 → 41），三键现在
+        # 已经不参与 sizeHint 了，靠这行把多出来的 8px（上下各 4px）压掉，
+        # 厚度与 1.4.29 一致（32 + 1px 下边框 = 33），三键正好 32px 高、顶在 y=0。
+        # 取 max 是为了系统字体调大时菜单项还能撑高，不至于被裁。
+        mb.setFixedHeight(max(_WIN_BTN_H + 1, mb.sizeHint().height() - 8))
+        mb.installEventFilter(self)
+        self._place_window_buttons()
+
+    def _place_window_buttons(self) -> None:
+        """把三键摆到菜单栏右上角、顶边压 y=0（菜单栏 resize 后要重摆一次）。"""
+        mb = self.menuBar()
+        box = getattr(self, "_win_box", None)
+        if box is None or box.parentWidget() is not mb:
+            return
+        w = _WIN_BTN_W * 3 + 6
+        box.setGeometry(mb.width() - w, 0, w, _WIN_BTN_H)
+        box.raise_()
 
     def _show_about(self) -> None:
         """打开功能介绍窗口（内嵌 HTML，版本取自 APP_VERSION）。"""

@@ -10161,7 +10161,12 @@ check("窗口按钮齐全（最小化/最大化/关闭）",
                                   _win126.btn_close)), "")
 _bx126 = _win126.btn_close.mapTo(_win126, QPoint(0, 0))
 check("窗口三键在菜单栏右端（不另占一行）",
-      _win126.btn_min.parent() is _mb126.cornerWidget(Qt.TopRightCorner)
+      # 1.4.30 起三键不再是 cornerWidget（那会让它们跟着菜单栏的上 padding
+      # 往下掉、离开窗口上沿），改成菜单栏的直接子控件、几何自己摆；
+      # cornerWidget 只留一个同宽的透明占位，菜单项才不会排到键底下。
+      _win126._win_box.parent() is _mb126
+      and _win126.btn_min.parent() is _win126._win_box
+      and _mb126.cornerWidget(Qt.TopRightCorner).isVisible()
       and _bx126.y() < _mb126.height()
       and _bx126.x() > _win126.width() - 160,
       f"close=({_bx126.x()},{_bx126.y()}) mb_h={_mb126.height()}")
@@ -11407,20 +11412,57 @@ check("三键顶边就是窗口 y=0（贴着最上沿，不留死区）",
       str([getattr(_w135, n).mapTo(_w135, QPoint(0, 0)).y()
            for n in ("btn_min", "btn_max", "btn_close")]))
 
-# 1.4.29：符号放大到 1.5 倍（17px -> 26px）。字号写在样式表里，Qt 会把它
-# 落进控件 font()，所以这里量得到；同时确认放大后仍然装得进格子（不裁切）。
+# 1.4.30：字号回到 17px。1.4.29 试过 26px（1.5 倍），用户觉得太大、三个符号
+# 在 32px 格子里也挤得不匀；回到 17px 后只保留"贴边也变色"那套几何。
 _f135 = {n: getattr(_w135, n).font().pixelSize()
          for n in ("btn_min", "btn_max", "btn_close")}
-check("三键符号字号 26px == 原来 17px 的 1.5 倍",
-      set(_f135.values()) == {26},
+check("三键符号字号回到 17px",
+      set(_f135.values()) == {17},
       str(_f135))
 # 墨迹尺寸在离屏环境量不出来（offscreen 平台没有字体库，tightBoundingRect
 # 一律回整个 em 方框），改用字框行高判断：行高不超过格子高 + 2px 容差，
-# 说明放大后的符号仍被格子完整容纳（实测 26px 行高 33、墨迹仅 14px）。
+# 说明符号被格子完整容纳（17px 行高约 22）。
 _lh135 = {n: QFontMetrics(getattr(_w135, n).font()).height()
           for n in ("btn_min", "btn_max", "btn_close")}
-check("放大后字框仍装得进 40x32 格子（行高 <= 34，不裁切）",
+check("符号字框装得进 40x32 格子（行高 <= 34，不裁切）",
       all(h <= 34 for h in _lh135.values()), str(_lh135))
+
+# 三者齐平（1.4.30 的主诉）：菜单项中线、品牌图标中线、三键格中线都要在 16。
+# 注意菜单项高度取决于字体行高——离屏平台没有字体库，行高只有 12（item 高 20，
+# 中线 14），真机是 16（item 高 24，中线 16）。所以这里锁"机制"：下移 4px、
+# 图标与三键的确切中线、以及三者差值不超过字体差异（<= 2px）。
+_item135 = _mb135.actionGeometry(_mb135.actions()[0])
+_brand_tl135 = _w135._brand.mapTo(_mb135, QPoint(0, 0))
+_btn_tl135 = _w135.btn_min.mapTo(_mb135, QPoint(0, 0))
+_ctr135 = {
+    "menu": _item135.y() + _item135.height() / 2,
+    "brand": _brand_tl135.y() + _w135._brand.height() / 2,
+    "btn": _btn_tl135.y() + _w135.btn_min.height() / 2,
+}
+check("菜单项确实下移了 4px（padding 生效，否则中线还在 12）",
+      _item135.y() == 4, f"item_y={_item135.y()}")
+check("品牌图标与三键格的中线都在 16",
+      abs(_ctr135["brand"] - 16) <= 0.5 and abs(_ctr135["btn"] - 16) <= 0.5,
+      str(_ctr135))
+check("菜单文字与图标/三键中线基本齐平（差 <= 2px，真机为 16.0）",
+      max(_ctr135.values()) - min(_ctr135.values()) <= 2.0, str(_ctr135))
+check("菜单栏厚度仍是 33px（没被这 4px padding 撑高）",
+      _mb135.height() == 33, f"mb_h={_mb135.height()}")
+
+# 三键能吃上这 4px padding 就会掉离上沿、贴边不亮，所以它们是菜单栏的直接
+# 子控件、几何自己摆；cornerWidget 只留一个同宽的透明占位给菜单项布局。
+_box135 = _w135._win_box.geometry()
+check("三键是菜单栏的子控件、顶边 y=0、贴住右沿（不吃 padding）",
+      _w135._win_box.parentWidget() is _mb135
+      and _box135.y() == 0 and _box135.right() + 1 == _mb135.width(),
+      f"parent={type(_w135._win_box.parentWidget()).__name__} geo={_box135}")
+_w135.resize(1000, 700)
+app.processEvents()
+app.processEvents()
+_box135b = _w135._win_box.geometry()
+check("窗口变窄后三键仍贴在右上角（resize 时重摆）",
+      _box135b.y() == 0 and _box135b.right() + 1 == _mb135.width(),
+      f"geo={_box135b} mb_w={_mb135.width()}")
 
 # 贴边/停缝里能不能变色：三键之间不留缝，所以从最小化键左沿到窗口右沿
 # 的每一个 x 都落在某个键的矩形里——Qt 自己的 hover 就会亮，不用另做热区。
