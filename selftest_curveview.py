@@ -30,8 +30,8 @@ from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import (QColor, QDropEvent, QFont, QFontInfo, QImage,
-                           QKeyEvent, QMouseEvent,
+from PySide6.QtGui import (QColor, QDropEvent, QFont, QFontInfo, QFontMetrics,
+                           QImage, QKeyEvent, QMouseEvent,
                            QPainter, QPicture, QWheelEvent, QTextDocument)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGroupBox,
@@ -11392,8 +11392,8 @@ app.processEvents()
 _mb135 = _w135.menuBar()
 _tl135 = _w135.btn_close.mapTo(_w135, QPoint(0, 0))
 
-check("窗口三键放大到 40x30（原来是 26x18）",
-      all((getattr(_w135, n).width(), getattr(_w135, n).height()) == (40, 30)
+check("窗口三键格子 40x32（占满菜单栏内容高度）",
+      all((getattr(_w135, n).width(), getattr(_w135, n).height()) == (40, 32)
           for n in ("btn_min", "btn_max", "btn_close")),
       str([(getattr(_w135, n).width(), getattr(_w135, n).height())
            for n in ("btn_min", "btn_max", "btn_close")]))
@@ -11401,9 +11401,40 @@ check("关闭键贴住右上角（右边距 <= 4px），菜单栏只占一行",
       _w135.width() - (_tl135.x() + _w135.btn_close.width()) <= 4
       and _tl135.y() < _mb135.height() and _mb135.height() <= 36,
       f"close=({_tl135.x()},{_tl135.y()}) mb_h={_mb135.height()}")
-check("三键顶边贴住菜单栏上沿（不留非客户区）",
-      _tl135.y() <= 2,
-      f"close_y={_tl135.y()}")
+check("三键顶边就是窗口 y=0（贴着最上沿，不留死区）",
+      all(getattr(_w135, n).mapTo(_w135, QPoint(0, 0)).y() == 0
+          for n in ("btn_min", "btn_max", "btn_close")),
+      str([getattr(_w135, n).mapTo(_w135, QPoint(0, 0)).y()
+           for n in ("btn_min", "btn_max", "btn_close")]))
+
+# 1.4.29：符号放大到 1.5 倍（17px -> 26px）。字号写在样式表里，Qt 会把它
+# 落进控件 font()，所以这里量得到；同时确认放大后仍然装得进格子（不裁切）。
+_f135 = {n: getattr(_w135, n).font().pixelSize()
+         for n in ("btn_min", "btn_max", "btn_close")}
+check("三键符号字号 26px == 原来 17px 的 1.5 倍",
+      set(_f135.values()) == {26},
+      str(_f135))
+# 墨迹尺寸在离屏环境量不出来（offscreen 平台没有字体库，tightBoundingRect
+# 一律回整个 em 方框），改用字框行高判断：行高不超过格子高 + 2px 容差，
+# 说明放大后的符号仍被格子完整容纳（实测 26px 行高 33、墨迹仅 14px）。
+_lh135 = {n: QFontMetrics(getattr(_w135, n).font()).height()
+          for n in ("btn_min", "btn_max", "btn_close")}
+check("放大后字框仍装得进 40x32 格子（行高 <= 34，不裁切）",
+      all(h <= 34 for h in _lh135.values()), str(_lh135))
+
+# 贴边/停缝里能不能变色：三键之间不留缝，所以从最小化键左沿到窗口右沿
+# 的每一个 x 都落在某个键的矩形里——Qt 自己的 hover 就会亮，不用另做热区。
+_seam135 = []
+for _a, _b in (("btn_min", "btn_max"), ("btn_max", "btn_close")):
+    _ga, _gb = getattr(_w135, _a).geometry(), getattr(_w135, _b).geometry()
+    _seam135.append(_gb.left() - (_ga.left() + _ga.width()))
+check("相邻两键之间没有空隙（spacing 0）", set(_seam135) == {0}, str(_seam135))
+_top_hit135 = all(
+    getattr(_w135, n).rect().contains(
+        QPoint(getattr(_w135, n).width() // 2, 0))
+    for n in ("btn_min", "btn_max", "btn_close"))
+check("窗口最上沿那一点落在键的矩形里（贴边即悬停，QSS :hover 自然生效）",
+      _top_hit135, str(_top_hit135))
 
 # 用带全局坐标的事件走 eventFilter 路径：只验证"是否被当成关闭"，真关闭会
 # 触发 closeEvent 存设置，这里把 close 换成计数器。

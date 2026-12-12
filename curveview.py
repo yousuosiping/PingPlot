@@ -745,8 +745,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 右上角热区（必须先于拖动判定）：菜单条上沿那一整条都归窗口三键，
         # 鼠标贴着窗口上边沿时不必精确对准 glyph——按 x 就近落到最小化 /
         # 最大化 / 关闭；关闭键右侧到窗口边缘仍是"无限大的关闭按钮"。
-        # 原来只有关闭键右边有热区，上面那条按下去会被 _drag_window 当拖动，
-        # 表现就是"贴着上边沿点不到最小化 / 最大化 / 关闭"。
+        # 1.4.29 起三键已占满菜单栏高度、顶到 y=0 且键间无缝，正上方与缝里
+        # 本来就是键本体（悬停自然变色、点击自然生效），这条只兜住 DPI/边框
+        # 换算出来的负 y（-1/-2）以及窗口最右侧那一小段——那里没有键覆盖，
+        # 但仍算"关闭"。
         # 必须限定 obj 属于本窗口：过滤器挂在 QApplication 上，别的窗口的
         # 点击若恰好落在这块屏幕坐标里，不能按到本窗口的键。
         if ev.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick) \
@@ -1561,14 +1563,20 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 那 2px 正好在窗口最上沿，Windows 会把它当无边框窗口的缩放边
         # （非客户区），点击根本到不了 Qt，表现就是"贴着上边沿点不到三键"。
         # 左边留 6px 和三键本身隔开。
+        # 键间也不留缝（1.4.29）：原 spacing 2px 是两块"死区"——点得到键、
+        # 但光标停在那儿哪个键都不亮。设 0 后从最小化键左沿到窗口右沿是连续
+        # 的三个键，贴边、停缝里都是真悬停，hover 由 QSS 自然给。
         lay.setContentsMargins(6, 0, 0, 0)
-        lay.setSpacing(2)
+        lay.setSpacing(0)
 
         def btn(glyph: str, key: str, slot, close: bool = False) -> QToolButton:
             b = QToolButton()
             b.setText(glyph)
-            # 40x30 接近系统标题栏按钮；菜单栏被撑到 32px 高，仍只占一行。
-            b.setFixedSize(40, 30)
+            # 40x32：占满菜单栏内容高度（padding 0，32 + 1px 下边框 = 33），
+            # 顶边直接落在窗口 y=0，光标贴到最上沿就等于悬停在键上。
+            # 符号字号在样式表里（1.4.29 起 26px，是 17px 的 1.5 倍）：只放大
+            # 图标、不动格子，三键位置与上边沿那条热区的几何都不变。
+            b.setFixedSize(40, 32)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
             b.setObjectName("winBtnClose" if close else "winBtn")

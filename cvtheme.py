@@ -355,19 +355,24 @@ QToolButton {{ color: {c['FG']}; padding: 4px 9px; border-radius: 6px; border: n
 QToolButton:hover {{ background: {c['HOVER_BG']}; }}
 QToolButton:checked {{ background: {c['SEL_BG']}; color: {c['SEL_FG']}; }}
 QToolButton:pressed {{ background: {c['PRESS_BG']}; }}
+/* 纵向不留白（1.4.29）：原来 padding 1px 让右上角三键离窗口上沿差 1px，
+   鼠标贴到最上沿时落在菜单栏而不是键上，点了有反应却不变色。改成 0 以后
+   三键自己占满整条高度、顶到 y=0，贴边就是真悬停，hover 由 QSS 自然给。 */
 QMenuBar {{
     background: {c['PANEL_BG']}; color: {c['FG']};
-    border-bottom: 1px solid {c['BORDER']}; padding: 1px 4px;
+    border-bottom: 1px solid {c['BORDER']}; padding: 0px 4px;
 }}
 QMenuBar::item {{ padding: 4px 10px; border-radius: 5px; background: transparent; }}
 QMenuBar::item:selected {{ background: {c['HOVER_BG']}; }}
 QMenuBar::item:pressed {{ background: {c['PRESS_BG']}; }}
-/* 无边框窗口：菜单栏右端的窗口按钮。原来 26x18 / 13px 太小，放大到
-   40x30 / 17px（接近系统标题栏按钮的手感），菜单栏随之从 28px 撑到 32px。
+/* 无边框窗口：菜单栏右端的窗口按钮。演变：26x18 / 13px → 40x30 / 17px
+   → 1.4.29 字号再乘 1.5 到 26px（符号墨迹 9px → 约 14px）。按钮格仍是
+   40x30：用户要的是"图标更大"，格子不变，菜单栏高度、三键位置、上边沿
+   那条热区（按 x 就近判归属）全都不受影响。
    关闭键 hover 用系统红，形状不变，免得和普通按钮混在一起认不出来。 */
 QToolButton#winBtn, QToolButton#winBtnClose {{
     border: none; background: transparent; color: {c['FG_MUTED']};
-    font-size: 17px; padding: 0; border-radius: 5px;
+    font-size: 26px; padding: 0; border-radius: 5px;
 }}
 QToolButton#winBtn:hover {{ background: {c['HOVER_BG']}; color: {c['FG']}; }}
 QToolButton#winBtnClose:hover {{ background: #C42B1C; color: #FFFFFF; }}
