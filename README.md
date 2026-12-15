@@ -251,8 +251,15 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.31**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.31.zip`、
-> `dist_installer/PingPlot_setup_1.4.31.exe`）。
+> 当前版本是 **1.4.32**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.32.zip`、
+> `dist_installer/PingPlot_setup_1.4.32.exe`）。
+> v1.4.32 是一轮代码审查的修复版：大文件（>1.5MB）无 BOM 中文 CSV 的 128KB 样本
+> 按字节截断半个字符时不再降级 latin-1（列名/曲线名不再乱码）；虚线 SVG 展开后
+> 属性间保留空格，导出文件恢复为合法 XML；xlsx 写出器清洗非法控制字符、正确处理
+> NaN/Inf 与数值标量、表名去重并转义；带时区 ISO 时间按真实偏移换算；列改名时
+> 带「日期」后缀的曲线横轴、子图横轴、筛选依据轴与收起的子图一起迁移；表达式
+> 拒绝复数与超大常量指数、col() 列名正确转义、中文列名子串不再误替换；SVG 路径
+> 支持相对命令与 Z 闭合；畸形工程 JSON 返回载入失败提示而不是抛异常。
 > v1.4.31 修 3 条反馈：① 3D 图例的样例线收到 20px，与 2D 图例等长（1.4.26 为了
 > 看清线型拉到 ~72px，比文字还长一截）；② 非默认 X 轴（折返横轴）的二维图改回
 > 按原始行序画参数折线——按列聚合会把来回折返的回环压成一列一条竖条的实心色带；
@@ -303,7 +310,7 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 发版只改一处：
 
 ```python
-APP_VERSION = "1.4.31"     # cvapp.py 顶部
+APP_VERSION = "1.4.32"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -315,8 +322,8 @@ APP_VERSION = "1.4.31"     # cvapp.py 顶部
 | 产物 | 体积 | 用途 |
 |---|---|---|
 | `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.31.zip` | 61.7 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.31.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `PingPlot_portable_v1.4.32.zip` | 61.7 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.32.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
 zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
 

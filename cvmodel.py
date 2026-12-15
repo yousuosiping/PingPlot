@@ -12,6 +12,8 @@ curveview.py 以原名 import 回来，cv.Series / cv.X_AUTO / cv.x_values 等
 """
 from __future__ import annotations
 
+import ast
+import json
 import os
 import re
 import zlib
@@ -457,27 +459,50 @@ def _relabel(label: str, old: str, new: str) -> str:
     return label
 
 
+_COL_CALL_RE = re.compile(
+    r"\bcol\s*\(\s*(?P<q>['\"])(?P<body>(?:\\.|(?!\1).)*)\1\s*\)")
+_STR_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+_EXPR_TOKEN_RE = re.compile(r"\x01(\d+)\x02")
+
+
 def _rename_in_expr(expr: str, mapping: dict[str, str]) -> str:
     """把表达式里对旧列名的引用换成新名（一次可换多列）。
 
     自定义数据有两种引用写法，都要认：裸标识符（``Alt * 2``）和
-    ``col("带空格的列名")``。只换整词（``Alt`` 不误伤 ``Alt2``）；
-    多列同时改名时先换成占位符再落新名，A→B、B→A 这种互换不会串。
+    ``col("带空格的列名")``。只换整个标识符（Unicode 感知：中文列名
+    ``新高度`` 不会被改名 ``高度`` 误伤），col() 字符串按字面量解码后再
+    比较，引号/反斜杠列名不会拼出坏表达式；多列同时改名用占位符，A→B、
+    B→A 这种互换不会串。
     """
     if not expr or not mapping:
         return expr
-    slots: dict[str, str] = {}
-    for i, (old, new) in enumerate(mapping.items()):
-        tok = f"\x01{i}\x02"
-        slots[tok] = new
-        for q in ('"', "'"):
-            expr = expr.replace(f"col({q}{old}{q})", f"col({tok})")
+    repl: list[str] = []
+
+    def tok(text: str) -> str:
+        repl.append(text)
+        return f"\x01{len(repl) - 1}\x02"
+
+    def sub_col(m: re.Match) -> str:
+        q, body = m.group("q"), m.group("body")
+        try:
+            val = ast.literal_eval(q + body + q)
+        except (SyntaxError, ValueError):
+            return tok(m.group(0))
+        if isinstance(val, str) and val in mapping:
+            return tok(f"col({json.dumps(mapping[val], ensure_ascii=False)})")
+        return tok(m.group(0))
+
+    expr = _COL_CALL_RE.sub(sub_col, expr)
+    # 其余字符串字面量先保护起来，避免裸列名替换误改字符串内容
+    expr = _STR_LIT_RE.sub(lambda m: tok(m.group(0)), expr)
+    for old, new in mapping.items():
         if old.isidentifier():
-            expr = re.sub(rf"(?<![A-Za-z0-9_.]){re.escape(old)}(?![A-Za-z0-9_])",
-                          tok, expr)
-    for tok, new in slots.items():
-        expr = expr.replace(tok, new)
-    return expr
+            expr = re.sub(
+                rf"(?<![\w.]){re.escape(old)}(?!\w)",
+                lambda _m, new=new: tok(new), expr)
+    return _EXPR_TOKEN_RE.sub(
+        lambda m: repl[int(m.group(1))]
+        if int(m.group(1)) < len(repl) else m.group(0), expr)
 
 
 def can_rename(g: "Group", names: list[str]) -> bool:
@@ -509,24 +534,26 @@ def apply_headers(g: "Group", names: list[str]) -> bool:
     mapping = {o: n for o, n in zip(cur, names) if o != n}
     moved = {cur.index(o): n for o, n in mapping.items()}
     g.header = list(names)
-    for s in g.series:
-        if s.idx in moved:
-            s.name = moved[s.idx]
-        if isinstance(s.xsel, str) and s.xsel in mapping:
-            s.xsel = mapping[s.xsel]
 
     def relabel(label: str) -> str:
+        if not isinstance(label, str):
+            return label
         for o, n in mapping.items():
             hit = _relabel(label, o, n)
             if hit != label:
                 return hit
         return label
 
+    for s in g.series:
+        if s.idx in moved:
+            s.name = moved[s.idx]
+        if isinstance(s.xsel, str):
+            s.xsel = relabel(s.xsel)
+
     g.candidates = [(i, relabel(n)) for i, n in g.candidates]
     g.x_any = [(i, relabel(n)) for i, n in g.x_any]
     g.x_col = relabel(g.x_col)
-    if g.x_label in mapping:
-        g.x_label = mapping[g.x_label]
+    g.x_label = relabel(g.x_label)
     g.exprs = [(mapping.get(name, name), _rename_in_expr(expr, mapping))
                for name, expr in g.exprs]
     # 改名记录整表重建：改回原名的那条自然消失，不会越积越脏

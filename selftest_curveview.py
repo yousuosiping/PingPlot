@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import time
+from xml.etree import ElementTree as ET
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # 偏好/崩溃恢复文件落到临时目录：自测会开关窗口、改名、存设置，
@@ -8807,6 +8808,15 @@ try:
     _svg107 = os.path.join(_root107, "out.svg")
     check("矢量导出成功", _w107._render_vector(_a107.body, _svg107, "svg"), "")
     _txt107 = open(_svg107, encoding="utf-8").read()
+    try:
+        ET.fromstring(_txt107)
+        _xml107 = True
+        _xml107_err = ""
+    except Exception as _exc107:
+        _xml107 = False
+        _xml107_err = str(_exc107)
+    check("导出的 SVG 是合法 XML（属性不粘连）",
+          _xml107, _xml107_err)
     check("导出的 SVG 里没有 Office 不认的 vector-effect",
           "non-scaling-stroke" not in _txt107, "")
     # 时间点虚线是「本地横线 + 90° 旋转」，必须打平，否则 Word 按 38 倍放大；
@@ -12620,6 +12630,257 @@ try:
 finally:
     _w141.close()
     _w141.deleteLater()
+app.processEvents()
+
+# ======================================================== 142. 1.4.32 审查缺陷回归
+print("\n=== 142. 1.4.32：编码采样 / SVG 虚线 / xlsx / 时区 / 改名 / 表达式 / 路径 / 工程健壮性 ===")
+import cvdata as _cvdata142
+import cvmodel as _cvmodel142
+import cvstream as _cvstream142
+import cvxlsx as _cvxlsx142
+
+_root142 = tempfile.mkdtemp(prefix="cv142_")
+try:
+    # --- H1：128KB 采样截断半个 UTF-8/GBK 字符不能降级成 latin-1
+    _raw142 = "时间,高度,说明\n".encode("utf-8")
+    _txt142, _enc142 = _cvstream142.guess_encoding(_raw142[:-2])
+    check("编码采样容许末尾截断的半个 UTF-8 字符",
+          _enc142 == "utf-8" and "时间" in _txt142 and "明" not in _txt142,
+          f"{_enc142} / {_txt142!r}")
+    _p142big = os.path.join(_root142, "big_cn.csv")
+    with open(_p142big, "w", encoding="utf-8", newline="") as _f142:
+        _f142.write("时间,高度,说明\n")
+        for _i142 in range(60000):
+            _f142.write(f"{_i142},{_i142 * 1.5:.1f},航空电子系统状态正常记录{_i142}\n")
+    check("大文件样本大于流式阈值", os.path.getsize(_p142big) > _cvdata142.STREAM_MIN_BYTES,
+          str(os.path.getsize(_p142big)))
+    check(">1.5MB 无 BOM 中文 CSV 的表头不乱码",
+          _cvdata142.peek_columns(_p142big) == ["时间", "高度", "说明"],
+          str(_cvdata142.peek_columns(_p142big)[:3]))
+    _g142s = _cvmodel142._load_group_stream(_p142big, "g142s")
+    check(">1.5MB 中文 CSV 流式载入列名/曲线名不乱码",
+          _g142s is not None and _g142s.header == ["时间", "高度", "说明"]
+          and _g142s.rows == 60000
+          and any(s.name == "高度" for s in _g142s.series),
+          "None" if _g142s is None else f"{_g142s.header} rows={_g142s.rows}")
+
+    # --- H2：虚线 SVG 展开后属性之间必须保留空格，整份 SVG 合法 XML
+    _svgd142 = ('<svg><g stroke-dasharray="4 2"><path fill="none" '
+                'd="M0 0 L10 0" stroke-width="1"/></g></svg>')
+    _outd142, _nd142 = cvsvgfix.expand_dashes(_svgd142)
+    try:
+        ET.fromstring(_outd142)
+        _xml142d = True
+    except Exception:
+        _xml142d = False
+    check("展开虚线后的 <path> 仍是合法 XML 且保留属性空格",
+          _xml142d and ' d="' in _outd142 and "stroke-dasharray" not in _outd142,
+          _outd142[:180])
+
+    # --- H3：xlsx 表名 / 控制字符 / NaN-Inf / 不区分大小写去重
+    _xlsx142 = os.path.join(_root142, "t142.xlsx")
+    _cvxlsx142.write_xlsx(_xlsx142, [
+        ('A"B', [[1.0, float("nan"), "x\x01y", float("inf"), True,
+                  np.float32(2.5)]]),
+        ("AB/1", [[1]]), ("AB\\1", [[2]]), ("ab/1", [[3]]),
+        ("L" * 40, [[4]]),
+    ])
+    import zipfile as _zip142
+    with _zip142.ZipFile(_xlsx142) as _z142:
+        for _zn142 in _z142.namelist():
+            try:
+                ET.fromstring(_z142.read(_zn142))
+            except Exception:
+                _xml142z = False
+                break
+        else:
+            _xml142z = True
+        _wb142 = _z142.read("xl/workbook.xml").decode("utf-8")
+        _sx142 = _z142.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    _wbroot142 = ET.fromstring(_wb142)
+    _ns142 = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    _snames142 = [e.get("name") for e in
+                  _wbroot142.findall(".//m:sheet", _ns142)]
+    check("xlsx 所有 XML 部件合法（表名/控制字符不再破坏文件）", _xml142z, "")
+    check("xlsx 工作表名不含引号/斜杠、不重名且不超 31 字符",
+          all(n and '"' not in n and "/" not in n and "\\" not in n
+              and len(n) <= 31 for n in _snames142)
+          and len({n.lower() for n in _snames142}) == len(_snames142)
+          and _snames142[0] == "AB"
+          and len({n.lower() for n in _snames142 if n.lower().startswith("ab")}) == 4,
+          str(_snames142))
+    _sroot142 = ET.fromstring(_sx142)
+    _texts142 = [t.text for t in _sroot142.findall(".//m:t", _ns142)]
+    _refs142 = [c.get("r") for c in _sroot142.findall(".//m:c", _ns142)]
+    _vals142 = [v.text for v in _sroot142.findall(".//m:v", _ns142)]
+    check("xlsx 非法控制字符被清掉且字符串仍可读",
+          "xy" in _texts142, str(_texts142))
+    check("xlsx NaN/Inf 不再写成非法数值单元格（留空，其余数值/布尔保留）",
+          _refs142 == ["A1", "C1", "E1", "F1"]
+          and "1.0" in _vals142 and "1" in _vals142 and "2.5" in _vals142
+          and not any("nan" in v.lower() or "inf" in v.lower()
+                      for v in _vals142),
+          f"{_refs142} / {_vals142}")
+    # L3：缺 r 属性的单元格按顺序补位，跳列时不再错位
+    _rowx142 = ET.fromstring(
+        '<row><c><v>1</v></c><c r="C1"><v>3</v></c></row>')
+    _cells142 = _cvdata142._xlsx_row_cells(_rowx142, [], set())
+    check("xlsx 缺 r 属性的单元格按前一列顺延（不覆盖/错位）",
+          _cells142 == ["1", "", "3"], str(_cells142))
+
+    # --- M1：带时区的 ISO 时间按真实偏移换算
+    check("带时区 ISO 时间不再被强制改写成 UTC（+08:00 偏 8 小时）",
+          abs(_cvdata142._parse_time("2026-01-01T10:00:00+08:00")
+              - _cvdata142._parse_time("2026-01-01T02:00:00")) < 1e-6,
+          str(_cvdata142._parse_time("2026-01-01T10:00:00+08:00")))
+    check("无时区 ISO 时间仍按 UTC 解析（对照）",
+          _cvdata142._parse_time("2026-01-01T02:00:00") == 1767232800.0,
+          str(_cvdata142._parse_time("2026-01-01T02:00:00")))
+
+    # --- M2 模型层：日期后缀的 series.xsel 跟随改名
+    _suf142 = i18n.tr("lbl.date_suffix")
+    _gx142 = _cvmodel142.Group(
+        uid="g142", path="x.csv", short="x", rows=5, header=["Time", "Y"],
+        num=[None, np.arange(5.0)])
+    _gx142.orig_header = ["Time", "Y"]
+    _gx142.renames = {}
+    _gx142.times = {0: np.arange(5.0) * 3600}
+    _gx142.x_any = [(0, "Time" + _suf142), (1, "Y")]
+    _gx142.candidates = [(0, "Time" + _suf142)]
+    _gx142.x_col = "Time" + _suf142
+    _gx142.series = [_cvmodel142.Series(
+        key="g142/1", uid="g142", idx=1, name="Y", y=np.arange(5.0),
+        xsel="Time" + _suf142)]
+    _gx142._xcache = {}
+    _ok142x = _cvmodel142.apply_headers(_gx142, ["UtcTime", "Y"])
+    check("模型层改名：series.xsel 的日期后缀标签同步迁移",
+          _ok142x and _gx142.series[0].xsel == "UtcTime" + _suf142
+          and _gx142.x_col == "UtcTime" + _suf142,
+          f"{_gx142.series[0].xsel} / {_gx142.x_col}")
+
+    # --- M3/M4/M5：表达式边界、列名转义、Unicode 整词改名
+    _colq142 = 'a"b'
+    _coltok142 = cvex.col_token(_colq142)
+    _gq142 = _cvmodel142.Group(
+        uid="gq142", path="q.csv", short="q", rows=3,
+        header=[_colq142], num=[np.arange(3.0)])
+    _gq142.series = []
+    _gq142._xcache = {}
+    try:
+        _arrq142 = cvex._eval_derived(_gq142, _coltok142)
+        _qok142 = bool(np.allclose(_arrq142, [0.0, 1.0, 2.0]))
+    except Exception:
+        _qok142 = False
+    check("列名含引号时 col_token 能转义并往返求值",
+          _coltok142 == 'col("a\\"b")' and _qok142,
+          f"{_coltok142} / {_qok142}")
+
+    def _valerr142(_expr):
+        try:
+            cvex._eval_derived(_gq142, _expr)
+            return False
+        except ValueError:
+            return True
+        except Exception:
+            return False
+
+    check("表达式 1j 拒绝复数且统一抛 ValueError",
+          _valerr142("1j"), "")
+    check("表达式超大常量指数被拒（2**100000000）",
+          _valerr142("2**100000000"), "")
+    try:
+        _pow142 = cvex._eval_derived(_gq142, "2**10")
+        _powok142 = bool(np.allclose(_pow142, 1024.0))
+    except Exception:
+        _powok142 = False
+    check("正常幂运算仍可用（对照 2**10）", _powok142, "")
+    check("中文列名互为子串时只替换完整标识符",
+          _cvmodel142._rename_in_expr("新高度*2 + 高度", {"高度": "H"})
+          == "新高度*2 + H",
+          _cvmodel142._rename_in_expr("新高度*2 + 高度", {"高度": "H"}))
+    _swap142 = _cvmodel142._rename_in_expr('col("A") + B', {"A": "B", "B": "A"})
+    check("表达式多列互换改名不串（col 字面量也按字面值匹配）",
+          _swap142 == 'col("B") + A', _swap142)
+
+    # --- L1：SVG 路径相对命令与 Z 闭合
+    check("SVG 路径相对 l 命令按增量累加",
+          cvsvgfix._path_points("M10 10 l5 0 l0 5")
+          == [(10.0, 10.0), (15.0, 10.0), (15.0, 15.0)],
+          str(cvsvgfix._path_points("M10 10 l5 0 l0 5")))
+    check("SVG 路径相对 m 后多余坐标对按隐式 l 处理",
+          cvsvgfix._path_points("m5 5 10 0")
+          == [(5.0, 5.0), (15.0, 5.0)],
+          str(cvsvgfix._path_points("m5 5 10 0")))
+    check("SVG 路径 H/v/h 混用与 Z 闭合回到子路径起点",
+          cvsvgfix._path_points("M0 0 H10 v5 h-10 z")
+          == [(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0), (0.0, 0.0)],
+          str(cvsvgfix._path_points("M0 0 H10 v5 h-10 z")))
+
+    # --- M2 窗口层 + L2 畸形工程：真实窗口走读
+    _w142 = cv.MainWindow()
+    _w142.resize(1000, 700)
+    _w142.show()
+    app.processEvents()
+    try:
+        _pr142 = os.path.join(_root142, "rename142.csv")
+        with open(_pr142, "w", encoding="utf-8", newline="") as _f142:
+            _f142.write("Time,Alt,Roll\n" + "".join(
+                f"{i},{1000 + i * 3},{i % 7}\n" for i in range(30)))
+        _w142.load_paths([_pr142])
+        app.processEvents()
+        _gw142 = _w142._groups[0]
+        _aw142 = _w142.area()
+        _spw142 = _aw142.active
+        _gw142.series[0].xsel = "Time" + _suf142
+        _spw142.x_sel = "Time" + _suf142
+        _aw142._filter_x_sel = "Time" + _suf142
+        _aw142.set_layout(1, 2, confirm=False)
+        app.processEvents()
+        _spw142b = _aw142.subplots[1]
+        _spw142b.x_sel = "Time" + _suf142
+        _aw142._parked.append(_spw142b)
+        _aw142.subplots.remove(_spw142b)
+        _okw142 = _w142.rename_columns(_gw142, ["UtcTime", "Alt", "Roll"])
+        app.processEvents()
+        check("窗口层改名：series.xsel / sp.x_sel / _filter_x_sel / parked 都迁移",
+              _okw142 and _gw142.series[0].xsel == "UtcTime" + _suf142
+              and _spw142.x_sel == "UtcTime" + _suf142
+              and _aw142._filter_x_sel == "UtcTime" + _suf142
+              and _aw142._parked[0].x_sel == "UtcTime" + _suf142,
+              f"{_gw142.series[0].xsel} / {_spw142.x_sel} / "
+              f"{_aw142._filter_x_sel} / {_aw142._parked[0].x_sel}")
+
+        _badcases142 = [
+            "[1, 2, 3]",
+            json.dumps({"files": [_pr142], "areas": ["notdict"]}),
+            json.dumps({"files": [_pr142], "areas": [
+                {"filter": [{"col": "Alt", "v1": "oops", "v2": 0}]}]}),
+            json.dumps({"files": [_pr142], "areas": [
+                {"derived": {"kind": "spectrum", "source": "oops"}}]}),
+        ]
+        _badok142 = True
+        _baddetail142 = []
+        for _k142, _body142 in enumerate(_badcases142):
+            _bp142 = os.path.join(_root142, f"bad142_{_k142}.json")
+            with open(_bp142, "w", encoding="utf-8") as _f142:
+                _f142.write(_body142)
+            _w142._dirty = False
+            try:
+                _res142 = _w142.load_project(_bp142)
+                _badok142 = _badok142 and (_res142 is False)
+                _baddetail142.append(_res142)
+            except Exception as _exc142:
+                _badok142 = False
+                _baddetail142.append(type(_exc142).__name__)
+        check("畸形工程（根/areas/filter/derived 字段类型错）返回失败不抛异常",
+              _badok142, str(_baddetail142))
+    finally:
+        _w142._dirty = False
+        _w142.close()
+        _w142.deleteLater()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root142, ignore_errors=True)
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

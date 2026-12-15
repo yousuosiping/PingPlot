@@ -4,8 +4,21 @@
 """
 from __future__ import annotations
 
+import codecs
 import csv as csvmod
 import re
+
+
+def _decode_sample(raw: bytes, enc: str) -> str:
+    """按 enc 解码采样字节，但允许末尾停在一个多字节字符中间。
+
+    读文件只取前 128KB，UTF-8 汉字/GBK 双字节可能正好被切断；直接
+    ``raw.decode(enc)`` 会把这种「半个字符」误判成整段编码非法，随后
+    降级到 latin-1，导致大文件中文列名全部乱码。incremental decoder
+    的 final=False 会把这半个字符留在缓冲里，中段真正非法的字节仍会报错。
+    """
+    dec = codecs.getincrementaldecoder(enc)(errors="strict")
+    return dec.decode(raw, final=False)
 
 
 def decode_bytes(raw: bytes) -> str:
@@ -28,16 +41,24 @@ def decode_bytes(raw: bytes) -> str:
 
 
 def guess_encoding(raw: bytes) -> tuple[str, str]:
-    """返回 (文本, 编码名)；流式读取需要编码名重新打开文件。"""
+    """返回 (文本, 编码名)；流式读取需要编码名重新打开文件。
+
+    采样按增量方式解码（final=False），容忍末尾被截断的半个多字节字符。
+    """
     if raw.startswith(b"\xef\xbb\xbf"):
-        return raw.decode("utf-8-sig"), "utf-8-sig"
+        return _decode_sample(raw, "utf-8-sig"), "utf-8-sig"
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return raw.decode("utf-16"), "utf-16"
+        return _decode_sample(raw, "utf-16"), "utf-16"
     for enc in ("utf-8", "gbk", "cp936"):
         try:
-            return raw.decode(enc), enc
+            return _decode_sample(raw, enc), enc
         except UnicodeDecodeError:
             continue
+    if b"\x00" in raw[:400]:
+        try:
+            return _decode_sample(raw, "utf-16"), "utf-16"
+        except UnicodeDecodeError:
+            pass
     return raw.decode("latin-1"), "latin-1"
 
 

@@ -24,7 +24,7 @@ _MATRIX = re.compile(
 _SW = re.compile(r'stroke-width="([-0-9.eE+]+)"')
 _POINTS = re.compile(r'points="([^"]*)"')
 _D_ATTR = re.compile(r'(\sd=")([^"]*)(")')
-_NUM = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+_NUM = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
 
 
 def _matrix(tag: str) -> tuple[float, float, float, float]:
@@ -227,32 +227,52 @@ def _singular_ratio(a: float, b: float, c: float, d: float) -> float:
 
 
 def _path_points(d: str) -> list[tuple[float, float]] | None:
-    """只认得 M/L/H/V/Z 组成的折线；带曲线命令就返回 None（不动它）。"""
+    """只认得 M/L/H/V/Z 组成的折线；带曲线命令就返回 None（不动它）。
+
+    按 SVG 语义处理大小写：大写是绝对坐标，小写是相对当前点的增量；
+    M/m 后多余坐标对按隐式 L/l 处理；Z/z 回到当前子路径起点并补上闭合点。
+    """
     if not _LINE_PATH.match(d):
         return None
     pts: list[tuple[float, float]] = []
     cur = [0.0, 0.0]
+    start: list[float] | None = None
     for cmd, args in re.findall(r"([MLHVZmlhvz])([^MLHVZmlhvz]*)", d):
         nums = [float(v) for v in _NUM.findall(args)]
+        rel = cmd.islower()
         lo = cmd.lower()
-        if lo == "m" and nums:
-            for i in range(0, len(nums) - 1, 2):
-                cur = [nums[i], nums[i + 1]]
-                pts.append(tuple(cur))  # type: ignore[arg-type]
-        elif lo == "l" and nums:
-            for i in range(0, len(nums) - 1, 2):
-                cur = [nums[i], nums[i + 1]]
-                pts.append(tuple(cur))  # type: ignore[arg-type]
-        elif lo == "h" and nums:
-            for v in nums:
-                cur = [v, cur[1]]
-                pts.append(tuple(cur))  # type: ignore[arg-type]
-        elif lo == "v" and nums:
-            for v in nums:
-                cur = [cur[0], v]
-                pts.append(tuple(cur))  # type: ignore[arg-type]
+        if lo in ("m", "l"):
+            if len(nums) < 2:
+                return None
+            pairs = [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
+            for k, (vx, vy) in enumerate(pairs):
+                if rel:
+                    cur = [cur[0] + vx, cur[1] + vy]
+                else:
+                    cur = [vx, vy]
+                pts.append((cur[0], cur[1]))
+                if lo == "m" and k == 0:
+                    start = list(cur)
+        elif lo == "h":
+            if not nums:
+                return None
+            for vx in nums:
+                cur = [cur[0] + vx if rel else vx, cur[1]]
+                pts.append((cur[0], cur[1]))
+        elif lo == "v":
+            if not nums:
+                return None
+            for vy in nums:
+                cur = [cur[0], cur[1] + vy if rel else vy]
+                pts.append((cur[0], cur[1]))
         elif lo == "z":
-            continue
+            if start is not None:
+                if cur[0] != start[0] or cur[1] != start[1]:
+                    cur = list(start)
+                    pts.append((cur[0], cur[1]))
+                else:
+                    cur = list(start)
+                start = None
         else:
             return None
     return pts or None
@@ -682,7 +702,12 @@ def _expand_dash_element(tok: str, pat: list[float],
         return None
     d = " ".join(f"M{_fmt(x0)},{_fmt(y0)} L{_fmt(x1)},{_fmt(y1)}"
                  for (x0, y0), (x1, y1) in segs)
-    body = tok.replace(attr, f'd="{d}"', 1)
+    # _PATH_D 的匹配包含 d 前面的那个空格（`\sd="`），这里必须把空格
+    # 补回去，否则会生成 `fill-rule="evenodd"d="..."` 这种非法 XML；
+    # polyline 的 _POINTS 匹配不含前导空格，直接换成 d="..."（标签随后
+    # 改成 <path），原有空格仍在，不会粘连。
+    replacement = f' d="{d}"' if kind == "path" else f'd="{d}"'
+    body = tok.replace(attr, replacement, 1)
     if kind == "polyline":
         body = body.replace("<polyline", "<path", 1)
     body = _DASHARRAY.sub("", body)

@@ -187,7 +187,7 @@ class ProjectStoreMixin:
         }
 
     def _apply_window_state(self, st: dict | None) -> None:
-        if not st:
+        if not isinstance(st, dict):
             return
         try:
             w, h = int(st.get("w", 0)), int(st.get("h", 0))
@@ -540,6 +540,21 @@ class ProjectStoreMixin:
         except (OSError, ValueError) as e:
             self._flash(i18n.tr("proj.load_failed", exc=e), 8000)
             return False
+        if not isinstance(data, dict):
+            self._flash(i18n.tr("proj.load_failed",
+                                exc="project root must be a JSON object"), 8000)
+            return False
+        files_val = data.get("files")
+        if files_val is not None and not isinstance(files_val, list):
+            self._flash(i18n.tr("proj.load_failed",
+                                exc="'files' must be a list"), 8000)
+            return False
+        specs_val = data.get("areas") or []
+        if (not isinstance(specs_val, list)
+                or any(not isinstance(ad, dict) for ad in specs_val)):
+            self._flash(i18n.tr("proj.load_failed",
+                                exc="'areas' must be a list of objects"), 8000)
+            return False
         raw_files = [p for p in (data.get("files") or []) if p]
         missing = [p for p in raw_files
                    if not os.path.exists(p)]
@@ -586,6 +601,16 @@ class ProjectStoreMixin:
             self._apply_processed(data)
             self._apply_series_styles(data)
             self._apply_project(data)
+        except (AttributeError, TypeError, ValueError, KeyError, IndexError) as e:
+            # 手改坏/截断的工程 JSON：字段类型不对（areas 元素不是 dict、
+            # filter.v1 非数字、derived.source 非数字……）不能把异常抛到
+            # 事件循环里，统一给出“载入失败”提示并清掉半载入状态。
+            self._flash(i18n.tr("proj.load_failed", exc=e), 8000)
+            try:
+                self._reset_for_project()
+            except Exception:               # noqa: BLE001
+                pass
+            return False
         finally:
             self._loading = False
         self._dirty = False

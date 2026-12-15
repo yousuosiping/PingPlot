@@ -3696,3 +3696,50 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
 打包前旧 `dist/PingPlot` 改名为 `dist/_PingPlot_v1430_backup`、`build` 改名
 `build_prev31`（PyInstaller COLLECT 不会触发批量删除确认）；确认新版通过预检后
 已连同 1.4.25~1.4.28 的旧 zip / setup 一并清理，保留 1.4.29 / 1.4.30 / 1.4.31 三版。
+
+### v1.4.32：代码审查缺陷修复（2026-12-15）
+
+依据 `代码审查报告_20261215.md`，H1–H3、M1–M5、L1–L3 全部落地：
+
+- **H1 编码采样**：`cvstream.guess_encoding` 改用
+  `codecs.getincrementaldecoder(enc)(errors="strict").decode(raw, final=False)`，
+  容忍 128KB 样本末尾被截断的半个多字节字符；3.3MB 无 BOM 中文 CSV 实测
+  `peek_columns` 与 `_load_group_stream` 的列名/曲线名正常。
+- **H2 SVG 虚线**：`cvsvgfix._expand_dash_element` 按元素类型保留属性分隔
+  （path 用 ` d="`，polyline 先换 `d="` 再将标签改 `<path`），真实导出的虚线
+  SVG 可被 `ElementTree` 解析。
+- **H3 xlsx**：`cvxlsx` 过滤 XML 1.0 非法控制字符、转义表名、数值只写有限值
+  （NaN/Inf 留空，覆盖 numpy 实数标量）、表名清洗后不区分大小写去重、截断到
+  31 字符；所有 XML 部件均通过标准解析器。
+- **M1 时区**：`cvdata._parse_time` 对带 `tzinfo` 的 ISO 时间直接 `.timestamp()`，
+  naive 时间才补 UTC。
+- **M2 改名引用**：`cvmodel.apply_headers` 用 `_relabel` 同步带「日期」后缀的
+  `series.xsel`；`cvtree._sweep_rename_refs.conv` 改为后缀感知，并遍历
+  `a.subplots + a._parked`、同步 `_filter_x_sel`。
+- **M3/M4/M5 表达式**：`cvexpr` 拒绝复数常量、常量幂指数绝对值上限 10000，
+  eval 后转换异常统一转 `ValueError`；`col_token` 用 `json.dumps` 转义；
+  `_rename_in_expr` 按字面量解码 `col(...)`、保护字符串并用 Unicode 感知的
+  整词边界，`新高度*2 + 高度` 改名 `高度→H` 不再误伤 `新高度`。
+- **L1 SVG 路径**：`cvsvgfix._path_points` 支持 M/L/H/V 相对命令、`m` 后隐式
+  `l`、`Z` 闭合补点；`_NUM` 支持 `+` 与 `.5`。
+- **L2 工程载入**：`cvproject.load_project` 校验 JSON 根、`files`、`areas`，
+  载入过程捕获字段类型异常并 flash `proj.load_failed`、清理半载入状态。
+- **L3 xlsx 单元格**：缺 `r` 属性时按前一列顺延，不再用已写入单元格个数兜底。
+
+**自测**：新增 142 节 24 条，107 节补 1 条（导出 SVG 整份 XML 解析），全量
+**1784 PASS / 0 FAIL**；生产模块 ruff 默认规则全绿。
+
+**版本**：三处 1.4.32（`cvapp.APP_VERSION` / `pyproject.toml` / `version_info.txt`）。
+
+**产物**（2026-12-15 23:30 打包）：
+- `dist/PingPlot/`（313 文件 / 155 MB），`PingPlot.exe` 6.72 MB（6,718,862 字节）
+- `PingPlot_portable_v1.4.32.zip`（313 条 / 61.7 MB / 64,666,590 字节）
+- `dist_installer/PingPlot_setup_1.4.32.exe`（43 MB / 45,153,937 字节，FileVersion 1.4.32.0）
+
+打包前旧 `dist/PingPlot` 改名为 `dist/_PingPlot_v1431_backup`，`build` 改名
+`build_prev32`；预检通过后清理旧备份与 1.4.29 的旧 zip/setup，保留
+1.4.30 / 1.4.31 / 1.4.32 三版。
+
+**预检**：`python tools/preflight.py all` → **31 通过 / 0 失败 / 1 警告**（安装包未实际装卸；绿色版/便携包无头出图、统计、非法尺寸退 2 全部通过；自测 1784 PASS / 0 FAIL）。
+
+**预检**：`python tools/preflight.py all` → **31 通过 / 0 失败 / 1 警告**（安装包未实际装卸；绿色版/便携包无头出图、统计、非法尺寸退 2 全部通过；自测 1784 PASS / 0 FAIL）。

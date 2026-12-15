@@ -173,18 +173,29 @@ class TreeControllerMixin:
         if not mapping:
             return
 
-        def conv(name: str) -> str:
-            return mapping.get(name, name)
+        def conv(name):
+            """带日期后缀的标签（Time（日期））也要跟着列改名走。"""
+            if not isinstance(name, str) or not name:
+                return name
+            for o, n in mapping.items():
+                hit = cvmodel._relabel(name, o, n)
+                if hit != name:
+                    return hit
+            return name
 
         # 1) 自动配色按"列名小写"记账：不搬的话改名后颜色会重抽一遍
         for o, n in mapping.items():
             if o.lower() in self._color_of:
                 self._color_of[n.lower()] = self._color_of.pop(o.lower())
         # 2) 各子图的横轴选择、3D 行配置、派生绘图区来源列
+        #    收起的子图（_parked）也要搬，恢复布局后不能还指着旧列名；
+        #    筛选依据横轴 _filter_x_sel 同样是按列名/带后缀标签存的。
         for a in self.areas():
             if isinstance(getattr(a, "derived", None), dict):
                 a.derived["x"] = conv(a.derived.get("x") or "")
-            for sp in a.subplots:
+            if isinstance(getattr(a, "_filter_x_sel", None), str):
+                a._filter_x_sel = conv(a._filter_x_sel)
+            for sp in list(a.subplots) + list(getattr(a, "_parked", []) or []):
                 sp.x_sel = conv(sp.x_sel)
                 for r in getattr(sp, "_3d_rows", []) or []:
                     r.x, r.y, r.z = conv(r.x), conv(r.y), conv(r.z)

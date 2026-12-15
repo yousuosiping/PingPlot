@@ -4,9 +4,27 @@
 """
 from __future__ import annotations
 
+import math
+import numbers
 import zipfile
 import cvi18n as i18n
 from xml.sax.saxutils import escape
+
+_ATTR_ESC = {'"': "&quot;"}
+
+
+def _xml_clean(text: str) -> str:
+    """去掉 XML 1.0 不允许的字符（控制字符、代理项、非字符）。"""
+    out = []
+    for ch in text:
+        o = ord(ch)
+        if (o in (0x9, 0xA, 0xD)
+                or (0x20 <= o <= 0xD7FF)
+                or (0xE000 <= o <= 0xFFFD)
+                or (0x10000 <= o <= 0x10FFFF)):
+            if o not in (0xFFFE, 0xFFFF):
+                out.append(ch)
+    return "".join(out)
 
 
 def _cell(ref: str, value) -> str:
@@ -14,10 +32,19 @@ def _cell(ref: str, value) -> str:
         return ""
     if isinstance(value, bool):
         return f'<c r="{ref}" t="b"><v>{int(value)}</v></c>'
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return f'<c r="{ref}"><v>{value}</v></c>'
-    text = escape(str(value))
-    return f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'
+    if isinstance(value, numbers.Integral):
+        return f'<c r="{ref}"><v>{int(value)}</v></c>'
+    if isinstance(value, numbers.Real):
+        try:
+            f = float(value)
+        except (OverflowError, ValueError):
+            return ""
+        if not math.isfinite(f):
+            return ""
+        return f'<c r="{ref}"><v>{f!r}</v></c>'
+    text = escape(_xml_clean(str(value)))
+    return (f'<c r="{ref}" t="inlineStr"><is>'
+            f'<t xml:space="preserve">{text}</t></is></c>')
 
 
 def _col_name(n: int) -> str:
@@ -43,14 +70,36 @@ def _sheet_xml(rows: list[list]) -> str:
             + "".join(lines) + "</sheetData></worksheet>")
 
 
+def _clean_sheet_name(name, fallback: str) -> str:
+    """按 Excel 规则清工作表名：去非法字符/控制字符/首尾单引号，限 31 字符。"""
+    s = _xml_clean(str(name))
+    s = "".join(ch for ch in s
+                if ch not in '[]:*?/\\"').strip().strip("'").strip()
+    return (s[:31].strip() or fallback)
+
+
+def _unique_sheet_names(raw_names: list) -> list[str]:
+    """按 Excel 不区分大小写的规则去重，超长时保留后缀不越过 31 字符。"""
+    out: list[str] = []
+    used: set[str] = set()
+    for i, name in enumerate(raw_names, start=1):
+        base = _clean_sheet_name(name, f"Sheet{i}")
+        cand = base
+        n = 2
+        while cand.lower() in used:
+            suffix = f"_{n}"
+            cand = base[:max(1, 31 - len(suffix))] + suffix
+            n += 1
+        used.add(cand.lower())
+        out.append(cand)
+    return out
+
+
 def write_xlsx(path: str, sheets: list[tuple[str, list[list]]]) -> None:
     """sheets: [(工作表名, 二维行数据), ...]。"""
     if not sheets:
         raise ValueError(i18n.tr("err.xlsx.no_sheets"))
-    names = []
-    for i, (name, _rows) in enumerate(sheets, start=1):
-        clean = "".join(ch for ch in str(name) if ch not in '[]:*?/\\').strip()
-        names.append((clean[:31] or f"Sheet{i}"))
+    names = _unique_sheet_names([name for name, _rows in sheets])
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml",
                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -72,7 +121,7 @@ def write_xlsx(path: str, sheets: list[tuple[str, list[list]]]) -> None:
                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
                    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
-                   + "".join(f'<sheet name="{escape(n)}" sheetId="{i}" r:id="rId{i}"/>'
+                   + "".join(f'<sheet name="{escape(n, _ATTR_ESC)}" sheetId="{i}" r:id="rId{i}"/>'
                              for i, n in enumerate(names, start=1))
                    + "</sheets></workbook>")
         z.writestr("xl/_rels/workbook.xml.rels",

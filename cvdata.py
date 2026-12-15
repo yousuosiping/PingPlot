@@ -44,9 +44,12 @@ def _parse_time(text: str) -> float | None:
         except ValueError:
             continue
     try:
-        return datetime.fromisoformat(text).replace(tzinfo=timezone.utc).timestamp()
+        dt = datetime.fromisoformat(text)
     except ValueError:
         return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
 
 
 _NULL_TOKENS = {
@@ -243,12 +246,14 @@ def _xlsx_row_cells(row, shared: list[str], date_styles: set[int]) -> list[str]:
         return tag.rsplit("}", 1)[-1]
 
     cells: dict[int, str] = {}
+    next_idx = 0
     for c in row:
         if local(c.tag) != "c":
             continue
         idx = _col_index(c.get("r", ""))
         if idx < 0:
-            idx = len(cells)
+            idx = next_idx
+        next_idx = idx + 1
         typ = c.get("t", "n")
         text = ""
         if typ == "inlineStr":

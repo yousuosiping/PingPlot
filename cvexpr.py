@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import cvi18n as i18n
 import cvlog
 import keyword
@@ -27,6 +28,7 @@ _EXPR_NODES = (
     ast.USub, ast.UAdd, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
     ast.And, ast.Or, ast.Not,
 )
+_MAX_POW_EXP = 10000
 
 
 def _eval_derived(g: Group, expr: str) -> np.ndarray:
@@ -101,9 +103,17 @@ def _eval_derived(g: Group, expr: str) -> np.ndarray:
     for node in ast.walk(tree):
         if not isinstance(node, _EXPR_NODES):
             raise ValueError(i18n.tr("expr.not_allowed", node=type(node).__name__))
+        if isinstance(node, ast.Constant) and isinstance(node.value, complex):
+            raise ValueError(i18n.tr("expr.complex"))
         if isinstance(node, ast.Call):
             if not isinstance(node.func, ast.Name) or node.func.id not in funcs:
                 raise ValueError(i18n.tr("expr.only_builtins"))
+        if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow)
+                and isinstance(node.right, ast.Constant)
+                and isinstance(node.right.value, (int, float))
+                and not isinstance(node.right.value, bool)
+                and abs(node.right.value) > _MAX_POW_EXP):
+            raise ValueError(i18n.tr("expr.pow_too_large", limit=_MAX_POW_EXP))
     try:
         val = eval(compile(tree, "<expression>", "eval"),
                    {"__builtins__": {}}, {**ns, **funcs})
@@ -111,7 +121,10 @@ def _eval_derived(g: Group, expr: str) -> np.ndarray:
         raise
     except Exception as exc:            # noqa: BLE001
         raise ValueError(i18n.tr("expr.eval_failed", exc=exc)) from exc
-    arr = np.asarray(val, dtype=float)
+    try:
+        arr = np.asarray(val, dtype=float)
+    except (TypeError, OverflowError, ValueError) as exc:
+        raise ValueError(i18n.tr("expr.eval_failed", exc=exc)) from exc
     if arr.ndim == 0:
         arr = np.full(g.rows, float(arr))
     if arr.shape != (g.rows,):
@@ -138,7 +151,7 @@ def col_token(name: str) -> str:
     if (name.isidentifier() and not keyword.iskeyword(name)
             and name not in RESERVED_FNS):
         return name
-    return f'col("{name}")'
+    return f"col({json.dumps(str(name), ensure_ascii=False)})"
 
 
 def expr_refs(expr: str) -> set[str]:
