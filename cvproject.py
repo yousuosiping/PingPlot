@@ -92,6 +92,8 @@ class ProjectStoreMixin:
             "stack": bool(sp.stack),
             # 关掉"纵向自动跟随"：横向缩放不再重设纵轴（老工程没有这个键 = 开）
             "auto_yfit": bool(getattr(sp.canvas, "auto_yfit", True)),
+            # 取消同步缩放：这格退出联动（老工程没有这个键 = 参与联动）
+            "no_sync": bool(getattr(sp, "no_sync_zoom", False)),
             "3d": list(sp._3d_cols) if (sp._in_3d and sp._3d_cols) else None,
             # 逐行配置是唯一真源；"3d" 只留给老版本工程读（新工程两边都写）
             "3d_rows": [asdict(r) for r in getattr(sp, "_3d_rows", [])],
@@ -308,6 +310,7 @@ class ProjectStoreMixin:
         sp.view_mode = sd.get("view") if sd.get("view") in ("raw", "norm") else "raw"
         sp.stack = bool(sd.get("stack"))
         sp.canvas.auto_yfit = bool(sd.get("auto_yfit", True))
+        sp.no_sync_zoom = bool(sd.get("no_sync", False))
         sp.indep_keys = {k for k in (self._key_for_ref(r)
                                      for r in sd.get("indep", sd.get("right", []))) if k}
         keys = {self._key_for_ref(r) for r in sd.get("visible", [])}

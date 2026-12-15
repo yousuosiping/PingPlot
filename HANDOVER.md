@@ -3619,3 +3619,80 @@ cornerWidget 占位仍在"。全量 **1739 PASS / 0 FAIL**。
 
 冒烟沿用：绿色版与解压后的便携版都真跑 `--list-columns`（中文列名）、无头出图
 1200×700、统计 3 行、`--size 0x0` 退 2；zip 条目 313 == 目录 313。
+
+### v1.4.31：3D 图例线长对齐 2D / 折返横轴按行序画折线 / 「取消同步缩放」（2026-12-15）
+
+**用户三条反馈**："3d曲线的图例线长而文字短，实际上线段要和其他图例一样长。
+x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加一个选项，取消同步缩放，
+即其他子图缩放时，不缩放这个子图，3d子图和非默认x轴的2d图则不随之更改数据范围。"
+
+**① 3D 图例线长**：2D 图例的样例是 `_MarkLegendSample`（继承 pyqtgraph
+`ItemSample`）**固定 20px**：线 0→20、标记在正中 10。3D 页的 `_draw_legend`
+在 1.4.26 为"看清实线/虚线/粗细"把目标拉到 ~72px，线比文字长出一大截（用户
+说的"线长而文字短"）。现在 `seg = 20.0 * px_x`（像素换算成 view 单位，右端
+文字起点 1.46 仍不动），标记 `legend_mark` 也从线右端挪到线段正中，与 2D 一致。
+
+**② 非默认 X 列（折返横轴）二维图错乱**：根因是 1.4.17 的"按列绘制"对
+`_fast_xsorted == False` 的曲线仍走 `_col_minmax(sorted_x=False)` 按像素列聚合。
+按列聚合隐含"同一列里的点是同一段连续 x"的假设——经度/空速/姿态角这类列作 X
+时去程、回程各有一段落在同一列，聚合后每列画成 `[min, max]` 竖条，整个回环被
+压成一列一条竖条的**实心色带**（复现：8000 点 Lissajous 闭环，修复前中心整片
+红、修复后与原实现 `PlotCurveItem.paint` 的曲线完全一致）。
+
+修法：`_fast_curve_paint` 在非单调分支不再进按列聚合，改调新函数
+`_draw_ordered_polyline`——按**原始行序**画参数折线：
+- 只取视野内（`x0<=x<=x1` 且有限）的点，两端各多带一个紧邻点，跨出边界的
+  那一段也能画到边界；`keep` 为全量时走 `arrayToQPath(connect="all")` 快路，
+  有筛掉的点用 `connect` 数组（原数组相邻才连），断点处自然断线不连假直线；
+- 抗锯齿用和 `_draw_window_polyline` 同一套 `_want_aa(path_px)`：9 万点折返
+  曲线实测 `arrayToQPath` 2.8ms、关 AA `drawPath` 21ms（全量 54ms），AA 打开
+  341ms——所以按路径长度决定；
+- `_col_minmax(sorted_x=False)` 与 `_draw_window_polyline` 保留不动（前者有
+  单测直接调用；后者本来就是行序折线，行序是对的，只是以前只在点数少时才走）。
+
+**③ 「取消同步缩放」**：`SubPlot.no_sync_zoom`（默认 False），勾选入口在子图
+右键「显示方式」子菜单（`sub.nosync` / `tip.sub.nosync`，2D 与 3D 页都有），
+`set_no_sync_zoom()` 走撤销记录并 `changed.emit()`；勾上时若身上还挂着时刻窗口
+`_twin`，顺手 `set_time_window(None)` 恢复完整数据（否则"取消同步"后还卡在上一段
+窗口里，看着像没生效）。`PlotArea` 四处联动逻辑跳过它：
+- `_on_canvas_range`：源格勾了取消同步 → 不广播（它缩放也不带动别的格子）；
+- `_link_targets`：跳过（别的格子缩放不动它）；
+- `_push_time_window`：跳过（3D 页与非默认 X 轴的 2D 图不再随之按时刻窗筛行、
+  数据范围不变）；
+- `sync_link_now`：活动格勾了取消同步就不拿它当源，另挑一个没勾的可见格。
+工程快照 `_subplot_dict` 增加 `"no_sync"`，`_apply_subplot_state` 还原（老工程
+没这个键 = 参与联动）；撤销走同一套快照，所以勾选可撤销、工程往返也保留。
+
+**自测**：139 节 3D 图例断言从">0.36 视图单位"改成像素口径"约 20px"（实测
+20.0px）；新增 141 节 19 条——折返横轴 12000 点绕 60 圈：中心区域红墨占比 0
+（修复前是实心带）、中线有圆环墨点、放大到局部仍有曲线；「显示方式」子菜单里
+有该项且默认不勾、勾上后重建菜单呈勾选态、别的子图缩放它不跟、它缩放不带别人、
+非默认 X 轴格默认按时刻窗筛行（201/500）→ 勾上后恢复 500/500 且再缩放不再变、
+3D 页同样（201/500 → 500/500）、子图快照记下 `no_sync` 并可还原、勾选进撤销栈。
+全量 **1759 PASS / 0 FAIL**；生产模块 ruff 全绿。
+
+**版本**：三处 1.4.31（`cvapp.APP_VERSION` / `pyproject.toml` / `version_info.txt`）。
+
+**产物**（2026-12-15 22:45 打包，`python tools/preflight.py all` **31 通过 / 0 失败
+/ 1 警告**，警告仍是安装包未做实际装卸）：
+- `dist/PingPlot/`（313 文件 / 155 MB），`PingPlot.exe` 6.71 MB（6,713,703 字节），版本资源 1.4.31
+- `PingPlot_portable_v1.4.31.zip`（313 条 / 61.7 MB，顶层 `PingPlot/`）
+- `dist_installer/PingPlot_setup_1.4.31.exe`（43 MB / 45,143,608 字节，FileVersion 1.4.31.0）
+
+冒烟沿用：绿色版与解压后的便携版都真跑 `--list-columns`（中文列名）、无头出图
+1200×700、统计 3 行、`--size 0x0` 退 2；zip 条目 313 == 目录 313。
+打包前旧 `dist/PingPlot` 改名为 `dist/_PingPlot_v1430_backup`、`build` 改名
+`build_prev31`（PyInstaller COLLECT 不会触发批量删除确认）；确认新版通过预检后
+已连同 1.4.25~1.4.28 的旧 zip / setup 一并清理，保留 1.4.29 / 1.4.30 / 1.4.31 三版。
+
+**产物**（2026-12-15 22:45 打包，`python tools/preflight.py all` **31 通过 / 0 失败
+/ 1 警告**，警告仍是安装包未做实际装卸）：
+- `dist/PingPlot/`（313 文件 / 155 MB），`PingPlot.exe` 6.71 MB（6,713,703 字节），版本资源 1.4.31
+- `PingPlot_portable_v1.4.31.zip`（313 条 / 61.7 MB，顶层 `PingPlot/`）
+- `dist_installer/PingPlot_setup_1.4.31.exe`（43 MB / 45,143,608 字节，FileVersion 1.4.31.0）
+
+冒烟沿用：绿色版与解压后的便携版都真跑 `--list-columns`（中文列名）、无头出图
+1200×700、统计 3 行、`--size 0x0` 退 2；zip 条目 313 == 目录 313。
+打包前旧 `dist/PingPlot` 改名为 `dist/_PingPlot_v1430_backup`、`build` 改名
+`build_prev31`（PyInstaller COLLECT 不会触发批量删除确认）；确认新版通过预检后
+已连同 1.4.25~1.4.28 的旧 zip / setup 一并清理，保留 1.4.29 / 1.4.30 / 1.4.31 三版。

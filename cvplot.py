@@ -783,18 +783,19 @@ class Curve3DView(pg.PlotWidget):
         self._legend_off[1] = max(-3.4, min(0.2, self._legend_off[1]))
         ox, oy = self._legend_off
         # 样例线长度按**像素**定：三维页固定显示 ±2.1，view 单位到像素的换算
-        # 随子图宽度变——写死 0.16 在窄格子里只剩十几像素，颜色和线型都分不清。
-        # 右端（文字起点）保持不动，只把线往左伸长。
-        # 1.4.26：34px 仍嫌短（用户第二次反馈），加倍到 ~72px：这个长度才看得
-        # 出实线/虚线、粗细与标记形状；右端钉在文字起点，加长只往左伸，窄格子
-        # 由 0.40 的下限兜住，不会缩成一个小点。
+        # 随子图宽度变，写死 view 单位在窄格子里会缩成十几像素。
+        # 1.4.31：对齐 2D 图例的样例（_MarkLegendSample 固定 20px：线 0→20、
+        # 标记在正中）。1.4.26 曾为了"看得清线型"把线拉到 ~72px，比文字还长
+        # 一截，整块图例头重脚轻（用户反馈"3D 图例线长而文字短"）。右端
+        # （文字起点）保持不动，只改左端；标记跟着挪到线段正中，和 2D 一致。
         try:
             px_x = abs(float(self._plot.vb.viewPixelSize()[0])) or 0.01
         except (TypeError, ValueError, ZeroDivisionError):
             px_x = 4.2 / max(120, int(self.viewport().width()))
-        seg = min(0.72, max(0.40, 72.0 * px_x))
+        seg = 20.0 * px_x
         x1 = 1.46 + ox
         x0 = x1 - seg
+        xm = (x0 + x1) * 0.5
         y0, step = 1.82 + oy, 0.23
         shown = self._curves[:11]           # 再多就顶出盒子，留个"…"
         right = x1
@@ -819,9 +820,9 @@ class Curve3DView(pg.PlotWidget):
                     symbolPen=pg.mkPen(color, width=1.1))
                 sym = self._take(
                     "legend_mark",
-                    lambda x1=x1, y=y, kw=sym_kw: self._plot.plot(
-                        [x1], [y], ignoreBounds=True, **kw))
-                sym.setData(x=[x1], y=[y], **sym_kw)
+                    lambda xm=xm, y=y, kw=sym_kw: self._plot.plot(
+                        [xm], [y], ignoreBounds=True, **kw))
+                sym.setData(x=[xm], y=[y], **sym_kw)
             else:
                 sym = self._take("legend_mark", lambda: self._plot.plot(
                     [], [], pen=None, ignoreBounds=True))
@@ -1462,6 +1463,10 @@ class SubPlot(QFrame):
         # 纵轴显示方式：raw 原始 / norm 0-1；stack 叠加偏移
         self.view_mode: str = "raw"
         self.stack: bool = False
+        # 取消同步缩放（子图右键「显示方式」里的开关）：勾上后这一格退出联动
+        # ——别的子图缩放时不跟着缩放；别人缩放后按时刻筛行时也不改它的数据
+        # 范围（3D 页、非默认 X 轴的 2D 图靠这个筛行对齐，勾上就保持完整数据）。
+        self.no_sync_zoom: bool = False
         self.indep_keys: set[str] = set()   # 走独立 Y 轴的曲线
         # "属于本子图但暂时隐藏"的曲线：visible 只管画不画，hidden_keys 记住它还在
         # 这张表里。没有它的话，隐藏=移出 visible，下次开对话框那条曲线就消失了，
@@ -1662,6 +1667,13 @@ class SubPlot(QFrame):
             i18n.set_text(act_y, "tip.sub.noautoy", slot="tooltip")
             act_y.triggered.connect(
                 lambda c=False: self.set_auto_yfit(not c))
+        # 取消同步缩放：勾上后这一格脱离联动，别的子图缩放不动它、也不改它
+        # 的数据范围（3D 页或非默认 X 轴的 2D 图常用：固定在完整数据上对照）。
+        act_ns = disp.addAction(i18n.tr("sub.nosync"))
+        act_ns.setCheckable(True)
+        act_ns.setChecked(bool(self.no_sync_zoom))
+        i18n.set_text(act_ns, "tip.sub.nosync", slot="tooltip")
+        act_ns.triggered.connect(lambda c=False: self.set_no_sync_zoom(c))
         # 测量简化为「峰谷值」单一开关，直接放主菜单、不再套子菜单：
         # 点一次标出峰谷值、再点一次清除。两点差值/定位最大最小等底层
         # 方法保留作编程入口，但不再挂菜单。
@@ -2519,6 +2531,26 @@ class SubPlot(QFrame):
             self.canvas._yfit_timer.stop()
         else:
             self.canvas._arm_yfit()      # 重新打开：立刻对一次，不用再缩一下
+        self.changed.emit()
+
+    def set_no_sync_zoom(self, on: bool) -> None:
+        """取消/恢复联动缩放（子图右键「显示方式」里的开关）。
+
+        勾上后这一格退出联动：别的子图缩放时它不跟着缩放；别人缩放后按
+        时刻筛行时，它的数据范围也不跟着变——3D 页和非默认 X 轴的 2D 图
+        平时靠"时刻窗口"筛行对齐，勾上后就固定在完整数据上（或用户自己
+        缩到的那一段），不再被别的格子改掉。勾上时顺手清掉自己身上的时刻
+        窗口，回到完整数据：取消同步后还卡在上一段窗口里会让人以为没生效。
+        """
+        on = bool(on)
+        if bool(self.no_sync_zoom) == on:
+            return
+        _w = self.window()
+        if hasattr(_w, "_record_undo"):
+            _w._record_undo()
+        self.no_sync_zoom = on
+        if on and getattr(self, "_twin", None) is not None:
+            self.set_time_window(None)
         self.changed.emit()
 
     def _time_arrays_for(self, keys: set[str]) -> dict[str, np.ndarray]:
@@ -3805,6 +3837,11 @@ class PlotArea(QWidget):
         """只做横轴同步：纵向量纲各不相同，横纵一起对齐没有意义。"""
         if self._link_guard or axis != "x":
             return
+        # 勾了「取消同步缩放」的格子退出了联动：它缩放不带着别人动，别人缩放
+        # 也不动它（_link_targets / _push_time_window 里同样跳过它）。
+        src_sp = next((sp for sp in self.subplots if sp.canvas is canvas), None)
+        if src_sp is not None and getattr(src_sp, "no_sync_zoom", False):
+            return
         self._link_src = canvas
         # 源是"人正在拖"才算交互：程序性刷新（勾选曲线后的自动量程）
         # 不该把整排子图都切成低画质。
@@ -3820,6 +3857,8 @@ class PlotArea(QWidget):
         for sp in self.subplots:
             if sp.canvas is src:
                 continue
+            if getattr(sp, "no_sync_zoom", False):
+                continue        # 取消了同步缩放：别人缩放不动它
             if sp.canvas._xlabel != label and (sp.x_sel != X_AUTO
                                                or sp.canvas.visible_keys()):
                 continue
@@ -3890,6 +3929,9 @@ class PlotArea(QWidget):
         win = self._time_window_from(src)
         linked = {id(sp.canvas) for sp in targets}
         for sp in list(self.subplots) + list(getattr(self, "_parked", [])):
+            if getattr(sp, "no_sync_zoom", False):
+                # 取消了同步缩放：数据范围由它自己定，不跟着别人的窗口筛行
+                continue
             if sp.canvas is src:
                 # 源自己就是"那个视野"，再按时刻筛一遍等于自己减自己：
                 # 时间轴格子会被筛成一段（甚至筛空、曲线被藏起来）。
@@ -3902,8 +3944,13 @@ class PlotArea(QWidget):
     def sync_link_now(self) -> None:
         """按当前活动子图对齐其余子图（新开格子、切区时调用）。"""
         src = self.active
+        # 活动格勾了「取消同步缩放」就不拿它当源，改从还参与联动的格子里挑
+        if src is not None and getattr(src, "no_sync_zoom", False):
+            src = None
         if src is None or not src.canvas.visible_keys():
-            src = next((sp for sp in self.subplots if sp.canvas.visible_keys()), None)
+            src = next((sp for sp in self.subplots
+                        if sp.canvas.visible_keys()
+                        and not getattr(sp, "no_sync_zoom", False)), None)
         if src is None:
             return
         (x0, x1), _y = src.canvas.getPlotItem().vb.viewRange()

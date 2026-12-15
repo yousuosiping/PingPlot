@@ -680,6 +680,10 @@ _RAW: dict[str, tuple[str, str]] = {
     "sub.noautoy": ("取消自动缩放纵轴范围", "Don't auto-fit Y range"),
     "tip.sub.noautoy": ("横轴缩放不再自动调整纵轴范围",
                         "X zoom no longer refits the Y range"),
+    "sub.nosync": ("取消同步缩放", "Don't sync zoom"),
+    "tip.sub.nosync": ("其他子图缩放时不缩放本图，横轴与数据范围都不随之变化",
+                       "Other subplots' zoom won't move this one or change "
+                       "its data range"),
     "sub.extremes": ("峰谷值", "Peak / valley"),
     "sub.annotation": ("添加文字标注…", "Add text annotation…"),
     "sub.arrow": ("添加箭头", "Add arrow"),

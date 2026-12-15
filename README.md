@@ -251,8 +251,14 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.30**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.30.zip`、
-> `dist_installer/PingPlot_setup_1.4.30.exe`）。
+> 当前版本是 **1.4.31**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.31.zip`、
+> `dist_installer/PingPlot_setup_1.4.31.exe`）。
+> v1.4.31 修 3 条反馈：① 3D 图例的样例线收到 20px，与 2D 图例等长（1.4.26 为了
+> 看清线型拉到 ~72px，比文字还长一截）；② 非默认 X 轴（折返横轴）的二维图改回
+> 按原始行序画参数折线——按列聚合会把来回折返的回环压成一列一条竖条的实心色带；
+> ③ 子图右键「显示方式」新增「取消同步缩放」：勾上后这一格退出联动，别的子图缩放
+> 时不跟着缩放，3D 页和非默认 X 轴的 2D 图也不再随之按时刻窗改数据范围（勾上时
+> 清掉自身的时刻窗口、恢复完整数据；工程保存与撤销都会记住这个开关）。
 > v1.4.30 把三键符号退回 17px（26px 在 32px 格子里太满），并把左边软件图标、
 > 菜单文字、右边三键的中线统一到 16：菜单项下移 4px（不能再靠 `QMenuBar::item`
 > 的 padding，得用菜单栏自身的 padding），三键则改成菜单栏里自己定位的子控件
@@ -297,7 +303,7 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 发版只改一处：
 
 ```python
-APP_VERSION = "1.4.30"     # cvapp.py 顶部
+APP_VERSION = "1.4.31"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -309,8 +315,8 @@ APP_VERSION = "1.4.30"     # cvapp.py 顶部
 | 产物 | 体积 | 用途 |
 |---|---|---|
 | `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.30.zip` | 61.7 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.30.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `PingPlot_portable_v1.4.31.zip` | 61.7 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.31.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
 zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
 

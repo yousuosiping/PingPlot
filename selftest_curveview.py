@@ -11928,15 +11928,17 @@ try:
     check("图例无边框（NoPen）", _leg139.pen().style() == Qt.NoPen,
           str(_leg139.pen().style()))
 
-    # --- ⑬ 3D 图例样例线加长（右端不动，只往左伸长）
+    # --- ⑬ 3D 图例样例线长度对齐 2D 图例（1.4.31：从 ~72px 收回到 20px）
     _s139._show_3d("SysTime", "Roll", "Alt")
     app.processEvents()
     _v3139 = _s139.view3d
     _lsegs139 = [it for it in _v3139._pool.get("legend", []) if it.isVisible()]
     _lx139 = (float(_lsegs139[0].xData[0]), float(_lsegs139[0].xData[1])) \
         if _lsegs139 else (0.0, 0.0)
-    check("3D 图例线段变长（>0.36 视图单位，1.4.26 再加倍）",
-          _lx139[1] - _lx139[0] > 0.36, f"{_lx139[1] - _lx139[0]:.3f}")
+    _pxx139 = abs(float(_v3139._plot.vb.viewPixelSize()[0])) or 0.01
+    _lenpx139 = (_lx139[1] - _lx139[0]) / _pxx139
+    check("3D 图例线段长与 2D 图例一致（约 20px）",
+          18.0 <= _lenpx139 <= 22.0, f"{_lenpx139:.1f}px（{_lx139[1] - _lx139[0]:.3f} 视图单位）")
     check("3D 图例右端（文字起点）不动", abs(_lx139[1] - 1.46) < 0.02,
           f"x1={_lx139[1]:.3f}")
     _s139._back_to_2d()
@@ -12433,6 +12435,191 @@ finally:
     for _p in locals().get("_grp140", []):
         if os.path.exists(_p):
             os.remove(_p)
+app.processEvents()
+
+# ======================================================== 141. 1.4.31 三项
+print("\n=== 141. 1.4.31：折返横轴按行序画折线 / 3D 图例线长 / 取消同步缩放 ===")
+# --- ① 非默认 X 列（折返横轴）的二维图：按原始行序画参数折线，不再压成色带
+_c141 = cv.PlotCanvas()
+_c141.resize(680, 460)
+_c141.show()
+_t141 = np.linspace(0.0, 60.0 * 2.0 * np.pi, 12000)
+_x141 = np.cos(_t141)                 # 来回折返：绕 60 圈的圆
+_y141 = np.sin(_t141)
+_c141.set_x_axis("value", "Xcol")
+_c141.set_curve("c141", _x141, _y141, "#cc2222", "Ycol")
+app.processEvents()
+_c141._plot.vb.setRange(xRange=(-1.3, 1.3), yRange=(-1.3, 1.3), padding=0)
+app.processEvents()
+_it141 = _c141._curves["c141"]
+check("折返横轴：仍走按列绘制补丁且标记为非单调",
+      "c141" in _c141._fast_keys
+      and getattr(_it141.curve, "_fast_xsorted", None) is False, "")
+check("折返横轴：点数超过按列阈值（确保会进折返分支）",
+      _x141.size >= 2 * max(2, int(_c141._plot.vb.width())), f"{_x141.size}")
+_img141 = _c141.viewport().grab().toImage()
+
+
+def _red_map(img):
+    """QImage → 红色墨点的布尔表：只认曲线色 #cc2222，不把灰色网格线算进来。"""
+    img = img.convertToFormat(QImage.Format_RGB32)
+    w, h = img.width(), img.height()
+    arr = np.frombuffer(bytes(img.constBits()), dtype=np.uint8).reshape(
+        h, img.bytesPerLine() // 4, 4)[:, :w, :3].astype(int)   # B,G,R
+    return (arr[:, :, 2] > 120) & (arr[:, :, 2] - arr[:, :, 1] > 60)
+
+
+_red141 = _red_map(_img141)
+_h141, _w141 = _red141.shape
+_pt141 = _c141.mapFromScene(_c141._plot.vb.mapViewToScene(QPointF(0.0, 0.0)))
+_cx141, _cy141 = int(_pt141.x()), int(_pt141.y())
+_box141 = _red141[max(0, _cy141 - 14):min(_h141, _cy141 + 15),
+                  max(0, _cx141 - 14):min(_w141, _cx141 + 15)]
+_ink_center141 = float(_box141.mean()) if _box141.size else 1.0
+check("折返横轴：圆环内部没有曲线墨（不再被按列聚合压成实心色带）",
+      _ink_center141 < 0.02, f"中心方块墨占比 {_ink_center141:.3f}")
+_row141 = _red141[_cy141] if 0 <= _cy141 < _h141 else []
+check("折返横轴：圆环曲线本身确实画出来了",
+      sum(1 for v in _row141 if v) >= 2,
+      f"中线墨点 {sum(1 for v in _row141 if v)}")
+_c141._plot.vb.setRange(xRange=(-0.25, 0.25), yRange=(-1.3, 1.3), padding=0)
+app.processEvents()
+_dark141b, _ = _ink_map(_c141.viewport().grab().toImage())
+check("折返横轴：放大到局部窗口后仍有曲线（跨边界的线段没丢）",
+      sum(sum(1 for v in row if v) for row in _dark141b) > 50,
+      f"墨点 {sum(sum(1 for v in row if v) for row in _dark141b)}")
+_c141.close()
+_c141.deleteLater()
+app.processEvents()
+
+# --- ② 取消同步缩放：子图右键「显示方式」里的开关
+_w141 = cv.MainWindow()
+_w141.resize(1280, 800)
+_w141.show()
+app.processEvents()
+try:
+    _w141.load_paths([NUM])
+    app.processEvents()
+    _a141 = _w141.area()
+    _a141.set_layout(1, 3, confirm=False)
+    app.processEvents()
+    _s0, _s1, _s2 = _a141.subplots[0], _a141.subplots[1], _a141.subplots[2]
+    for _sp141, _col141 in ((_s0, "alt"), (_s1, "pitch"), (_s2, "roll")):
+        _a141.set_active(_sp141)
+        app.processEvents()
+        _w141.select_columns({_col141})
+        app.processEvents()
+    _a141.set_active(_s0)
+    app.processEvents()
+    settle(_a141)
+
+    # 菜单：在「显示方式」子菜单里，可勾选，默认不勾
+    _menu141 = _s0._build_menu()
+    _disp141 = next((m.menu() for m in _menu141.actions()
+                     if m.text() == i18n.tr("sub.display")), None)
+    _act141 = next((a for a in _disp141.actions()
+                    if a.text() == i18n.tr("sub.nosync")), None) if _disp141 else None
+    check("「显示方式」子菜单里有「取消同步缩放」且默认不勾",
+          _act141 is not None and _act141.isCheckable() and not _act141.isChecked(),
+          "")
+
+    _s1.set_no_sync_zoom(True)
+    app.processEvents()
+    _disp141b = next((m.menu() for m in _s1._build_menu().actions()
+                      if m.text() == i18n.tr("sub.display")), None)
+    _act141b = next((a for a in _disp141b.actions()
+                     if a.text() == i18n.tr("sub.nosync")), None) if _disp141b else None
+    check("勾上后菜单项呈勾选态",
+          bool(_s1.no_sync_zoom) and _act141b is not None and _act141b.isChecked(), "")
+    _xr1_before = _s1.canvas.getPlotItem().vb.viewRange()[0]
+    _s0.canvas.getPlotItem().vb.setXRange(210.0, 250.0, padding=0)
+    settle(_a141)
+    app.processEvents()
+    _xr1_after = _s1.canvas.getPlotItem().vb.viewRange()[0]
+    _xr2_after = _s2.canvas.getPlotItem().vb.viewRange()[0]
+    check("其他子图缩放时，取消同步的格子不跟着缩放",
+          abs(_xr1_after[0] - _xr1_before[0]) < 1e-6
+          and abs(_xr1_after[1] - _xr1_before[1]) < 1e-6,
+          f"{_xr1_before} -> {_xr1_after}")
+    check("其余参与联动的格子照常同步",
+          abs(_xr2_after[0] - 210.0) < 0.5 and abs(_xr2_after[1] - 250.0) < 0.5,
+          str(_xr2_after))
+    _s1.canvas.getPlotItem().vb.setXRange(220.0, 240.0, padding=0)
+    settle(_a141)
+    app.processEvents()
+    _xr0_later = _s0.canvas.getPlotItem().vb.viewRange()[0]
+    _xr2_later = _s2.canvas.getPlotItem().vb.viewRange()[0]
+    check("取消同步的格子缩放时也不带动别的格子",
+          abs(_xr0_later[0] - 210.0) < 0.5 and abs(_xr2_later[0] - 210.0) < 0.5,
+          f"sp0={_xr0_later} sp2={_xr2_later}")
+
+    # 非默认 X 轴的 2D 格：默认按时刻窗口筛行；取消同步后数据范围不再跟着变
+    _s1.set_x("Roll")
+    _s1.set_no_sync_zoom(False)
+    app.processEvents()
+    _key1 = next(iter(_s1.visible))
+    _full141 = len(_s1.canvas._data[_key1][0])
+    _s0.canvas.getPlotItem().vb.setXRange(205.0, 245.0, padding=0)
+    settle(_a141)
+    app.processEvents()
+    _slice141 = len(_s1.canvas._data[_key1][0])
+    check("非默认 X 轴格默认按时刻窗筛行（对照）",
+          0 < _slice141 < _full141, f"{_slice141}/{_full141}")
+    _s1.set_no_sync_zoom(True)
+    app.processEvents()
+    check("勾上取消同步后非默认 X 轴格恢复完整数据",
+          len(_s1.canvas._data[_key1][0]) == _full141,
+          f"{len(_s1.canvas._data[_key1][0])}/{_full141}")
+    _s0.canvas.getPlotItem().vb.setXRange(220.0, 260.0, padding=0)
+    settle(_a141)
+    app.processEvents()
+    check("别的格子再缩放，取消同步的非默认 X 轴格数据范围不变",
+          len(_s1.canvas._data[_key1][0]) == _full141,
+          f"{len(_s1.canvas._data[_key1][0])}/{_full141}")
+
+    # 3D 页：默认跟着别的格的时间窗筛点；取消同步后保持完整数据
+    _s2._show_3d("SysTime", "Roll", "Alt")
+    app.processEvents()
+    _full3d141 = len(_s2._3d_curves[0][1]) if _s2._3d_curves else 0
+    _s0.canvas.getPlotItem().vb.setXRange(210.0, 250.0, padding=0)
+    settle(_a141)
+    app.processEvents()
+    _slice3d141 = len(_s2._3d_curves[0][1]) if _s2._3d_curves else 0
+    check("3D 页默认跟着别的格缩放按时刻窗筛点（对照）",
+          0 < _slice3d141 < _full3d141, f"{_slice3d141}/{_full3d141}")
+    _s2.set_no_sync_zoom(True)
+    app.processEvents()
+    _after3d141 = len(_s2._3d_curves[0][1]) if _s2._3d_curves else 0
+    check("3D 页勾上取消同步后恢复完整数据（不再筛点）",
+          _after3d141 == _full3d141, f"{_after3d141}/{_full3d141}")
+    _s0.canvas.getPlotItem().vb.setXRange(215.0, 255.0, padding=0)
+    settle(_a141)
+    app.processEvents()
+    _later3d141 = len(_s2._3d_curves[0][1]) if _s2._3d_curves else 0
+    check("别的格子再缩放，3D 页数据范围不变",
+          _later3d141 == _full3d141, f"{_later3d141}/{_full3d141}")
+
+    # 工程快照/撤销：标志位随子图存下来并还原，勾选进撤销栈
+    _sd141 = _w141._subplot_dict(_s2)
+    check("子图快照记下取消同步标志",
+          _sd141.get("no_sync") is True
+          and _w141._subplot_dict(_s0).get("no_sync") is False,
+          str(_sd141.get("no_sync")))
+    _s2.set_no_sync_zoom(False)
+    app.processEvents()
+    _w141._apply_subplot_state(_s2, _sd141)
+    app.processEvents()
+    check("按快照还原后取消同步标志回来", bool(_s2.no_sync_zoom), "")
+    _s0.set_no_sync_zoom(True)
+    app.processEvents()
+    _n_undo141 = len(_w141._undo_stack)
+    _s0.set_no_sync_zoom(False)
+    app.processEvents()
+    check("勾选取消同步进撤销栈（可撤销）",
+          len(_w141._undo_stack) == _n_undo141 + 1, "")
+finally:
+    _w141.close()
+    _w141.deleteLater()
 app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

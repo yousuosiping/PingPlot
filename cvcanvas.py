@@ -330,6 +330,58 @@ def _draw_window_polyline(p, xs, ys, tr, m11, m22, dx, dy,
     p.restore()
 
 
+def _draw_ordered_polyline(p, x, y, keep, tr, m11, m22, dx, dy,
+                           x0, x1, y0, y1, pen, width, aa_flag) -> None:
+    """横轴折返（自定义 X 列）的曲线：按**原始行序**画参数折线。
+
+    按列聚合隐含一个前提："同一列里的点是同一段连续的 x"。经度、空速、
+    姿态角这类列作横轴时这个前提不成立——去程和回程各有一段落在同一
+    列上，按列取首末点 + 极值竖线会把整个回环压成一列一条竖条的实心
+    色带，走势全丢（1.4.30 用户报的"非默认 X 轴的二维图曲线错乱"）。
+
+    这里只画视野内的点（``keep``），两端各多带一个紧邻点，跨出边界的
+    那一段也能画到边界；点与点连不连由它们在原数组里是否相邻决定——
+    被筛掉/非有限的点自然断线，不会连出假直线。路径用 arrayToQPath
+    一次成型（9 万点约 2ms），抗锯齿仍按本次实际路径长度决定（与
+    ``_draw_window_polyline`` 同一套判据）。
+    """
+    n = int(x.size)
+    if n < 2:
+        return
+    k = keep.copy()
+    k[1:] |= keep[:-1]
+    k[:-1] |= keep[1:]
+    idx = np.flatnonzero(k)
+    if idx.size < 2:
+        return
+    xs, ys = x[idx], y[idx]
+    fx = m11 * xs + dx
+    fy = m22 * ys + dy
+    if not (np.isfinite(fx).all() and np.isfinite(fy).all()):
+        return
+    if idx.size == n:
+        path = pg.functions.arrayToQPath(fx, fy, connect="all")
+        path_px = float(np.abs(np.diff(fx)).sum() + np.abs(np.diff(fy)).sum())
+    else:
+        conn = np.zeros(idx.size, dtype=np.int32)
+        conn[:-1] = (np.diff(idx) == 1)
+        path = pg.functions.arrayToQPath(fx, fy, connect=conn,
+                                         finiteCheck=False)
+        linked = conn[:-1] > 0
+        path_px = float(np.abs(np.diff(fx))[linked].sum()
+                        + np.abs(np.diff(fy))[linked].sum())
+    p.save()
+    p.resetTransform()
+    p.setClipRect(tr.mapRect(QRectF(x0, y0, x1 - x0, y1 - y0)),
+                  Qt.IntersectClip)
+    stroke = QPen(pen)
+    stroke.setWidthF(width)
+    p.setPen(stroke)
+    p.setRenderHint(QPainter.Antialiasing, _want_aa(aa_flag, path_px))
+    p.drawPath(path)
+    p.restore()
+
+
 def _fast_curve_paint(self, p, opt, widget) -> None:
     """PlotCurveItem.paint 的替代实现：按像素列画，绕开折返路径。
 
@@ -408,7 +460,8 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
     color = pen.color()
 
     # 只看视野内：clipToView 打开时 getData 已经切过，没打开的（横轴折返）
-    # 在这儿补一刀。x 不单调就按掩码筛，单调才能二分。
+    # 在这儿补一刀。单调横轴才能二分；折返横轴不按列聚合，直接按原始行序
+    # 画参数折线（见 _draw_ordered_polyline），移动平均/极值带那套不适用。
     xs, ys = x, y
     xw: np.ndarray | None = None
     yw: np.ndarray | None = None
@@ -426,11 +479,16 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
         xw, yw = xs[a:b], ys[a:b]
         xs, ys = xs[i0:i1], ys[i0:i1]
     else:
-        keep = (xs >= x0) & (xs <= x1)
-        if not keep.all():
-            xs, ys = xs[keep], ys[keep]
-        if xs.size < 2:
+        # 折返横轴（自定义 X 列）：行序就是曲线走势，必须按原始行序画折线。
+        # 这里只算"哪些点在视野内"，紧邻点与断线判定交给 _draw_ordered_polyline。
+        keep = (np.isfinite(xs) & np.isfinite(ys)
+                & (xs >= x0) & (xs <= x1))
+        if not keep.any():
             return
+        _draw_ordered_polyline(p, xs, ys, keep, tr, m11, m22, dx, dy,
+                               x0, x1, y0, y1, pen, width,
+                               self.opts.get("antialias", True))
+        return
 
     # 放大到窗口点数少于两倍设备列数：按列聚合会变成"一列一个点"，见
     # ``_cols_useful``。这个量级直接画视野内的有序折线，保真也快。
