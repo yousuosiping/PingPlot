@@ -232,7 +232,13 @@ def _sample_csv(d: str) -> str:
 
 
 def _run_exe(exe: str, args: list[str], timeout: int = 180) -> subprocess.CompletedProcess:
-    return subprocess.run([exe, *args], capture_output=True, timeout=timeout)
+    # 隔离用户真实偏好：本机 settings.json 可能是英文（lang=en），会让词表错误文案
+    # 走英文，冒烟断言"中文原因"假失败。指向临时空目录后语言走默认 zh，测的是产品
+    # 默认行为而非用户当前偏好；CSV 列名本身与语言无关，其余检查不受影响。
+    env = os.environ.copy()
+    env["LOCALAPPDATA"] = os.path.join(tempfile.gettempdir(), "pingplot_preflight_appdata")
+    os.makedirs(env["LOCALAPPDATA"], exist_ok=True)
+    return subprocess.run([exe, *args], capture_output=True, timeout=timeout, env=env)
 
 
 def _smoke_exe(rep: Report, exe: str, d: str, tag: str) -> None:

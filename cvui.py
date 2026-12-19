@@ -10,15 +10,17 @@ curveview.py 以原名 import 回来，cv._ok_cancel / cv.LINE_STYLES 等引用�
 from __future__ import annotations
 
 import math
+import os
 from functools import lru_cache
 
 import pyqtgraph as pg
 import cvtheme
 import cvi18n as i18n
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QFileInfo, QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QIcon, QImage, QPainter, QPen,
                            QPixmap)
-from PySide6.QtWidgets import QAbstractButton, QDialogButtonBox, QWidget
+from PySide6.QtWidgets import (QAbstractButton, QDialogButtonBox,
+                               QFileIconProvider, QWidget)
 
 # SVG 矢量导出依赖 QtSvg；万一环境缺模块，栅格导出不受影响，只是少一个格式。
 try:
@@ -328,6 +330,37 @@ def _glyph_icon(kind: str, size: int = 16, color: str | None = None) -> QIcon:
 # 每画一个都是三张 QPixmap，不缓存的话翻目录和换主题都会明显发顿。
 _GLYPH_CACHE: dict[tuple[str, int, str], QIcon] = {}
 
+# 文件区按文件类型显示系统图标：QFileIconProvider 按扩展名返回操作系统
+# 关联的真实图标（表格 / 文本 / 压缩包 / 图片…）。按扩展名缓存，避免翻目录时
+# 反复查系统。无头/无主题环境（如自测 offscreen）系统图标为空，回退到自绘 glyph。
+_FILE_ICON_PROVIDER: QFileIconProvider | None = None
+_FILE_ICON_CACHE: dict[tuple[str, int, str], QIcon] = {}
+
+
+def _file_icon(path: str, fallback_kind: str = "data", size: int = 16,
+               color: str | None = None) -> QIcon:
+    """文件/文件夹的系统关联图标；系统给不出时回退到自绘图标。
+
+    path 用真实路径（带扩展名），系统据此选图标；缓存按扩展名（小写）、尺寸与
+    回退色，同类型文件共享一张。文件夹传实际目录路径即可拿到系统文件夹图标。
+    回退色进 key 是为了切主题后 glyph 能按新前景色重画（系统图标不受影响）。
+    """
+    global _FILE_ICON_PROVIDER
+    ext = os.path.splitext(path)[1].lower() or "<none>"
+    key = (ext, int(size), str(color))
+    hit = _FILE_ICON_CACHE.get(key)
+    if hit is not None:
+        return hit
+    if _FILE_ICON_PROVIDER is None:
+        _FILE_ICON_PROVIDER = QFileIconProvider()
+    icon = _FILE_ICON_PROVIDER.icon(QFileInfo(path))
+    if icon.isNull():
+        icon = _glyph_icon(fallback_kind, size, color)
+    if len(_FILE_ICON_CACHE) > 256:     # 扩展名种类有限，兜底防无限增长
+        _FILE_ICON_CACHE.clear()
+    _FILE_ICON_CACHE[key] = icon
+    return icon
+
 
 # 坐标轴长线画在 ViewBox 边界外几个像素（pyqtgraph 的固定约定），方框跟着外移
 BOX_OUT = 1.0
@@ -342,6 +375,10 @@ INDEP_INSET = 0.04
 # 子图布局上限
 MAX_ROWS = 8
 MAX_COLS = 8
+# 新窗口 / 新建绘图区的默认布局：2×2。新建的单图用途（放大看、频谱等）
+# 会在调用处显式传 1×1，不受这里影响。
+DEFAULT_ROWS = 2
+DEFAULT_COLS = 2
 
 # 联动固定为"横轴同步"
 LINK_MODE_X = 1

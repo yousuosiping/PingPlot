@@ -407,6 +407,42 @@ _RAW: dict[str, tuple[str, str]] = {
                          "Functions and column names; col(\"name\") for special names"),
     "tab.derived.expr": ("表达式", "Expression"),
     "tab.derived.proc": ("滤波与重采样", "Filter & resample"),
+    "tab.derived.enu": ("坐标转换", "Coordinate conversion"),
+    "lbl.derived.conv_method": ("转换方法", "Conversion"),
+    "m.conv.enu": ("经纬高→北东天（3 列）", "LLH→ENU (3 cols)"),
+    "m.conv.range": ("斜距 (m)", "Slant range (m)"),
+    "m.conv.azimuth": ("方位角 (°)", "Azimuth (°)"),
+    "m.conv.elevation": ("俯仰角 (°)", "Elevation (°)"),
+    "m.conv.ground": ("地距 (m)", "Ground range (m)"),
+    "m.conv.los": ("通视 (1/0)", "Line of sight (1/0)"),
+    "lbl.derived.enu_lon": ("经度列 (°)", "Longitude col (°)"),
+    "lbl.derived.enu_lat": ("纬度列 (°)", "Latitude col (°)"),
+    "lbl.derived.enu_alt": ("高度列 (m)", "Height col (m)"),
+    "lbl.derived.enu_prefix": ("列名前缀", "Name prefix"),
+    "ph.derived.enu_prefix": ("如 Pos，生成 Pos_北(km)/东(km)/天(m)",
+                              "e.g. Pos → Pos_N(km)/E(km)/U(m)"),
+    "chk.derived.enu_first": ("以第一点作为参考原点", "Use first point as reference origin"),
+    "lbl.derived.enu_lon0": ("参考经度 (°)", "Ref longitude (°)"),
+    "lbl.derived.enu_lat0": ("参考纬度 (°)", "Ref latitude (°)"),
+    "lbl.derived.enu_alt0": ("参考高度 (m)", "Ref height (m)"),
+    "hint.derived.enu": ("WGS84 椭球精确转换；经纬度按度、高度按米，以参考原点为基准。"
+                         "北/东/地距/斜距输出 km，天向高度差输出 m；方位角正北 0° 顺时针，"
+                         "俯仰角水平 0° 向上为正；通视=1 表示不被地球曲率遮挡"
+                         "（等效 4/3 地球半径，不含地形）。",
+                         "Exact WGS84 conversion; degrees for lon/lat, meters for height, "
+                         "relative to the reference origin. North/East/ground/range in km, "
+                         "Up height difference in m; azimuth 0° at north clockwise, elevation "
+                         "0° at horizon up positive; LOS=1 means not blocked by Earth curvature "
+                         "(4/3 Earth radius, no terrain)."),
+    "ok.derived.enu": ("✓ 将生成 3 列：{prefix}_北(km) / {prefix}_东(km) / {prefix}_天(m)",
+                       "✓ Creating 3 columns: {prefix}_N(km) / {prefix}_E(km) / {prefix}_U(m)"),
+    "ok.derived.conv": ("✓ 将生成 1 列：{prefix}_{suffix}（{unit}）",
+                        "✓ Creating 1 column: {prefix}_{suffix} ({unit})"),
+    "unit.conv.range": ("km", "km"),
+    "unit.conv.azimuth": ("°", "°"),
+    "unit.conv.elevation": ("°", "°"),
+    "unit.conv.ground": ("km", "km"),
+    "unit.conv.los": ("0/1", "0/1"),
     "lbl.derived.src": ("源曲线", "Source curve"),
     "lbl.derived.method": ("处理", "Process"),
     "lbl.derived.p1": ("参数 1", "Param 1"),
@@ -432,6 +468,18 @@ _RAW: dict[str, tuple[str, str]] = {
     "err.derived.band": ("✗ 低截止须在 0 与高截止之间",
                          "✗ Low cutoff must be between 0 and high cutoff"),
     "err.derived.no_src": ("✗ 请选择源曲线", "✗ Please select a source curve"),
+    "err.derived.enu_col": ("✗ 请选择经度、纬度、高度三列",
+                            "✗ Pick longitude, latitude and height columns"),
+    "err.derived.enu_same": ("✗ 经度、纬度、高度不能是同一列",
+                             "✗ Longitude, latitude and height must differ"),
+    "name.enu.n": ("北(km)", "N(km)"),
+    "name.enu.e": ("东(km)", "E(km)"),
+    "name.enu.u": ("天(m)", "U(m)"),
+    "name.conv.range": ("斜距(km)", "Range(km)"),
+    "name.conv.azimuth": ("方位角(°)", "Azimuth(°)"),
+    "name.conv.elevation": ("俯仰角(°)", "Elevation(°)"),
+    "name.conv.ground": ("地距(km)", "Ground(km)"),
+    "name.conv.los": ("通视", "LOS"),
     "ok.derived.proc": ("✓ 处理 {name}（{method}）", "✓ Processing {name} ({method})"),
     "ok.derived.expr": ("✓ {n} 点，范围 {lo} ~ {hi}", "✓ {n} points, range {lo} ~ {hi}"),
     "lbl.derived.curve": ("曲线", "Curve"),
@@ -936,8 +984,8 @@ _RAW.update({
     "arg.x.help": ("指定 X 轴列名；none 表示用序号", "Specify X-axis column; 'none' uses row index"),
     "arg.columns.help": ("只画这些列，逗号分隔（列名）", "Plot only these columns (comma-separated)"),
     "arg.select.help": ("载入后自动勾选这些列（逗号分隔）", "Auto-select these columns after load (comma-separated)"),
-    "arg.rows.help": ("子图行数（默认 1）", "Subplot rows (default 1)"),
-    "arg.cols.help": ("子图列数（默认 1）", "Subplot columns (default 1)"),
+    "arg.rows.help": ("子图行数（默认 2）", "Subplot rows (default 2)"),
+    "arg.cols.help": ("子图列数（默认 2）", "Subplot columns (default 2)"),
     "arg.keep.help": ("保留全零/常量列", "Keep all-zero/constant columns"),
     "arg.list.help": ("列出 CSV 的列名后退出", "List CSV column names and exit"),
     "arg.workdir.help": ("启动时的工作目录", "Working directory at startup"),
@@ -1067,6 +1115,8 @@ _RAW.update({
     "expr.eval_failed": ("表达式算不了：{exc}", "Cannot evaluate expression: {exc}"),
     "expr.length_mismatch": ("结果长度 {shape} 与数据行数 {rows} 不一致",
                              "Result length {shape} does not match {rows} data rows"),
+    "expr.enu_shape": ("经纬、高度三列长度必须一致",
+                       "Longitude, latitude and height arrays must have equal length"),
 })
 _RAW.update({
     "hdr.column": ("列{n}", "Column {n}"),
@@ -1240,6 +1290,154 @@ _RAW.update({
         '</table>\n'
         '<p style="margin:14px 0 0 0; color:{muted}; font-size:11px;">Built with PySide6 + pyqtgraph</p>\n'
     ),
+})
+_RAW.update({
+    # 关于窗口里的详细使用教程：8 章，每章一张 QPainter 示意图。
+    # 图片用相对 URL "cvguide_<名字>" 引用，由 cvabout 的浏览器子类按主题现画。
+    # 样式只用 Qt 富文本支持的属性（无圆角、无 8 位色），占位符由 cvabout 注入。
+    "guide.html": (
+        '<p style="margin:16px 0 6px 0;"><b style="color:{accent}; font-size:16px;">使用教程</b></p>\n'
+        '<p style="margin:0 0 4px 0; color:{muted}; font-size:11px;">按下面九节快速上手，图示中的编号与要点一一对应。</p>\n'
+        # 1 总览
+        '<p style="margin:12px 0 3px 0;"><b style="color:{fg}; font-size:13px;">1. 界面总览</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">主窗口分四块：左侧数据与曲线树、中间绘图区（默认 2×2 个子图）、右侧工具栏、底部统计栏。图上编号对应下列要点。</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_overview" width="660" height="330"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">①</b> 菜单栏：文件 / 绘图样式 / 导出图片 / 视图 / 关于</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">②</b> 曲线树：勾选框控制显隐，色块就是曲线颜色</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">③</b> 底部统计栏：A-B 区间的逐列统计结果</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">④</b> 右侧工具栏：布局、缩放、游标等快捷按钮</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">⑤</b> 绘图区：每格是独立子图，可各自指定 X/Y/Z 列</p>\n'
+        # 2 布局
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">2. 绘图区与子图布局</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">新建绘图区默认就是 2×2；用工具栏的布局按钮与行列微调框可改成任意格数。拖动子图右上角的把手，即可把两格交换位置。</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_layout" width="660" height="214"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">①</b> 拖动把手把 1 号子图与 4 号子图交换</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">②</b> 布局按钮设定网格</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">③</b> 行列微调框：本例为 2×2</p>\n'
+        # 3 数据
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">3. 数据导入</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">支持 CSV / TXT / TSV / DAT / Excel，多选或直接拖入窗口即可载入。程序自动识别时间列，任意列都能指定为横轴。</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_data" width="660" height="216"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">①</b> 把数据文件拖进窗口</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">②</b> 导入后形成数据树，Time 自动用作 X 轴</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">③</b> 勾选列即绘图，可随时改列角色</p>\n'
+        '<p style="margin:6px 0 0 0; color:{fg}; font-size:12px;">「文件 → 自定义数据…」可从已有列生成新列：表达式支持 deriv / integ / smooth 等函数；'
+        '「坐标转换」页选经度/纬度/高度三列与参考原点（默认首点），按 WGS84 生成：北东天（一次 3 列）、斜距、方位角、俯仰角、地距、通视（各 1 列）。'
+        '北/东/地距/斜距单位为 km，天向高度差为 m；通视只判地球曲率（等效 4/3 地球半径），不含地形遮挡。</p>\n'
+        # 4 曲线
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">4. 曲线、图例与游标</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">每条曲线可单独设颜色、线型、数据点标记与 Y 轴。图例线段长度与 2D 一致、标记居中，过长的名字会截断补省略号；A-B 双游标框出区间并读数。</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_curves" width="660" height="228"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">①</b> 鼠标悬停读数框，直接贴着数据点</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">②</b> 子图图例：本色线段 + 标记 + 曲线名</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">③</b> A-B 双游标与区间高亮</p>\n'
+        # 5 数据提示
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">5. 数据提示</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">按住 Shift 在曲线上左键点一下即可添加数据提示：方点吸附到最近的采样点，读数框贴着该点显示 X/Y 值。之后拖动方点可沿线滑动换点，拖动读数框可换贴角；按 Delete 删除选中的提示，子图右键菜单可一键清除本格或本区全部提示。</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_tip" width="660" height="206"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">①</b> 方点：吸附到最近的采样点，拖动可沿线换点</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">②</b> 读数框：贴点显示读数，拖动换贴角，Delete 删除</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">③</b> 按住 Shift + 左键在曲线上添加；右键菜单一键清除</p>\n'
+        # 5 同步
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">6. 同步缩放与取消同步</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">默认同一绘图区内的子图联动缩放。子图右键菜单的「显示方式」里勾选取消同步缩放后，该子图固定量程、不再随其他子图缩放；3D 图与非默认 X 列的 2D 图本来就不参与联动。</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_sync" width="660" height="206"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">①</b> 联动的两格：视野始终一致</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">②</b> 取消同步的子图（锁形）：留在完整量程</p>\n'
+        # 6 3D
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">7. 三维视图</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">切到 3D 页后给曲线指定 X/Y/Z 三列即可画出空间曲线。左键拖动旋转、右键拖动平移、滚轮缩放；右上角图例按像素测量，长名字也能完整显示。四个视角预设可一键对齐。</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_view3d" width="660" height="264"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">②</b> 左键旋转 / 右键平移 / 滚轮缩放</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">③</b> 3D 图例：文字按实际宽度右对齐，不截断</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">④</b> 视角预设：ISO / XY / XZ / YZ</p>\n'
+        # 7 分析
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">8. 分析与统计</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">A-B 游标区间对各曲线给出均值、极值、标准差等；频谱子图用 Welch 法显示主频；设定参考值后自动算出 RMSE。</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_analysis" width="660" height="232"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">①</b> A-B 区间统计表</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">②</b> Welch 频谱：两个明显的峰</p>\n'
+        # 8 导出
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">9. 导出与工程</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">可导出 2 倍 PNG、SVG / PDF 矢量图与 CSV 数据，或把绘图区复制到剪贴板；整个绘图状态还能存成工程文件，随时恢复。</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_export" width="660" height="198"></p>\n'
+        '<p style="margin:14px 0 0 0; color:{muted}; font-size:11px;">图示为示意，具体按钮以当前界面为准。</p>\n',
+        # ---- English ----
+        '<p style="margin:16px 0 6px 0;"><b style="color:{accent}; font-size:16px;">User guide</b></p>\n'
+        '<p style="margin:0 0 4px 0; color:{muted}; font-size:11px;">Nine short sections to get started; numbered badges in each figure match the notes below.</p>\n'
+        '<p style="margin:12px 0 3px 0;"><b style="color:{fg}; font-size:13px;">1. Window overview</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">Four areas: data & curve tree on the left, plot area in the middle (2x2 subplots by default), toolbar on the right, statistics bar at the bottom. Badges map to the notes.</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_overview" width="660" height="330"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">1</b> Menu bar: File / Plot style / Export / View / About</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">2</b> Curve tree: checkboxes toggle visibility, color chips match curves</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">3</b> Statistics bar: per-column results over the A-B interval</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">4</b> Toolbar: layout, zoom, cursor shortcuts</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">5</b> Plot area: each cell is an independent subplot with its own X/Y/Z columns</p>\n'
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">2. Plot areas & subplot layout</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">A new plot area starts as 2x2; the layout button and row/column spinboxes set any grid. Drag the handle at a subplot top-right corner to swap two cells.</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_layout" width="660" height="214"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">1</b> Drag the handle to swap subplot 1 and 4</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">2</b> Layout button picks the grid</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">3</b> Row/column spinboxes: 2x2 here</p>\n'
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">3. Data import</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">CSV / TXT / TSV / DAT / Excel: multi-select or drag into the window. The time column is detected automatically, and any column can serve as X.</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_data" width="660" height="216"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">1</b> Drop data files into the window</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">2</b> Imported data forms a tree; Time becomes X</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">3</b> Checked columns are plotted; roles can change anytime</p>\n'
+        '<p style="margin:6px 0 0 0; color:{fg}; font-size:12px;">File → Custom data… derives new columns from existing ones: expressions support deriv / integ / smooth and more. '
+        'The Coordinate conversion tab takes longitude / latitude / height columns plus a reference origin (first point by default) and produces, on WGS84: '
+        'North/East/Up (3 cols at once), slant range, azimuth, elevation, ground range, line-of-sight (1 col each). '
+        'North/East/ground/range in km, Up height difference in m; LOS checks Earth curvature only (equivalent 4/3 Earth radius), not terrain.</p>\n'
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">4. Curves, legend & cursor</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">Each curve has its own color, line style, marker and Y axis. Legend samples match the 2D length with a centered marker; long names are truncated with an ellipsis. The A-B double cursor marks an interval and reads values.</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_curves" width="660" height="228"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">1</b> Hover readout box, anchored to the data point</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">2</b> Subplot legend: colored segment + marker + name</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">3</b> A-B double cursor and shaded interval</p>\n'
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">5. Data tips</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">Shift + left-click on a curve to add a data tip: the square snaps to the nearest sample and a readout box shows its X/Y values. Drag the square to slide along the curve, drag the box to change its corner; press Delete to remove the selected tip, or use the subplot right-click menu to clear tips in one cell or the whole area.</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_tip" width="660" height="206"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">1</b> Square: snaps to the nearest sample, drag to slide along the curve</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">2</b> Readout box: values by the point, drag to change corner, Delete to remove</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">3</b> Shift + left-click to add; right-click menu clears all tips</p>\n'
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">6. Sync zoom & opting out</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">Subplots in one area zoom together by default. Check "no sync zoom" in a subplot right-click menu to pin its range; 3D views and 2D plots with a non-default X column never join sync.</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_sync" width="660" height="206"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">1</b> Linked cells share the exact view range</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">2</b> Opted-out subplot (lock): stays at full range</p>\n'
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">7. 3D view</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">Switch to the 3D page, assign X/Y/Z columns, and the space curve appears. Left-drag rotates, right-drag pans, the wheel zooms; the legend is measured in pixels so long names stay complete. Four presets snap the angle.</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_view3d" width="660" height="264"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">2</b> Left-drag rotate / right-drag pan / wheel zoom</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">3</b> 3D legend: right-aligned by real width, never truncated</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">4</b> View presets: ISO / XY / XZ / YZ</p>\n'
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">8. Analysis & statistics</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">A-B interval statistics give mean, extrema and standard deviation; the spectrum subplot shows dominant frequencies via Welch; set a reference to get RMSE.</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_analysis" width="660" height="232"></p>\n'
+        '<p style="margin:3px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">1</b> A-B interval statistics table</p>\n'
+        '<p style="margin:2px 0 0 12px; color:{fg}; font-size:12px;"><b style="color:{accent};">2</b> Welch spectrum: two clear peaks</p>\n'
+        '<p style="margin:13px 0 3px 0;"><b style="color:{fg}; font-size:13px;">9. Export & projects</b></p>\n'
+        '<p style="margin:0 0 5px 0; color:{fg}; font-size:12px;">Export 2x PNG, SVG / PDF vectors and CSV, or copy a plot area to the clipboard; the whole plot state can be saved as a project and restored later.</p>\n'
+        '<p align="center" style="margin:0;"><img src="cvguide_export" width="660" height="198"></p>\n'
+        '<p style="margin:14px 0 0 0; color:{muted}; font-size:11px;">Figures are illustrative; refer to the current UI for exact buttons.</p>\n'
+    ),
+})
+
+_RAW.update({
+    # 数据提示示意图（cvguide._fig_tip）里的操作说明：随界面语言切换。
+    # 图内其余字符（A-B、X/Y、Hz、2×2 等）是符号或示例列名，语言无关。
+    "guide.fig.tip.after": ("添加提示后：", "After adding:"),
+    "guide.fig.tip.shift": ("Shift", "Shift"),
+    "guide.fig.tip.click": ("+ 点击", "+ click"),
+    "guide.fig.tip.drag_square": ("拖动方点", "Drag square"),
+    "guide.fig.tip.snap_sample": ("沿线吸附采样点", "Snap to samples"),
+    "guide.fig.tip.drag_readout": ("拖动读数框", "Drag readout"),
+    "guide.fig.tip.change_corner": ("更换贴角", "Change corner"),
+    "guide.fig.tip.delete": ("按 Delete", "Delete"),
+    "guide.fig.tip.remove": ("删除此提示", "Remove this tip"),
+    "guide.fig.tip.right_click": ("右键", "Right-click"),
+    "guide.fig.tip.clear": ("清除全部提示", "Clear all tips"),
 })
 
 TEXT: dict[str, Entry] = {k: Entry(*v) for k, v in _RAW.items()}

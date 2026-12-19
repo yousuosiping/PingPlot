@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
 import cvi18n as i18n
 import cvtheme
 import cvstrings
+import cvexpr
 from cvexpr import _eval_derived, col_token, expr_refs
 from cvdata import COLUMN_PICK_THRESHOLD, _parse_time
 from cvformat import _fmt_value
@@ -3138,6 +3139,72 @@ class DerivedDialog(QDialog):
         self.tabs.addTab(proc_page, "")
         i18n.set_text(self.tabs, "tab.derived.proc", slot="tab:1")
 
+        # -- 坐标转换页（WGS84；北东天/斜距/方位/俯仰/地距/通视）--
+        # 所有方法共享同一组输入（经度/纬度/高度 + 参考点），切换方法时输入区
+        # 不动，只换输出列与提示。参考点三个数值框压在一行，界面更紧凑。
+        enu_page = QWidget()
+        uf = QFormLayout(enu_page)
+        uf.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        uf.setSpacing(6)
+        self.conv_method = QComboBox()
+        for _i, _k in enumerate(cvexpr.CONVERSION_KEYS):
+            self.conv_method.addItem("", _k)
+            i18n.set_text(self.conv_method, f"m.conv.{_k}", slot=f"item:{_i}")
+        _lbl_conv = QLabel()
+        i18n.set_text(_lbl_conv, "lbl.derived.conv_method")
+        uf.addRow(_lbl_conv, self.conv_method)
+        self.enu_lon = _PickCombo()
+        self.enu_lat = _PickCombo()
+        self.enu_alt = _PickCombo()
+        _lbl_elon = QLabel()
+        i18n.set_text(_lbl_elon, "lbl.derived.enu_lon")
+        uf.addRow(_lbl_elon, self.enu_lon)
+        _lbl_elat = QLabel()
+        i18n.set_text(_lbl_elat, "lbl.derived.enu_lat")
+        uf.addRow(_lbl_elat, self.enu_lat)
+        _lbl_ealt = QLabel()
+        i18n.set_text(_lbl_ealt, "lbl.derived.enu_alt")
+        uf.addRow(_lbl_ealt, self.enu_alt)
+        self.enu_first = QCheckBox()
+        i18n.set_text(self.enu_first, "chk.derived.enu_first")
+        self.enu_first.setChecked(True)
+        uf.addRow("", self.enu_first)
+        # 参考点三个数并排一行：各带短标签，取消勾选首点时启用
+        self.enu_lon0 = QDoubleSpinBox()
+        self.enu_lat0 = QDoubleSpinBox()
+        self.enu_alt0 = QDoubleSpinBox()
+        for sp, lo, hi in ((self.enu_lon0, -180.0, 180.0),
+                           (self.enu_lat0, -90.0, 90.0),
+                           (self.enu_alt0, -1e7, 1e7)):
+            sp.setRange(lo, hi)
+            sp.setDecimals(6)
+            sp.setToolTip(sp.suffix())
+        ref_row = QHBoxLayout()
+        ref_row.setSpacing(4)
+        for _sp, _key in ((self.enu_lon0, "lbl.derived.enu_lon0"),
+                          (self.enu_lat0, "lbl.derived.enu_lat0"),
+                          (self.enu_alt0, "lbl.derived.enu_alt0")):
+            _lab = QLabel()
+            i18n.set_text(_lab, _key)
+            ref_row.addWidget(_lab)
+            ref_row.addWidget(_sp, 1)
+        uf.addRow("", ref_row)
+        self.enu_prefix = QLineEdit()
+        i18n.set_text(self.enu_prefix, "ph.derived.enu_prefix", slot="placeholder")
+        self.enu_prefix.setText("ENU")
+        _lbl_epfx = QLabel()
+        i18n.set_text(_lbl_epfx, "lbl.derived.enu_prefix")
+        uf.addRow(_lbl_epfx, self.enu_prefix)
+        tip_enu = QLabel()
+        i18n.set_text(tip_enu, "hint.derived.enu")
+        tip_enu.setWordWrap(True)
+        tip_enu.setStyleSheet(f"color:{FG_MUTED}; font-size:11px;")
+        uf.addRow("", tip_enu)
+        self.enu_first.toggled.connect(self._sync_enu)
+        self.conv_method.currentIndexChanged.connect(self._sync_enu)
+        self.tabs.addTab(enu_page, "")
+        i18n.set_text(self.tabs, "tab.derived.enu", slot="tab:2")
+
         # -- 已定义页（查看 / 修改 / 删除）--
         manage = QWidget()
         mv = QVBoxLayout(manage)
@@ -3185,7 +3252,7 @@ class DerivedDialog(QDialog):
         self.manage_hint.setStyleSheet(f"color:{FG_MUTED}; font-size:12px;")
         mv.addWidget(self.manage_hint)
         self.tabs.addTab(manage, "")
-        i18n.set_text(self.tabs, "tab.derived.manage", slot="tab:2")
+        i18n.set_text(self.tabs, "tab.derived.manage", slot="tab:3")
 
         # 验证/确认栏两页共用，错误信息也落在同一处
         self.info = QLabel("")
@@ -3208,7 +3275,7 @@ class DerivedDialog(QDialog):
         self.method.currentIndexChanged.connect(self._sync_proc)
         self.col.currentIndexChanged.connect(self._sync_proc)
         self.tabs.currentChanged.connect(self._on_tab_changed)
-        self.tabs.setCurrentIndex({"process": 1, "manage": 2}.get(tab, 0))
+        self.tabs.setCurrentIndex({"process": 1, "enu": 2, "manage": 3}.get(tab, 0))
         self._sync_columns()
 
     def group(self) -> Group | None:
@@ -3216,9 +3283,9 @@ class DerivedDialog(QDialog):
         return next((g for g in self.groups if g.uid == uid), None)
 
     def mode(self) -> str:
-        """当前页：expr=表达式，process=滤波与重采样，manage=已定义。"""
+        """当前页：expr=表达式，process=滤波与重采样，enu=经纬高转北东天，manage=已定义。"""
         i = self.tabs.currentIndex()
-        return "process" if i == 1 else ("manage" if i == 2 else "expr")
+        return {1: "process", 2: "enu", 3: "manage"}.get(i, "expr")
 
     def _clear_info(self) -> None:
         """清空验证栏。必须同时解绑：只 setText("") 的话，切语言时
@@ -3242,14 +3309,50 @@ class DerivedDialog(QDialog):
                       dots=i18n.tr("hint.derived.cols_more") if len(names) > 12 else "")
         self.col_pick.clear()
         self.col.clear()
+        self.enu_lon.clear()
+        self.enu_lat.clear()
+        self.enu_alt.clear()
         for i, h in enumerate(g.header):
             if g.num[i] is not None and h:
                 self.col.addItem(h, i)       # 处理页按下标取源列
                 self.col_pick.addItem(h, h)  # 表达式按列名引用（col("…") 也用它）
+                # ENU 三列按下标取（col_token 用 header 还原表达式 token）
+                self.enu_lon.addItem(h, i)
+                self.enu_lat.addItem(h, i)
+                self.enu_alt.addItem(h, i)
+        # 三列默认错开：经度=第 0 列、纬度=第 1 列、高度=第 2 列（有就选）
+        for combo, at in ((self.enu_lon, 0), (self.enu_lat, 1), (self.enu_alt, 2)):
+            if combo.count() > at:
+                combo.setCurrentIndex(at)
+        self._sync_enu()
         # 切组后上一组留下的验证结果/提示都作废，交给当前页重建
         self._clear_info()
         self._sync_proc()
         self._reload_manage()
+
+    def _sync_enu(self, _checked: object = None) -> None:
+        """参考原点：勾选"用首点"时锁住三个参考点输入框；切换方法时清提示。"""
+        manual = not self.enu_first.isChecked()
+        for sp in (self.enu_lon0, self.enu_lat0, self.enu_alt0):
+            sp.setEnabled(manual)
+        if self.tabs.currentIndex() == 2:
+            self._clear_info()
+
+    def _conv_method(self) -> str:
+        return self.conv_method.currentData() or "enu"
+
+    def _conv_suffixes(self) -> dict[str, str]:
+        """方法 → {suffix key: 中文列名后缀}（固定中文，写进工程稳定）。"""
+        return {
+            "n": cvstrings.zh("name.enu.n"),
+            "e": cvstrings.zh("name.enu.e"),
+            "u": cvstrings.zh("name.enu.u"),
+            "range": cvstrings.zh("name.conv.range"),
+            "azimuth": cvstrings.zh("name.conv.azimuth"),
+            "elevation": cvstrings.zh("name.conv.elevation"),
+            "ground": cvstrings.zh("name.conv.ground"),
+            "los": cvstrings.zh("name.conv.los"),
+        }
 
     def _sync_proc(self) -> None:
         key = self.method.currentData()
@@ -3450,7 +3553,7 @@ class DerivedDialog(QDialog):
             want = 0 if self._edit_target[0] == "expr" else 1
             if i != want:
                 self._cancel_edit()
-        is_manage = i == 2
+        is_manage = i == 3
         self.info.setVisible(not is_manage)
         # 管理页没有可验证的东西：藏起来，底部只留确定/取消，免得让人以为
         # 选中的那一行还需要"验证"一下
@@ -3499,24 +3602,74 @@ class DerivedDialog(QDialog):
             self._pending_delete.append(key)
         self._reload_manage()
 
+    def _enu_specs(self, g: Group) -> list[tuple[str, str]]:
+        """坐标转换页 → [(列名, 表达式)]。北东天出三条，其余方法各出一条。
+        列名后缀固定中文（写进工程稳定），前缀取用户输入；列名用 col_token
+        转成表达式 token。"""
+        li, ai, hi = (self.enu_lon.currentData(), self.enu_lat.currentData(),
+                      self.enu_alt.currentData())
+        tokens = [col_token(g.header[i]) for i in (li, ai, hi)]
+        ref = None if self.enu_first.isChecked() else (
+            self.enu_lon0.value(), self.enu_lat0.value(), self.enu_alt0.value())
+        prefix = self.enu_prefix.text().strip() or "ENU"
+        method = self._conv_method()
+        suffix_zh = self._conv_suffixes()
+        specs = cvexpr.conversion_exprs(method, *tokens, ref=ref)
+        return [(f"{prefix}_{suffix_zh[k]}", expr) for k, expr in specs]
+
+    def _validate_enu(self, g: Group) -> bool:
+        """坐标转换页校验：三列齐全且互不相同，各表达式都能算出行数一致的结果。"""
+        li, ai, hi = (self.enu_lon.currentData(), self.enu_lat.currentData(),
+                      self.enu_alt.currentData())
+        if li is None or ai is None or hi is None:
+            i18n.set_text(self.info, "err.derived.enu_col")
+            return False
+        if len({li, ai, hi}) != 3:
+            i18n.set_text(self.info, "err.derived.enu_same")
+            return False
+        try:
+            specs = self._enu_specs(g)
+            for _name, expr in specs:
+                arr = _eval_derived(g, expr)
+                if arr.shape != (g.rows,):
+                    raise ValueError(i18n.tr("expr.length_mismatch",
+                                             shape=arr.shape, rows=g.rows))
+        except ValueError as exc:
+            i18n.unbind(self.info)
+            self.info.setText(f"✗ {exc}")
+            return False
+        prefix = self.enu_prefix.text().strip() or "ENU"
+        method = self._conv_method()
+        if method == "enu":
+            i18n.set_text(self.info, "ok.derived.enu", prefix=prefix)
+        else:
+            suffix = cvstrings.zh("name.conv." + method)
+            unit = cvstrings.zh("unit.conv." + method)
+            i18n.set_text(self.info, "ok.derived.conv",
+                          prefix=prefix, suffix=suffix, unit=unit)
+        return True
+
     def plan(self) -> dict:
         """确定后要做什么：删哪些 + 新建/更新哪一项（删除先执行）。"""
-        if self.mode() == "process":
+        mode = self.mode()
+        if mode == "process":
             col, name, method, p1, p2 = self.process_values()
             payload = {"col": col, "name": name, "method": method,
                        "p1": p1, "p2": p2}
+        elif mode == "enu":
+            payload = {"columns": self._enu_specs(self.group())}
         else:
             payload = {"name": self.name_edit.text().strip(),
                        "expr": self.expr_edit.text().strip()}
-        return {"mode": self.mode(), "edit": self._edit_target,
+        return {"mode": mode, "edit": self._edit_target,
                 "payload": payload, "deletes": list(self._pending_delete)}
 
     def _has_input(self) -> bool:
         """这一页有没有"要新建/修改"的内容；管理页没有（只提交删除）。"""
         if self._edit_target:
             return True
-        if self.mode() == "process":
-            return True          # 处理页有默认参数，点确定就是按默认值建一条
+        if self.mode() in ("process", "enu"):
+            return True          # 这两页有默认参数，点确定就是按默认值建
         if self.mode() == "manage":
             return False
         return bool(self.name_edit.text().strip()
@@ -3527,6 +3680,8 @@ class DerivedDialog(QDialog):
         if g is None:
             i18n.set_text(self.info, "err.derived.no_group")
             return False
+        if self.mode() == "enu":
+            return self._validate_enu(g)
         if self.mode() == "process":
             key = self.method.currentData()
             p1 = self.p1.value()

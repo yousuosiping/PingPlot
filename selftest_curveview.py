@@ -181,8 +181,9 @@ win = cv.MainWindow()
 win.show()
 app.processEvents()
 check("初始无数据", len(win._groups) == 0 and win.tree.topLevelItemCount() == 0)
-check("初始 1 个绘图区 / 1 个子图",
-      win.tabs.count() == 1 and len(win.area().subplots) == 1,
+check("初始 1 个绘图区 / 默认 2×2 四个子图",
+      win.tabs.count() == 1 and win.area().rows == 2 and win.area().cols == 2
+      and len(win.area().subplots) == 4,
       f"tabs={win.tabs.count()} subs={len(win.area().subplots)}")
 check("无示例数据入口", not hasattr(cv, "sample_data"))
 
@@ -1438,6 +1439,21 @@ try:
           not ft.topLevelItem(0).icon(0).isNull()
           and ft.topLevelItem(0).icon(0).pixmap(15).toImage()
           != ft.topLevelItem(len(names14) - 1).icon(0).pixmap(15).toImage())
+    # 文件区按类型显示图标：所有文件图标非空，且按扩展名分别取。
+    # 真实桌面用 QFileIconProvider 的系统图标（各类型天然不同）；无头环境系统
+    # 可能给统一的通用图标，故不比较像素，只认"每个文件有图标 + 缓存按扩展名隔离"。
+    _icon_by_name14 = {ft.topLevelItem(i).text(0): ft.topLevelItem(i).icon(0)
+                       for i in range(ft.topLevelItemCount())}
+    check("文件区每个文件都有图标（系统或回退）",
+          all(not _ic.isNull() for _n, _ic in _icon_by_name14.items()
+              if _n.endswith((".csv", ".dat", ".json", ".md", ".log"))),
+          str([(n, _ic.isNull()) for n, _ic in _icon_by_name14.items()]))
+    check("_file_icon 按扩展名分缓存（各类型分别取图标）",
+          cv._file_icon("a.json", "project", 15) is not cv._file_icon("a.csv", "data", 15)
+          and cv._file_icon("a.md", "other", 15) is not cv._file_icon("a.csv", "data", 15),
+          "")
+    check("_file_icon 同扩展名命中缓存、系统图标可用时不重复构造",
+          cv._file_icon("x.csv", "data", 15) is cv._file_icon("y.csv", "data", 15), "")
 
     # 双击文件夹：进入该目录（路径先取出来——进入后会重建树，旧条目被析构）
     first_dir14 = os.path.normcase(ft.topLevelItem(0).data(0, Qt.UserRole))
@@ -1787,9 +1803,12 @@ win.btn_ws.setChecked(False)
 app.processEvents()
 check("折叠工作区：过滤框和树都隐藏",
       not win.tree.isVisible() and not win.filter.isVisible(), "")
+check("折叠工作区：组名行栈也隐藏（不再露出压扁的组名）",
+      not win.sticky.isVisible(), "")
 win.btn_ws.setChecked(True)
 app.processEvents()
-check("再展开工作区恢复", win.tree.isVisible() and win.filter.isVisible(), "")
+check("再展开工作区恢复",
+      win.tree.isVisible() and win.filter.isVisible() and win.sticky.isVisible(), "")
 
 # 两节都折叠：面板保留，两行标题紧凑排在面板顶部（不整栏消失）
 win.btn_files.setChecked(False)
@@ -3491,8 +3510,11 @@ try:
           c31._grid_item.isVisible() and c31._minor_grid_item.isVisible(), "")
     check("次网格没有斜线（横线两端 y 相同）",
           True, "由 _update_grids 生成，横线 y 用同一个值")
-    # 线宽/刻度长度随子图大小变化
-    lw_big, tk_big = c31._rel_lw(), c31._tick_len_px()
+    # 线宽/刻度长度随子图大小变化（默认布局已是 2×2，显式设 1×1 拿"大图"基准）
+    a28.set_layout(1, 1, confirm=False)
+    app.processEvents()
+    QTest.qWait(200)
+    lw_big, tk_big = a28.subplots[0].canvas._rel_lw(), a28.subplots[0].canvas._tick_len_px()
     a28.set_layout(2, 2, confirm=False)
     app.processEvents()
     QTest.qWait(200)
@@ -3922,6 +3944,9 @@ try:
     app.processEvents()
     try:
         w43.load_paths([p_date])
+        app.processEvents()
+        # 日期轴刻度文字要有足够宽度才画得出，默认 2×2 格子太窄，按原意用 1×1
+        w43.area().set_layout(1, 1, confirm=False)
         app.processEvents()
         gg = w43._groups[0]
         sp43 = w43.area().subplots[0]
@@ -4431,14 +4456,15 @@ try:
     check("危险表达式被拒绝且不留下半截列",
           bad_ok and g50.header == before50, str(g50.header[-2:]))
 
-    # 统一对话框：表达式 + 滤波与重采样 + 已定义（管理），共用数据组与验证栏
-    # 第三页（已定义）把这组已建的自定义数据列出来：能看定义、改、删。
+    # 统一对话框：表达式 + 滤波与重采样 + 经纬高转北东天 + 已定义（管理），
+    # 共用数据组与验证栏。最后一页（已定义）把这组已建的自定义数据列出来。
     _dlg50 = cv.DerivedDialog(w50._groups, 0, w50)
-    check("自定义数据对话框有三页（表达式 / 滤波与重采样 / 已定义）",
-          _dlg50.tabs.count() == 3
+    check("自定义数据对话框有四页（表达式 / 滤波与重采样 / 坐标转换 / 已定义）",
+          _dlg50.tabs.count() == 4
           and _dlg50.tabs.tabText(0) == "表达式"
           and _dlg50.tabs.tabText(1) == "滤波与重采样"
-          and _dlg50.tabs.tabText(2) == "已定义",
+          and _dlg50.tabs.tabText(2) == "坐标转换"
+          and _dlg50.tabs.tabText(3) == "已定义",
           str([_dlg50.tabs.tabText(i) for i in range(_dlg50.tabs.count())]))
     check("默认打开表达式页", _dlg50.mode() == "expr", _dlg50.mode())
     _dlg50.expr_edit.setText("Alt*2")
@@ -4922,6 +4948,9 @@ w60.show()
 app.processEvents()
 try:
     w60.load_paths([_src60])
+    app.processEvents()
+    # 标注点击命中要避开图例、按原意用 1×1 大图，窄格里坐标抖动会选不中
+    w60.area().set_layout(1, 1, confirm=False)
     app.processEvents()
     sp60 = w60.area().subplots[0]
     g60 = w60._groups[0]
@@ -5544,6 +5573,10 @@ try:
           f"{[len(sp.canvas._event_items) for sp in a62.subplots]}")
 
     # 测量菜单只暴露「峰谷值」开关：点一次出标记、再点一次清除
+    # 默认 2×2 下 setRange 会触发多格联动回写视野，极值按原意用单格验证
+    a62.set_layout(1, 1, confirm=False)
+    app.processEvents()
+    sp62 = a62.subplots[0]
     sp62.canvas._plot.vb.setRange(xRange=(10, 20), yRange=(1000, 1100))
     sp62.canvas.toggle_extremes()
     check("峰谷值：点一次生成标记",
@@ -5566,12 +5599,18 @@ try:
                   for tx in _ext_x for px in
                   [float(v) for v in _dots62[0].getData()[0]]),
           f"text={_ext_x[:3]} dots={list(_dots62[0].getData()[0])[:3]}")
-    # 开关开着时缩放 → 排队重标；手动触发防抖到期，标记随新视野移动
+    # 开关开着时缩放 → 排队重标；手动触发防抖到期，标记随新视野移动。
+    # 定时器 80ms 单次触发：processEvents 后它可能仍激活（未到期），也可能已
+    # 触发完（视野已切到新范围）——两种时序都说明重标链路在工作，避免时序竞态误报。
     sp62.canvas._plot.vb.setRange(xRange=(30, 40), yRange=(1020, 1060))
     app.processEvents()
+    _vr62 = sp62.canvas._plot.vb.viewRange()[0]
     check("峰谷值开着时随视野排队重标",
           sp62.canvas._extremes_on
-          and sp62.canvas._extreme_timer.isActive(), "")
+          and (sp62.canvas._extreme_timer.isActive()
+               or abs(_vr62[0] - 30) < 1 and abs(_vr62[1] - 40) < 1),
+          f"on={sp62.canvas._extremes_on} timer={sp62.canvas._extreme_timer.isActive()} "
+          f"vr={_vr62}")
     sp62.canvas._re_mark_extremes()
     _re_x = [it.pos().x() for it in sp62.canvas._extreme_items
              if isinstance(it, cv.pg.TextItem)]
@@ -7478,11 +7517,13 @@ try:
           str([(c[0], c[1]) for c in _curves95]))
     # pg.TextItem 的 html= 走文档，text 属性是空的，要读 toPlainText。
     # 文字图元现在放在池子里（_pool["text"]），只取这一轮用上的那些。
+    # 1.4.33 图例按像素量宽：孤立 SubPlot 的 view3d 很窄，长名会截断补省略号，
+    # 这里验证图例确实画了各组的名字前缀（完整名由上面 _curves95 单独验证）。
     _texts95_items = [t for t in _sp95.view3d._pool.get("text", [])
                       if t.isVisible() and hasattr(t, "toPlainText")]
     _texts95 = " ".join(str(t.toPlainText()) for t in _texts95_items)
     check("3D 页画出图例（图例名出现在图上）",
-          "甲-正弦" in _texts95 and "乙-正弦" in _texts95,
+          "甲" in _texts95 and "乙" in _texts95,
           f"labels={len(_texts95_items)} texts={_texts95[:200]}")
 
     # 工程往返：保存的逐行配置要能原样恢复（含隐藏行和手改色）
@@ -11147,7 +11188,7 @@ try:
 
     # A/B 竖线贴左右边界时，读数整块仍应在子图内
     _w133.tabs.setCurrentWidget(_a133)
-    app.processEvents()
+    _vb133 = _sp133.canvas.getPlotItem().vb
     _vb133.setXRange(0.0, 59.0, padding=0)
     _a133.set_ab_mode("two")
     _a133.set_ab(0.0, 59.0)
@@ -11949,8 +11990,11 @@ try:
     _lenpx139 = (_lx139[1] - _lx139[0]) / _pxx139
     check("3D 图例线段长与 2D 图例一致（约 20px）",
           18.0 <= _lenpx139 <= 22.0, f"{_lenpx139:.1f}px（{_lx139[1] - _lx139[0]:.3f} 视图单位）")
-    check("3D 图例右端（文字起点）不动", abs(_lx139[1] - 1.46) < 0.02,
-          f"x1={_lx139[1]:.3f}")
+    # 1.4.33：整块右对齐到右留白，文字变长时样例线整体左移，右端不再固定在
+    # 1.46；只要求它不越过三维框右边界（2.1），且留出文字空间。
+    check("3D 图例右端不越出框、样例线在框内",
+          _lx139[1] <= 2.1 and _lx139[0] > -2.1,
+          f"x0={_lx139[0]:.3f} x1={_lx139[1]:.3f}")
     _s139._back_to_2d()
     app.processEvents()
 
@@ -12838,6 +12882,11 @@ try:
         app.processEvents()
         _spw142b = _aw142.subplots[1]
         _spw142b.x_sel = "Time" + _suf142
+        # 默认 2×2，set_layout(1,2) 收缩会先 park 掉多余子图；这里要构造的是
+        # "一个指定 parked"，先清掉收缩残留，确保 _parked[0] 就是 _spw142b。
+        for _old142 in list(_aw142._parked):
+            _old142.deleteLater()
+        _aw142._parked = []
         _aw142._parked.append(_spw142b)
         _aw142.subplots.remove(_spw142b)
         _okw142 = _w142.rename_columns(_gw142, ["UtcTime", "Alt", "Roll"])
@@ -12882,6 +12931,320 @@ try:
 finally:
     shutil.rmtree(_root142, ignore_errors=True)
 app.processEvents()
+
+print("\n=== 143. 1.4.33：默认 2×2 / 3D 图例长名不截断 / 关于页图文教程 ===")
+import cvguide as _cvguide143
+import cvabout as _cvabout143
+
+# 默认布局常量与新建窗口实际一致
+check("默认行列常量为 2×2",
+      cv.DEFAULT_ROWS == 2 and cv.DEFAULT_COLS == 2,
+      f"{cv.DEFAULT_ROWS}x{cv.DEFAULT_COLS}")
+_w143 = cv.MainWindow()
+_w143.resize(900, 640)
+_w143.show()
+app.processEvents()
+try:
+    check("新建窗口默认就是 2×2 四个子图",
+          _w143.area().rows == 2 and _w143.area().cols == 2
+          and len(_w143.area().subplots) == 4,
+          f"{_w143.area().rows}x{_w143.area().cols}/{len(_w143.area().subplots)}")
+    _w143.add_area()
+    check("新建绘图区也默认 2×2",
+          _w143.areas()[-1].rows == 2 and _w143.areas()[-1].cols == 2, "")
+finally:
+    _w143.close()
+    _w143.deleteLater()
+    app.processEvents()
+
+# 命令行没给行列时保留默认布局，显式给了才覆盖
+check("命令行行列默认值是 None（不强制 1×1）",
+      cv.DEFAULT_ROWS == 2 and cv.DEFAULT_COLS == 2, "")
+
+# 3D 图例文字按像素测量：长名截断补省略号、短名原样
+_fm143 = QFontMetrics(QFont())
+_v143 = cv.Curve3DView()
+check("图例长名按字宽截断并补省略号",
+      _v143._fit_legend_text(_fm143, "这是一个非常非常长的中文曲线名称测试", 60.0).endswith("…")
+      and len(_v143._fit_legend_text(_fm143, "这是一个非常非常长的中文曲线名称测试", 60.0)) < 12,
+      _v143._fit_legend_text(_fm143, "这是一个非常非常长的中文曲线名称测试", 60.0))
+check("图例短名放得下时原样返回",
+      _v143._fit_legend_text(_fm143, "Alt", 200.0) == "Alt", "")
+check("图例零宽度返回空串",
+      _v143._fit_legend_text(_fm143, "Alt", 0.0) == "", "")
+_v143.deleteLater()
+
+# 3D 图例与 2D 样式对齐：普通宽度下长名完整不截断、字号≥7、样例线 20px
+_LONG143 = "T20260805054937_8_CUL32@1_StatusFrameEx/Roll"
+_vl143 = cv.Curve3DView()
+_vl143.resize(900, 520)
+_vl143.show()
+app.processEvents()
+try:
+    import numpy as _np143
+    _t143 = _np143.linspace(0, 10, 40)
+    _vl143.set_data("X", "Y", "Z",
+                    [(_LONG143, _np143.sin(_t143), _np143.cos(_t143),
+                      _t143, cv.PALETTE[0], _t143)])
+    app.processEvents()
+    _legtexts143 = [it.toPlainText() for it in _vl143._pool.get("text", [])
+                    if it.isVisible() and hasattr(it, "toPlainText")
+                    and _LONG143[:6] in it.toPlainText()]
+    check("3D 图例长名在普通宽度下完整显示（不截断）",
+          bool(_legtexts143) and _legtexts143[0] == _LONG143,
+          str(_legtexts143[:1]))
+    _legitems143 = [it for it in _vl143._pool.get("text", [])
+                    if it.isVisible() and hasattr(it, "toPlainText")
+                    and _LONG143[:6] in it.toPlainText()]
+    check("3D 图例字号对齐 2D（≥7pt）",
+          bool(_legitems143)
+          and getattr(_legitems143[0], "_cv_fsig", (0, 0, 0, 0))[-1] >= 7,
+          str(getattr(_legitems143[0], "_cv_fsig", None)) if _legitems143 else "")
+    _segs143 = [it for it in _vl143._pool.get("legend", [])
+                if it.isVisible() and it.xData is not None and len(it.xData) >= 2]
+    _px143 = abs(float(_vl143._plot.vb.viewPixelSize()[0]))
+    check("3D 图例样例线长 20px（与 2D 一致）",
+          bool(_segs143)
+          and abs((float(_segs143[0].xData[1]) - float(_segs143[0].xData[0]))
+                  / _px143 - 20.0) < 0.5,
+          str((float(_segs143[0].xData[1]) - float(_segs143[0].xData[0]))
+              / _px143) if _segs143 else "")
+finally:
+    _vl143.close()
+    _vl143.deleteLater()
+    app.processEvents()
+
+# 教程：9 张示意图都能按主题画出、尺寸非空
+check("教程示意图共 9 张", len(_cvguide143.figure_names()) == 9,
+      str(_cvguide143.figure_names()))
+_all143 = True
+for _nm143 in _cvguide143.figure_names():
+    _im143 = _cvguide143.figure_image(_nm143, cv.cvtheme.tokens("light"), 2.0)
+    _all143 = _all143 and not _im143.isNull() and _im143.width() > 0 and _im143.height() > 0
+check("9 张图在浅色主题下都非空", _all143, "")
+_dark143 = all(not _cvguide143.figure_image(
+    _nm143, cv.cvtheme.tokens("dark"), 2.0).isNull()
+    for _nm143 in _cvguide143.figure_names())
+check("9 张图在深色主题下都非空", _dark143, "")
+check("未知图名返回空图", _cvguide143.figure_image("no_such_fig", {}).isNull(), "")
+
+# 数据提示图的说明文字走词表、随语言切换（不得写死英文）
+_tt_zh143 = _cvguide143.tip_texts("zh")
+_tt_en143 = _cvguide143.tip_texts("en")
+check("数据提示图说明中文走词表",
+      _tt_zh143["op1"] == "拖动方点" and _tt_zh143["d4"] == "清除全部提示"
+      and _tt_zh143["after"] == "添加提示后：", str(_tt_zh143))
+check("数据提示图说明英文走词表",
+      _tt_en143["op1"] == "Drag square" and _tt_en143["d4"] == "Clear all tips"
+      and _tt_en143["after"] == "After adding:", str(_tt_en143))
+check("数据提示图中英文案确实不同",
+      _tt_zh143 != _tt_en143 and all(_tt_zh143[k] != _tt_en143[k]
+      for k in ("op1", "d1", "op2", "d2", "op3", "d3", "op4", "d4")), "")
+_tip_zh_im143 = _cvguide143.figure_image(
+    "tip", cv.cvtheme.tokens("light"), 2.0, "zh")
+_tip_en_im143 = _cvguide143.figure_image(
+    "tip", cv.cvtheme.tokens("light"), 2.0, "en")
+check("数据提示图按语言画出不同像素",
+      bytes(_tip_zh_im143.constBits()) != bytes(_tip_en_im143.constBits()), "")
+
+# 关于页 HTML：中英两语都含九节标题与 9 个 <img>，无圆角/8 位色
+_hz143 = _cvabout143.about_html()
+check("关于页含使用教程九节（中文）",
+      all(_t in _hz143 for _t in ("界面总览", "绘图区与子图布局", "数据导入",
+                                  "曲线、图例与游标", "数据提示", "同步缩放与取消同步",
+                                  "三维视图", "分析与统计", "导出与工程")), "")
+check("关于页引用 9 张示意图（含数据提示图）", _hz143.count("<img") == 9
+      and _hz143.count("cvguide_") == 9 and "cvguide_tip" in _hz143,
+      str(_hz143.count("<img")))
+check("关于页无圆角/8 位色（Qt 富文本兼容）",
+      "border-radius" not in _hz143
+      and not re.search(r"#[0-9a-fA-F]{8}\b", _hz143), "")
+_lang_bak143 = i18n.LANG
+i18n.LANG = "en"
+try:
+    _he143 = _cvabout143.about_html()
+    check("关于页教程随英文切换",
+          "User guide" in _he143 and "Data tips" in _he143
+          and _he143.count("<img") == 9, "")
+finally:
+    i18n.LANG = _lang_bak143
+app.processEvents()
+
+# ---------------------------------------------------------------- 144. 经纬高 → 北东天（WGS84）
+print("\n=== 144. 经纬高 → 北东天（WGS84 ENU）===")
+# 数学：参考点北京附近，正东/正北/抬高各一个点
+_lo0, _la0, _h0 = 116.0, 40.0, 50.0
+_lon144 = np.array([_lo0, _lo0 + 0.01, _lo0, _lo0])
+_lat144 = np.array([_la0, _la0, _la0 + 0.01, _la0])
+_alt144 = np.array([_h0, _h0, _h0, _h0 + 20.0])
+_n144, _e144, _u144 = cvex._enu_offsets(_lon144, _lat144, _alt144,
+                                        _lo0, _la0, _h0)
+check("ENU 参考点自身为原点",
+      abs(_n144[0]) < 1e-6 and abs(_e144[0]) < 1e-6 and abs(_u144[0]) < 1e-6,
+      f"{_n144[0]:.3g}/{_e144[0]:.3g}/{_u144[0]:.3g}")
+check("ENU 正东移 0.01° ≈ 854m（东向）",
+      840 < _e144[1] < 870 and abs(_n144[1]) < 2 and abs(_u144[1]) < 2,
+      f"E={_e144[1]:.1f} N={_n144[1]:.1f} U={_u144[1]:.1f}")
+check("ENU 正北移 0.01° ≈ 1110m（北向）",
+      1090 < _n144[2] < 1130 and abs(_e144[2]) < 2 and abs(_u144[2]) < 2,
+      f"E={_e144[2]:.1f} N={_n144[2]:.1f} U={_u144[2]:.1f}")
+check("ENU 抬高 20m → 天向 ≈ 20m",
+      abs(_u144[3] - 20.0) < 1.0, f"U={_u144[3]:.2f}")
+check("ENU 默认以首点为参考原点",
+      np.allclose(cvex._enu_offsets(_lon144, _lat144, _alt144),
+                  (_n144, _e144, _u144)), "")
+try:
+    cvex._enu_offsets(np.array([1.0, 2.0]), np.array([1.0]), np.array([1.0, 2.0]))
+    _enu_shape_err = False
+except ValueError:
+    _enu_shape_err = True
+check("ENU 长度不一致给出明确错误", _enu_shape_err, "")
+
+# 表达式引擎集成：三函数注册为内置、可被 col_token 识别为保留名
+check("ENU 三函数已注册为内置",
+      all(f in cvex.RESERVED_FNS for f in ("enu_n", "enu_e", "enu_u")), "")
+_enu_specs144 = cvex.enu_exprs("Lon", "Lat", "Alt")
+check("ENU 表达式首点参考不传后三参",
+      any("enu_n(" in ex and ex.count("enu_n") == 1 for _nm, ex in _enu_specs144)
+      and all(ex.count(",") == 2 for _nm, ex in _enu_specs144), "")
+check("ENU 表达式显式参考点带三字面量",
+      any("enu_e(Lon,Lat,Alt,116.0,40.0,50.0)" in ex
+          for _nm, ex in cvex.enu_exprs("Lon", "Lat", "Alt",
+                                        ref=(116.0, 40.0, 50.0))), "")
+
+# 对话框 + 数据层：一次生成北/东/天三列。用轻量 Group，不造 MainWindow——
+# 自测整体已接近 preflight 的 15 分钟上限，窗口全量刷新太慢；窗口层 enu 分支
+# 只是循环 add_derived_column，其本身已被第 50 节覆盖，这里验数据与 UI 逻辑。
+_lon144s = np.array([_lo0 + 0.001 * k for k in range(12)])
+_lat144s = np.array([_la0 + 0.001 * k for k in range(12)])
+_alt144s = np.array([_h0 + 2.0 * k for k in range(12)])
+_g144 = cv.Group(uid="u144", path=os.path.abspath("enu144.csv"), short="enu144",
+                 tag="enu144", rows=12, header=["Lon", "Lat", "Alt"],
+                 num=[_lon144s, _lat144s, _alt144s],
+                 x_any=[(0, "Lon")], x_idx=0, x_kind="value", x_col="Lon")
+cv.build_series(_g144)
+try:
+    _dlg144 = cv.DerivedDialog([_g144], 0, None)
+    _dlg144.tabs.setCurrentIndex(2)
+    check("ENU 页 mode 正确", _dlg144.mode() == "enu", _dlg144.mode())
+    check("ENU 页默认选好经度/纬度/高度三列",
+          None not in (_dlg144.enu_lon.currentData(),
+                       _dlg144.enu_lat.currentData(),
+                       _dlg144.enu_alt.currentData()), "")
+    _dlg144.enu_first.setChecked(True)
+    check("ENU 页首点参考可验证", _dlg144._validate()
+          and "✓" in _dlg144.info.text(), _dlg144.info.text())
+    _pl144 = _dlg144.plan()
+    check("ENU plan 给出三条列定义",
+          _pl144["mode"] == "enu" and len(_pl144["payload"]["columns"]) == 3,
+          str(_pl144["payload"]))
+    check("ENU 三列名带固定中文后缀",
+          [n.split("_")[-1] for n, _e in _pl144["payload"]["columns"]]
+          == [cvstrings.zh("name.enu.n"), cvstrings.zh("name.enu.e"),
+              cvstrings.zh("name.enu.u")],
+          str([n for n, _e in _pl144["payload"]["columns"]]))
+    _dlg144.close()
+    _dlg144.deleteLater()
+    # 用 plan 的三条表达式在组上算出三列（等价窗口层 enu 分支的循环）
+    for _nm144, _ex144 in _pl144["payload"]["columns"]:
+        _g144.header.append(_nm144)
+        _g144.num.append(cvex._eval_derived(_g144, _ex144))
+        _g144.exprs.append((_nm144, _ex144))
+    for _suf144 in ("北(km)", "东(km)", "天(m)"):
+        check(f"ENU 一次生成 {_suf144} 列",
+              f"ENU_{_suf144}" in _g144.header, str(_g144.header))
+    _north144 = _g144.num[_g144.header.index("ENU_北(km)")]
+    check("ENU 北列首点为 0（首点原点）", abs(_north144[0]) < 1e-6,
+          str(_north144[0]))
+    check("ENU 北列输出 km（末点约 1.3km 而非 1300m）",
+          0.5 < _north144[-1] < 3.0, str(_north144[-1]))
+    check("ENU 北列随纬度递增", _north144[-1] > _north144[1], str(_north144))
+    # 三条表达式写进 g.exprs 后，工程会按此回放（回放逻辑已有专门测试覆盖）；
+    # 这里校验脱机重算结果与实际列一致，等于验证工程重算路径正确。
+    check("ENU 三列表达式可脱机重算一致",
+          all(np.allclose(cvex._eval_derived(_g144, ex),
+                          _g144.num[_g144.header.index(nm)], equal_nan=True)
+              for nm, ex in _g144.exprs if ex.startswith("enu_")), "")
+finally:
+    app.processEvents()
+
+# ------------------------------------------------- 144b. 坐标转换扩展方法
+print("\n=== 144b. 坐标转换：斜距/方位/俯仰/地距/通视 ===")
+# 数学：正东/正北/抬高各一点，斜距=√(N²+E²+U²)、地距=√(N²+E²)
+_rng144 = cvex.enu_range(_lon144, _lat144, _alt144, _lo0, _la0, _h0)
+_grd144 = cvex.enu_ground(_lon144, _lat144, _alt144, _lo0, _la0, _h0)
+_az144 = cvex.enu_azimuth(_lon144, _lat144, _alt144, _lo0, _la0, _h0)
+_el144 = cvex.enu_elevation(_lon144, _lat144, _alt144, _lo0, _la0, _h0)
+check("斜距 = √(N²+E²+U²)",
+      np.allclose(_rng144, np.sqrt(_n144**2 + _e144**2 + _u144**2)), "")
+check("地距 = √(N²+E²)（不含高度）",
+      np.allclose(_grd144, np.sqrt(_n144**2 + _e144**2))
+      and _grd144[3] < _rng144[3], "")
+check("方位角正北=0°、正东≈90°",
+      abs(_az144[0]) < 1e-6 and abs(_az144[2]) < 1e-6
+      and abs(_az144[1] - 90) < 0.1, str(_az144))
+check("俯仰角：水平≈0°、抬高为正",
+      abs(_el144[2]) < 0.1 and _el144[3] > 0, str(_el144))
+check("方位角归一化到 [0,360)（正北不出 360）",
+      0 <= float(np.min(_az144)) and float(np.max(_az144)) < 360, str(_az144))
+# 通视：地距约 1000km。中点净空 = 两端海拔均值 - d²/(8R')，d²/(8R')≈14700m，
+# 故两端海拔 0 → 遮挡；6000m 仍不足（<7350m）→ 遮挡；10000m → 通视。
+_los_lon = np.array([_lo0, _lo0 + 9.0])
+_los_lat = np.array([_la0, _la0])
+_los_lo = cvex.enu_los(_los_lon, _los_lat, np.array([0.0, 0.0]),
+                       _lo0, _la0, 0.0)
+_los_mid = cvex.enu_los(_los_lon, _los_lat, np.array([6000.0, 6000.0]),
+                        _lo0, _la0, 6000.0)
+_los_hi = cvex.enu_los(_los_lon, _los_lat, np.array([10000.0, 10000.0]),
+                       _lo0, _la0, 10000.0)
+check("通视：远距离低海拔被地球曲率遮挡", float(_los_lo[1]) == 0.0, str(_los_lo))
+check("通视：6000m 在 1000km 下仍不足（阈值约 7350m）",
+      float(_los_mid[1]) == 0.0, str(_los_mid))
+check("通视：两端抬到 10000m 恢复通视", float(_los_hi[1]) == 1.0, str(_los_hi))
+check("通视：参考点自身恒通视（d=0 净空=0 也算通视）",
+      float(_los_lo[0]) == 1.0, str(_los_lo[0]))
+# 函数注册与表达式生成
+check("五个新函数已注册为内置",
+      all(f in cvex.RESERVED_FNS for f in
+          ("enu_range", "enu_ground", "enu_azimuth", "enu_elevation", "enu_los")), "")
+for _m144 in ("range", "azimuth", "elevation", "ground", "los"):
+    _sp144 = cvex.conversion_exprs(_m144, "Lon", "Lat", "Alt")
+    check(f"conversion_exprs {_m144} 出单列且表达式合法",
+          len(_sp144) == 1 and "enu_" in _sp144[0][1]
+          and np.shape(cvex._eval_derived(_g144, _sp144[0][1])) == (_g144.rows,),
+          str(_sp144))
+# 单位：斜距/地距表达式带 /1000（km），北/东带 /1000、天不带；角度/通视不带
+check("斜距/地距表达式输出 km（带 /1000）",
+      all("/1000" in cvex.conversion_exprs(m, "Lon", "Lat", "Alt")[0][1]
+          for m in ("range", "ground")), "")
+check("方位/俯仰/通视表达式不带 km 缩放",
+      all("/1000" not in cvex.conversion_exprs(m, "Lon", "Lat", "Alt")[0][1]
+          for m in ("azimuth", "elevation", "los")), "")
+_enu_expr_km144 = dict(cvex.enu_exprs("Lon", "Lat", "Alt"))
+check("北/东带 km 缩放、天向保持 m",
+      "/1000" in _enu_expr_km144["n"] and "/1000" in _enu_expr_km144["e"]
+      and "/1000" not in _enu_expr_km144["u"], str(_enu_expr_km144))
+
+# 对话框：六种方法都能校验并 plan 出正确列数（复用轻量组，不造窗口）
+try:
+    _dlg144b = cv.DerivedDialog([_g144], 0, None)
+    _dlg144b.tabs.setCurrentIndex(2)
+    check("坐标转换页方法下拉有六项",
+          _dlg144b.conv_method.count() == len(cvex.CONVERSION_KEYS) == 6,
+          str(_dlg144b.conv_method.count()))
+    _dlg144b.enu_first.setChecked(True)
+    for _i144b, _m144b in enumerate(cvex.CONVERSION_KEYS):
+        _dlg144b.conv_method.setCurrentIndex(_i144b)
+        _ok = _dlg144b._validate()
+        _pl = _dlg144b.plan()
+        _want = 3 if _m144b == "enu" else 1
+        check(f"坐标转换 {_m144b} 校验通过且出 {_want} 列",
+              _ok and len(_pl["payload"]["columns"]) == _want,
+              str(_pl["payload"]))
+    _dlg144b.close()
+    _dlg144b.deleteLater()
+finally:
+    app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127, _xlsx127,

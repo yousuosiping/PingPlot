@@ -251,8 +251,19 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.32**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.32.zip`、
-> `dist_installer/PingPlot_setup_1.4.32.exe`）。
+> 当前版本是 **1.4.34**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.34.zip`、
+> `dist_installer/PingPlot_setup_1.4.34.exe`）。
+> v1.4.34 三项更新：① 修掉工作区折叠后仍露出一截被压扁组名的问题（折叠时组名行栈
+> 没跟着树一起隐藏）；② 「经纬高→北东天」页扩成通用**坐标转换**页，新增斜距、方位角、
+> 俯仰角、地距、通视五种方法（共享同一组输入、参考点三框合并到一行，界面更紧凑）；
+> ③ 北/东/地距/斜距输出改 **km**、天向高度差保持 m，列名带单位后缀（缩放放在表达式层，
+> 旧工程回放不受影响）。另外教程数据提示图四行说明改为随界面语言切换。
+> v1.4.33 三条反馈：① 3D 图例名按像素测宽、整块右对齐，长名在窄格里也能完整显示
+> （放不下才截断补省略号）；② 新建窗口/绘图区默认改成 **2×2** 布局（命令行不指定
+> 行列就保留默认，频谱/放大等单图仍显式 1×1）；③ 「关于」窗口扩成带 9 张示意图的
+> 详细使用教程（HTML + QPainter 现画、随主题与语言变化）。同时修掉 2×2 暴露的三个
+> 真实缺陷：整区复制时可视范围被联动覆盖、收起子图载入工程后翻倍、A/B 贴边读数框
+> 因坐标系混用飞出子图。
 > v1.4.32 是一轮代码审查的修复版：大文件（>1.5MB）无 BOM 中文 CSV 的 128KB 样本
 > 按字节截断半个字符时不再降级 latin-1（列名/曲线名不再乱码）；虚线 SVG 展开后
 > 属性间保留空格，导出文件恢复为合法 XML；xlsx 写出器清洗非法控制字符、正确处理
@@ -310,7 +321,7 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 发版只改一处：
 
 ```python
-APP_VERSION = "1.4.32"     # cvapp.py 顶部
+APP_VERSION = "1.4.34"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -322,8 +333,8 @@ APP_VERSION = "1.4.32"     # cvapp.py 顶部
 | 产物 | 体积 | 用途 |
 |---|---|---|
 | `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.32.zip` | 61.7 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.32.exe` | 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `PingPlot_portable_v1.4.34.zip` | 约 62 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.34.exe` | 约 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
 zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
 

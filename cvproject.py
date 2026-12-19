@@ -336,6 +336,13 @@ class ProjectStoreMixin:
                 sp._show_3d(str(d3[0]), str(d3[1]), str(d3[2]))
         xr = sd.get("xrange")
         yr = sd.get("yrange")
+        # 照快照重放每格视野时临时关掉联动：否则逐格 setXRange 会互相广播，
+        # 最后一格的全量范围覆盖掉前面刚恢复好的窗口（多格区复制/载入工程时
+        # 尤其明显——2×2 默认布局放大了这个问题）。
+        area = getattr(sp, "owner_area", None)
+        old_guard = getattr(area, "_link_guard", False) if area is not None else False
+        if area is not None:
+            area._link_guard = True
         try:
             if xr and len(xr) == 2:
                 sp.canvas.getPlotItem().vb.setXRange(float(xr[0]), float(xr[1]),
@@ -345,6 +352,9 @@ class ProjectStoreMixin:
                                                      padding=0)
         except (TypeError, ValueError):
             pass
+        finally:
+            if area is not None:
+                area._link_guard = old_guard
 
     def _apply_area_dict(self, a, idx: int, ad: dict,
                          write_shared: bool | str = True) -> None:
@@ -407,11 +417,20 @@ class ProjectStoreMixin:
             sp.set_filter(masks, a._filter_ver)
         for sp, sd in zip(a.subplots, ad.get("subplots") or []):
             self._apply_subplot_state(sp, sd)
-        for sd in (ad.get("parked") or []):
-            sp = a._new_subplot()
+        # 工程快照里的收起子图。1.4.33：默认布局改成 2×2 后，set_layout 收缩
+        # 会把默认多出来的子图先 park 进 a._parked；这里若直接 append 快照的
+        # parked 就翻倍（1+3 → 1+6）。优先复用这些已隐藏的残留对象，多余的
+        # 收起对象 deleteLater 掉（它们已从网格摘下，仅剩空壳），再按快照补建。
+        parked_specs = ad.get("parked") or []
+        spare = list(a._parked)
+        a._parked = []
+        for pi, sd in enumerate(parked_specs):
+            sp = spare[pi] if pi < len(spare) else a._new_subplot()
             self._apply_subplot_state(sp, sd)
             sp.hide()
             a._parked.append(sp)
+        for sp in spare[len(parked_specs):]:
+            sp.deleteLater()
         if a.subplots:
             try:
                 ai = int(ad.get("active", 0))

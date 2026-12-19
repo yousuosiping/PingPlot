@@ -5302,9 +5302,18 @@ class PlotCanvas(pg.PlotWidget):
                     if side != want_side:
                         r.setAnchor((side, ax_y))
                     off = -span * 0.006 if side else span * 0.006
-                    r.setPos(_clamp_anchored_x(
-                        px + off, w, rect.left(), rect.right(), side),
-                        dy + (vspan * 0.05 if fy < 0.16 else 0.0))
+                    # 夹取必须在 scene 坐标里做（w 是像素、rect 也是 scene），
+                    # 结果再换回 view 坐标交给 setPos（TextItem 挂在 ViewBox，
+                    # setPos 收 view 坐标）。此前把 view 的 px+off 直接送进用
+                    # scene 边界的 clamp：单格且量程恰好落在 scene 数值区间里
+                    # 时歪打正着，多格/非默认量程下读数框会飞出子图。
+                    px_x = abs(float(self._plot.vb.viewPixelSize()[0])) or 1e-9
+                    xs = pxs + off / px_x
+                    x_clamped = _clamp_anchored_x(
+                        xs, w, rect.left(), rect.right(), side)
+                    xv = self._plot.vb.mapSceneToView(
+                        QPointF(x_clamped, dy)).x()
+                    r.setPos(xv, dy + (vspan * 0.05 if fy < 0.16 else 0.0))
             if dots:
                 self._ab_dots.setData(
                     x=[d[0] for d in dots], y=[d[1] for d in dots],
@@ -5359,10 +5368,14 @@ class PlotCanvas(pg.PlotWidget):
                     pxs, w, rect.left(), rect.right(), want_ax)
                 if ax != want_ax:
                     r.setAnchor((ax, ay))
-                r.setPos(_clamp_anchored_x(
-                    px + (-span * 0.008 if ax else span * 0.008),
-                    w, rect.left(), rect.right(), ax),
-                    py + (vspan * 0.03 if fy < 0.1 else 0.0))
+                # 同时间轴分支：clamp 用 scene、setPos 用 view，别混坐标系
+                off = -span * 0.008 if ax else span * 0.008
+                px_x = abs(float(self._plot.vb.viewPixelSize()[0])) or 1e-9
+                xs = pxs + off / px_x
+                x_clamped = _clamp_anchored_x(
+                    xs, w, rect.left(), rect.right(), ax)
+                xv = self._plot.vb.mapSceneToView(QPointF(x_clamped, py)).x()
+                r.setPos(xv, py + (vspan * 0.03 if fy < 0.1 else 0.0))
 
     def _on_ab_view_change(self, *_a) -> None:
         """纵轴范围变了：轴下的时间标签要跟着贴到新的轴线上。"""

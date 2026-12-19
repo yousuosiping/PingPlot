@@ -157,7 +157,7 @@ from cvdialogs import (  # noqa: F401
 from cvui import (  # noqa: F401
     APP_ICON_SIZES, BOX_OUT, INDEP_INSET, _GLYPH_CACHE, _activate_tree,
     _alpha_brush, _app_icon, _app_icon_pixmap, _draw_glyph, _edge_is_clean,
-    _glyph_icon, _label_brush, _luma, _readable_ink, _sel_brush,
+    _file_icon, _glyph_icon, _label_brush, _luma, _readable_ink, _sel_brush,
 )
 from cvcanvas import (  # noqa: F401
     FrameItem, PlotCanvas, RubberViewBox, _ClockAxisItem, _DateAxisItem,
@@ -168,8 +168,8 @@ from PySide6.QtWidgets import QGraphicsItem  # noqa: F401
 # 第七刀：绘图区层（SubPlot/PlotArea/3D 视图）下沉 cvplot，布局常量与图标重绘
 # 下沉 cvui；曲线视图/绘图区类原名 import 回来，cv.SubPlot 等引用保持有效。
 from cvui import (  # noqa: F401
-    HAVE_SVG, LINK_MODE_X, MAX_COLS, MAX_ROWS, QSvgGenerator,
-    _restyle_glyph_buttons,
+    DEFAULT_COLS, DEFAULT_ROWS, HAVE_SVG, LINK_MODE_X, MAX_COLS, MAX_ROWS,
+    QSvgGenerator, _restyle_glyph_buttons,
 )
 from cvplot import (  # noqa: F401
     Curve3DView, PlotArea, SharedMarkStore, SubPlot, _DragGrip,
@@ -1208,6 +1208,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.btn_ws.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
         self.filter.setVisible(on)
         self.tree.setVisible(on)
+        # 组名行栈贴在 tree 上方、有"至少一行"的 minimumSizeHint：只藏 tree
+        # 它仍占一行高，折叠后就在标题下露出被压扁的组名（截图里那截文字）。
+        # 跟着 tree 一起藏，_wsec 才能真正收缩到只剩标题行。
+        self.sticky.setVisible(on)
         self._wsec.setMaximumHeight(
             16777215 if on else self.btn_ws.sizeHint().height() + 6)
         self._balance_vsplit()
@@ -1890,7 +1894,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
 
     # -- 绘图区管理 ----------------------------------------------------
-    def add_area(self, name: str | None = None, rows: int = 1, cols: int = 1) -> PlotArea:
+    def add_area(self, name: str | None = None, rows: int = DEFAULT_ROWS,
+                 cols: int = DEFAULT_COLS) -> PlotArea:
+        """新建绘图区；不指定行列时用默认布局 2×2。"""
         self._record_undo()
         self._area_seq += 1
         area = PlotArea(name or i18n.tr("name.area", n=self._area_seq),
@@ -2105,7 +2111,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         target_idx = dlg.selected_target_index()
         if target_idx < 0:
             target = self.add_area(
-                (dst_group.tag or dst_group.short) + i18n.tr("area.applied_suffix"))
+                (dst_group.tag or dst_group.short) + i18n.tr("area.applied_suffix"),
+                1, 1)
             target_idx = self.tabs.indexOf(target)
         else:
             target = self.areas()[target_idx]
@@ -2289,7 +2296,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         for name in dirs:
             p = os.path.join(self._workdir, name)
             it = QTreeWidgetItem([name, "", ""])
-            it.setIcon(0, _glyph_icon("folder", 15))
+            it.setIcon(0, _file_icon(p, "folder", 15))
             it.setData(0, Qt.UserRole, p)
             it.setData(0, Qt.UserRole + 1, "dir")
             it.setToolTip(0, f"{name} · {p}" + i18n.tr("tree.enter_dir"))
@@ -2312,7 +2319,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             kind = "data" if is_data else ("project" if is_proj else "other")
             # 工程文件用强调色 + 花括号图标：双击会清场重铺，得一眼认出
             fg = ACCENT if is_proj else (FG if is_data else FG_FAINT)
-            it.setIcon(0, _glyph_icon(kind, 15, fg))
+            # 按文件类型显示系统关联图标（表格/文本/压缩包…）；系统给不出时
+            # 回退到自绘 glyph（data/project/other），保持各类型仍有区分
+            it.setIcon(0, _file_icon(p, kind, 15, fg))
             it.setData(0, Qt.UserRole, p)
             it.setData(0, Qt.UserRole + 1, kind)
             # 一行：名称 · 路径 · 状态。修改时间不进这里——第 3 列已显示，
@@ -3045,6 +3054,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             elif plan["mode"] == "process":
                 self.process_group_column(g, p["col"], p["name"], p["method"],
                                           p["p1"], p["p2"])
+            elif plan["mode"] == "enu":
+                # 坐标转换：一次生成若干条普通表达式列（北东天 3 条，其余各 1
+                # 条），工程存取天然兼容；mode 名沿用 enu 以兼容既有工程。
+                for nm, expr in p["columns"]:
+                    self.add_derived_column(g, nm, expr)
             elif p.get("expr"):
                 self.add_derived_column(g, p["name"], p["expr"])
         except ValueError as exc:
@@ -3167,12 +3181,16 @@ def _warn(text: str) -> None:
         print(text, file=sys.stderr)
 
 
-def _apply_grid(win, rows: int, cols: int) -> None:
-    """命令行指定了行列数就铺成网格；1×1 是默认值，不碰。"""
-    if rows > 1 or cols > 1:
-        a = win.area()
-        if a is not None:
-            a.set_layout(rows, cols, confirm=False)
+def _apply_grid(win, rows: int | None, cols: int | None) -> None:
+    """命令行显式给了行/列数就铺成网格；两个都没给就保留默认布局（2×2）。"""
+    if rows is None and cols is None:
+        return
+    a = win.area()
+    if a is None:
+        return
+    r = DEFAULT_ROWS if rows is None else rows
+    c = DEFAULT_COLS if cols is None else cols
+    a.set_layout(r, c, confirm=False)
 
 
 def _open_project(win, args, headless: bool) -> bool:
@@ -3272,8 +3290,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--x", dest="x_col", help=i18n.tr("arg.x.help"))
     ap.add_argument("--columns", help=i18n.tr("arg.columns.help"))
     ap.add_argument("--select", help=i18n.tr("arg.select.help"))
-    ap.add_argument("--rows", type=int, default=1, help=i18n.tr("arg.rows.help"))
-    ap.add_argument("--cols", type=int, default=1, help=i18n.tr("arg.cols.help"))
+    ap.add_argument("--rows", type=int, default=None, help=i18n.tr("arg.rows.help"))
+    ap.add_argument("--cols", type=int, default=None, help=i18n.tr("arg.cols.help"))
     ap.add_argument("--keep-constant", action="store_true", help=i18n.tr("arg.keep.help"))
     ap.add_argument("--list-columns", action="store_true", help=i18n.tr("arg.list.help"))
     ap.add_argument("--workdir", help=i18n.tr("arg.workdir.help"))

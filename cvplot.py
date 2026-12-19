@@ -44,8 +44,9 @@ from cvmodel import (Curve3DRow, Group, MARK_POINT_MAX, PlotStyle, Series,
                      X_AUTO, X_INDEX, _color_for, _is_bj_time_col, _mark_parts,
                      _next_free_mark, assign_3d_colors, group_time_arr,
                      resolve_x, x_date_only)
-from cvui import (HAVE_SVG, LINK_MODE_X, MAX_COLS, MAX_ROWS, _LS2QT,
-                  _glyph_icon, _label_brush, _restyle_glyph_buttons)
+from cvui import (DEFAULT_COLS, DEFAULT_ROWS, HAVE_SVG, LINK_MODE_X,
+                  MAX_COLS, MAX_ROWS, _LS2QT, _glyph_icon, _label_brush,
+                  _restyle_glyph_buttons)
 
 # ---------------------------------------------------------------- 主题色（会刷新）
 _TOK = cvtheme.current_tokens()
@@ -765,42 +766,108 @@ class Curve3DView(pg.PlotWidget):
             out.append((xyz[0], xyz[1], xyz[2], color))
         return out
 
+    @staticmethod
+    def _fit_legend_text(fm: QFontMetrics, text: str, max_px: float) -> str:
+        """把图例名裁进 max_px 像素：放得下原样返回，放不下截断并补「…」。"""
+        if max_px <= 0:
+            return ""
+        if fm.horizontalAdvance(text) <= max_px:
+            return text
+        ell = "…"
+        ew = fm.horizontalAdvance(ell)
+        if ew > max_px:
+            return ""
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if fm.horizontalAdvance(text[:mid]) + ew <= max_px:
+                lo = mid
+            else:
+                hi = mid - 1
+        return (text[:lo] + ell) if lo > 0 else ell
+
     def _draw_legend(self) -> None:
         """3D 页图例：每条曲线一小段本色线 + 图例名，右上角起排（可拖走）。
 
-        3D 页的量程固定在 ±2.1，所以这里直接用 view 坐标摆，线/字的像素
-        观感不随缩放变化；项都放进池里（"legend"/"legend_mark"），每轮只换
-        坐标与颜色。
         `_legend_off` 是用户拖动后的偏移，画完把整块包围盒记在 `_legend_rect`
         里，供"按住图例拖走"做命中测试（否则按住就变成旋转三维框了）。
+
+        1.4.33：图例名按真实字宽量、整块右对齐到右留白——框右侧放不下时把
+        样例线整体左移，只有整幅都放不下才截断补「…」。此前右端固定在 1.46、
+        按 14 个字硬截，窄子图（如 2×2 默认布局）里文字后半截直接被三维框
+        裁掉；曾限制在半幅内，普通宽度的长曲线名仍被截成「…St…」，与旁边
+        2D 图例的完整显示对不上——现按整幅可用宽度给字，样式与 2D 一致。
+        行距也按像素折算，窄格子里各行不再叠在一起。
         """
         if not self._curves:
             self._legend_rect = None
             return
-        pt = self._font_pt(0.95)
-        # 夹住偏移：拖图例不该把它拖出三维框、彻底找不回来
-        self._legend_off[0] = max(-3.2, min(0.6, self._legend_off[0]))
-        self._legend_off[1] = max(-3.4, min(0.2, self._legend_off[1]))
-        ox, oy = self._legend_off
-        # 样例线长度按**像素**定：三维页固定显示 ±2.1，view 单位到像素的换算
-        # 随子图宽度变，写死 view 单位在窄格子里会缩成十几像素。
-        # 1.4.31：对齐 2D 图例的样例（_MarkLegendSample 固定 20px：线 0→20、
-        # 标记在正中）。1.4.26 曾为了"看得清线型"把线拉到 ~72px，比文字还长
-        # 一截，整块图例头重脚轻（用户反馈"3D 图例线长而文字短"）。右端
-        # （文字起点）保持不动，只改左端；标记跟着挪到线段正中，和 2D 一致。
+        # 字号对齐 2D 图例（_refresh_legend 用 max(7, eff_font_pt())）。此前
+        # 这里按 0.95 缩放，3D 图例字比 2D 小半号，两者并排看样式对不上。
+        pt = max(7, self._font_pt(1.0))
+        fm = QFontMetrics(self._text_font(pt))
+        vx0, vx1 = (float(v) for v in self._plot.vb.viewRange()[0])
+        vy0, vy1 = (float(v) for v in self._plot.vb.viewRange()[1])
+        span_x = max(1e-9, vx1 - vx0)
+        span_y = max(1e-9, vy1 - vy0)
+        vw = max(1, int(self.viewport().width()))
+        vh = max(1, int(self.viewport().height()))
         try:
-            px_x = abs(float(self._plot.vb.viewPixelSize()[0])) or 0.01
+            wsz = self._plot.vb.viewPixelSize()
+            px_x = abs(float(wsz[0])) or span_x / vw
+            px_y = abs(float(wsz[1])) or span_y / vh
         except (TypeError, ValueError, ZeroDivisionError):
-            px_x = 4.2 / max(120, int(self.viewport().width()))
-        seg = 20.0 * px_x
-        x1 = 1.46 + ox
-        x0 = x1 - seg
-        xm = (x0 + x1) * 0.5
-        y0, step = 1.82 + oy, 0.23
+            px_x = span_x / max(120, vw)
+            px_y = span_y / max(120, vh)
+        # 样例线长度按**像素**定：三维页固定显示 ±2.1，view 单位到像素的换算
+        # 随子图尺寸变，写死 view 单位在窄格子里会缩成十几像素。
+        # 1.4.31：对齐 2D 图例的样例（固定 20px 线、线右端接文字、标记在正中）。
+        seg_px, gap_px, edge_px = 20.0, 6.0, 8.0
+        seg = seg_px * px_x
+        gap = gap_px * px_x
+        edge = edge_px * px_x
+        vw_px = span_x / px_x
+        # 文字能用的宽度：整块塞进两侧留白之后剩下的都给文字。
+        # 1.4.33 曾额外限制在半幅（vw_px*0.5），长文件名/曲线名在普通宽度下
+        # 就被截成「…St…」，而旁边的 2D 图例完整显示——两条图例样式对不上。
+        # 2D 的 LegendItem 不按半幅截字，这里也不该截：整块右对齐后左端自然
+        # 往里挪，只有真放不下时才补省略号。
+        full_px = vw_px - 2.0 * edge_px - seg_px - gap_px
+        max_text_px = max(24.0, full_px)
         shown = self._curves[:11]           # 再多就顶出盒子，留个"…"
-        right = x1
-        bottom = y0
-        for i, (label, color, _pts, mark, _lstyle) in enumerate(shown):
+        labels = [self._fit_legend_text(fm, str(label), max_text_px)
+                  for label, *_ in shown]
+        more = len(self._curves) > len(shown)
+        wmax_px = max((fm.horizontalAdvance(t) for t in labels), default=0.0)
+        if more:
+            wmax_px = max(wmax_px, float(fm.horizontalAdvance("…")))
+        # 整块右对齐到右留白（名字短时右端仍停在原位置 1.46，观感不变）
+        default_x1 = vx0 + (1.46 + 2.1)
+        x1_base = min(default_x1, vx1 - edge - gap - wmax_px * px_x)
+        x1_base = max(vx0 + edge + seg, x1_base)
+        x0_base = x1_base - seg
+        xm_base = (x0_base + x1_base) * 0.5
+        y0_base = vy1 - (2.1 - 1.82)
+        step = max(0.23, (fm.height() + 4.0) * px_y)
+        n_rows = len(shown) + (1 if more else 0)
+        bottom_base = y0_base - max(0, n_rows - 1) * step
+        pad_x, pad_y = 4.0 * px_x, 4.0 * px_y
+        base_l = x0_base - pad_x
+        base_r = max(x1_base + gap + wmax_px * px_x, x1_base)
+        base_b = bottom_base - pad_y
+        base_t = y0_base + pad_y
+        # 偏移夹在框内：拖图例不该把它拖出三维框、彻底找不回来
+        ox, oy = float(self._legend_off[0]), float(self._legend_off[1])
+        lo_x, hi_x = vx0 - base_l, vx1 - base_r
+        lo_y, hi_y = vy0 - base_b, vy1 - base_t
+        if lo_x <= hi_x:        # 整块比框还宽（极窄视图）时不夹，保持原位
+            ox = min(max(ox, lo_x), hi_x)
+        if lo_y <= hi_y:
+            oy = min(max(oy, lo_y), hi_y)
+        self._legend_off[0], self._legend_off[1] = ox, oy
+        x1, x0, xm, y0 = x1_base + ox, x0_base + ox, xm_base + ox, y0_base + oy
+        for i, ((label, color, _pts, mark, _lstyle), text) in enumerate(
+                zip(shown, labels)):
             y = y0 - i * step
             pen = pg.mkPen(color, width=3.0)
             line = self._take(
@@ -831,20 +898,12 @@ class Curve3DView(pg.PlotWidget):
                 sym.setData(x=[], y=[], symbol=None)
                 sym.setVisible(False)
             sym.setZValue(18)
-            text = str(label)
-            if len(text) > 14:              # 长组名别越过右边界
-                text = text[:13] + "…"
-            self._text_item(text, (x1 + 0.04, y), (0, 0.5), 0, pt)
-            box = self._text_box(text, (x1 + 0.04, y), (0, 0.5), pt)
-            if box is not None:
-                right = max(right, box[2])
-            bottom = min(bottom, y)
-        if len(self._curves) > len(shown):
-            self._text_item("…", (x1 + 0.04, y0 - len(shown) * step),
+            self._text_item(text, (x1 + gap, y), (0, 0.5), 0, pt)
+        if more:
+            self._text_item("…", (x1 + gap, y0 - len(shown) * step),
                             (0, 0.5), 0, pt)
-            bottom = min(bottom, y0 - len(shown) * step)
-        pad = step * 0.45
-        self._legend_rect = (x0 - pad, bottom - pad, right + pad, y0 + pad)
+        self._legend_rect = (base_l + ox, base_b + oy,
+                             base_r + ox, base_t + oy)
 
     def _legend_hit(self, scene_pos) -> bool:
         """鼠标是不是落在图例那块上（view 坐标里比，跟拖图例同一套单位）。"""
@@ -2921,7 +2980,8 @@ class PlotArea(QWidget):
     def ab_bookmarks(self, marks) -> None:
         self._shared.bookmarks = list(marks or [])
 
-    def __init__(self, name: str = "", rows: int = 1, cols: int = 1,
+    def __init__(self, name: str = "", rows: int = DEFAULT_ROWS,
+                 cols: int = DEFAULT_COLS,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
         # 默认名在这里渲染一次，之后就是数据：切语言不改已起的名字
@@ -5329,7 +5389,8 @@ class PlotArea(QWidget):
             )]
             groups.append(g)
 
-        area = win.add_area(i18n.tr("spec.area_name", name=sp.display_name()))
+        area = win.add_area(i18n.tr("spec.area_name", name=sp.display_name()),
+                            1, 1)
         try:
             area.derived = {
                 "kind": "spectrum",
