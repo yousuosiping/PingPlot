@@ -575,13 +575,10 @@ check("移出后参考线隐藏", not sp2.canvas._guide.isVisible())
 check("移出后兄弟格时间块也收起", not sp2.canvas._time_chip.isVisible(),
       str(sp2.canvas._time_chip.isVisible()))
 
-print("\n=== 13. 高亮 ===")
-sp1.canvas.set_highlight(key)
-w_hl = sp1.canvas._curves[key].opts["pen"].width()
-others = [it.opts["pen"].width() for k, it in sp1.canvas._curves.items() if k != key]
-check("高亮加粗", w_hl > min(others), f"{w_hl} vs {min(others)}")
-sp1.canvas.set_highlight(None)
-check("取消高亮恢复线宽", sp1.canvas._curves[key].opts["pen"].width() < w_hl)
+print("\n=== 13. 双击树列高亮/变暗已取消 ===")
+check("画布无 set_highlight 接口", not hasattr(sp1.canvas, "set_highlight"))
+check("树不再接 doubleClicked 高亮", not hasattr(win, "_on_tree_double_clicked"))
+check("画布无 _highlight 状态", not hasattr(sp1.canvas, "_highlight"))
 
 print("\n=== 14. 导出图片 ===")
 orig = QFileDialog.getSaveFileName
@@ -709,12 +706,44 @@ colors = [s.color for s in big_group.series]
 adjacent_same = [i for i in range(1, len(colors)) if colors[i] == colors[i - 1]]
 check("相邻列不同色", not adjacent_same, f"重复于 {adjacent_same[:5]}")
 check("色板够宽", len(cv.PALETTE) >= 16, str(len(cv.PALETTE)))
-by_name = {}
-for gg in win._groups:
-    for s in gg.series:
-        by_name.setdefault(s.name.lower(), set()).add(s.color)
-conflict = {k: v for k, v in by_name.items() if len(v) > 1}
-check("同名跨文件同色", not conflict, str(list(conflict)[:3]))
+
+# 多份同结构文件：每个数据组从不同色位起排（组内相邻不同色、同名跨组不同色）
+_same_a, _same_b = "_t_same_a.csv", "_t_same_b.csv"
+for _p, _base in ((_same_a, 1.0), (_same_b, 2.0)):
+    with open(_p, "w", encoding="utf-8") as _f:
+        _f.write("T," + ",".join(f"C{i}" for i in range(8)) + "\n")
+        for _k in range(12):
+            _f.write(f"{_k},{_base + _k}," + ",".join(
+                f"{_base + _k * 0.1 + j}" for j in range(7)) + "\n")
+win.clear_all()
+win.load_paths([_same_a, _same_b])
+app.processEvents()
+_g_same = win._groups
+check("同结构文件载入为两组", len(_g_same) == 2, str(len(_g_same)))
+_seq_colors = [[s.color for s in gg.series] for gg in _g_same]
+check("每组内相邻曲线不同色",
+      all(all(seq[i] != seq[i - 1] for i in range(1, len(seq)))
+          for seq in _seq_colors), str(_seq_colors))
+check("不同数据组颜色顺序不同（同名同列不同色）",
+      all(x != y for x, y in zip(*_seq_colors))
+      and _seq_colors[0][0] != _seq_colors[1][0], str(_seq_colors))
+check("第二组起始色接在第一组之后（尽量不重色）",
+      _seq_colors[1][0] == cv.PALETTE[len(_g_same[0].series) % len(cv.PALETTE)],
+      f"{_seq_colors[1][0]} vs PALETTE[{len(_g_same[0].series)}]")
+# 移除一组后，余下组的颜色不跟着跳：再加一组也从没撞过的色位开始
+win.remove_group(_g_same[0].uid)
+app.processEvents()
+check("移除一组后其它组颜色保持",
+      [s.color for s in win._groups[0].series] == _seq_colors[1],
+      str([s.color for s in win._groups[0].series]))
+for _p in (_same_a, _same_b):
+    try:
+        os.remove(_p)
+    except OSError:
+        pass
+win.clear_all()
+win.load_paths([NUM, DATE])
+app.processEvents()
 
 print("\n=== 21. 子图/绘图区重命名 与 新格继承样式 ===")
 a = win.area()
@@ -13244,6 +13273,231 @@ try:
     _dlg144b.close()
     _dlg144b.deleteLater()
 finally:
+    app.processEvents()
+
+# ---------------------------------------------------------------- 145. 点子图定位工作区 / 清空标题 / 单击展开
+print("\n=== 145. 点子图定位工作区 / 清空标题 / 单击展开 ===")
+_w145 = cv.MainWindow()
+_w145.resize(1050, 760)
+_w145.show()
+app.processEvents()
+try:
+    _w145.load_paths([NUM, BIG])
+    app.processEvents()
+    QTest.qWait(200)
+    _a145 = _w145.area()
+    _a145.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    # 点第二格（其数据源与默认活动格不同），树应定位到该组
+    _sp145 = _a145.subplots[1]
+    _g145 = _a145.data_source_of(_sp145)
+    check("子图能解析出数据源组", _g145 is not None)
+    _sp145.activated.emit(_sp145)
+    app.processEvents()
+    _top145 = _w145.tree.currentItem()
+    check("点子图后工作区选中该组名",
+          _top145 is not None
+          and _top145.data(0, Qt.UserRole)[0] == "group"
+          and _top145.data(0, Qt.UserRole)[1] == _g145.uid,
+          str(_top145.text(0)) if _top145 else "None")
+    check("点子图后该组已展开", _top145 is not None and _top145.isExpanded())
+
+    # 单击组名行 toggle 展开/折叠
+    _top145b = _w145.tree.topLevelItem(0)
+    _was145 = _top145b.isExpanded()
+    _w145._on_tree_clicked(_top145b, 0)
+    app.processEvents()
+    check("单击组名行切换展开态", _top145b.isExpanded() != _was145)
+    _w145._on_tree_clicked(_top145b, 0)
+    app.processEvents()
+
+    # 清空标题：三个入口
+    _q145 = _a145.subplots[0]
+    _q145.set_titles("自定标题", "横轴名", "纵轴名")
+    check("标题已设上", _q145.title_text == "自定标题"
+          and _q145.x_title == "横轴名" and _q145.y_title == "纵轴名")
+    _q145.clear_curves()
+    app.processEvents()
+    check("清空本子图后标题归零",
+          _q145.title_text == "" and _q145.x_title == "" and _q145.y_title == "")
+    _q145.set_titles("再设一次", "X", "Y")
+    _a145.clear_all_curves()
+    app.processEvents()
+    check("清空本区后所有子图标题归零",
+          all(not s.title_text and not s.x_title and not s.y_title
+              for s in _a145.subplots))
+    _a145.subplots[0].set_titles("工作区清空测试", "X", "Y")
+    _w145.clear_all()
+    app.processEvents()
+    check("清空工作区后所有子图标题归零",
+          all(not s.title_text and not s.x_title and not s.y_title
+              for a in _w145.areas() for s in a.subplots))
+finally:
+    _w145.close()
+    _w145.deleteLater()
+    app.processEvents()
+
+# ---------------------------------------------------------------- 146. 大文件性能优化回归
+print("\n=== 146. 大文件导入/绘制/刷新优化回归 ===")
+import cvdata as _cvdata146
+import cvmodel as _cvmodel146
+import datetime as _dt146
+
+_t146 = _cvdata146._parse_time("2026-12-21 22:15:00.123")
+_t146_exp = _dt146.datetime(2026, 12, 21, 22, 15, 0, 123000,
+                            tzinfo=_dt146.timezone.utc).timestamp()
+check("_parse_time 走 fromisoformat 快路径", abs(_t146 - _t146_exp) < 1e-6,
+      f"{_t146} vs {_t146_exp}")
+check("_parse_time 斜杠格式与破折号等价",
+      _cvdata146._parse_time("2026/12/21 22:15:00")
+      == _cvdata146._parse_time("2026-12-21 22:15:00"))
+check("_parse_time 空串/坏串返回 None",
+      _cvdata146._parse_time("") is None
+      and _cvdata146._parse_time("bad") is None)
+
+_tcells146 = ["2026-12-21 22:15:00", "", "bad", "2026/12/21 22:15:01.500"]
+_ta146 = _cvdata146._time_col_chunk(_tcells146)
+_te146 = np.array([np.nan if (v := _cvdata146._parse_time(c)) is None else v
+                   for c in _tcells146], dtype=np.float64)
+check("按块时间解析与逐格一致", np.allclose(_ta146, _te146, equal_nan=True),
+      str(_ta146))
+
+_nums146 = ["1.5", "", "abc", " 2 ", "inf", "1e3", "-3", "1,234"]
+_na146 = _cvdata146._num_col_chunk(_nums146)
+_ne146 = np.array([np.nan if (v := _cvdata146._as_float(c)) is None else v
+                   for c in _nums146], dtype=np.float64)
+check("按块数值解析与逐格 _as_float 一致",
+      np.allclose(_na146, _ne146, equal_nan=True), f"{_na146} vs {_ne146}")
+
+_fx146 = np.arange(10000, dtype=np.float64)
+_fy146 = np.sin(_fx146 / 50.0) * 10.0
+_fy146[4321] = 100.0
+_fy146[7777] = -100.0
+_sel146 = cvc._ordered_decimate(_fx146, _fy146, 240)
+check("折线抽稀点数不超预算", _sel146.size <= 240, str(_sel146.size))
+check("折线抽稀保留首末点",
+      int(_sel146[0]) == 0 and int(_sel146[-1]) == 9999)
+check("折线抽稀保留尖峰",
+      4321 in set(_sel146.tolist()) and 7777 in set(_sel146.tolist()))
+check("折线抽稀下标严格升序", bool(np.all(np.diff(_sel146) > 0)))
+check("点数未超预算时原样返回",
+      np.array_equal(cvc._ordered_decimate(_fx146[:100], _fy146[:100], 240),
+                     np.arange(100)))
+
+_g146 = cv.load_group(DATE, "gd146")
+check("纯日期横轴判定正确", _cvmodel146.x_date_only(_g146, _g146.x_idx) is True)
+check("纯日期判定已写入组缓存", ("xdo", _g146.x_idx) in _g146._xcache)
+
+_sp146 = cvp.SubPlot()
+_sp146._groups = [_g146]
+_tarr146 = _g146.times[_g146.x_idx]
+_sp146._twin = (float(_tarr146[10]), float(_tarr146[100]))
+_w146 = _sp146._twin
+_r1_146 = _sp146._rows_mask(_g146, None)
+_r2_146 = _sp146._rows_mask(_g146, None)
+check("时刻窗口行掩码同窗口复用缓存", _r1_146 is _r2_146)
+check("时刻窗口行掩码结果正确",
+      np.array_equal(_r1_146, (_tarr146 >= _w146[0]) & (_tarr146 <= _w146[1])))
+_sp146._twin = (float(_tarr146[20]), float(_tarr146[100]))
+_w2_146 = _sp146._twin
+_r3_146 = _sp146._rows_mask(_g146, None)
+check("时刻窗口变化后行掩码重建",
+      _r3_146 is not _r1_146
+      and np.array_equal(_r3_146,
+                         (_tarr146 >= _w2_146[0]) & (_tarr146 <= _w2_146[1])))
+_sp146.visible = {_g146.series[0].key}
+_a1_146 = _sp146._time_arrays_for(set(_sp146.visible))
+_a2_146 = _sp146._time_arrays_for(set(_sp146.visible))
+check("可见曲线时间数组复用缓存",
+      _a1_146[_g146.series[0].key] is _a2_146[_g146.series[0].key])
+_sp146.deleteLater()
+
+# ---------------------------------------------------------------- 147. 子图曲线复制/剪切/粘贴
+print("\n=== 147. Ctrl+C / Ctrl+X / Ctrl+V 复制剪切粘贴曲线到其它子图 ===")
+_w147 = cv.MainWindow()
+_w147.resize(1050, 760)
+_w147.show()
+app.processEvents()
+try:
+    _w147.load_paths([NUM, BIG])
+    app.processEvents()
+    QTest.qWait(150)
+    _a147 = _w147.area()
+    _a147.set_layout(2, 2, confirm=False)
+    app.processEvents()
+    _g147a = _w147._groups[0]
+    _s147_0, _s147_1, _s147_2, _s147_3 = _a147.subplots[:4]
+    for _s in _a147.subplots:
+        _s.visible.clear()
+        _s.hidden_keys.clear()
+        _s.indep_keys.clear()
+        _s.refresh()
+    _keys147 = {_g147a.series[0].key, _g147a.series[1].key}
+    _s147_0.visible = set(_keys147)
+    _s147_0.refresh()
+    app.processEvents()
+
+    _a147.set_active(_s147_0)
+    app.processEvents()
+    _s147_0.canvas.setFocus()
+    QTest.keyClick(_s147_0.canvas, Qt.Key_C, Qt.ControlModifier)
+    app.processEvents()
+    check("Ctrl+C 复制本子图可见曲线到剪贴板",
+          set(cvp._CURVE_CLIP) == _keys147 and len(cvp._CURVE_CLIP) == 2,
+          str(cvp._CURVE_CLIP))
+    check("Ctrl+C 不改变源子图", _s147_0.visible == _keys147)
+
+    _a147.set_active(_s147_1)
+    app.processEvents()
+    _s147_1.canvas.setFocus()
+    QTest.keyClick(_s147_1.canvas, Qt.Key_V, Qt.ControlModifier)
+    app.processEvents()
+    check("Ctrl+V 粘贴到另一子图", _s147_1.visible == _keys147,
+          str(sorted(_s147_1.visible)))
+    check("粘贴后目标画布绘出对应曲线",
+          set(_s147_1.canvas.visible_keys()) == _keys147,
+          str(sorted(_s147_1.canvas.visible_keys())))
+    check("粘贴后源子图保持不变", _s147_0.visible == _keys147)
+
+    _dup147 = len(_s147_1.visible)
+    _s147_1.canvas.setFocus()
+    QTest.keyClick(_s147_1.canvas, Qt.Key_V, Qt.ControlModifier)
+    app.processEvents()
+    check("重复粘贴不增删曲线", len(_s147_1.visible) == _dup147)
+
+    _s147_1.canvas.setFocus()
+    QTest.keyClick(_s147_1.canvas, Qt.Key_X, Qt.ControlModifier)
+    app.processEvents()
+    check("Ctrl+X 剪切后源子图清空", not _s147_1.visible,
+          str(sorted(_s147_1.visible)))
+    check("Ctrl+X 后剪贴板保留这些曲线", set(cvp._CURVE_CLIP) == _keys147)
+    check("剪切后源画布无曲线", not _s147_1.canvas.visible_keys())
+
+    _a147.set_active(_s147_2)
+    app.processEvents()
+    _s147_2.canvas.setFocus()
+    QTest.keyClick(_s147_2.canvas, Qt.Key_V, Qt.ControlModifier)
+    app.processEvents()
+    check("剪切结果可粘贴到第三个子图", _s147_2.visible == _keys147)
+    check("第三子图画布绘出剪切来的曲线",
+          set(_s147_2.canvas.visible_keys()) == _keys147)
+
+    _clip_before147 = list(cvp._CURVE_CLIP)
+    _a147.set_active(_s147_3)
+    app.processEvents()
+    _s147_3.canvas.setFocus()
+    QTest.keyClick(_s147_3.canvas, Qt.Key_C, Qt.ControlModifier)
+    app.processEvents()
+    check("空子图 Ctrl+C 不覆盖已有剪贴板",
+          cvp._CURVE_CLIP == _clip_before147)
+
+    cvp._CURVE_CLIP[:] = ["不存在的曲线key"]
+    check("剪贴板曲线已失效时粘贴无操作",
+          _a147.paste_curves(_s147_3) == 0 and not _s147_3.visible)
+finally:
+    cvp._CURVE_CLIP.clear()
+    _w147.close()
+    _w147.deleteLater()
     app.processEvents()
 
 # ---------------------------------------------------------------- 收尾

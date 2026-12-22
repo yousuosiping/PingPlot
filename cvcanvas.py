@@ -330,8 +330,45 @@ def _draw_window_polyline(p, xs, ys, tr, m11, m22, dx, dy,
     p.restore()
 
 
+def _ordered_decimate(fx, fy, budget: int) -> np.ndarray:
+    """按原始行序把折线抽稀到约 budget 个点，保住每段的首末与 x/y 极值。
+
+    折返横轴（经度、空速、姿态角作 X）只能按原始行序画参数折线，几十万点
+    的 QPainterPath 单帧要描边 0.5~1 秒（Qt 的成本随 path 点数线性涨，关
+    抗锯齿也躲不掉）。这里把连续行切成若干段，每段只留首点、末点和 x、y
+    各自的最小/最大点（至多 6 个，保持原始行序），尖峰和整体包络不丢，
+    点数降到 4×屏幕列宽的量级（通常几千点，单帧回到几毫秒）。
+
+    返回挑中的下标（相对传入数组，升序）。
+    """
+    m = int(fx.size)
+    if m <= budget or budget < 6:
+        return np.arange(m)
+    nseg = max(1, budget // 6)
+    k = (m + nseg - 1) // nseg
+    nseg = (m + k - 1) // k
+    pad = nseg * k - m
+    fx2 = np.concatenate([fx, np.full(pad, fx[-1])]) if pad else fx
+    fy2 = np.concatenate([fy, np.full(pad, fy[-1])]) if pad else fy
+    fxr = fx2.reshape(nseg, k)
+    fyr = fy2.reshape(nseg, k)
+    rows = np.arange(nseg)
+    keep = np.zeros((nseg, k), dtype=bool)
+    keep[:, 0] = True
+    keep[rows, fxr.argmin(1)] = True
+    keep[rows, fxr.argmax(1)] = True
+    keep[rows, fyr.argmin(1)] = True
+    keep[rows, fyr.argmax(1)] = True
+    # 每段在原始数组里的最后一个真实点（补位列不算）
+    last_col = np.minimum((rows + 1) * k, m) - rows * k - 1
+    keep[rows, last_col] = True
+    sel = np.flatnonzero(keep.ravel())
+    return sel[sel < m]
+
+
 def _draw_ordered_polyline(p, x, y, keep, tr, m11, m22, dx, dy,
-                           x0, x1, y0, y1, pen, width, aa_flag) -> None:
+                           x0, x1, y0, y1, pen, width, aa_flag,
+                           w: int = 0) -> None:
     """横轴折返（自定义 X 列）的曲线：按**原始行序**画参数折线。
 
     按列聚合隐含一个前提："同一列里的点是同一段连续的 x"。经度、空速、
@@ -341,9 +378,10 @@ def _draw_ordered_polyline(p, x, y, keep, tr, m11, m22, dx, dy,
 
     这里只画视野内的点（``keep``），两端各多带一个紧邻点，跨出边界的
     那一段也能画到边界；点与点连不连由它们在原数组里是否相邻决定——
-    被筛掉/非有限的点自然断线，不会连出假直线。路径用 arrayToQPath
-    一次成型（9 万点约 2ms），抗锯齿仍按本次实际路径长度决定（与
-    ``_draw_window_polyline`` 同一套判据）。
+    被筛掉/非有限的点自然断线，不会连出假直线。视野内点数超过
+    ``4×设备列宽``（w）时先按段抽稀（见 ``_ordered_decimate``）：几十万点
+    的 path 每帧描边要几百毫秒，抽稀后回到几毫秒且包络/尖峰不减。
+    抗锯齿仍按本次实际路径长度决定（与 ``_draw_window_polyline`` 同一套判据）。
     """
     n = int(x.size)
     if n < 2:
@@ -359,12 +397,27 @@ def _draw_ordered_polyline(p, x, y, keep, tr, m11, m22, dx, dy,
     fy = m22 * ys + dy
     if not (np.isfinite(fx).all() and np.isfinite(fy).all()):
         return
+    rsel = None
+    budget = max(2048, 4 * int(w)) if w > 0 else 0
+    if budget and idx.size > budget:
+        # 连续行是一笔；抽稀后仍以"段"决定首尾是否相连
+        run = np.cumsum(np.r_[True, np.diff(idx) > 1])
+        sel = _ordered_decimate(fx, fy, budget)
+        if sel.size < 2:
+            return
+        fx = fx[sel]
+        fy = fy[sel]
+        idx = idx[sel]
+        rsel = run[sel]
     if idx.size == n:
         path = pg.functions.arrayToQPath(fx, fy, connect="all")
         path_px = float(np.abs(np.diff(fx)).sum() + np.abs(np.diff(fy)).sum())
     else:
         conn = np.zeros(idx.size, dtype=np.int32)
-        conn[:-1] = (np.diff(idx) == 1)
+        if rsel is not None:
+            conn[:-1] = (rsel[:-1] == rsel[1:])
+        else:
+            conn[:-1] = (np.diff(idx) == 1)
         path = pg.functions.arrayToQPath(fx, fy, connect=conn,
                                          finiteCheck=False)
         linked = conn[:-1] > 0
@@ -487,7 +540,7 @@ def _fast_curve_paint(self, p, opt, widget) -> None:
             return
         _draw_ordered_polyline(p, xs, ys, keep, tr, m11, m22, dx, dy,
                                x0, x1, y0, y1, pen, width,
-                               self.opts.get("antialias", True))
+                               self.opts.get("antialias", True), w)
         return
 
     # 放大到窗口点数少于两倍设备列数：按列聚合会变成"一列一个点"，见
@@ -1263,7 +1316,6 @@ class PlotCanvas(pg.PlotWidget):
         # 不再维护全局窗口结论——那是"换一种画法就翻脸"的根源。
         self._fast_keys: set[str] = set()
         self._legend_sig: tuple = ()
-        self._highlight: str | None = None
         self._log_on = False
         self._stacked = False
         self._title = ""
@@ -2561,12 +2613,7 @@ class PlotCanvas(pg.PlotWidget):
         w = self.eff_line_width()
         color = QColor(self._color.get(key, PALETTE[0]))
         ls = _LS2QT.get(self._lstyle.get(key, "solid"), Qt.SolidLine)
-        if self._highlight is None:
-            return pg.mkPen(color, width=w, style=ls)
-        if key == self._highlight:
-            return pg.mkPen(color, width=w * 2.0, style=ls)
-        color.setAlphaF(0.14)
-        return pg.mkPen(color, width=max(0.6, w * 0.7), style=ls)
+        return pg.mkPen(color, width=w, style=ls)
 
     def _apply_pens(self) -> None:
         for k, item in self._curves.items():
@@ -2989,7 +3036,6 @@ class PlotCanvas(pg.PlotWidget):
         for entry in list(getattr(self, "_tips", [])):
             if entry.get("key") in targets:
                 self.remove_data_tip(entry, notify=False)
-        self._highlight = None if self._highlight in targets else self._highlight
         # 悬停读数框是按曲线 key 复用的：曲线删了要一起删，否则这些 TextItem
         # 成了"挂在字典里、不在场景里"的孤儿，同名 key 再出现时不会重建，
         # 表现为"鼠标划过去没有读数"。
@@ -4612,6 +4658,22 @@ class PlotCanvas(pg.PlotWidget):
             owner.changed.emit()
 
     def keyPressEvent(self, ev) -> None:      # noqa: N802
+        # Ctrl+C / Ctrl+X / Ctrl+V：复制/剪切本子图可见曲线，点子图后粘贴过去。
+        mods = ev.modifiers()
+        if (mods & Qt.ControlModifier) and not (mods & Qt.AltModifier):
+            kcode = ev.key()
+            if kcode in (Qt.Key_C, Qt.Key_X, Qt.Key_V):
+                sub = getattr(self, "owner_sub", None)
+                area = getattr(sub, "owner_area", None)
+                if sub is not None and area is not None:
+                    if kcode == Qt.Key_C:
+                        area.copy_curves(sub, cut=False)
+                    elif kcode == Qt.Key_X:
+                        area.copy_curves(sub, cut=True)
+                    else:
+                        area.paste_curves(sub)
+                    ev.accept()
+                    return
         # 选中数据提示时，方向键/Delete 优先归它：这是用户刚点过的东西，
         # 不该再跑去微调 A/B（否则"按方向键没反应"）。
         if self._selected_tip is not None:
@@ -4826,11 +4888,6 @@ class PlotCanvas(pg.PlotWidget):
             ev.accept()
             return
         super().mouseDoubleClickEvent(ev)
-
-    def set_highlight(self, key: str | None) -> None:
-        """提亮一条、压暗其余。几十条曲线同图时靠这个看清单条。"""
-        self._highlight = key
-        self._apply_pens()
 
     def mark_at_time(self, tval: float) -> None:
         """在"时间 tval"对应的一行上打点（自定义横轴 / 兄弟子图的移动点）。

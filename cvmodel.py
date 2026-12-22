@@ -13,20 +13,22 @@ curveview.py 以原名 import 回来，cv.Series / cv.X_AUTO / cv.x_values 等
 from __future__ import annotations
 
 import ast
+import csv as csvmod
 import json
 import os
 import re
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from operator import itemgetter
 
 import numpy as np
 
 import cvi18n as i18n
 import cvtheme
 from cvdata import (STREAM_MIN_BYTES, _as_float, _finalize_table,
-                    _looks_monotonic, _numeric_column, _parse_time,
-                    _time_column)
+                    _looks_monotonic, _num_col_chunk, _numeric_column,
+                    _parse_time, _time_col_chunk, _time_column)
 from cvformat import _fmt_count, _fmt_stat, _fmt_value, _timeish
 from cvstream import (guess_encoding as _guess_encoding,
                       split_line as _split_line,
@@ -39,7 +41,8 @@ X_AUTO = ""              # 跟随各文件自动识别的时间列
 X_INDEX = "\x00index"    # 行号
 
 # Series 的默认配色：与原实现一致，固定取浅色主题调色板首色。
-# （建组时 build_series 会立刻用 _color_for 按列名重新取色，这里只是兜底。）
+# （建组时 build_series 先用 _color_for 按列名占位，进工作区后由按组轮转
+# 的 _assign_colors 重新定色；这里只是兜底。）
 _DEFAULT_COLOR = cvtheme.tokens(cvtheme.DEFAULT_THEME)["PALETTE"][0]
 
 @dataclass
@@ -625,6 +628,11 @@ class Group:
     # 宽表载入时用户选中的列（None = 全列）。随工程保存，重新载入时免弹框、
     # 且列选择不丢（优化项 M2）。保存时可据此判断该组是否曾做过列裁剪。
     kept_columns: list[str] | None = None
+    # 自动配色记账（按组独立）：本组从调色板第几位开始 + 组内"列名小写 → 颜色"。
+    # 多个同结构文件导入时每组从不同色位起排，同名列不再跨组被迫同色；
+    # 用户改过的颜色 / 工程还原的颜色也记在这里，后续刷新不会把它们冲掉。
+    color_offset: int = 0
+    color_of: dict[str, str] = field(default_factory=dict, repr=False)
     _xcache: dict = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
@@ -734,10 +742,12 @@ def assign_3d_colors(rows: list[Curve3DRow]) -> dict[str, str]:
 
 
 def _color_for(name: str) -> str:
-    """按列名取色：同一列名在不同文件里颜色一致，方便跨文件对比。
+    """按列名算一个初始占位色（不会是最终配色）。
 
-    调色板取"当前主题"的（cvtheme.current_palette()），不能用 import 时的
-    快照——否则切主题后新载入的曲线还会用上一套主题的颜色。
+    真正上屏前 `TreeControllerMixin._assign_colors` 会按数据组轮转重排，
+    同名列在不同文件里不再强行同色。这里只给尚未走到窗口层的临时
+    Series / 3D 兜底色用；调色板取"当前主题"的（cvtheme.current_palette()），
+    不能用 import 时的快照——否则切主题后新载入的曲线还会用上一套颜色。
     """
     pal = cvtheme.current_palette()
     return pal[zlib.crc32(name.lower().encode("utf-8")) % len(pal)]
@@ -755,12 +765,22 @@ def _pick_default_x(cands: list[tuple[int, str]], header: list[str]) -> int | No
 
 
 def x_date_only(g: Group, idx: int | None) -> bool:
-    """该横轴列是不是纯日期（解析出来全落在 UTC 零点）。"""
+    """该横轴列是不是纯日期（解析出来全落在 UTC 零点）。
+
+    结果按列缓存在组上（_xcache 跟着列/数据变化统一清空）：每次刷新都对
+    几十万行做 isfinite + 取模，光这一项就让空刷新白扫十几毫秒。
+    """
     if idx is None or idx not in g.times:
         return False
+    key = ("xdo", idx)
+    got = g._xcache.get(key)
+    if got is not None:
+        return got
     t = g.times[idx]
     fin = t[np.isfinite(t)]
-    return fin.size >= 2 and bool(np.all(np.mod(fin, 86400.0) == 0.0))
+    res = bool(fin.size >= 2 and np.all(np.mod(fin, 86400.0) == 0.0))
+    g._xcache[key] = res
+    return res
 
 
 def x_values(g: Group, idx: int | None) -> tuple[np.ndarray, str, str]:
@@ -940,10 +960,12 @@ def fill_buckets(rows, keep_idx: list[int], num_flags: list[bool],
 
 # ---------------------------------------------------------------- 建组与流式读取
 def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Group | None:
-    """大文本文件的流式读取：样本判表头/分隔符，逐行只落数值/时间列。
+    """大文本文件的流式读取：样本判表头/分隔符，逐块按列批量解析。
 
-    数值列不再保存整份字符串；解析失败（脏表头/多行引号等）返回 None，
-    由调用方回退到原来的整表读取。
+    数值列/时间列不再逐格调 Python 解析函数：一个块攒够行数后按列取出，
+    数值列整列交给 numpy 的 C 解析（带坏值自动回退逐格 _as_float），时间列
+    走 _parse_time 的 fromisoformat 快路径；整表读取仍保留给小于阈值/解析
+    失败（脏表头/多行引号等）的文件。
     """
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm", ".xls"):
@@ -980,9 +1002,11 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Gro
     num_flags, time_flags = column_flags(body, keep_idx)
     if not any(num_flags):
         return None
+    width = len(all_header)
     seen = 0
 
-    def _rows():
+    def _lines():
+        """逐行产出（跳空行/注释行与前 skip 行），保留行尾换行给 csv.reader。"""
         nonlocal seen
         with open(path, encoding=enc, errors="replace", newline="") as fh:
             for line in fh:
@@ -991,19 +1015,54 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Gro
                 if seen < skip:
                     seen += 1
                     continue
-                cells = _split_line(line.rstrip("\r\n"), delim)
-                if not any(cells):
-                    continue
-                yield cells
+                yield line
 
+    def _iter_cells():
+        if delim is None:
+            for line in _lines():
+                cells = _split_line(line.rstrip("\r\n"), None)
+                if cells and any(cells):
+                    yield cells
+        else:
+            # 整个文件喂给一个 csv.reader：比每行新建 reader 快一倍多，
+            # 引号内的换行也能正确粘回同一行（原逐行调用会拆散）。
+            for cells in csvmod.reader(_lines(), delimiter=delim,
+                                       quotechar='"', skipinitialspace=True):
+                if cells and any(cells):
+                    yield cells
+
+    CHUNK = 65536
+    buckets: list[list[np.ndarray]] = [[] for _ in range(ncol)]
+    nrows = 0
+
+    def _flush(buf: list) -> None:
+        nonlocal nrows
+        for j, i in enumerate(keep_idx):
+            col = list(map(itemgetter(i), buf))
+            if num_flags[j]:
+                buckets[j].append(_num_col_chunk(col))
+            elif time_flags[j]:
+                buckets[j].append(_time_col_chunk(col))
+        nrows += len(buf)
+
+    buf: list = []
     try:
-        buckets, nrows = fill_buckets(_rows(), keep_idx, num_flags,
-                                      time_flags, ncol)
-    except (OSError, UnicodeError):
+        for cells in _iter_cells():
+            if len(cells) < width:
+                cells = list(cells) + [""] * (width - len(cells))
+            buf.append(cells)
+            if len(buf) >= CHUNK:
+                _flush(buf)
+                buf.clear()
+        if buf:
+            _flush(buf)
+    except (OSError, UnicodeError, ValueError, csvmod.Error):
         return None
     if nrows < 2:
         return None
+    out_buckets: list = [np.concatenate(b) if b else np.empty(0, dtype=np.float64)
+                         for b in buckets]
     base = os.path.basename(path)
     short = os.path.splitext(base)[0]
     return _assemble_group(uid, path, short, header, num_flags,
-                           time_flags, buckets, nrows)
+                           time_flags, out_buckets, nrows)

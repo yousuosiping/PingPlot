@@ -236,11 +236,17 @@ class ProjectStoreMixin:
         for g in self._groups:
             cvmodel.reset_renames(g)
             g.tag_custom = ""
+            # reset_renames 可能把列名恢复成文件原名：配色账本的键同步对齐
+            g.color_of = {s.name.lower(): s.color for s in g.series if s.color}
             rec = recs.get(os.path.normcase(os.path.abspath(g.path))) or {}
             cols = rec.get("columns")
             if isinstance(cols, dict) and cols:
                 want = [str(cols.get(h, h)) for h in g.header]
-                changed = cvmodel.apply_headers(g, want) or changed
+                if cvmodel.apply_headers(g, want):
+                    changed = True
+                    # 改名不改颜色，但组内配色账本的键要跟着换成新列名
+                    g.color_of = {s.name.lower(): s.color for s in g.series
+                                  if s.color}
             name = str(rec.get("group") or "").strip()
             if name:
                 g.tag_custom = name
@@ -258,6 +264,9 @@ class ProjectStoreMixin:
                 s = next((s for s in g.series if s.name == rec.get("name")), None)
                 if s is not None:
                     cvmodel.apply_series_record(s, rec)
+                    cmap = getattr(g, "color_of", None)
+                    if isinstance(cmap, dict) and s.color:
+                        cmap[s.name.lower()] = s.color
 
     def save_project(self, path: str | None = None) -> str | None:
         """把文件列表 + 布局 + 数据范围 + AB 区间 + 颜色线型存成工程文件。"""
@@ -292,7 +301,7 @@ class ProjectStoreMixin:
         self._groups = []
         self._uid = 0
         self._color_of.clear()
-        self._hl_key = None
+        self._color_cursor = 0
         first = self.areas()[0]
         first.set_layout(1, 1, confirm=False)
         first.set_groups([])

@@ -3804,3 +3804,63 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
 **验证**：`preflight source --no-selftest` 11 项全绿（ruff 零告警、词表 847 条、版本一致）。
 
 **版本**：三处 1.4.34（`cvapp.APP_VERSION` / `pyproject.toml` / `version_info.txt`）。
+
+### v1.4.35：三项交互 / 大文件性能优化 / 子图曲线剪贴板（2026-12-22）
+
+- **交互三项（并取消双击树列高亮/变暗曲线）**：
+  - 点子图：`PlotArea` 新增 `subplot_clicked` ↔ `MainWindow._on_subplot_clicked`，
+    `set_active` 先切活动格并重建树，再按 `data_source_of(sp)` 把组名行展开、设为
+    currentItem（选中态高亮）并 `scrollToItem(..., PositionAtTop)`；
+  - 清除绘图区（`SubPlot.clear_curves` / `PlotArea.clear_all_curves` /
+    `PlotTreeMixin.clear_all`）统一调用 `set_titles("", "", "")`；本区清空在"只有标题
+    没曲线"时也执行；
+  - 工作区树改接 `itemClicked`：单击组名行 toggle `setExpanded`（数据列行不接管）；
+  - 删除 `PlotCanvas._highlight` / `set_highlight()` / `_pen()` 的变暗分支与树
+    `doubleClicked` 高亮连接，保留活动子图外框 glow。
+- **大文件性能（需求 4）**：
+  - 导入：`cvdata._parse_time` 改 `fromisoformat` 快路径（原逐格试 8 个 strptime，
+    40 万行耗 30s）；`cvmodel._load_group_stream` 改为 64K 行一块按列批量解析
+    （数值列整块交 numpy、失败回退 `_as_float`；时间列按块 `_parse_time`；整个文件
+    喂一个 `csv.reader`，引号内换行不再拆散）。36.4MB 基准 **40.8s → 3.1s**。
+  - 绘制：新增 `cvcanvas._ordered_decimate`，非默认 X 轴折线视野内点数超过
+    4×设备列宽时按段保留首末与 x/y 极值（每段至多 6 点），尖峰/包络不丢，
+    `_draw_ordered_polyline` 按抽稀后的段连续性决定连线。
+  - 刷新/联动/移除：`SubPlot.refresh` 曲线签名改用「掩码数组对象 + 数据数组对象」
+    避免勾一条曲线把全部重切；`_rows_mask` 缓存时刻窗口掩码；`_time_arrays_for`
+    只算可见曲线并按约束缓存；`x_date_only` 缓存到 `g._xcache`；
+    `PlotArea._compute_filter_masks` 复用内容未变的旧掩码对象；`remove_group`
+    去掉每格重复 refresh（每格只 refresh 一次）。基准（43 万行×12 列、4 子图）：
+    勾选新增曲线约 0.24s、联动缩放首帧 0.12s/后续帧 13ms、悬停 27ms、移除一组 0.095s。
+    未改 float32（时间列 epoch 秒需 float64）。
+- **子图曲线剪贴板**：`cvplot._CURVE_CLIP` 模块级存曲线 key（样式是 Series 级全局）；
+  `PlotCanvas.keyPressEvent` 接 Ctrl+C / Ctrl+X / Ctrl+V → `PlotArea.copy_curves` /
+  `paste_curves`：复制/剪切本格 `visible`，粘贴去重、清 `hidden_keys`、保留撤销；
+  目标格在 3D 页时自动切回 2D；空/失效/重复粘贴都有词表提示
+  （`hint.curves.*`）。
+- **启动脚本**：两个 `.bat` 改指向 `envs/default` 的 Python（裸 `versions/3.13.12`
+  无依赖），启动前做依赖自检。
+
+**自测**：新增 146 节（时间/数值按块解析一致性、抽稀保形、`x_date_only` 缓存、
+时刻窗口掩码/时间数组缓存）与 147 节（Ctrl+C/X/V、重复/空/失效剪贴板）；全量
+**1894 PASS / 0 FAIL**（RC=0）。
+**验证**：`preflight source --no-selftest` 11 项全绿（词表 852 条）。
+**版本**：三处 1.4.35（`cvapp.APP_VERSION` / `pyproject.toml` / `version_info.txt`）。
+
+### v1.4.36：多数据组按组轮转配色（2026-12-22）
+
+多份同结构文件导入后，原先 `_color_of` 只按"列名小写"全局记账，同名曲线跨文件
+被迫同色，几组曲线混画在同一子图里分不出属于哪个文件。改为每组独立配色账本：
+
+- **按组轮转**：`Group` 新增 `color_offset` / `color_of`（组内列名小写→颜色）。
+  `TreeControllerMixin._assign_colors` 给新组从 `_color_cursor` 接着上一组用过的
+  位置起排，并避开已有组的起始色；组内按曲线顺序取调色板相邻色。因此各组颜色
+  顺序不同、同名同列跨组不同色，调色板够用时尽量不重色。
+- **补列/保色**：已有组新增派生列或重载文件新增列时，先取全工作区未用色、再退回
+  本组未用色；用户手改颜色（`_edit_curve_style` / `PlotArea.apply_curve_config`）
+  写回 `g.color_of`；`reload_group` 沿用原 `color_offset` 和旧颜色；工程还原
+  （`_apply_series_styles` / `_apply_project_renames`）、撤销恢复（`_restore_ui`）
+  都按实际曲线颜色对齐账本；主题切换 `_remap_palette_colors` 同步换算组账本；
+  列改名 `_sweep_rename_refs` 搬移键；`clear_all` / `_reset_for_project` 归零游标。
+  旧全局 `_color_of` 保留为兼容汇总账。
+- **自测**：第 20 节改用两份同结构临时文件，覆盖组内相邻不同色、同名跨组不同色、
+  第二组起始色续排、移除一组后余下组颜色不变；全量 **1898 PASS / 0 FAIL**。

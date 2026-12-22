@@ -64,16 +64,6 @@ print("混合：", {k: (k in c._fast_keys) for k in ("j", "s")}, flush=True)
 shot(c, "mixed")
 print("混合帧耗时", round(ms(c), 1), "ms", flush=True)
 
-# 高亮跳变曲线：pen 变粗 2 倍、另一条变淡，自绘要跟着走
-c.set_highlight("j")
-app.processEvents()
-shot(c, "highlight_j")
-it = c._curves["j"]
-print("高亮后 pen=", it.opts["pen"].widthF(), "自绘仍在=", getattr(it.curve, "_fast_paint", False),
-      flush=True)
-c.set_highlight(None)
-app.processEvents()
-
 # 切归一化：数据换成显示值，判据要跟着重算
 c._set_display("j", (jump - jump.min()) / (jump.max() - jump.min()))
 app.processEvents()

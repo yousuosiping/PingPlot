@@ -331,6 +331,10 @@ def _remap_palette_colors(win, old: list[str], new: list[str]) -> None:
         for key, val in list(color_of.items()):
             color_of[key] = conv(val)
     for grp in getattr(win, "_groups", []) or []:
+        cmap = getattr(grp, "color_of", None)
+        if isinstance(cmap, dict):
+            for key, val in list(cmap.items()):
+                cmap[key] = conv(val)
         for ser in grp.series:
             ser.color = conv(ser.color)
     for area in win.areas():
@@ -591,12 +595,12 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
         self._groups: list[Group] = []
         self._uid = 0
-        self._hl_key: str | None = None
         self._syncing = False           # 拦程序化改动触发的 itemChanged
         self._tree_dirty = False        # 勾选是自己点的：树已经是对的，别再重建
         self._workdir = _initial_workdir()    # 上次退出时用的文件夹
         self._last_export_dir = self._workdir
-        self._color_of: dict[str, str] = {}   # 列名 -> 颜色，跨文件保持稳定
+        self._color_of: dict[str, str] = {}   # 列名 -> 颜色（兼容汇总账）
+        self._color_cursor = 0                # 下一组自动配色的起始色位
         self._area_seq = 0
         # 筛选规则 / 时间点标记 / A-B 书签全区共享：在任何一区建好，切到别的
         # 绘图区就能直接选（用户要的是"一次配置，处处可用"）。
@@ -923,9 +927,19 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 self._retag_groups()
                 # 配色按"列名小写"记账，列名随撤销回滚后把这本账对齐回
                 # 当前名字，免得下次分配颜色时以为这些列还没配色
+                # 配色按组记在 g.color_of 里；撤销后按恢复出来的曲线色对齐，
+                # 免得下次补色/刷新时把旧颜色又翻出来
                 for g in groups:
+                    cmap = getattr(g, "color_of", None)
+                    if isinstance(cmap, dict):
+                        cmap.clear()
+                    else:
+                        cmap = {}
+                        g.color_of = cmap
                     for s in g.series:
                         self._color_of[s.name.lower()] = s.color
+                        if s.color:
+                            cmap[s.name.lower()] = s.color
             narea = len(snap.get("areas") or [])
             while len(self.areas()) < narea:
                 self.add_area()
@@ -1343,7 +1357,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.tree.itemChanged.connect(self._on_tree_changed)
         self.tree.itemExpanded.connect(self._on_group_fold_changed)
         self.tree.itemCollapsed.connect(self._on_group_fold_changed)
-        self.tree.itemDoubleClicked.connect(self._on_tree_double_clicked)
+        self.tree.itemClicked.connect(self._on_tree_clicked)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._on_tree_menu)
         i18n.set_text(self.tree, "tree.tree.tip", slot="tooltip")
@@ -1904,6 +1918,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 先把共享库接上再放数据：后续 push_filter / sync_events 都读写共享项
         area.use_shared_store(self._shared_marks)
         area.changed.connect(self._on_area_changed)
+        area.subplot_clicked.connect(self._on_subplot_clicked)
         area.ab_stats.connect(self._on_ab_stats)
         # 新绘图区沿用全局样式（整区/全局改过字体等设置后要继承）
         area.default_style = replace(self._global_style)
@@ -2163,10 +2178,6 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def _on_area_changed(self) -> None:
         """活动子图/内容变了：工作区勾选状态与列表面板要跟着换。"""
         self._mark_dirty()
-        # 高亮是"在某一格里提亮某条"，换了格子就不该延续（旧 key 可能根本不在新格里）
-        if self.subplot() is not getattr(self, "_hl_owner", None):
-            self._hl_owner = self.subplot()
-            self._hl_key = None
         if self._tree_dirty:
             # 勾选是自己点出来的：树上的状态本来就是最新的，重建一遍等于
             # 白扔滚动位置、还会把正被回调引用的 QTreeWidgetItem 删掉。
@@ -2615,9 +2626,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self._sweep_rename_refs(ng, {o: n for o, n in
                                          zip(ng.orig_header, ng.header) if o != n})
         ng.tag_custom = tag_custom
+        old_offset = getattr(g, "color_offset", 0)
+        ng.color_offset = old_offset
+        ng.color_of = {}
         for s in ng.series:
             if s.name in old_style:
                 s.color, s.lstyle, s.mark, s.xsel, s.legend = old_style[s.name]
+                ng.color_of[s.name.lower()] = s.color
         for name, expr in exprs:
             try:
                 self._append_derived(ng, name, expr)
@@ -2627,6 +2642,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         idx = self._groups.index(g)
         self._groups[idx] = ng
         self._retag_groups()
+        # 文件里新增的列还没账本：补一次色（已有列的颜色由上面 old_style 保住）
+        self._assign_colors()
         for a in self.areas():
             a.set_groups(self._groups)
         self._rebuild_tree()
@@ -2844,8 +2861,6 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                     if r is not None:
                         kept[r] = v
                 a.truth_modes = kept
-        if self._hl_key:
-            self._hl_key = remap(self._hl_key)
 
     def remove_derived_column(self, g: Group, name: str) -> None:
         """删掉一个派生列（连同所有按 ``uid/下标`` 存的引用一起挪位）。"""
@@ -2961,7 +2976,8 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                   num=[x2, y2], times={}, candidates=[(0, xlabel)],
                   x_any=[(0, xlabel)], x_idx=0, x_kind=kind,
                   x_label=xlabel, streamed=True)
-        color = self._color_of.get(uniq.lower(), PALETTE[len(self._groups) % len(PALETTE)])
+        # 颜色交给 _assign_colors 按组轮转分配（这里只给个占位，不会漏成空串）
+        color = PALETTE[0]
         # num = [x, y]：Series.idx 必须指到 y（1），指到 0 会画成 x-x 的直线，
         # 看起来就像"永远在处理 SysTime"。
         g.series = [Series(key=f"{uid}/1", uid=uid, idx=1, name=uniq, y=y2,

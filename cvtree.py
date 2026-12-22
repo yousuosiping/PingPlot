@@ -52,24 +52,71 @@ class TreeControllerMixin:
         return f"g{self._uid}"
 
     def _assign_colors(self) -> None:
-        """给列名分配颜色，顺手补上默认标记形状（两条一起区分"这是哪条"）。"""
-        used = set(self._color_of.values())
+        """给曲线分配颜色，顺手补上默认标记形状（两条一起区分"这是哪条"）。
+
+        配色按数据组轮转：新组从游标处接着排，并避开已有组的起始色；组内
+        按曲线顺序依次取调色板下一位。因此导入多份同结构文件时，每个组的
+        颜色顺序不同，同名列在不同组里也能一眼分开。分配过的颜色记在
+        g.color_of 里，后续刷新/新增派生列/改颜色都只补不改。
+        """
+        pal = list(PALETTE) or ["#d93b3b"]
+        n = len(pal)
+        cursor = int(getattr(self, "_color_cursor", 0)) % n
+        global_used = set()
         for g in self._groups:
+            cmap = getattr(g, "color_of", None)
+            if isinstance(cmap, dict):
+                global_used.update(cmap.values())
+        for g in self._groups:
+            cmap = getattr(g, "color_of", None)
+            if not isinstance(cmap, dict):
+                cmap = {}
+                g.color_of = cmap
+            if not cmap:
+                # 新数据组：选一个不与现有组重复的起始色位，接着游标排
+                starts = {int(getattr(x, "color_offset", 0)) % n
+                          for x in self._groups
+                          if x is not g and getattr(x, "color_of", None)}
+                start = cursor
+                while start in starts and len(starts) < n:
+                    start = (start + 1) % n
+                g.color_offset = start
+                for j, s in enumerate(g.series):
+                    col = pal[(start + j) % n]
+                    cmap[s.name.lower()] = col
+                    global_used.add(col)
+                cursor = (start + max(1, len(g.series))) % n
+            else:
+                # 已有组（新增派生列、改名等）：只给没记账的列补色。
+                # 先找全工作区都没用过的色，实在没有才只看本组不重样。
+                used = set(cmap.values())
+                start = int(getattr(g, "color_offset", 0)) % n
+                for s in g.series:
+                    k = s.name.lower()
+                    if k not in cmap:
+                        pick = next((pal[(start + j) % n] for j in range(n)
+                                     if pal[(start + j) % n] not in global_used),
+                                    None)
+                        if pick is None:
+                            pick = next((pal[(start + j) % n] for j in range(n)
+                                         if pal[(start + j) % n] not in used), None)
+                        if pick is None:
+                            pick = pal[(start + len(cmap)) % n]
+                        cmap[k] = pick
+                        used.add(pick)
+                        global_used.add(pick)
             # 同一份数据里形状不重样；用户改过的颜色/形状一律不动，只补空的
             used_marks = {s.mark for s in g.series if s.mark}
             for s in g.series:
                 k = s.name.lower()
-                if k not in self._color_of:
-                    pick = next((c for c in PALETTE if c not in used), None)
-                    if pick is None:
-                        pick = PALETTE[len(self._color_of) % len(PALETTE)]
-                    self._color_of[k] = pick
-                    used.add(pick)
-                s.color = self._color_of[k]
+                s.color = cmap[k]
                 if not s.mark:
                     s.mark = next((m for m in _MARK_CYCLE if m not in used_marks),
                                   _MARK_CYCLE[0])
                     used_marks.add(s.mark)
+                # 兼容旧记账：保留一份按列名的最后颜色，主题换算等旧路径仍读它
+                self._color_of[k] = s.color
+        self._color_cursor = cursor
 
     def _retag_groups(self) -> None:
         """给每组算显示名：用文件名原样；重名的才补父目录区分。
@@ -183,7 +230,13 @@ class TreeControllerMixin:
                     return hit
             return name
 
-        # 1) 自动配色按"列名小写"记账：不搬的话改名后颜色会重抽一遍
+        # 1) 自动配色按"列名小写"记账：不搬的话改名后颜色会重抽一遍。
+        #    每组有自己的配色账本；全局 _color_of 是兼容旧路径的汇总账。
+        cmap = getattr(g, "color_of", None)
+        if isinstance(cmap, dict):
+            for o, n in mapping.items():
+                if o.lower() in cmap:
+                    cmap[n.lower()] = cmap.pop(o.lower())
         for o, n in mapping.items():
             if o.lower() in self._color_of:
                 self._color_of[n.lower()] = self._color_of.pop(o.lower())
@@ -226,15 +279,16 @@ class TreeControllerMixin:
         self._record_undo()
         self._groups = [g for g in self._groups if g.uid != uid]
         alive = {s.key for g in self._groups for s in g.series}
-        self._hl_key = None
         self._retag_groups()
         for a in self.areas():
-            a.set_groups(self._groups)
+            # 先把失效曲线从各格的可见集合里摘掉，再统一 set_groups 刷一次。
+            # 原先 set_groups 里每格刷一遍、循环里又刷一遍，双倍开销；换了数据源
+            # 还会把所有曲线签名作废重切。大文件多子图时移除一组要卡 1~2 秒。
             for sp in a.subplots:
                 sp.visible &= alive
                 sp.hidden_keys &= alive
                 sp.indep_keys &= alive          # 失效曲线的独立轴标记一并清掉
-                sp.refresh()
+            a.set_groups(self._groups)
             # 参考值模式按 area 存，键是曲线 key；失效 key 不清理会让底栏
             # 「N 条设了参考值」分子 > 分母（与 apply_curve_config 的对照清理一致）
             for key in [k for k in a.truth_modes if k not in alive]:
@@ -253,7 +307,7 @@ class TreeControllerMixin:
         """清空整个工作区（数据、色板、所有子图）。"""
         self._groups.clear()
         self._color_of.clear()          # 清空后重新开始分配，避免色号越用越偏
-        self._hl_key = None
+        self._color_cursor = 0
         for a in self.areas():
             a.set_groups([])
             a.truth_modes.clear()               # 清空工作区时参考值/独立轴状态一并归零
@@ -261,6 +315,7 @@ class TreeControllerMixin:
                 sp.visible.clear()
                 sp.hidden_keys.clear()
                 sp.indep_keys.clear()
+                sp.set_titles("", "", "")   # 工作区清空：标题一并归零
                 sp.canvas.clear_data()
                 sp.canvas.set_x_axis("index", i18n.tr("x.index_label"))
         self.tree.clear()
@@ -497,18 +552,39 @@ class TreeControllerMixin:
             if sp is a.active and not a._glow:
                 a.set_active(sp)
 
-    def _on_tree_double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+    def _on_tree_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+        """单击组名行：展开/折叠该组；数据列行不接管（留给勾选）。"""
         data = item.data(0, Qt.UserRole)
-        if not data or data[0] != "series":
+        if not data or data[0] != "group":
             return
-        key = data[1]
-        self._hl_key = None if key == self._hl_key else key
-        sp = self.subplot()
-        self._hl_owner = sp
-        if sp is not None:
-            sp.canvas.set_highlight(self._hl_key)
-        self._flash(i18n.tr("tree.highlight", name=item.text(0))
-                    if self._hl_key else "", 2500)
+        item.setExpanded(not item.isExpanded())
+
+    def _on_subplot_clicked(self, sp) -> None:
+        """点子图：工作区树高亮它的数据源组名，并滚到该组的数据列。
+
+        连接顺序见 cvplot：set_active 先切活动格并重建树，这里再定位。
+        """
+        tre = getattr(self, "tree", None)
+        if tre is None or sp is None:
+            return
+        area = getattr(sp, "owner_area", None)
+        g = area.data_source_of(sp) if area is not None else None
+        if g is None:
+            return
+        top = None
+        for i in range(tre.topLevelItemCount()):
+            it = tre.topLevelItem(i)
+            data = it.data(0, Qt.UserRole)
+            if data and data[0] == "group" and data[1] == g.uid:
+                top = it
+                break
+        if top is None:
+            return
+        if not top.isExpanded():
+            top.setExpanded(True)       # 收起状态下点子图，期望能看到数据列
+        tre.setCurrentItem(top)         # 组名行走选中态 = 高亮
+        tre.scrollToItem(top, QAbstractItemView.PositionAtTop)
+        self._sync_sticky()
 
     def _build_tree_menu(self, pos) -> QMenu | None:
         """工作区右键菜单（构建与弹出分开：测试可以只建菜单、不弹模态框）。"""
@@ -571,6 +647,10 @@ class TreeControllerMixin:
             return
         s.color, s.lstyle = dlg.result_style()
         s.mark = dlg.result_mark()
+        owner = next((g for g in self._groups for x in g.series if x is s), None)
+        cmap = getattr(owner, "color_of", None) if owner is not None else None
+        if isinstance(cmap, dict) and s.color:
+            cmap[s.name.lower()] = s.color
         # 签名里带颜色/线型，refresh 会自动重喂这几条；别的曲线不受影响
         for a in self.areas():
             for sp in a.subplots:

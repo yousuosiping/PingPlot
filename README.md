@@ -251,8 +251,18 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.34**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.34.zip`、
-> `dist_installer/PingPlot_setup_1.4.34.exe`）。
+> 当前版本是 **1.4.36**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.36.zip`、
+> `dist_installer/PingPlot_setup_1.4.36.exe`）。
+> v1.4.36：多个数据组自动配色改为**按组轮转**——每组从调色板不同位置起排（接上一组
+> 用过的色位、避开已有组起始色），同名列在不同文件里不再被迫同色；组内新增列与
+> 重载新增列优先取全工作区未用色，用户手改颜色、工程还原颜色与撤销恢复均保持稳定。
+> v1.4.35 两块更新：① 交互三项——点子图自动高亮并定位工作区数据组名，
+> 清除绘图区（本格 / 本区 / 整个工作区）同步清空子图标题，单击组名行切换展开/折叠；
+> 同时取消原「双击树列高亮/变暗曲线」功能；② 大文件性能优化——大文本按块批量解析
+> （36MB 基准加载 40.8s→3.1s）、非默认 X 轴折线按段抽稀（43 万点单帧不再几百毫秒）、
+> 刷新/联动/移除复用缓存并去掉重复刷新（勾选加曲线约 0.24s、拖动缩放帧约 13ms、
+> 移除一组约 0.1s）。另新增曲线剪贴板：Ctrl+C 复制 / Ctrl+X 剪切本子图可见曲线，
+> 点目标子图后 Ctrl+V 粘贴（跨绘图区可用）；启动脚本改指向带依赖的 Python 环境。
 > v1.4.34 三项更新：① 修掉工作区折叠后仍露出一截被压扁组名的问题（折叠时组名行栈
 > 没跟着树一起隐藏）；② 「经纬高→北东天」页扩成通用**坐标转换**页，新增斜距、方位角、
 > 俯仰角、地距、通视五种方法（共享同一组输入、参考点三框合并到一行，界面更紧凑）；
@@ -321,7 +331,7 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 发版只改一处：
 
 ```python
-APP_VERSION = "1.4.34"     # cvapp.py 顶部
+APP_VERSION = "1.4.36"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -333,8 +343,8 @@ APP_VERSION = "1.4.34"     # cvapp.py 顶部
 | 产物 | 体积 | 用途 |
 |---|---|---|
 | `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.34.zip` | 约 62 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.34.exe` | 约 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `PingPlot_portable_v1.4.36.zip` | 约 62 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.36.exe` | 约 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
 zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
 

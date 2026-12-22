@@ -11,10 +11,21 @@ rem ============================================================
 setlocal
 cd /d "%~dp0"
 
-set "PY=C:\Users\zhouping\.workbuddy\binaries\python\versions\3.13.12\python.exe"
+set "PY=C:\Users\zhouping\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
+set "PY_ALT=C:\Users\zhouping\.workbuddy\binaries\python\versions\3.13.12\python.exe"
+if not exist "%PY%" set "PY=%PY_ALT%"
 if not exist "%PY%" (
     echo [ERROR] 找不到 Python：%PY%
     echo 请修改本脚本顶部的 PY 变量指向本机 python.exe
+    pause
+    exit /b 1
+)
+
+"%PY%" -c "import numpy, PySide6, pyqtgraph, PyInstaller" >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] Python 缺少打包依赖：numpy / PySide6 / pyqtgraph / PyInstaller
+    echo     %PY%
+    echo 请运行: "%PY%" -m pip install -r "%~dp0requirements.txt" PyInstaller
     pause
     exit /b 1
 )

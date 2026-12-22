@@ -34,12 +34,39 @@ DATE_FORMATS = (
 
 
 def _parse_time(text: str) -> float | None:
+    """解析一条日期时间文本为 epoch 秒（无时区按 UTC）。
+
+    快路径直接走 fromisoformat（C 实现）：它一次就覆盖 DATE_FORMATS 里的
+    "-" 分隔格式（日期、日期+时间、T 分隔、1~6 位小数秒、带时区）。旧实现
+    对每格依次试 8 个 strptime 模板，40 万行时间列要跑 30 秒；fromisoformat
+    只要零点几秒。"/" 分隔先把斜杠换成横杠再试；非补零月份（2026-1-5）、
+    双空格这类 fromisoformat 不认的写法再退到 strptime 模板。
+    """
     text = text.strip()
     if not text:
         return None
+    s = text.replace("/", "-") if "/" in text else text
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        dt = None
+    if dt is not None:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    if "  " in s:
+        s = " ".join(s.split())
+        try:
+            dt = datetime.fromisoformat(s)
+        except ValueError:
+            dt = None
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
     for fmt in DATE_FORMATS:
         try:
-            dt = datetime.strptime(text, fmt)
+            dt = datetime.strptime(s, fmt)
             return dt.replace(tzinfo=timezone.utc).timestamp()
         except ValueError:
             continue
@@ -140,6 +167,39 @@ def _numeric_column(cells: list[str]) -> np.ndarray | None:
         if ok2 > ok:
             return alt if ok2 else None
     return out if ok else None
+
+
+def _num_col_chunk(cells) -> np.ndarray:
+    """一列字符串（一个数据块）→ float64 数组，空值/坏值 → NaN。
+
+    快路径整块交给 numpy 的 C 解析（几十万格零点几秒，逐格 _as_float 要
+    几秒）；只要块里有空串、"N/A"、千分位、括号负数这类写法就回退逐格
+    _as_float，结果与逐格解析完全一致（含 inf 也按原语义变成 NaN）。
+    """
+    n = len(cells)
+    if not n:
+        return np.empty(0, dtype=np.float64)
+    try:
+        arr = np.array(cells, dtype=np.float64)
+    except (TypeError, ValueError):
+        arr = None
+    if arr is not None and np.isfinite(arr).all():
+        return arr
+    out = np.empty(n, dtype=np.float64)
+    for i, c in enumerate(cells):
+        v = _as_float(c)
+        out[i] = np.nan if v is None else v
+    return out
+
+
+def _time_col_chunk(cells) -> np.ndarray:
+    """一列时间字符串（一个数据块）→ epoch 秒 float64，空值/坏值 → NaN。"""
+    n = len(cells)
+    if not n:
+        return np.empty(0, dtype=np.float64)
+    pt = _parse_time
+    return np.fromiter((np.nan if (v := pt(c)) is None else v for c in cells),
+                       dtype=np.float64, count=n)
 
 
 def _row_is_data(row: list[str]) -> bool:

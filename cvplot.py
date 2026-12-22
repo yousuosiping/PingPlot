@@ -1515,6 +1515,11 @@ class SubPlot(QFrame):
         # 才重新切片——勾选勾掉时不必每条曲线都重算
         self._fmask: dict[str, np.ndarray] = {}
         self._filter_ver: int = 0
+        # 时刻窗口（_twin）筛出的行掩码缓存：同一窗口/同一掩码对象只算一次，
+        # 否则每次 refresh 都新造一个布尔数组，曲线签名和时刻数组缓存全失配
+        self._twin_cache: dict = {}
+        # 每条曲线的"时间列"数组缓存：key -> ((签名...), 数组)
+        self._tarr_cache: dict[str, tuple[tuple, np.ndarray]] = {}
         # 注意别叫 style：QWidget.style() 是同名方法，赋值会被实例属性遮住，
         # 后面 st = self.style() 就变成"调用一个 PlotStyle"，直接 TypeError。
         self.pstyle = PlotStyle()
@@ -2145,8 +2150,9 @@ class SubPlot(QFrame):
                 new_hidden.add(key)
             if row.get("shown") and row.get("indep"):
                 new_indep.add(key)
-            hit = next((s for g in self._groups for s in g.series if s.key == key), None)
-            if hit is not None:
+            grp, hit = next(((g, s) for g in self._groups for s in g.series
+                             if s.key == key), (None, None))
+            if grp is not None and hit is not None:
                 color = str(row.get("color", hit.color))
                 lstyle = str(row.get("lstyle", hit.lstyle))
                 mark = str(row.get("mark", hit.mark))
@@ -2155,11 +2161,17 @@ class SubPlot(QFrame):
                 if (color != hit.color or lstyle != hit.lstyle
                         or mark != hit.mark or xsel != hit.xsel
                         or legend != hit.legend):
+                    old_color = hit.color
                     hit.color, hit.lstyle = color, lstyle
                     hit.mark = mark
                     hit.xsel = xsel
                     hit.legend = legend
                     touched_styles.add(key)
+                    if color != old_color:
+                        # 用户手改的颜色记进组内配色账本，别被后续补色/刷新冲掉
+                        cmap = getattr(grp, "color_of", None)
+                        if isinstance(cmap, dict):
+                            cmap[hit.name.lower()] = color
 
         self.visible = new_visible
         self.hidden_keys = new_hidden
@@ -2330,14 +2342,18 @@ class SubPlot(QFrame):
         feeds: list[tuple] = []
         for g in self._groups:
             tag = (g.tag or g.short) if multi else ""
+            mtok = id(self._fmask.get(g.uid))     # 掩码数组对象没换 = 筛选没变
             for s in g.series:
                 alive.add(s.key)
                 xi = resolve_x(g, self._eff_xsel(s))
                 if s.key not in self.visible:
                     self.canvas.hide_curve(s.key)
                     continue
+                # 签名里用"掩码数组对象 + 数据数组对象"而不是全局版本号：
+                # 只移除别的组/加一条曲线时掩码和数组对象都不变，已有曲线
+                # 直接复用，不必把几十万行的每一条重切一遍（勾一条 4 秒的主因之一）
                 sig = (xi, s.color, s.lstyle, s.mark, s.name, s.legend, tag,
-                       self._filter_ver, xgen[id(g)], self.view_mode, self.stack,
+                       mtok, id(s.y), xgen[id(g)], self.view_mode, self.stack,
                        # 时刻窗口也算"这一笔要重切"的理由：窗口一变，
                        # 行掩码就变，只看筛选版本号会把旧曲线原样留着
                        # （看起来像"别的子图缩放了，这格没跟着筛"）。
@@ -2354,8 +2370,11 @@ class SubPlot(QFrame):
             self.canvas.set_curve(s.key, x, y, s.color, s.legend or s.name, tag, sig,
                                   s.lstyle, gaps, disp, mark=s.mark)
         self.canvas.drop_curves(set(self.canvas._curves) - alive)
-        # 每条曲线"这一行是什么时刻"：自定义横轴/兄弟子图要靠它打移动点
-        self.canvas.mark_time_series(self._time_arrays_for(alive))
+        # 每条曲线"这一行是什么时刻"：自定义横轴/兄弟子图要靠它打移动点。
+        # 只给可见曲线算（alive 含全部曲线，按它算会把没画出来的几十列也整列
+        # 过滤拷贝一遍）；数组按约束缓存，约束没变直接复用。
+        self.canvas.mark_time_series(
+            self._time_arrays_for(set(self.canvas.visible_keys())))
         self.canvas._auto_y()
         # 只改了颜色/线型/标记这类"外观"时不要动缩放：可见集合和每条曲线的
         # 量程都没变，纵轴就原样还回去。否则用户放大看细节，一改样式就跳回
@@ -2485,20 +2504,33 @@ class SubPlot(QFrame):
         self.refresh()
 
     def _rows_mask(self, g, mask: np.ndarray | None) -> np.ndarray | None:
-        """行掩码 = 筛选规则掩码 ∩ 时刻窗口掩码（没有窗口就原样返回）。"""
+        """行掩码 = 筛选规则掩码 ∩ 时刻窗口掩码（没有窗口就原样返回）。
+
+        结果按 (窗口, 时间数组对象, 筛选掩码对象) 缓存：拖动缩放时每帧都会
+        进来，不缓存的话每帧都重新造一个 43 万长的布尔数组，下游按对象判
+        "数据变没变"的签名也就全失配了。
+        """
         win = getattr(self, "_twin", None)
         if not win or mask is not None and mask.size == 0:
             return mask
         tarr = group_time_arr(g)[0]
         if tarr is None or tarr.size == 0:
             return mask
+        cache = self._twin_cache
+        got = cache.get(g.uid)
+        if (got is not None and got[0] == win and got[1] is tarr
+                and got[2] is mask):
+            return got[3]
         try:
             flt = (tarr >= win[0]) & (tarr <= win[1])
         except (TypeError, ValueError):
             return mask
         if mask is None or mask.size != flt.size:
-            return flt
-        return mask & flt
+            res = flt
+        else:
+            res = mask & flt
+        cache[g.uid] = (win, tarr, mask, res)
+        return res
 
     def _ensure_mark(self, key: str) -> bool:
         """这条曲线在本格的形状要是空的、或和别的可见曲线撞了，就换一个空位。
@@ -2613,30 +2645,57 @@ class SubPlot(QFrame):
         self.changed.emit()
 
     def _time_arrays_for(self, keys: set[str]) -> dict[str, np.ndarray]:
-        """可见曲线的"时间列"数组（和画布里的 _data 逐行对齐）。"""
+        """可见曲线的"时间列"数组（和画布里的 _data 逐行对齐）。
+
+        每条曲线按 (横轴列、横轴/时间/数据数组对象、筛选掩码对象、时刻窗口)
+        缓存：约束没变就不再整列过滤拷贝（43 万行一次约 20ms，每次刷新都重算
+        等于白扫）。缓存键里的对象标识都来自稳定的数组：掩码由 set_filter 复用、
+        时刻窗口掩码存在 _twin_cache、数据数组换新（重算派生列/重载）会变。
+        """
         out: dict[str, np.ndarray] = {}
+        cache = self._tarr_cache
+        twin = getattr(self, "_twin", None)
         for g in self._groups:
             tarr = None
+            xcol = getattr(g, "x_col", X_AUTO)
+            mask = None
+            mask_done = False
             for s in g.series:
                 if s.key not in keys:
                     continue
                 if tarr is None:
                     tarr = group_time_arr(g)[0]
-                mask = self._rows_mask(g, self._fmask.get(g.uid))
-                # 与 g.xy() 完全同一套过滤：y 非有限 / x 非有限 / 被筛选的行
+                if not mask_done:
+                    mask = self._rows_mask(g, self._fmask.get(g.uid))
+                    mask_done = True
                 xi = resolve_x(g, self._eff_xsel(s))
                 xa, xkind, _ = g.x_arr(xi)
+                sig = (xi, xcol, id(xa), id(s.y), id(tarr), id(mask),
+                       xkind, twin)
+                got = cache.get(s.key)
+                if got is not None and got[0] == sig:
+                    out[s.key] = got[1]
+                    continue
+                # 与 g.xy() 完全同一套过滤：y 非有限 / x 非有限 / 被筛选的行
                 m = np.isfinite(s.y)
                 if xkind != "index":
                     m &= np.isfinite(xa)
                 if mask is not None and mask.size == s.y.size:
                     m &= mask
-                out[s.key] = tarr[m]
+                arr = tarr[m]
+                cache[s.key] = (sig, arr)
+                out[s.key] = arr
+        if len(cache) > len(out):
+            # 不再可见的曲线别让缓存长期攥着几十万个 float
+            for k in [k for k in cache if k not in out]:
+                cache.pop(k, None)
         return out
 
     def clear_curves(self) -> None:
         self.visible.clear()
         self.hidden_keys.clear()
+        # 清空曲线连人工标题一起清掉：留着旧标题会让人以为数据还在
+        self.set_titles("", "", "")
         # 3D 页是按列画的，不跟着勾选走；"清空本子图"至少要把它一起清掉，
         # 否则右键点了清空，画面上那根 3D 线还杵着，看着像没生效
         self._3d_curves = []
@@ -2942,10 +3001,17 @@ class SharedMarkStore:
         self.bookmarks: list = []
 
 
+# 子图曲线剪贴板（Ctrl+C / Ctrl+X → 点子图 → Ctrl+V）：只存曲线 key。
+# 颜色/线型/标记等外观挂在 Series 上是全局的，粘贴到别的子图自然沿用同一条
+# 曲线的外观；跨绘图区共享同一份，方便在不同 tab 之间搬曲线。
+_CURVE_CLIP: list[str] = []
+
+
 class PlotArea(QWidget):
     """一个绘图区（一个 tab）：格状子图布局 + 自己的工具条。"""
 
     changed = Signal()
+    subplot_clicked = Signal(object)   # 点中某一格：带出该格，让工作区树定位到它的数据源
     ab_stats = Signal(object)          # AB 区间统计行（列表），发给主窗口底栏
 
     # -- 跨绘图区共享：筛选规则 / 时间点标记 / A-B 书签 ---------------------
@@ -3393,6 +3459,8 @@ class PlotArea(QWidget):
             sp.x_sel = src.x_sel
         sp.canvas.apply_style(sp.pstyle)
         sp.activated.connect(self.set_active)
+        # 连接顺序要紧：set_active 先切活动格并重建树，这个再让树滚动定位到新格
+        sp.activated.connect(self.subplot_clicked.emit)
         sp.owner_area = self
         sp.changed.connect(self._on_sub_changed)
         sp.x_changed.connect(self._on_x_changed)
@@ -4148,6 +4216,26 @@ class PlotArea(QWidget):
         return uniq >= max(8, int(0.2 * fin.size))
 
     def _compute_filter_masks(self) -> dict[str, np.ndarray]:
+        """计算行掩码；内容没变的组复用上一轮的数组对象。
+
+        子图的曲线签名按"掩码数组对象是否换了"判断筛选有没有动：移除/新增
+        一组时，其余组的掩码通常内容原样不变，复用旧数组就不必把每个子图里
+        几十万行的曲线全部重切（原来移除一组数据要卡 1~2 秒的主因之一）。
+        """
+        prev = getattr(self, "_masks", None) or {}
+        raw = self._compute_filter_masks_raw()
+        out: dict[str, np.ndarray] = {}
+        for uid, m in raw.items():
+            old = prev.get(uid)
+            if (old is not None and old is not m and old.shape == m.shape
+                    and old.dtype == m.dtype and np.array_equal(old, m)):
+                out[uid] = old
+            else:
+                out[uid] = m
+        self._masks = out
+        return out
+
+    def _compute_filter_masks_raw(self) -> dict[str, np.ndarray]:
         """整区筛选：依据源按规则算精确行掩码，其它源按横轴区间对齐。
 
         依据源自己**不**走区间——横轴若是标志位/常量列，区间会退化（32 段内该
@@ -5475,19 +5563,76 @@ class PlotArea(QWidget):
             win._flash(i18n.tr("hint.tips.cleared", n=n), 3000)
 
     def clear_all_curves(self) -> None:
-        """一键清掉本区所有子图的曲线。"""
+        """一键清掉本区所有子图的曲线（连同人工标题）。"""
         hit = sum(len(sp.visible) for sp in self.subplots)
-        if not hit:
+        titled = any(sp.title_text or sp.x_title or sp.y_title
+                     for sp in self.subplots)
+        if not hit and not titled:
             self._notify(i18n.tr("hint.clear.empty"))
             return
         for sp in self.subplots:
             sp.visible.clear()
             sp.hidden_keys.clear()
+            sp.set_titles("", "", "")   # 标题跟着曲线一起清
             sp.refresh()
             if sp._in_3d:
                 sp._back_to_2d()      # 清空后不再停在空的 3D 页
         self.changed.emit()
-        self._notify(i18n.tr("hint.clear.done", n=hit))
+        if hit:
+            self._notify(i18n.tr("hint.clear.done", n=hit))
+
+    # -- 曲线复制 / 剪切 / 粘贴（Ctrl+C / Ctrl+X / Ctrl+V）----------------
+    def copy_curves(self, sp: SubPlot | None, cut: bool = False) -> int:
+        """复制（cut=False）或剪切（cut=True）某一格的可见曲线到内部剪贴板。"""
+        if sp is None:
+            return 0
+        keys = [s.key for g in self._groups for s in g.series
+                if s.key in sp.visible]
+        if not keys:
+            self._notify(i18n.tr("hint.curves.empty"))
+            return 0
+        if cut:
+            win = self.window()
+            if hasattr(win, "_record_undo"):
+                win._record_undo()
+        _CURVE_CLIP[:] = keys
+        if cut:
+            drop = set(keys)
+            sp.visible -= drop
+            sp.hidden_keys -= drop
+            sp.indep_keys -= drop      # 失效曲线的独立轴标记一并清掉
+            sp.refresh()
+            sp.changed.emit()
+        self._notify(i18n.tr("hint.curves.cut" if cut else "hint.curves.copy",
+                             n=len(keys)))
+        return len(keys)
+
+    def paste_curves(self, sp: SubPlot | None) -> int:
+        """把剪贴板里的曲线粘贴到某一格（只保留当前工作区里还存在的曲线）。"""
+        if sp is None:
+            return 0
+        alive = {s.key for g in self._groups for s in g.series}
+        src = [k for k in _CURVE_CLIP if k in alive]
+        if not src:
+            self._notify(i18n.tr("hint.curves.none"))
+            return 0
+        add = [k for k in src if k not in sp.visible]
+        if not add:
+            self._notify(i18n.tr("hint.curves.same"))
+            return 0
+        win = self.window()
+        if hasattr(win, "_record_undo"):
+            win._record_undo()
+        for k in add:
+            sp.visible.add(k)
+            sp.hidden_keys.discard(k)  # 曾在本格隐藏过的，粘贴回来要重新显示
+            sp._ensure_mark(k)
+        sp.refresh()
+        if sp._in_3d:
+            sp._back_to_2d()           # 目标格停在 3D 页时切回 2D，粘贴结果才看得见
+        sp.changed.emit()
+        self._notify(i18n.tr("hint.curves.paste", n=len(add)))
+        return len(add)
 
     def _notify(self, text: str) -> None:
         """借用主窗口状态栏的临时提示（绘图区自己没有状态栏）。"""
