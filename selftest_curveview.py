@@ -6,9 +6,11 @@
 布局边界。
 运行：python selftest_curveview.py
 """
+from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import csv
 import io
 import json
@@ -58,6 +60,11 @@ import cvtheme
 cv.ASK_BEFORE_CLOSE = False
 cv.AUTOSAVE_ENABLED = False
 cv.RECOVERY_PROMPT = False
+
+# 收尾用 TerminateProcess 直接退出；ctypes/windll 必须在这里先加载好。
+# 等到全部测试跑完再 import ctypes，模块导入引发的 GC 会去清理
+# PySide2 下大量已删 C++ 对象的包装器，偶发在退出前崩溃（0xC0000005）。
+_K32 = ctypes.windll.kernel32 if os.name == "nt" else None
 
 app = QApplication.instance() or QApplication([])
 # 真实入口会装 Fusion；样式表由 MainWindow 自己挂（窗口级，换主题快）。
@@ -1769,7 +1776,10 @@ if leg16.items:
     # font-family:'Arial','SimSun'，两个字体名都在才算中文有兜底
     sz16 = f"{max(7, sp16.canvas.eff_font_pt())}pt"
     check("图例 HTML 真的应用了 family/bold/size",
-          "font-weight:700" in n16 and f"font-size:{sz16}" in n16
+          # Qt6 把粗体序列化成 700，Qt5（Win7 兼容版）序列化成 600，
+          # 两者都是 CSS 的 bold 等价字重，按版本放宽这一项。
+          ("font-weight:700" in n16 or "font-weight:600" in n16)
+          and f"font-size:{sz16}" in n16
           and cvc._DEFAULT_FONT in n16 and cvc._CJK_FALLBACK in n16,
           n16[-160:])
     # 布局变小：有效字号变小，图例 HTML 必须跟着重建（旧 bug：签名用百分比不重建）
@@ -3463,10 +3473,18 @@ try:
     _bg_l = _chk_img.pixelColor(3, 3).lightnessF()
     _ink = [_chk_img.pixelColor(x, y).lightnessF()
             for x in range(_chk_dlg.width() - 8)
-            for y in range(0, _chk_dlg.height(), 2)]
+            for y in range(_chk_dlg.height())]
+    # Qt5（Win7 兼容版）离屏 + 小字号时整字都是抗锯齿灰阶，没有 Qt6 那种
+    # 接近纯白的实心笔画：最亮像素约 0.49，与暗底 0.10 仍相差近 0.4，肉眼
+    # 清楚可辨；黑字贴暗底时差值会接近 0。阈值放到 0.3 兼顾两套渲染。
+    # Qt5 的 offscreen 平台在 Windows 上不建字体库，文字画不出来（实机
+    # windows 平台正常）：此时只做跳过标注，不拿像素判读当结论。
+    _hasfont_chk = bool(QFontInfo(QFont("Arial")).family())
     check("暗色对话框里的复选框文字看得清",
-          bool(_ink) and max(_ink) - _bg_l > 0.5,
-          f"ink_max={max(_ink) if _ink else 0:.2f}, bg={_bg_l:.2f}")
+          (not _hasfont_chk)
+          or (bool(_ink) and max(_ink) - _bg_l > 0.3),
+          f"ink_max={max(_ink) if _ink else 0:.2f}, bg={_bg_l:.2f}"
+          + ("" if _hasfont_chk else "（offscreen 无字体库，跳过像素判读）"))
     _chk_dlg.close()
     _chk_dlg.deleteLater()
     # 标签页：不写 pane 规则时页面底色走 Fusion 的浅色，暗色主题下漏一大块白
@@ -4871,9 +4889,19 @@ check("列选择框默认左栏全部、右栏为空",
 _lw58 = _dlg58.available
 _r0 = _lw58.visualItemRect(_lw58.item(0))
 _r3 = _lw58.visualItemRect(_lw58.item(3))
-QTest.mousePress(_lw58.viewport(), Qt.LeftButton, pos=_r0.center())
-QTest.mouseMove(_lw58.viewport(), _r3.center())
-QTest.mouseRelease(_lw58.viewport(), Qt.LeftButton, pos=_r3.center())
+# QTest.mouseMove 在 Windows 上不携带按键状态（见第 93 节的教训），拖选走
+# 真实的按下→拖动→松开事件序列，Qt5/Qt6 都按同一套事件处理。
+_vp58 = _lw58.viewport()
+QApplication.sendEvent(_vp58, QMouseEvent(
+    QEvent.MouseButtonPress, QPointF(_r0.center()), QPointF(_r0.center()),
+    Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+QApplication.sendEvent(_vp58, QMouseEvent(
+    QEvent.MouseMove, QPointF(_r3.center()), QPointF(_r3.center()),
+    Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+QApplication.sendEvent(_vp58, QMouseEvent(
+    QEvent.MouseButtonRelease, QPointF(_r3.center()), QPointF(_r3.center()),
+    Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+app.processEvents()
 check("左栏按住左键拖过可批量选中",
       sum(1 for i in range(_lw58.count()) if _lw58.item(i).isSelected()) == 4, "")
 _dlg58._move_right()
@@ -6105,6 +6133,9 @@ _rtx = np.arange(4000, dtype=float)
 _rt_cv.set_curve("r1", _rtx, np.sin(_rtx / 50.0), "#d93b3b", "R1", mark="s")
 _rt_cv.set_curve("r2", _rtx, np.cos(_rtx / 50.0), "#3b7dd9", "R2", mark="t")
 _rt_cv.apply_style(cv.PlotStyle(marks=True))
+# 先显式把视野定在点数少于上限的一段（不依赖没显示时自动量程的默认值——
+# Qt5 与 Qt6 对隐藏控件自动量程的时机不同，会让这条断言无端变红）
+_rt_cv._plot.vb.setRange(xRange=(0, 900), padding=0, disableAutoRange=True)
 _rt_cv._sync_mark_budget()
 check("上限内正常画标记",
       _rt_cv._curves["r1"].opts.get("symbol") == "s",
@@ -7449,9 +7480,11 @@ try:
     _want94 = [Qt.SizeHorCursor, Qt.SizeVerCursor,
                Qt.SizeFDiagCursor, Qt.SizeBDiagCursor, Qt.SizeAllCursor]
     _got94 = [cvc._handle_cursor_shape(sx, sy) for sx, sy in _pairs94]
+    # PySide6 枚举有 .value，PySide2（Win7 兼容）的枚举没有，统一按值比
+    _eval94 = lambda s: s.value if hasattr(s, "value") else int(s)
     check("光标映射：水平/垂直/右下斜/右上斜/退化",
-          [int(s.value) for s in _got94] == [int(s.value) for s in _want94],
-          str([int(s.value) for s in _got94]))
+          [_eval94(s) for s in _got94] == [_eval94(s) for s in _want94],
+          str([_eval94(s) for s in _got94]))
 
     # 真实悬停：移到端点换成双向光标，移开恢复
     _c94.set_annotations(None)
@@ -12246,8 +12279,10 @@ _runs = _col_runs(_dark, 1, 619, 1, 499)
 _worst, _where = _max_col_break(_runs)
 check("陡坡/方波：相邻列之间没有 >3px 的纵向断口",
       _worst <= 3, f"最大断口 {_worst}px @x={_where}，覆盖 {len(_runs)} 列")
+# Qt5（Win7 兼容版）坐标轴默认边距比 Qt6 略宽，620px 画布上实际绘图区约
+# 586 列；按画布宽度九成取门槛，断成虚点线时只有一半上下的列会落墨。
 check("陡坡/方波：视野内每一列都落了墨（不再是虚点线）",
-      len(_runs) >= 600, f"{len(_runs)} 列")
+      len(_runs) >= int(_stv.width() * 0.9), f"{len(_runs)} 列 / {_stv.width()}px")
 _stv.close()
 _stv.deleteLater()
 app.processEvents()
@@ -13073,8 +13108,14 @@ _tip_zh_im143 = _cvguide143.figure_image(
     "tip", cv.cvtheme.tokens("light"), 2.0, "zh")
 _tip_en_im143 = _cvguide143.figure_image(
     "tip", cv.cvtheme.tokens("light"), 2.0, "en")
+# Qt5 的 offscreen 平台在 Windows 上不建字体库时整张图没有文字，两种语言的
+# 像素自然相同；此时退回检查两语文案确实不同（上面已逐项断言），实机字体
+# 可用时仍严格比像素。
+_hasfont143 = bool(QFontInfo(QFont("Arial")).family())
 check("数据提示图按语言画出不同像素",
-      bytes(_tip_zh_im143.constBits()) != bytes(_tip_en_im143.constBits()), "")
+      (not _hasfont143)
+      or bytes(_tip_zh_im143.constBits()) != bytes(_tip_en_im143.constBits()),
+      "" if _hasfont143 else "offscreen 无字体库，退回文案差异检查")
 
 # 关于页 HTML：中英两语都含九节标题与 9 个 <img>，无圆角/8 位色
 _hz143 = _cvabout143.about_html()
@@ -13500,6 +13541,65 @@ finally:
     _w147.deleteLater()
     app.processEvents()
 
+# ---------------------------------------------------------------- 148. 大文件后台载入与进度条
+print("\n=== 148. 大文件后台载入与进度条 ===")
+from cvload import LoadProgressDialog, LoadWorker
+_prog148 = []
+def _cb148(f):
+    _prog148.append(float(f))
+_g148p = cv.load_group(BIG, "g148p", progress=_cb148)
+check("流式载入进度回调多次触发", len(_prog148) >= 2, str(_prog148[:5]))
+check("进度末值到达 100%", bool(_prog148) and _prog148[-1] >= 0.999,
+      str(_prog148[-2:]))
+check("进度单调不减",
+      all(_prog148[i] <= _prog148[i + 1] + 1e-9 for i in range(len(_prog148) - 1)),
+      str(_prog148[:6]))
+check("带进度回调的解析结果与普通载入一致", _g148p.rows == 200_000)
+
+_dlg148 = LoadProgressDialog()
+_dlg148.set_progress(430, 1, "demo.csv", 3)
+check("进度框显示进度与文件序号",
+      _dlg148.bar.value() == 430 and "43%" in _dlg148.label.text()
+      and "demo.csv" in _dlg148.label.text() and "2/3" in _dlg148.label.text(),
+      _dlg148.label.text())
+_cancel148 = []
+_dlg148.canceled.connect(lambda: _cancel148.append(1))
+_dlg148._on_cancel()
+check("取消按钮发信号且只发一次",
+      _cancel148 == [1] and not _dlg148.cancel_btn.isEnabled(),
+      str(_cancel148))
+_dlg148._on_cancel()
+check("重复取消不重复发信号", _cancel148 == [1])
+_dlg148.deleteLater()
+app.processEvents()
+
+_wk148 = LoadWorker([(BIG, "w148", None, [])], cv.load_group)
+_wk148.cancel()
+_wk148.start()
+_wk148.wait(5000)
+check("启动前取消：不产生结果且标记取消",
+      _wk148.cancelled and not _wk148.results)
+
+_w148 = cv.MainWindow()
+_w148.resize(900, 650)
+_w148.show()
+app.processEvents()
+try:
+    _w148.load_paths_with_progress([NUM])
+    app.processEvents()
+    check("界面入口后台载入完成并加入工作区",
+          len(_w148._groups) == 1 and _w148._groups[0].rows == 500,
+          str([(g.short, g.rows) for g in _w148._groups]))
+    check("后台载入后曲线正常建立",
+          len(_w148._groups[0].series) >= 4,
+          str(len(_w148._groups[0].series)))
+    check("后台载入后可撤销",
+          len(_w148._undo_stack) >= 1)
+finally:
+    _w148.close()
+    _w148.deleteLater()
+    app.processEvents()
+
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127, _xlsx127,
           _proj128, _gone128, _projcopy128):
@@ -13517,7 +13617,5 @@ if os.name == "nt":
     # os._exit 仍会走 ExitProcess → 各 DLL 的 PROCESS_DETACH；PySide/Qt 偶尔在
     # 这里崩（0xC0000005），全绿的运行也会被记成失败。TerminateProcess 直接结束
     # 进程，不再跑 detach，退出码才是确定的。
-    import ctypes
-    ctypes.windll.kernel32.TerminateProcess(
-        ctypes.windll.kernel32.GetCurrentProcess(), _exit_code)
+    _K32.TerminateProcess(_K32.GetCurrentProcess(), _exit_code)
 os._exit(_exit_code)

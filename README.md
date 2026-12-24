@@ -251,8 +251,10 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.36**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.36.zip`、
-> `dist_installer/PingPlot_setup_1.4.36.exe`）。
+> 当前版本是 **1.4.37**（通用版：Python 3.13 + PySide6 / Qt 6；Win7 兼容另见 `win7` 分支）。
+> v1.4.37：**大文件后台载入 + 进度条**——打开或批量拖入数据文件时，解析与 numpy 转换移到
+> 后台线程，主界面保持响应并弹出模态进度条（当前文件名、第几个/共几个、百分比），可取消
+> （当前文件收尾后停止后续文件）；解析完成回主线程再套改名、派生列、配色并刷新界面，可撤销。
 > v1.4.36：多个数据组自动配色改为**按组轮转**——每组从调色板不同位置起排（接上一组
 > 用过的色位、避开已有组起始色），同名列在不同文件里不再被迫同色；组内新增列与
 > 重载新增列优先取全工作区未用色，用户手改颜色、工程还原颜色与撤销恢复均保持稳定。
@@ -331,7 +333,7 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 发版只改一处：
 
 ```python
-APP_VERSION = "1.4.36"     # cvapp.py 顶部
+APP_VERSION = "1.4.37"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -343,8 +345,8 @@ APP_VERSION = "1.4.36"     # cvapp.py 顶部
 | 产物 | 体积 | 用途 |
 |---|---|---|
 | `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.36.zip` | 约 62 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.36.exe` | 约 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `PingPlot_portable_v1.4.37.zip` | 约 62 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.37.exe` | 约 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
 zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
 

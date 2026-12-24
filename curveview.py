@@ -437,13 +437,16 @@ DATA_EXTS = (".csv", ".txt", ".tsv", ".dat", ".tab", ".xlsx", ".xlsm")
 # 和数据文件分开标记：工程会清场重铺，误点一次代价不小，得让人一眼认出。
 PROJECT_EXTS = (".json",)
 
-def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None) -> Group:
+def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None,
+                     progress=None) -> Group:
     """xlsx 流式载入：只按选中列落数组，不把 1.7GB XML 变成整表字符串。"""
     import zipfile
 
     sheets, shared, styles = _xlsx_meta(path)
+    if progress is not None:
+        progress(0.0)
     with zipfile.ZipFile(path) as z:
-        for sheet_name, target in sheets:
+        for si, (sheet_name, target) in enumerate(sheets):
             it = _iter_xlsx_rows(z, target, shared, styles)
             sample: list[list[str]] = []
             try:
@@ -479,16 +482,24 @@ def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None) -> Group
             g = _assemble_group(uid, path, short, header, num_flags,
                                 time_flags, buckets, nrows)
             if g is not None:
+                if progress is not None:
+                    progress(1.0)
                 return g
+            if progress is not None:
+                progress((si + 1) / max(1, len(sheets)))
     raise ValueError(os.path.basename(path) + i18n.tr("err.no_numeric_col"))
 
 
-def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
-    """读一个数据文件成一个组；大文本走流式，其余走整表解析。"""
+def load_group(path: str, uid: str, keep: set[str] | None = None,
+               progress=None) -> Group:
+    """读一个数据文件成一个组；大文本走流式，其余走整表解析。
+
+    progress: 可选进度回调 progress(0.0~1.0)，后台载入时用于驱动进度条。
+    """
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
-        return _load_group_xlsx(path, uid, keep)
-    gfast = _load_group_stream(path, uid, keep)
+        return _load_group_xlsx(path, uid, keep, progress)
+    gfast = _load_group_stream(path, uid, keep, progress)
     if gfast is not None:
         return gfast
     header, body, note = _read_table(path, keep)
@@ -534,6 +545,8 @@ def load_group(path: str, uid: str, keep: set[str] | None = None) -> Group:
     g._xcache[g.x_idx] = x_values(g, g.x_idx)
     g.x_kind, g.x_label = g._xcache[g.x_idx][1], g._xcache[g.x_idx][2]
     g.x_col = X_AUTO
+    if progress is not None:
+        progress(1.0)
     return g
 
 
@@ -1093,6 +1106,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         av = QApplication.primaryScreen().availableGeometry()
         w = min(1440, max(560, av.width() - 40))
         h = min(940, max(620, av.height() - 40))
+        # 小屏（如 800x600 远程桌面）上可用高度可能小于 620：窗口再想高也不能
+        # 超出屏幕，先把目标尺寸夹回可用区域，再把最小尺寸跟着降下来。
+        w = max(320, min(w, av.width()))
+        h = max(240, min(h, av.height()))
         # 右侧竖向工具条约 540px 高（二十来个控件），窗口再矮就会把按钮
         # 压到重叠；下限跟着抬到 620。
         self.setMinimumSize(min(680, w), min(620, h))
@@ -2398,7 +2415,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             return
         if skipped:
             self._flash(i18n.tr("status.skipped_n", n=skipped), 3000)
-        self.load_paths(paths)
+        self.load_paths_with_progress(paths)
 
     def _open_file_item(self, item: QTreeWidgetItem, _col: int = 0) -> None:
         path = item.data(0, Qt.UserRole)
@@ -2410,7 +2427,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         elif kind == "dir":
             self.set_workdir(path)
         elif kind == "data":
-            self.load_paths([path])
+            self.load_paths_with_progress([path])
         elif kind == "project":
             self.load_project(path)
         else:
@@ -2484,53 +2501,139 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             return False, None
         return True, sel
 
+    def _prepare_load_tasks(self, paths: list[str],
+                            keeps: dict[str, list[str]]
+                            ) -> tuple[list[tuple[str, str, set[str] | None, list[str]]],
+                                       list[str], dict[str, list[tuple[str, str]]]]:
+        """载入前置：探表头/选列，返回 (待解析任务, 失败信息, 旧派生列)。
+
+        选列对话框必须在主线程串行处理，所以单独拆出来；任务里的 uid 也
+        在这里先分配好，后台线程只做纯解析。
+        """
+        tasks: list[tuple[str, str, set[str] | None, list[str]]] = []
+        failed: list[str] = []
+        old_exprs = {os.path.abspath(g.path): list(g.exprs)
+                     for g in self._groups if g.exprs}
+        for p in paths:
+            try:
+                hdr = peek_columns(p)
+                pkey = os.path.normcase(os.path.abspath(p))
+                remembered = keeps.get(pkey)
+                go_on, keep = self._choose_columns(p, hdr, remembered=remembered)
+                if not go_on:
+                    failed.append(i18n.tr("status.cols_cancel", name=os.path.basename(p)))
+                    continue
+                tasks.append((p, self._next_uid(), keep, hdr))
+            except (ValueError, OSError) as exc:
+                failed.append(str(exc))
+        return tasks, failed, old_exprs
+
+    def _apply_loaded_group(self, p: str, g: Group, keep: set[str] | None,
+                            hdr: list[str],
+                            old_exprs: dict[str, list[tuple[str, str]]]) -> None:
+        """把刚读完的组套上列选择/记忆改名/旧派生列，并替换进工作区。"""
+        if keep is not None:
+            g.kept_columns = [c for c in hdr if c in keep]
+        # 上次给这个文件改过的组名/列名（存在偏好里）：载入即还原。
+        # 放在派生列之前，表达式才认得改名后的列。
+        self._apply_saved_renames(g)
+        for dname, dexpr in old_exprs.get(os.path.abspath(p), []):
+            try:
+                self._append_derived(g, dname, dexpr)
+            except ValueError:
+                pass
+        key = os.path.normcase(os.path.abspath(p))
+        self._groups = [
+            old for old in self._groups
+            if os.path.normcase(os.path.abspath(old.path)) != key
+        ]
+        self._groups.append(g)
+
     def load_paths(self, paths: list[str],
                    keeps: dict[str, list[str]] | None = None) -> None:
         """载入若干文件，追加到工作区（同名同路径的会替换，不产生重复）。
 
         keeps: 路径(normcase abs) → 该文件的列选择。工程载入时传入，跳过宽表
         列选择弹框并还原当时的选择（优化项 M2）；普通打开数据文件不传。
+        同步执行，供工程载入/自测/命令行用；界面打开文件走
+        load_paths_with_progress（后台线程 + 进度条）。
         """
         self._record_undo()
-        ok, failed = 0, []
         keeps = keeps or {}
-        old_exprs = {os.path.abspath(g.path): list(g.exprs)
-                     for g in self._groups if g.exprs}
+        tasks, failed, old_exprs = self._prepare_load_tasks(paths, keeps)
+        ok = 0
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            for p in paths:
+            for p, uid, keep, hdr in tasks:
                 try:
-                    hdr = peek_columns(p)
-                    pkey = os.path.normcase(os.path.abspath(p))
-                    remembered = keeps.get(pkey)
-                    go_on, keep = self._choose_columns(p, hdr, remembered=remembered)
-                    if not go_on:
-                        failed.append(i18n.tr("status.cols_cancel", name=os.path.basename(p)))
-                        continue
-                    g = load_group(p, self._next_uid(), keep)
-                    if keep is not None:
-                        g.kept_columns = [c for c in hdr if c in keep]
-                    # 上次给这个文件改过的组名/列名（存在偏好里）：载入即还原。
-                    # 放在派生列之前，表达式才认得改名后的列。
-                    self._apply_saved_renames(g)
-                    for dname, dexpr in old_exprs.get(os.path.abspath(p), []):
-                        try:
-                            self._append_derived(g, dname, dexpr)
-                        except ValueError:
-                            pass
+                    g = load_group(p, uid, keep)
+                    self._apply_loaded_group(p, g, keep, hdr, old_exprs)
                 except (ValueError, OSError) as exc:
                     failed.append(str(exc))
                     continue
-                key = os.path.normcase(os.path.abspath(p))
-                self._groups = [
-                    old for old in self._groups
-                    if os.path.normcase(os.path.abspath(old.path)) != key
-                ]
-                self._groups.append(g)
                 ok += 1
         finally:
             QApplication.restoreOverrideCursor()
         self._finish_load_paths(ok, failed)
+
+    def load_paths_with_progress(self, paths: list[str],
+                                 keeps: dict[str, list[str]] | None = None) -> None:
+        """界面打开数据文件：后台线程解析并显示模态进度条，主窗口不卡顿。"""
+        if getattr(self, "_load_worker", None) is not None:
+            return
+        from cvload import LoadProgressDialog, LoadWorker
+
+        self._record_undo()
+        keeps = keeps or {}
+        tasks, failed, old_exprs = self._prepare_load_tasks(paths, keeps)
+        if not tasks:
+            self._finish_load_paths(0, failed)
+            return
+
+        worker = LoadWorker(tasks, load_group, self)
+        dlg = LoadProgressDialog(self)
+        dlg.canceled.connect(worker.cancel)
+        dlg_total = len(tasks)
+        # 显式排队连接：PySide2 下信号连到普通 Python 函数时按直连处理，
+        # _on_done / set_progress 会跑在工作线程里操作 QDialog（Qt 不允许，
+        # 可能崩）。Qt.QueuedConnection 保证它们排回主线程执行。
+        worker.progress.connect(
+            lambda pm, idx, name: dlg.set_progress(pm, idx, name, dlg_total),
+            Qt.QueuedConnection)
+        state: dict = {"results": None}
+
+        def _on_done(results) -> None:
+            state["results"] = results
+            dlg.accept()
+
+        worker.done.connect(_on_done, Qt.QueuedConnection)
+        self._load_worker = worker
+        try:
+            worker.start()
+            dlg.exec()
+        finally:
+            worker.wait(8000)
+            self._load_worker = None
+            dlg.deleteLater()
+            worker.deleteLater()
+
+        results = state["results"] if state["results"] is not None else worker.results
+        ok = 0
+        for rec in results or []:
+            p, uid, keep, hdr, g, err = rec
+            if g is None:
+                if err:
+                    failed.append(err)
+                continue
+            try:
+                self._apply_loaded_group(p, g, keep, hdr, old_exprs)
+            except (ValueError, OSError) as exc:
+                failed.append(str(exc))
+                continue
+            ok += 1
+        self._finish_load_paths(ok, failed)
+        if worker.cancelled:
+            self._flash(i18n.tr("status.load_cancelled", ok=ok), 5000)
 
     # -- 重命名的记忆（按文件绝对路径存进偏好）-------------------------
     @staticmethod
@@ -3105,7 +3208,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         )
         if not paths:
             return
-        self.load_paths(paths)
+        self.load_paths_with_progress(paths)
         d = os.path.dirname(paths[-1])
         if os.path.normpath(d) != self._workdir:
             self.set_workdir(d)

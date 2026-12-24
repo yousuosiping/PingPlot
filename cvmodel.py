@@ -959,18 +959,23 @@ def fill_buckets(rows, keep_idx: list[int], num_flags: list[bool],
 
 
 # ---------------------------------------------------------------- 建组与流式读取
-def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Group | None:
+def _load_group_stream(path: str, uid: str, keep: set[str] | None = None,
+                       progress=None) -> Group | None:
     """大文本文件的流式读取：样本判表头/分隔符，逐块按列批量解析。
 
     数值列/时间列不再逐格调 Python 解析函数：一个块攒够行数后按列取出，
     数值列整列交给 numpy 的 C 解析（带坏值自动回退逐格 _as_float），时间列
     走 _parse_time 的 fromisoformat 快路径；整表读取仍保留给小于阈值/解析
     失败（脏表头/多行引号等）的文件。
+
+    progress: 可选回调 progress(0.0~1.0)，每解析完一块报一次已读字节占比；
+    回调抛异常（如取消）会原样向上传播，不会被下面的解析失败兜底吞掉。
     """
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm", ".xls"):
         return None
     try:
+        total_bytes = max(1, os.path.getsize(path))
         if os.path.getsize(path) < STREAM_MIN_BYTES:
             return None
         with open(path, "rb") as fh:
@@ -1004,12 +1009,25 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Gro
         return None
     width = len(all_header)
     seen = 0
+    bytes_seen = [0]
+
+    def _line_nbytes(line: str) -> int:
+        """该行在原文件里约占多少字节：用于进度，不追求精确到 BOM。"""
+        if enc == "utf-16":
+            return 2 * len(line)
+        if line.isascii() or enc in ("latin-1", "ascii"):
+            return len(line)
+        if enc == "utf-8-sig":
+            return len(line.encode("utf-8", "replace"))
+        return len(line.encode(enc, "replace"))
 
     def _lines():
         """逐行产出（跳空行/注释行与前 skip 行），保留行尾换行给 csv.reader。"""
         nonlocal seen
         with open(path, encoding=enc, errors="replace", newline="") as fh:
             for line in fh:
+                if progress is not None:
+                    bytes_seen[0] += _line_nbytes(line)
                 if not line.strip() or line.lstrip().startswith(("#", "//")):
                     continue
                 if seen < skip:
@@ -1044,6 +1062,8 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Gro
             elif time_flags[j]:
                 buckets[j].append(_time_col_chunk(col))
         nrows += len(buf)
+        if progress is not None:
+            progress(max(0.0, min(1.0, bytes_seen[0] / total_bytes)))
 
     buf: list = []
     try:
@@ -1060,6 +1080,8 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None) -> Gro
         return None
     if nrows < 2:
         return None
+    if progress is not None:
+        progress(1.0)
     out_buckets: list = [np.concatenate(b) if b else np.empty(0, dtype=np.float64)
                          for b in buckets]
     base = os.path.basename(path)

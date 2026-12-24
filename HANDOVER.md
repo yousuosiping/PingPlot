@@ -3864,3 +3864,27 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   旧全局 `_color_of` 保留为兼容汇总账。
 - **自测**：第 20 节改用两份同结构临时文件，覆盖组内相邻不同色、同名跨组不同色、
   第二组起始色续排、移除一组后余下组颜色不变；全量 **1898 PASS / 0 FAIL**。
+
+### v1.4.37：大文件后台载入与进度条（2026-12-24）
+
+- **分支约定**：本 `main` 只保留各平台通用功能（Qt6 / PySide6）；Win7 兼容
+  （Python 3.8 + PySide2/Qt5、`win7_compat/`、`cvqt.py`、Win7 打包与字体/DPI 适配）
+  隔离在长期分支 `win7`，该分支以 `main` 为基，后续把 `main` 新功能合入即可。
+- **后台载入**：新增 `cvload.py`：`LoadWorker(QThread)` 在后台逐文件调用
+  `load_group(..., progress=cb)`，信号 `progress(int permille, int idx, str name)`
+  （按文件字节加权汇总全局进度）与 `done(results)`；取消抛 `LoadCancelled`，当前
+  文件收尾后停止后续文件。`LoadProgressDialog` 是模态进度框：文件名、第 i/n 个、
+  百分比、Esc/取消按钮只发一次 `canceled`；不可直接关窗。
+- **流式进度**：`cvmodel._load_group_stream` 按解析块累计 `bytes_seen / total_bytes`
+  回报 `progress(0..1)`，流式结束报 1.0；`curveview._load_group_xlsx` 按 sheet 推进，
+  `load_group` 透传 `progress`。
+- **界面接入**：`curveview.load_paths_with_progress`：主线程 `_prepare_load_tasks`
+  （探表头/列选择/分配 uid）→ `LoadWorker` 后台解析 → 主线程 `_apply_loaded_group`
+  （记忆改名、旧派生列、替换同路径组）→ `_finish_load_paths` 统一刷新；worker 信号用
+  `Qt.QueuedConnection` 排队回主线程；`load_paths` 保持同步供工程/命令行/自测。
+  界面入口 `open_csv` / 文件树打开 / 批量载入改走后台；工程载入仍同步。
+- **文案**：`cvstrings` 新增 `status.load_cancelled`、`dlg.loading.*` 词条（中英齐）。
+- **自测**：新增第 148 节「大文件后台载入与进度条」（流式进度多次/单调/末值 1.0、
+  带进度解析结果与同步一致、进度框文案/进度、取消只发一次、启动前取消、
+  `MainWindow.load_paths_with_progress` 载入与撤销）；全量 **1909 PASS / 0 FAIL**。
+- **版本**：1.4.37（`cvapp.py` / `pyproject.toml` / `version_info.txt` 一致）。
