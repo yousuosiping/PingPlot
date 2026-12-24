@@ -3945,3 +3945,20 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
 - **自测**：Python 3.8 + PySide2 全量自测 1909 PASS / 0 FAIL；产物预检
   18 通过 / 0 失败 / 1 警告（未实际安装卸载）。版本 1.4.38，重新打包绿色版/
   便携 zip/安装包。
+
+### v1.4.39：Win7 分支产物命名带 win7 + 坐标轴/边框 1px 缝修复（2026-12-24）
+
+- **打包命名**：Win7 分支所有产物统一带 `win7`：绿色目录 `dist/PingPlot_win7/`
+  （`curveview.spec` 的 COLLECT 名 `PingPlot_win7`，exe 仍叫 `PingPlot.exe`），
+  便携包 `PingPlot_win7_portable_v<版本>.zip`，安装包
+  `dist_installer/PingPlot_win7_setup_<版本>.exe`（`installer/pingplot.iss` 的
+  `MySourceDir`/`OutputBaseFilename`、`build_exe.bat`、`build_installer.bat`、
+  `tools/preflight.py` 同步改）。旧的 1.4.36/1.4.37/1.4.38 产物已全部清理。
+- **坐标轴与边框不重合**：Win7 版（pyqtgraph 0.13.3）坐标轴线和子图边框
+  （`FrameItem`，比 ViewBox 外扩 1px = `BOX_OUT`）之间有一条 1px 缝；正式版
+  （pyqtgraph 0.14.0）没有。原因是 0.14 起 `AxisItem.generateDrawSpecs` 给轴线加了
+  向外的 1px 偏移（left -1 / right +1 / top -1 / bottom +1，轴线两端也各延伸 1px 接上
+  框角），0.13.3 仍把轴线画在 ViewBox 边界上。修复：`cvcanvas._NoZeroTicksMixin`
+  在 `pyqtgraph < 0.14` 时包装 `generateDrawSpecs`，对返回的 `axisSpec` 补同样的偏移；
+  新版原生已有，不做改动。实测真机 250% 缩放截图 Qt5 与 Qt6 的轴线/框线像素位置一致。
+- **自测/产物**：重打 Win7 包（版本 1.4.39），命名见上；全量自测与产物预检通过。

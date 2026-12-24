@@ -283,9 +283,10 @@ def check_artifacts(rep: Report) -> None:
     """打包后：三件产物的版本、结构与真机命令行路径。"""
     print("\n=== 阶段 2/2：打包产物冒烟 ===")
     ver = _app_version()
-    exe = os.path.join(ROOT, "dist", "PingPlot", "PingPlot.exe")
-    zip_path = os.path.join(ROOT, f"PingPlot_portable_v{ver}.zip")
-    setup = os.path.join(ROOT, "dist_installer", f"PingPlot_setup_{ver}.exe")
+    # Win7 分支产物统一带 win7 后缀，避免与 main 的产物重名互相覆盖
+    exe = os.path.join(ROOT, "dist", "PingPlot_win7", "PingPlot.exe")
+    zip_path = os.path.join(ROOT, f"PingPlot_win7_portable_v{ver}.zip")
+    setup = os.path.join(ROOT, "dist_installer", f"PingPlot_win7_setup_{ver}.exe")
 
     for path, name in ((exe, "绿色版 exe"),
                        (zip_path, "便携 zip"),
@@ -310,10 +311,10 @@ def check_artifacts(rep: Report) -> None:
                 names = z.namelist()
                 top = {n.split("/")[0] for n in names}
                 n_src = sum(len(files) for _root, _dirs, files
-                            in os.walk(os.path.join(ROOT, "dist", "PingPlot")))
-                rep.check(top == {"PingPlot"} and
-                          "PingPlot/PingPlot.exe" in names,
-                          "zip 顶层是 PingPlot/ 且含 exe", f"{len(names)} 条")
+                            in os.walk(os.path.join(ROOT, "dist", "PingPlot_win7")))
+                rep.check(top == {"PingPlot_win7"} and
+                          "PingPlot_win7/PingPlot.exe" in names,
+                          "zip 顶层是 PingPlot_win7/ 且含 exe", f"{len(names)} 条")
                 rep.check(len(names) == n_src,
                           "zip 条目数与绿色目录文件数一致",
                           f"zip={len(names)} 目录={n_src}")
@@ -328,7 +329,7 @@ def check_artifacts(rep: Report) -> None:
             try:
                 with zipfile.ZipFile(zip_path) as z:
                     z.extractall(unzip_dir)
-                unpacked = os.path.join(unzip_dir, "PingPlot", "PingPlot.exe")
+                unpacked = os.path.join(unzip_dir, "PingPlot_win7", "PingPlot.exe")
                 rep.check(os.path.isfile(unpacked), "便携包解压出 exe")
                 if os.path.isfile(unpacked):
                     _smoke_exe(rep, unpacked, d, "portable")

@@ -234,8 +234,8 @@ X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数�
 |---|---|
 | 窗口标题、「关于」对话框 | 直接读 `APP_VERSION` |
 | exe 文件属性（右键 → 详细信息） | `curveview.spec` 按 `APP_VERSION` 生成 `version_info.txt` |
-| 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
-| 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
+| 安装包版本、`PingPlot_win7_setup_<版本>.exe`（Win7 分支带 win7） | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
+| 便携包名 `PingPlot_win7_portable_v<版本>.zip`（Win7 分支带 win7） | `build_exe.bat` 同上 |
 
 发版前用一个脚本把上面四处版本、自测、lint、词表、产物冒烟全查一遍，
 任一失败退出码为 1：
@@ -251,8 +251,12 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.38**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.38.zip`、
-> `dist_installer/PingPlot_setup_1.4.38.exe`）。
+> 当前版本是 **1.4.39**（Win7 分支，**已打包**：`dist/PingPlot_win7/`、
+> `PingPlot_win7_portable_v1.4.39.zip`、`dist_installer/PingPlot_win7_setup_1.4.39.exe`）。
+> v1.4.39：Win7 分支打包产物统一带 `win7` 命名（目录 `dist/PingPlot_win7/`、便携包
+> `PingPlot_win7_portable_v<版本>.zip`、安装包 `PingPlot_win7_setup_<版本>.exe`），与 main
+> 的 `dist/PingPlot` 区分；修 Win7 版坐标轴线与边框不重合：pyqtgraph 0.14 起轴线向 ViewBox
+> 外偏 1px 贴住框线，Win7 用的 0.13.3 仍画在边界上留出 1px 缝，现已在旧版补齐相同偏移。
 > v1.4.38：修 Win7 兼容版的两处观感差异——Qt5 在中文系统的默认界面字体是宋体 9pt
 > （Qt6 是微软雅黑 UI 9pt），且默认不开启高 DPI 缩放（Qt6 默认开启），导致界面字体
 > 变宋体、坐标轴和边框线相对偏细；现已在兼容层固定微软雅黑 UI 9pt，并开启 Qt5 高 DPI
@@ -354,11 +358,11 @@ APP_VERSION = "1.4.38"     # cvapp.py 顶部
 
 | 产物 | 体积 | 用途 |
 |---|---|---|
-| `dist/PingPlot/PingPlot.exe` | 143 MB（240 文件） | 绿色版（Win7 兼容版），双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.38.zip` | 约 53 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.38.exe` | 约 35 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `dist/PingPlot_win7/PingPlot.exe` | 143 MB（240 文件） | 绿色版（Win7 兼容版），双击即用，整个文件夹可拷走 |
+| `PingPlot_win7_portable_v1.4.39.zip` | 约 53 MB | 绿色版的压缩包（顶层 `PingPlot_win7/`），方便发给别人 |
+| `dist_installer/PingPlot_win7_setup_1.4.39.exe` | 约 35 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
-zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files），
+zip 是 `dist/PingPlot_win7` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files），
 安装包最低系统设为 Windows 7 SP1 x64（`MinVersion=6.1sp1`），Win10+ 同样可用。
 
 ### Windows 7 兼容版（Python 3.8 + PySide2 / Qt 5.15）
@@ -375,7 +379,7 @@ QML、Quick、3D、Charts、Multimedia、Sql、Network 等）。
   安装：`<py38>\python.exe -m pip install -r requirements-win7.txt`）。
 - `build_exe.bat` **默认优先使用** `%USERPROFILE%\.workbuddy\py38win7\python\python.exe`
   （也可用环境变量 `PINGPLOT_PY38` 指定），找不到才退回 Python 3.13 + PySide6
-  （那只适合 Win10+）。产物仍是 `dist/PingPlot/PingPlot.exe`，可整体拷到 Win7 SP1 x64。
+  （那只适合 Win10+）。产物在 `dist/PingPlot_win7/PingPlot.exe`，可整体拷到 Win7 SP1 x64。
 - Win7 运行时需要的 VC++ 2015-2019 x64 运行库（`vcruntime140.dll` /
   `vcruntime140_1.dll`）会随包带上；系统需为 Win7 SP1 x64。
 - 手工打包：`<py38>\python.exe -m PyInstaller curveview.spec --noconfirm --clean`
@@ -391,7 +395,7 @@ python -m PyInstaller curveview.spec --noconfirm --clean
 ```
 
 - `curveview.spec`：PyInstaller 配置（onedir；应用名/版本/图标都从源码与 `assets/` 读取，不硬编码）
-- `build_exe.bat`：一键打包，产物在 `dist/PingPlot/`
+- `build_exe.bat`：一键打包，产物在 `dist/PingPlot_win7/`（Win7 分支命名带 win7）
 - `assets/pingplot.ico`：exe 内嵌图标，由 `tools/make_icon.py` 从 `_app_icon_pixmap()` 逐尺寸渲染后合成
 - 绿色版是**窗口程序**（`console=False`）：双击不弹黑窗，命令行参数照常可用。因为
   没有控制台时 `sys.stdout`/`sys.stderr` 是 `None`，`main()` 启动时补了空流；输出被
@@ -399,7 +403,7 @@ python -m PyInstaller curveview.spec --noconfirm --clean
 
 ### 安装包（Inno Setup）
 
-前置：`winget install JRSoftware.InnoSetup`，且已由上面生成 `dist/PingPlot`。
+前置：`winget install JRSoftware.InnoSetup`，且已由上面生成 `dist/PingPlot_win7`。
 
 ```powershell
 # 双击 build_installer.bat，或手动：

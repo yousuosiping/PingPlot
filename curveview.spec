@@ -4,7 +4,8 @@
 用法（在本目录）：
     python -m PyInstaller curveview.spec --noconfirm --clean
 
-产物：dist/PingPlot/ 目录，PingPlot.exe 双击即可运行。
+产物：dist/PingPlot_win7/ 目录（Win7 分支专用命名，避免覆盖 main 的 dist/PingPlot），
+PingPlot.exe 双击即可运行。
 
 应用名、版本号、图标都由 cvapp.py / assets 提供，本文件不硬编码：
   APP_NAME / APP_VERSION  ── 从 cvapp.py 顶部常量正则读取（唯一来源）
@@ -150,5 +151,6 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name=APP_NAME,
+    # Win7 分支的打包目录统一带 _win7，与 main（dist/PingPlot）区分开
+    name=APP_NAME + "_win7",
 )

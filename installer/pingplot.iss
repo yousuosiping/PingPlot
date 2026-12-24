@@ -2,8 +2,8 @@
 ;  PingPlot —— Inno Setup 安装包脚本
 ;  用法：build_installer.bat（会自动从 curveview.py 读取版本号并传参）
 ;        或 "ISCC.exe" /DMyAppVersion=1.0.0 installer\pingplot.iss
-;  前置：先跑 build_exe.bat 生成 ..\dist\PingPlot
-;  产物：..\dist_installer\PingPlot_setup_<版本>.exe
+;  前置：先跑 build_exe.bat 生成 ..\dist\PingPlot_win7
+;  产物：..\dist_installer\PingPlot_win7_setup_<版本>.exe
 ;
 ;  版本号唯一来源是 curveview.py 的 APP_VERSION；本脚本下面的 #define
 ;  只是直接调 ISCC 时的兜底值，正常走 build_installer.bat 会被覆盖。
@@ -19,7 +19,7 @@
 #define MyAppName "PingPlot"
 #define MyAppExeName "PingPlot.exe"
 ; PyInstaller onedir 产物目录（相对本 .iss 所在目录）
-#define MySourceDir "..\dist\PingPlot"
+#define MySourceDir "..\dist\PingPlot_win7"
 
 [Setup]
 ; AppId 决定"同一个程序"的身份：改名字不改身份，升级时才会替换而不是并存。
@@ -37,7 +37,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist_installer
-OutputBaseFilename=PingPlot_setup_{#MyAppVersion}
+OutputBaseFilename=PingPlot_win7_setup_{#MyAppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

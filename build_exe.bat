@@ -2,10 +2,10 @@
 chcp 65001 >nul
 rem ============================================================
 rem  PingPlot 一键打包脚本（生成绿色便携版）
-rem  产物：dist\PingPlot\  （PingPlot.exe + 依赖）
+rem  产物：dist\PingPlot_win7\  （PingPlot.exe + 依赖；Win7 分支命名带 _win7）
 rem  Win7 兼容版：自动优先使用 Python 3.8 + PySide2（Qt5）；无该环境时退回
 rem  正式版 Python 3.13 + PySide6（仅 Win10+）
-rem  可选：压缩成 PingPlot_portable_<版本>.zip
+rem  可选：压缩成 PingPlot_win7_portable_v<版本>.zip
 rem
 rem  应用名与版本号从 curveview.py 的 APP_NAME / APP_VERSION 读取，
 rem  本脚本不硬编码版本；发版只改源码那一处。
@@ -56,7 +56,9 @@ if not exist "assets\pingplot.ico" (
 
 echo [*] 清理旧的构建缓存...
 if exist build rmdir /s /q build
-if exist "dist\%APPNAME%" rmdir /s /q "dist\%APPNAME%"
+set "DISTDIR=dist\%APPNAME%_win7"
+
+if exist "%DISTDIR%" rmdir /s /q "%DISTDIR%"
 
 echo [*] 开始打包（onedir，首次约 1-3 分钟）...
 "%PY%" -m PyInstaller curveview.spec --noconfirm --clean
@@ -66,26 +68,26 @@ if errorlevel 1 (
     exit /b 1
 )
 
-if not exist "dist\%APPNAME%\%APPNAME%.exe" (
-    echo [ERROR] 未找到产物 dist\%APPNAME%\%APPNAME%.exe
+if not exist "%DISTDIR%\%APPNAME%.exe" (
+    echo [ERROR] 未找到产物 %DISTDIR%\%APPNAME%.exe
     pause
     exit /b 1
 )
 
 echo.
-echo [OK] 打包完成：dist\%APPNAME%\%APPNAME%.exe
+echo [OK] 打包完成：%DISTDIR%\%APPNAME%.exe
 echo.
 
 rem 询问是否压成 zip 便携包
-set "ZIPNAME=%APPNAME%_portable_v%APPVER%.zip"
+set "ZIPNAME=%APPNAME%_win7_portable_v%APPVER%.zip"
 set /p MKZIP="是否压缩成 %ZIPNAME%？(y/N): "
 if /i "%MKZIP%"=="y" (
     echo [*] 正在压缩...
-    "%PY%" tools\make_zip.py "dist\%APPNAME%" "%ZIPNAME%"
+    "%PY%" tools\make_zip.py "%DISTDIR%" "%ZIPNAME%"
     if exist "%ZIPNAME%" echo [OK] 便携包：%ZIPNAME%
 )
 
 echo.
-echo 完成。双击 dist\%APPNAME%\%APPNAME%.exe 即可运行；
-echo 也可把整个 dist\%APPNAME% 文件夹拷到别的机器（无需装 Python）。
+echo 完成。双击 %DISTDIR%\%APPNAME%.exe 即可运行；
+echo 也可把整个 %DISTDIR% 文件夹拷到别的机器（无需装 Python）。
 pause

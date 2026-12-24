@@ -202,10 +202,13 @@ APP_NAME = "PingPlot"
 # 1.4.38：Win7（Qt5）版界面字体与高 DPI 对齐正式版：Qt5 中文系统默认字体是
 # 宋体 9pt、且默认不开高 DPI 缩放，界面显得像宋体、坐标轴/边框线偏细；
 # 兼容层改为默认微软雅黑 UI 9pt，并开启高 DPI 缩放 + PassThrough 舍入。
+# 1.4.39：Win7 分支产物统一带 win7 命名（dist/PingPlot_win7、PingPlot_win7_portable_*.zip、
+# PingPlot_win7_setup_*.exe），避免与 main 重名覆盖；修 Win7 版（pyqtgraph 0.13.3）
+# 坐标轴线画在 ViewBox 边界、与 1px 外扩的框线之间留 1px 缝的问题（补 0.14 的轴线外偏）。
 # 1.4.37：Win7 兼容 + 大文件后台载入进度条。Win7 版用 Python 3.8 + PySide2
 # （Qt5.15）打包，源码的 PySide6 导入经 win7_compat/PySide6 透明转发到 PySide2；
 # 打开大文件时 load_paths_with_progress 在 QThread 中解析并弹出模态进度条，
 # 主线程保持响应、可取消，解析完回主线程套改名/派生列/配色（仍可撤销）。
-APP_VERSION = "1.4.38"
+APP_VERSION = "1.4.39"
 # 产品名即标题，不挂副标题：这是通用曲线查看器，不限定行业场景。
 APP_TITLE = APP_NAME

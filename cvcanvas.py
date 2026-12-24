@@ -1203,8 +1203,41 @@ class _OneStepSpinBox(QSpinBox):
             self._stepped = True
 
 
+try:
+    _PG_VER2 = tuple(int(x) for x in pg.__version__.split(".")[:2])
+except Exception:  # noqa: BLE001
+    _PG_VER2 = (0, 99)
+# pyqtgraph 0.14 起 AxisItem 把轴线向外偏 1px（left/top -1、right/bottom +1），
+# 正好压在 FrameItem 外扩 1px 的框线上；0.13.x（Win7 版用的版本）还画在
+# ViewBox 边界上，于是坐标轴与边框之间留出一条 1px 缝。旧版由下面的
+# generateDrawSpecs 包装补齐同样的偏移，新版原生已有、不再动。
+_PG_NEEDS_AXIS_OFFSET = _PG_VER2 < (0, 14)
+
+
 class _NoZeroTicksMixin:
     """tickLength=0 时 pyqtgraph 仍会 drawLine 一组零长度线段。"""
+
+    def generateDrawSpecs(self, p):      # noqa: N802 (pyqtgraph 接口)
+        result = super().generateDrawSpecs(p)
+        if result is None or not _PG_NEEDS_AXIS_OFFSET:
+            return result
+        axisSpec, tickSpecs, textSpecs = result
+        pen, p1, p2 = axisSpec
+        # 与 pyqtgraph 0.14 的 offsets 同口径：垂直方向外移 1px 贴住框线，
+        # 轴向两端各多伸 1px，四角才能和 FrameItem 的直角接上。
+        if self.orientation == "left":
+            p1 = QPointF(p1.x() - 1.0, p1.y() - 1.0)
+            p2 = QPointF(p2.x() - 1.0, p2.y() + 1.0)
+        elif self.orientation == "right":
+            p1 = QPointF(p1.x() + 1.0, p1.y() - 1.0)
+            p2 = QPointF(p2.x() + 1.0, p2.y() + 1.0)
+        elif self.orientation == "top":
+            p1 = QPointF(p1.x() - 1.0, p1.y() - 1.0)
+            p2 = QPointF(p2.x() + 1.0, p2.y() - 1.0)
+        elif self.orientation == "bottom":
+            p1 = QPointF(p1.x() - 1.0, p1.y() + 1.0)
+            p2 = QPointF(p2.x() + 1.0, p2.y() + 1.0)
+        return (pen, p1, p2), tickSpecs, textSpecs
 
     def drawPicture(self, p, axisSpec, tickSpecs, textSpecs):      # noqa: N802
         ticks = [t for t in tickSpecs if t[1] != t[2]]

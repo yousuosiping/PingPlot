@@ -66,6 +66,14 @@ cv.RECOVERY_PROMPT = False
 # 等到全部测试跑完再 import ctypes，模块导入引发的 GC 会去清理
 # PySide2 下大量已删 C++ 对象的包装器，偶发在退出前崩溃（0xC0000005）。
 _K32 = ctypes.windll.kernel32 if os.name == "nt" else None
+if _K32 is not None:
+    # 不声明 argtypes 时 ctypes 把 HPROCESS 当 32 位 int 传，-1（伪句柄）
+    # 在 x64 上传成 0x00000000FFFFFFFF，TerminateProcess 调用失败返回 0，
+    # 随后走到 os._exit → DLL 进程分离阶段仍可能崩（退出码 139）。
+    from ctypes import wintypes as _wt
+    _K32.GetCurrentProcess.restype = _wt.HANDLE
+    _K32.TerminateProcess.argtypes = [_wt.HANDLE, _wt.UINT]
+    _K32.TerminateProcess.restype = _wt.BOOL
 
 app = QApplication.instance() or QApplication([])
 cvqt.apply_ui_defaults(app)     # Win7（Qt5）：与真实入口一致，界面字体对齐 Qt6

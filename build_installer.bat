@@ -2,8 +2,8 @@
 chcp 65001 >nul
 rem ============================================================
 rem  PingPlot 一键打安装包（Windows setup.exe）
-rem  前置：先跑 build_exe.bat 生成 dist\PingPlot
-rem  产物：dist_installer\PingPlot_setup_<版本>.exe
+rem  前置：先跑 build_exe.bat 生成 dist\PingPlot_win7
+rem  产物：dist_installer\PingPlot_win7_setup_<版本>.exe
 rem  依赖：Inno Setup 6（winget install JRSoftware.InnoSetup）
 rem
 rem  版本号取自 curveview.py 的 APP_VERSION，经 /D 传给 .iss，不在此硬编码。
@@ -26,7 +26,7 @@ if not defined APPNAME (
 )
 
 set "ISS=installer\pingplot.iss"
-set "SETUP=dist_installer\%APPNAME%_setup_%APPVER%.exe"
+set "SETUP=dist_installer\%APPNAME%_win7_setup_%APPVER%.exe"
 
 rem 找 ISCC.exe：默认安装（Program Files）与 winget 用户级安装都要认
 set "ISCC="
@@ -43,8 +43,8 @@ if not defined ISCC (
     exit /b 1
 )
 
-if not exist "dist\%APPNAME%\%APPNAME%.exe" (
-    echo [ERROR] 缺少 dist\%APPNAME%\%APPNAME%.exe
+if not exist "dist\%APPNAME%_win7\%APPNAME%.exe" (
+    echo [ERROR] 缺少 dist\%APPNAME%_win7\%APPNAME%.exe
     echo 请先运行 build_exe.bat 生成绿色版
     pause
     exit /b 1
