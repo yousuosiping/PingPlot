@@ -312,7 +312,7 @@ class ProjectStoreMixin:
             sp.set_style(PlotStyle(**self._style_kw(st)))
         x_sel = sd.get("x")
         if x_sel is not None:
-            sp.set_x(x_sel)
+            sp.set_x(cvmodel.normalize_xsel(x_sel))
         sp.set_titles(sd.get("title", ""), sd.get("x_title", ""),
                       sd.get("y_title", ""))
         sp.canvas.set_annotations(sd.get("annotations") or [])
@@ -418,8 +418,9 @@ class ProjectStoreMixin:
         # 筛选"依据的横轴"要用快照里的值：子图状态重放前读 subplots[0].x_sel
         # 拿到的是旧选择。
         sd0 = (ad.get("subplots") or [{}])
-        a._filter_x_sel = str(ad.get("filter_x") or
-                              (sd0[0].get("x") if sd0 else X_AUTO) or X_AUTO)
+        a._filter_x_sel = cvmodel.normalize_xsel(
+            str(ad.get("filter_x") or
+                (sd0[0].get("x") if sd0 else X_AUTO) or X_AUTO))
         a._filter_ver += 1
         masks = a._compute_filter_masks()
         for sp in a.subplots:

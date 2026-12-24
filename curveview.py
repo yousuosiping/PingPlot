@@ -50,6 +50,7 @@ from dataclasses import asdict, fields, replace
 from datetime import datetime, timedelta, timezone  # noqa: F401
 
 import numpy as np
+import cvqt  # noqa: F401  (Win7 兼容：须在 pyqtgraph 之前)
 import pyqtgraph as pg
 
 from PySide6.QtCore import (  # noqa: F401
@@ -1421,6 +1422,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         """
         mb = self.menuBar()
         mb.setNativeMenuBar(False)      # 自绘，样式和各平台一致
+        # PySide2（Win7 版）下 addMenu("") 返回的 QMenu 包装对象带 Python 所有权，
+        # 不保留引用会在函数返回后被回收、连带删掉 C++ 菜单；PySide6 无此问题。
+        # 统一把顶层菜单和子菜单挂在 self 上保活。
+        self._menus: list[QMenu] = []
 
         def _act(key: str, tip: str | None = None, **kw) -> QAction:
             """建一个菜单动作并把文本/提示绑到 key 上（kw 供占位符使用）。"""
@@ -1431,7 +1436,11 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             return a
 
         def _menu(key: str) -> QMenu:
-            m = mb.addMenu("")
+            # 用 QMenu(mb) + addMenu(menu)：PySide2/Qt5 下 addMenu("") 返回的
+            # 菜单在窗口显示重算样式时会被销毁，显式挂父对象可避开。
+            m = QMenu(mb)
+            self._menus.append(m)
+            mb.addMenu(m)
             i18n.set_text(m, key, slot="title")
             return m
 
@@ -1533,6 +1542,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 界面主题：互斥勾选，选完立即生效并写进偏好文件（下次启动沿用）
         m_view.addSeparator()
         m_theme = QMenu("", self)
+        self._menus.append(m_theme)
         i18n.set_text(m_theme, "menu.view.theme", slot="title")
         m_view.addMenu(m_theme)
         self._theme_acts: dict[str, QAction] = {}
@@ -1556,6 +1566,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
 
         # 语言：互斥勾选，即时生效（无需重启），写进偏好下次沿用
         m_lang = QMenu("", self)
+        self._menus.append(m_lang)
         i18n.set_text(m_lang, "menu.view.lang", slot="title")
         m_view.addMenu(m_lang)
         self._lang_acts: dict[str, QAction] = {}
@@ -2255,9 +2266,13 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self._flash(i18n.tr("style.updated", scope=i18n.tr(f"scope.{scope}")), 5000)
 
     def _autoscale_active(self) -> None:
-        sp = self.subplot()
-        if sp:
-            sp.autoscale()
+        try:
+            sp = self.subplot()
+            if sp:
+                sp.autoscale()
+        except RuntimeError:
+            # 延迟触发时窗口/子图可能已销毁
+            pass
 
     # -- 工作目录 ------------------------------------------------------
     def set_workdir(self, path: str) -> bool:
@@ -3479,6 +3494,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pg.setConfigOptions(antialias=True, useOpenGL=False)
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    cvqt.apply_ui_defaults(app)     # Win7（Qt5）：界面默认字体对齐 Qt6 的微软雅黑 UI
     # 游标显示效果偏好（竖线/读数/时间块/范围）
     _saved_cursor = load_settings().get("cursor")
     if isinstance(_saved_cursor, dict):

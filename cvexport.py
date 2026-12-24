@@ -23,8 +23,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PySide6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QMarginsF,
                             QMimeData, QPoint, QRect, QSize, QSizeF, Qt)
-from PySide6.QtGui import (QColor, QImage, QImageWriter, QPainter, QPageSize,
-                           QPdfWriter)
+from PySide6.QtGui import (QColor, QImage, QImageWriter, QPainter, QPageLayout,
+                           QPageSize, QPdfWriter)
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog,
                                QGraphicsView, QInputDialog, QTableWidgetItem,
                                QWidget)
@@ -695,10 +695,15 @@ class ExportMixin:
             dev = QPdfWriter(path)
             dev.setResolution(96)          # 1 设备像素 = 1 逻辑像素
             dev.setPageMargins(QMarginsF(0, 0, 0, 0))
-            # 页面尺寸单位是磅（1/72 英寸）：96dpi 下 像素 × 0.75 = 磅
-            dev.setPageSize(QPageSize(
+            # 页面尺寸单位是磅（1/72 英寸）：96dpi 下 像素 × 0.75 = 磅。
+            # Qt6 的 QPdfWriter 用 setPageSize；Qt5（PySide2/Win7 兼容层）没有该重载，
+            # 两版都支持 setPageLayout，统一走这里。
+            page_size = QPageSize(
                 QSizeF((w + margin * 2) * 0.75, (h + margin * 2) * 0.75),
-                QPageSize.Point))
+                QPageSize.Point)
+            dev.setPageLayout(QPageLayout(
+                page_size, QPageLayout.Portrait,
+                QMarginsF(0, 0, 0, 0)))
             p = QPainter(dev)
             try:
                 p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)

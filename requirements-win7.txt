@@ -1,0 +1,10 @@
+# Windows 7 兼容版（Python 3.8.10 x64）固定依赖
+# 安装：<py38>\python.exe -m pip install -r requirements-win7.txt
+# 说明：Qt 6 / PySide6 不支持 Win7，这里用 Qt 5.15（PySide2）；
+#       源码仍 import PySide6，由 win7_compat/PySide6 兼容层转发。
+PySide2==5.15.2.1
+shiboken2==5.15.2.1
+numpy==1.21.6
+pyqtgraph==0.13.3
+pyinstaller==5.13.2
+pillow>=10.0

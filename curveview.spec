@@ -12,6 +12,7 @@
 """
 import os
 import re
+import sys
 
 from PyInstaller.utils.hooks import collect_submodules
 
@@ -53,14 +54,46 @@ for _m in ("cvtheme", "cvmodel", "cvstats", "cvstream", "cvlog",
            "cvprocess", "cvxlsx", "cvi18n", "cvconfig", "cvformat", "cvdata",
            "cvexpr", "cvui", "cvdialogs", "cvcanvas", "cvplot",
            "cvapp", "cvexport", "cvtree", "cvproject", "cv3dmath",
-           "cvheadless", "cvstrings", "cvguide", "cvabout"):
+           "cvheadless", "cvstrings", "cvguide", "cvabout", "cvload", "cvqt"):
     hiddenimports += collect_submodules(_m)
 
 block_cipher = None
 
+# Win7 版用 Python 3.8 + PySide2（Qt 5.15），源码的 `from PySide6...` 由
+# win7_compat/PySide6 兼容层转发；正式版（Python 3.13 + PySide6）不加这个路径。
+_pathex = ["."]
+if sys.version_info < (3, 9) and os.path.isdir("win7_compat"):
+    _pathex.insert(0, "win7_compat")
+
+_excludes = [
+    "tkinter", "matplotlib", "scipy", "pandas", "IPython", "jupyter",
+    "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets",
+    "PySide6.QtWebEngine", "PySide6.QtPdf", "PySide6.QtPdfWidgets",
+    "PySide6.QtMultimedia", "PySide6.QtQuick", "PySide6.QtQml",
+    "PySide6.Qt3DCore", "PySide6.QtCharts", "PySide6.QtDataVisualization",
+]
+if sys.version_info < (3, 9):
+    # Win7 运行时是 PySide2：排除用不到的大模块（WebEngine 单个就近 100MB）
+    _excludes += [
+        "PySide2.QtWebEngine", "PySide2.QtWebEngineCore",
+        "PySide2.QtWebEngineWidgets", "PySide2.QtWebChannel",
+        "PySide2.QtWebSockets", "PySide2.QtQml", "PySide2.QtQuick",
+        "PySide2.QtQuickWidgets", "PySide2.Qt3DCore", "PySide2.Qt3DRender",
+        "PySide2.Qt3DInput", "PySide2.Qt3DLogic", "PySide2.Qt3DExtras",
+        "PySide2.Qt3DAnimation", "PySide2.QtCharts", "PySide2.QtMultimedia",
+        "PySide2.QtMultimediaWidgets", "PySide2.QtBluetooth",
+        "PySide2.QtLocation", "PySide2.QtPositioning", "PySide2.QtSql",
+        "PySide2.QtNetwork", "PySide2.QtTest", "PySide2.QtDesigner",
+        "PySide2.QtHelp", "PySide2.QtUiTools", "PySide2.QtXmlPatterns",
+        "PySide2.QtSerialPort", "PySide2.QtSensors", "PySide2.QtNfc",
+        "PySide2.QtRemoteObjects", "PySide2.QtScxml", "PySide2.QtStateMachine",
+        "PySide2.QtSensors", "PySide2.QtScript", "PySide2.QtScriptTools",
+        "PySide2.QtOpenGL", "PySide2.QtPrintSupport", "PySide2.QtXml",
+    ]
+
 a = Analysis(
     ["curveview.py"],
-    pathex=["."],
+    pathex=_pathex,
     binaries=[],
     datas=[],
     hiddenimports=hiddenimports,
@@ -68,18 +101,26 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     # 用到的都显式列出，避免 PyInstaller 误收 torch/tkinter 等无关大包
-    excludes=[
-        "tkinter", "matplotlib", "scipy", "pandas", "IPython", "jupyter",
-        "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets",
-        "PySide6.QtWebEngine", "PySide6.QtPdf", "PySide6.QtPdfWidgets",
-        "PySide6.QtMultimedia", "PySide6.QtQuick", "PySide6.QtQml",
-        "PySide6.Qt3DCore", "PySide6.QtCharts", "PySide6.QtDataVisualization",
-    ],
+    excludes=_excludes,
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
     noarchive=False,
 )
+if sys.version_info < (3, 9):
+    # 源码以 `from PySide6...` 导入，PyInstaller 会把 PySide6 的 Qt hook 也跑一遍，
+    # 而兼容层是纯 Python 包、实际二进制全来自 PySide2：于是 PySide6/plugins、
+    # translations 被重复收一份，Qt 运行时辅助 DLL 也在根目录再拷一份。
+    # 运行时只用 PySide2/ 下那套，这里丢掉重复项（纯 Python 兼容模块仍在 PYZ 里）。
+    _dup_root = {"opengl32sw.dll", "d3dcompiler_47.dll", "libEGL.dll", "libGLESv2.dll"}
+
+    def _keep(entry):
+        dest = str(entry[0]).replace("/", chr(92))
+        return not (dest.startswith("PySide6" + chr(92)) or dest in _dup_root)
+
+    a.binaries = [x for x in a.binaries if _keep(x)]
+    a.datas = [x for x in a.datas if _keep(x)]
+
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 exe = EXE(

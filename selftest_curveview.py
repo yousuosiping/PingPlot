@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGroupBox,
                                QHeaderView, QLabel, QListWidget, QMessageBox,
                                QPushButton, QStatusBar, QVBoxLayout)
 
+import cvqt
 import curveview as cv
 import cvi18n as i18n
 import cvdialogs as cvd
@@ -67,6 +68,7 @@ cv.RECOVERY_PROMPT = False
 _K32 = ctypes.windll.kernel32 if os.name == "nt" else None
 
 app = QApplication.instance() or QApplication([])
+cvqt.apply_ui_defaults(app)     # Win7（Qt5）：与真实入口一致，界面字体对齐 Qt6
 # 真实入口会装 Fusion；样式表由 MainWindow 自己挂（窗口级，换主题快）。
 # 不装 Fusion、不挂表的话，凡是要走样式表的断言（子图 2px 外框、内边距）
 # 都测不到东西，看上去"通过"其实什么都没验。

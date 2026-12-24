@@ -3865,26 +3865,83 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
 - **自测**：第 20 节改用两份同结构临时文件，覆盖组内相邻不同色、同名跨组不同色、
   第二组起始色续排、移除一组后余下组颜色不变；全量 **1898 PASS / 0 FAIL**。
 
-### v1.4.37：大文件后台载入与进度条（2026-12-24）
+### v1.4.37：Windows 7 兼容 + 大文件后台载入与进度条（2026-12-23）
 
-- **分支约定**：本 `main` 只保留各平台通用功能（Qt6 / PySide6）；Win7 兼容
-  （Python 3.8 + PySide2/Qt5、`win7_compat/`、`cvqt.py`、Win7 打包与字体/DPI 适配）
-  隔离在长期分支 `win7`，该分支以 `main` 为基，后续把 `main` 新功能合入即可。
-- **后台载入**：新增 `cvload.py`：`LoadWorker(QThread)` 在后台逐文件调用
-  `load_group(..., progress=cb)`，信号 `progress(int permille, int idx, str name)`
-  （按文件字节加权汇总全局进度）与 `done(results)`；取消抛 `LoadCancelled`，当前
-  文件收尾后停止后续文件。`LoadProgressDialog` 是模态进度框：文件名、第 i/n 个、
-  百分比、Esc/取消按钮只发一次 `canceled`；不可直接关窗。
-- **流式进度**：`cvmodel._load_group_stream` 按解析块累计 `bytes_seen / total_bytes`
-  回报 `progress(0..1)`，流式结束报 1.0；`curveview._load_group_xlsx` 按 sheet 推进，
-  `load_group` 透传 `progress`。
-- **界面接入**：`curveview.load_paths_with_progress`：主线程 `_prepare_load_tasks`
-  （探表头/列选择/分配 uid）→ `LoadWorker` 后台解析 → 主线程 `_apply_loaded_group`
-  （记忆改名、旧派生列、替换同路径组）→ `_finish_load_paths` 统一刷新；worker 信号用
-  `Qt.QueuedConnection` 排队回主线程；`load_paths` 保持同步供工程/命令行/自测。
-  界面入口 `open_csv` / 文件树打开 / 批量载入改走后台；工程载入仍同步。
-- **文案**：`cvstrings` 新增 `status.load_cancelled`、`dlg.loading.*` 词条（中英齐）。
+- **Windows 7 兼容（Python 3.8 + PySide2 5.15 / Qt 5.15）**：
+  - Win7 最后支持的是 Python 3.8，而 PySide6/Qt6 不支持 Win7。新增
+    `win7_compat/PySide6/` 兼容层（`__init__.py`、`QtCore.py`、`QtGui.py`、
+    `QtWidgets.py`、`QtSvg.py`、`QtTest.py`）：Python 3.8 下 `import PySide6`
+    实际转发到 PySide2，并补齐 Qt6 语义——事件 `position()`/`globalPosition()`、
+    `QtGui.QAction/QActionGroup`、`QFontDatabase.families()` 静态调用、
+    `exec = exec_`、`QMouseEvent`/`QGraphicsSceneMouseEvent` 位置、
+    `QDrag.exec()` 等。源码主路径仍是 `from PySide6...`，正式版不受影响。
+  - `cvqt.py`：Python < 3.9 时设置 `PYQTGRAPH_QT_LIB=PySide2`，并确保在
+    `import pyqtgraph` 之前导入（`cvcanvas/cvplot/cvui` 已加）。
+  - Qt5/PySide2 实机与自测修复：`QMenu` 必须显式 `QMenu(parent)` + `setTitle()`
+    + `addMenu()` 并保留引用（主菜单 `self._menus` 保活、子图右键菜单显式建
+    View/Display 子菜单，修「菜单已删除」崩溃）；`X_INDEX` 由 `"\x00index"`
+    改为 `"\x01index"`（QVariant 不接受 NUL），旧工程由 `cvmodel.normalize_xsel`
+    兼容；`QPdfWriter` 改用 `setPageLayout(QPageLayout(...))`（Qt5 没有
+    `setPageSize(QPageSize)` 重载）；`PlotCanvas.resizeEvent` 与
+    `Curve3DView.resizeEvent` 用 `self.__dict__.get(...)` 避开 pyqtgraph 0.13
+    的 `PlotWidget.__getattr__` 递归；延迟 resize 回调加 `RuntimeError` 守卫；
+    `_ui_font` 先 `setFamilies` 再按需 `setFamily`（Qt5 的 `family()` 不跟随
+    `setFamilies`）；`_ensure_labelitem_family()` 为 pyqtgraph 0.13 的
+    LabelItem 补 `family` 支持（Arial+宋体回退链落到图例）；`cvlog.install`
+    在 Python 3.8 下绕开 `basicConfig(encoding=...)`（3.9 才支持该参数）。
+  - 打包：`curveview.spec` 在 Python < 3.9 时把 `win7_compat` 加入 `pathex`、
+    排除 PySide2 用不到的大模块（WebEngine/QML/Quick/3D/Charts/Multimedia/
+    Sql/Network/Test/Designer/Help/...），并在 Analysis 后丢弃 PySide6 重复
+    plugins/translations 与根目录重复的 Qt 辅助 DLL（`opengl32sw`、
+    `d3dcompiler_47`、`libEGL`、`libGLESv2`）；`hiddenimports` 含 `cvload/cvqt`。
+    `build_exe.bat` 默认优先 `%USERPROFILE%\.workbuddy\py38win7\python\python.exe`
+    （可用 `PINGPLOT_PY38` 指定）；`requirements-win7.txt` 固定 PySide2
+    5.15.2.1 / numpy 1.21.6 / pyqtgraph 0.13.3 / PyInstaller 5.13.2。
+- **大文件后台载入 + 进度条**：
+  - 新增 `cvload.py`：`LoadWorker(QThread)` 在后台逐文件调用 `load_group(...,
+    progress=cb)`，信号 `progress(int permille, int idx, str name)`（按文件字节
+    加权汇总全局进度）与 `done(results)`；取消抛 `LoadCancelled`，当前文件收尾
+    后停止后续文件。`LoadProgressDialog` 是模态进度框：文件名、第 i/n 个、百分比、
+    Esc/取消按钮只发一次 `canceled`；不可直接关窗。
+  - `cvmodel._load_group_stream` 按解析块累计 `bytes_seen / total_bytes` 回报
+    `progress(0..1)`，流式结束报 1.0；`curveview._load_group_xlsx` 按 sheet 推进，
+    `load_group` 透传 `progress`。
+  - `curveview.load_paths_with_progress`：主线程 `_prepare_load_tasks`（探表头/
+    列选择/分配 uid）→ `LoadWorker` 后台解析 → 主线程 `_apply_loaded_group`
+    （记忆改名、旧派生列、替换同路径组）→ `_finish_load_paths` 统一刷新；
+    worker 信号用 `Qt.QueuedConnection` 排队回主线程（PySide2 普通函数直连会
+    在 worker 线程操作 QDialog）；`load_paths` 保持同步供工程/命令行/自测。
+    界面入口 `open_csv` / 文件树打开 / 批量载入改走后台；工程载入仍同步。
+  - `cvstrings` 新增 `status.load_cancelled`、`dlg.loading.*` 词条（中英齐）。
 - **自测**：新增第 148 节「大文件后台载入与进度条」（流式进度多次/单调/末值 1.0、
   带进度解析结果与同步一致、进度框文案/进度、取消只发一次、启动前取消、
-  `MainWindow.load_paths_with_progress` 载入与撤销）；全量 **1909 PASS / 0 FAIL**。
-- **版本**：1.4.37（`cvapp.py` / `pyproject.toml` / `version_info.txt` 一致）。
+  `MainWindow.load_paths_with_progress` 载入与撤销）；同时兼容 Qt5 渲染/枚举/
+  窗口尺寸/字体库缺失等断言差异（图例粗体 600/700、离屏无字体库时像素判读降级、
+  `Qt.CursorShape` 无 `.value`、列拖选显式事件、小屏窗口夹取等）。
+  Python 3.8 + PySide2 全量 **1909 PASS / 0 FAIL**；Python 3.13 + PySide6 全量通过。
+- **打包**：Python 3.8 环境 PyInstaller 产出 `dist/PingPlot/`（Win7 兼容）、
+  `PingPlot_portable_v1.4.37.zip`、`dist_installer/PingPlot_setup_1.4.37.exe`；
+  `PingPlot.exe` 用 Python 3.8.10 + PySide2 5.15.2.1，依赖 Qt5 DLL 与
+  VC++ 运行库（`VCRUNTIME140.dll` / `MSVCP140.dll` 等）随包。
+
+### v1.4.38：Win7 版界面字体与高 DPI 对齐（2026-12-24）
+
+- **现象**：Win7 兼容版（Python 3.8 + PySide2/Qt 5.15）打开后界面字体从微软雅黑
+  变成宋体，坐标轴和边框线粗细也与正式版（PySide6/Qt 6）不同。
+- **原因**：Qt5 中文 Windows 的默认应用字体取自系统消息字体，是 SimSun/宋体 9pt；
+  Qt6 默认字体是 Microsoft YaHei UI 9pt。且 Qt6 默认开启高 DPI 缩放，Qt5 5.6+
+  需要显式开启，未开启时在 250% 缩放的屏幕上 DPR=1.0（逻辑分辨率 3000×2080），
+  界面整体按 100% 绘制，1px 坐标轴/边框线在物理像素上只有 1px，显得偏细偏小。
+- **修复**：
+  - `win7_compat/PySide6/__init__.py` 在 QApplication 构造前默认设置
+    `QT_ENABLE_HIGHDPI_SCALING=1` 与 `QT_SCALE_FACTOR_ROUNDING_POLICY=PassThrough`
+    （与 Qt6 默认舍入一致），实测 250% 屏下 DPR 1.0→2.5、logicalDpi 240→96、
+    可用区 3000×2080→1200×832，与 Qt6 完全一致。
+  - `cvqt.apply_ui_defaults(app)`（`curveview.main` 与自测入口在 QApplication
+    构造后调用）把应用默认字体设为 `Microsoft YaHei UI` 9pt（缺失时退回
+    `Microsoft YaHei`），实测 QFontInfo 从「宋体」变为「Microsoft YaHei UI」。
+    未在兼容层子类化 `QApplication`：PySide2 下 Python 子类在解释器收尾析构时
+    会触发访问冲突（0xC0000005，命令行 `--size 0x0` 拿不到退出码 2）。
+- **自测**：Python 3.8 + PySide2 全量自测 1909 PASS / 0 FAIL；产物预检
+  18 通过 / 0 失败 / 1 警告（未实际安装卸载）。版本 1.4.38，重新打包绿色版/
+  便携 zip/安装包。

@@ -18,6 +18,7 @@ import cvprof
 
 import numpy as np
 import cvi18n as i18n
+import cvqt  # noqa: F401  (Win7 兼容：须在 pyqtgraph 之前)
 import pyqtgraph as pg
 from pyqtgraph.graphicsItems.LegendItem import ItemSample as _LegendSample
 from pyqtgraph.graphicsItems.ScatterPlotItem import drawSymbol as _draw_symbol
@@ -39,6 +40,54 @@ from cvui import (BOX_OUT, INDEP_INSET, _LS2QT, _alpha_brush, _label_brush,
                   _readable_ink, _sel_brush)
 
 _PAINT_PROBES_INSTALLED = False
+
+
+def _ensure_labelitem_family() -> None:
+    """给旧版 pyqtgraph 的 LabelItem 补上图例字体族（Win7/PySide2 用 0.13.x）。
+
+    pyqtgraph 0.14 才在 LabelItem.setText 里支持 ``family``，0.13.3（Python 3.8
+    能装的最后一个版本）只认 size/bold/italic，``setAttr("family", …)`` 被
+    静默忽略，图例里的中文字体回退链（Arial+宋体）就落不到实际渲染上。
+    这里只在旧版本上补一份等价实现，新版保持原样。
+    """
+    try:
+        from pyqtgraph.graphicsItems.LabelItem import LabelItem
+        from pyqtgraph import getConfigOption
+    except Exception:
+        return
+    code = getattr(LabelItem.setText, "__code__", None)
+    if code is not None and "family" in code.co_consts:
+        return
+
+    def _set_text(self, text, **args):
+        self.text = text
+        opts = self.opts
+        for k in args:
+            opts[k] = args[k]
+        optlist = []
+        color = opts.get("color")
+        if color is None:
+            color = getConfigOption("foreground")
+        color = pg.mkColor(color)
+        optlist.append("color: " + color.name(QColor.NameFormat.HexArgb))
+        if "family" in opts:
+            optlist.append("font-family: " + opts["family"])
+        if "size" in opts:
+            optlist.append("font-size: " + opts["size"])
+        if "bold" in opts and opts["bold"] in (True, False):
+            optlist.append("font-weight: " + ("bold" if opts["bold"] else "normal"))
+        if "italic" in opts and opts["italic"] in (True, False):
+            optlist.append("font-style: " + ("italic" if opts["italic"] else "normal"))
+        full = "<span style='%s'>%s</span>" % ("; ".join(optlist), text)
+        self.item.setHtml(full)
+        self.updateMin()
+        self.resizeEvent(None)
+        self.updateGeometry()
+
+    LabelItem.setText = _set_text
+
+
+_ensure_labelitem_family()
 
 
 def _install_paint_probes() -> None:
@@ -832,7 +881,13 @@ def _ui_font(family: str = "", pt: int = 9,
              bold: bool = False, italic: bool = False) -> QFont:
     """构造带中文回退的 QFont，供刻度/标注等 Qt 文本用。"""
     f = QFont()
-    f.setFamilies([family or _DEFAULT_FONT, _CJK_FALLBACK])
+    primary = family or _DEFAULT_FONT
+    f.setFamilies([primary, _CJK_FALLBACK])
+    # Qt5（PySide2/Win7 兼容版）里 setFamilies 只填 families()，family() 仍停在
+    # 默认的 Helvetica；补一次 setFamily 让 Qt5/Qt6 的 family() 都返回主字体，
+    # 且实测不会冲掉刚设好的回退链。
+    if f.family() != primary:
+        f.setFamily(primary)
     f.setPointSize(max(6, pt))
     f.setBold(bold)
     f.setItalic(italic)
@@ -2109,9 +2164,12 @@ class PlotCanvas(pg.PlotWidget):
 
     def resizeEvent(self, ev) -> None:  # noqa: N802
         super().resizeEvent(ev)
-        # 字号随短边变：排队重排（节流，避免拖拽时每帧 apply_style）
-        if getattr(self, "_font_refit_timer", None) is not None:
-            self._font_refit_timer.start()
+        # 字号随短边变：排队重排（节流，避免拖拽时每帧 apply_style）。
+        # 用 __dict__ 直接查：pyqtgraph 0.13 的 PlotWidget.__getattr__ 在
+        # 构造期（plotItem 尚未建好）被 getattr(self, ...) 触发会无限递归。
+        timer = self.__dict__.get("_font_refit_timer")
+        if timer is not None:
+            timer.start()
 
     def refresh_theme(self) -> None:
         """切主题后就地重刷：底色、坐标轴、图例、标记、标注与读数框。

@@ -16,6 +16,7 @@ import cvprof
 from dataclasses import fields, replace
 
 import numpy as np
+import cvqt  # noqa: F401  (Win7 兼容：须在 pyqtgraph 之前)
 import pyqtgraph as pg
 from PySide6.QtCore import (QEvent, QMimeData, QPoint, QPointF, QRectF,
                               QSize, QTimer, Qt, Signal)
@@ -1237,14 +1238,20 @@ class Curve3DView(pg.PlotWidget):
     def resizeEvent(self, ev) -> None:      # noqa: N802
         """尺寸变了要重算刻度数量（_tick_target 按格子大小给 4~6 个）。"""
         super().resizeEvent(ev)
-        # pyqtgraph 在 __init__ 里就会先调一次 resizeEvent(None)，那时属性还没建
-        if getattr(self, "_curves", None) and not getattr(self, "_resize_pending", False):
+        # pyqtgraph 在 __init__ 里就会先调一次 resizeEvent(None)，那时属性还没建；
+        # 此处不能用 getattr：PlotWidget.__getattr__ 会去读尚未创建的 plotItem，
+        # PySide2 下直接无限递归（Qt6 下只是碰巧被短路）。
+        if self.__dict__.get("_curves") and not self.__dict__.get("_resize_pending", False):
             self._resize_pending = True
             QTimer.singleShot(0, self._redraw_after_resize)
 
     def _redraw_after_resize(self) -> None:
         self._resize_pending = False
-        self._redraw()
+        try:
+            self._redraw()
+        except RuntimeError:
+            # 排队期间视图已被销毁（关窗/删子图/自测收尾）：Qt 对象没了就什么都不做
+            self._resize_pending = False
 
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
         if obj is self.viewport():
@@ -1701,7 +1708,11 @@ class SubPlot(QFrame):
         # 2D / 3D 的配置与"这一格画哪种"都在「更改曲线」里定，不再单列 3D 入口
         m.addAction(i18n.tr("sub.edit_curves"), lambda: self._edit_curves())
         if self._in_3d:
-            view = m.addMenu(i18n.tr("sub.view3d"))
+            # PySide2/Qt5：addMenu(title) 返回的包装对象没人持有会被回收，
+            # 连 C++ 菜单一起删掉；显式建 QMenu(m) 再挂上去。
+            view = QMenu(m)
+            view.setTitle(i18n.tr("sub.view3d"))
+            m.addMenu(view)
             view.addAction(i18n.tr("sub.iso"),
                            lambda: self.view3d.set_view("iso"))
             view.addAction(i18n.tr("sub.xy"),
@@ -1712,7 +1723,9 @@ class SubPlot(QFrame):
                            lambda: self.view3d.set_view("yz"))
             view.addAction(i18n.tr("sub.reset_view"), self.view3d.reset_view)
             m.addAction(i18n.tr("sub.to_2d"), self._back_to_2d_keep_xy)
-        disp = m.addMenu(i18n.tr("sub.display"))
+        disp = QMenu(m)
+        disp.setTitle(i18n.tr("sub.display"))
+        m.addMenu(disp)
         for key, mode in (("sub.raw", "raw"), ("sub.norm", "norm")):
             act = disp.addAction(i18n.tr(key))
             act.setCheckable(True)
@@ -3942,7 +3955,11 @@ class PlotArea(QWidget):
 
     def _refresh_vlines_after_resize(self) -> None:
         self._vline_lw_pending = False
-        self._uniform_vline_lw_and_apply()
+        try:
+            self._uniform_vline_lw_and_apply()
+        except RuntimeError:
+            # 同上：延迟回调到达时绘图区可能已经析构
+            pass
 
     def _sync_spins(self) -> None:
         for w, v in ((self.spin_rows, self.rows), (self.spin_cols, self.cols)):

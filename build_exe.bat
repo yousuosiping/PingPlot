@@ -3,6 +3,8 @@ chcp 65001 >nul
 rem ============================================================
 rem  PingPlot 一键打包脚本（生成绿色便携版）
 rem  产物：dist\PingPlot\  （PingPlot.exe + 依赖）
+rem  Win7 兼容版：自动优先使用 Python 3.8 + PySide2（Qt5）；无该环境时退回
+rem  正式版 Python 3.13 + PySide6（仅 Win10+）
 rem  可选：压缩成 PingPlot_portable_<版本>.zip
 rem
 rem  应用名与版本号从 curveview.py 的 APP_NAME / APP_VERSION 读取，
@@ -11,9 +13,14 @@ rem ============================================================
 setlocal
 cd /d "%~dp0"
 
-set "PY=C:\Users\zhouping\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
-set "PY_ALT=C:\Users\zhouping\.workbuddy\binaries\python\versions\3.13.12\python.exe"
-if not exist "%PY%" set "PY=%PY_ALT%"
+rem 默认打 Win7 兼容版：Python 3.8 + PySide2(Qt5.15)。可用 PINGPLOT_PY38 指定
+rem 该环境；找不到再退回正式版（Python 3.13 + PySide6，仅支持 Win10+）。
+set "PY="
+if defined PINGPLOT_PY38 set "PY=%PINGPLOT_PY38%"
+if not defined PY if exist "%USERPROFILE%\.workbuddy\py38win7\python\python.exe" set "PY=%USERPROFILE%\.workbuddy\py38win7\python\python.exe"
+if not defined PY set "PY=C:\Users\zhouping\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
+if not exist "%PY%" set "PY=C:\Users\zhouping\.workbuddy\binaries\python\versions\3.13.12\python.exe"
+if not exist "%PY%" set "PY=python"
 if not exist "%PY%" (
     echo [ERROR] 找不到 Python：%PY%
     echo 请修改本脚本顶部的 PY 变量指向本机 python.exe

@@ -38,7 +38,17 @@ from cvui import _LS2QT
 
 # 子图 X 轴选择器的两个哨兵值（原 curveview 常量，随数据层一起搬来）
 X_AUTO = ""              # 跟随各文件自动识别的时间列
-X_INDEX = "\x00index"    # 行号
+# 行号：用 \x01 前缀而不是 \x00——PySide2（Qt5）的 QVariant 不接受内嵌 NUL，
+# 列表控件存这个哨兵会抛 ValueError。旧工程里的 \x00index 由 normalize_xsel 折算。
+X_INDEX = "\x01index"
+_LEGACY_X_INDEX = "\x00index"
+
+
+def normalize_xsel(val):
+    """兼容旧工程：把历史哨兵 "\\x00index" 折成当前 X_INDEX。"""
+    if val == _LEGACY_X_INDEX:
+        return X_INDEX
+    return val
 
 # Series 的默认配色：与原实现一致，固定取浅色主题调色板首色。
 # （建组时 build_series 先用 _color_for 按列名占位，进工作区后由按组轮转
@@ -449,7 +459,7 @@ def apply_series_record(s: "Series", rec: dict) -> None:
     if "legend" in rec:
         s.legend = str(rec["legend"] or "")
     if "xsel" in rec:
-        s.xsel = rec["xsel"]
+        s.xsel = normalize_xsel(rec["xsel"])
 
 
 def _relabel(label: str, old: str, new: str) -> str:

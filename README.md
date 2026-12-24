@@ -251,10 +251,20 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
 不做实际安装（会改注册表与程序目录）。
 
-> 当前版本是 **1.4.37**（通用版：Python 3.13 + PySide6 / Qt 6；Win7 兼容另见 `win7` 分支）。
-> v1.4.37：**大文件后台载入 + 进度条**——打开或批量拖入数据文件时，解析与 numpy 转换移到
-> 后台线程，主界面保持响应并弹出模态进度条（当前文件名、第几个/共几个、百分比），可取消
-> （当前文件收尾后停止后续文件）；解析完成回主线程再套改名、派生列、配色并刷新界面，可撤销。
+> 当前版本是 **1.4.38**（**已打包**：`dist/PingPlot/`、`PingPlot_portable_v1.4.38.zip`、
+> `dist_installer/PingPlot_setup_1.4.38.exe`）。
+> v1.4.38：修 Win7 兼容版的两处观感差异——Qt5 在中文系统的默认界面字体是宋体 9pt
+> （Qt6 是微软雅黑 UI 9pt），且默认不开启高 DPI 缩放（Qt6 默认开启），导致界面字体
+> 变宋体、坐标轴和边框线相对偏细；现已在兼容层固定微软雅黑 UI 9pt，并开启 Qt5 高 DPI
+> 缩放及 PassThrough 舍入，与正式版在同一屏幕缩放下保持一致。
+> v1.4.37：① **Windows 7 兼容**——Win7 上只能用最后支持它的 Python 3.8 + Qt 5.15，
+> 本版新增 `win7_compat/PySide6` 兼容层（底层 PySide2 5.15.2.1）与 `cvqt` 启动补丁，
+> 源码继续按 PySide6 写、打包版与运行时的 Qt6/PySide6 差异集中在兼容层；
+> 修复了 Qt5 下菜单子项被提前回收、`QPdfWriter` 页尺寸 API、3D 文本字体族、
+> 图例字体回退链等兼容问题。② **大文件后台载入 + 进度条**——打开或批量拖入数据文件时，
+> 解析与 numpy 转换移到后台线程，主界面保持响应并弹出模态进度条（当前文件名、第几个/
+> 共几个、百分比），可点取消（当前文件收尾后停止后续文件）；解析完成回主线程再套改名、
+> 派生列、配色并刷新界面，可撤销。正式版（Python 3.13 + PySide6）同样生效。
 > v1.4.36：多个数据组自动配色改为**按组轮转**——每组从调色板不同位置起排（接上一组
 > 用过的色位、避开已有组起始色），同名列在不同文件里不再被迫同色；组内新增列与
 > 重载新增列优先取全工作区未用色，用户手改颜色、工程还原颜色与撤销恢复均保持稳定。
@@ -333,7 +343,7 @@ python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
 发版只改一处：
 
 ```python
-APP_VERSION = "1.4.37"     # cvapp.py 顶部
+APP_VERSION = "1.4.38"     # cvapp.py 顶部
 ```
 
 采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
@@ -344,11 +354,33 @@ APP_VERSION = "1.4.37"     # cvapp.py 顶部
 
 | 产物 | 体积 | 用途 |
 |---|---|---|
-| `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.37.zip` | 约 62 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.37.exe` | 约 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
+| `dist/PingPlot/PingPlot.exe` | 143 MB（240 文件） | 绿色版（Win7 兼容版），双击即用，整个文件夹可拷走 |
+| `PingPlot_portable_v1.4.38.zip` | 约 53 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
+| `dist_installer/PingPlot_setup_1.4.38.exe` | 约 35 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
 
-zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
+zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files），
+安装包最低系统设为 Windows 7 SP1 x64（`MinVersion=6.1sp1`），Win10+ 同样可用。
+
+### Windows 7 兼容版（Python 3.8 + PySide2 / Qt 5.15）
+
+Qt 6 / PySide6 不支持 Windows 7，Win7 最后可用的是 Python 3.8 + PySide2 5.15
+（Qt 5.15）。本项目把两套差异全部收在 `win7_compat/PySide6/`：Python 3.8 环境里
+`import PySide6` 实际拿到的是 PySide2 的转发模块，源码不用改 import；`cvqt.py`
+在 Python < 3.9 时把 pyqtgraph 锁到 `PySide2` 后端。打包配置 `curveview.spec`
+在 Python < 3.9 下自动加入 `win7_compat` 并排除 Qt5 用不到的大模块（WebEngine、
+QML、Quick、3D、Charts、Multimedia、Sql、Network 等）。
+
+- 构建环境：Python 3.8.10（x64）＋ `PySide2==5.15.2.1`、`numpy==1.21.6`、
+  `pyqtgraph==0.13.3`、`pyinstaller==5.13.2`（固定版本见 `requirements-win7.txt`，
+  安装：`<py38>\python.exe -m pip install -r requirements-win7.txt`）。
+- `build_exe.bat` **默认优先使用** `%USERPROFILE%\.workbuddy\py38win7\python\python.exe`
+  （也可用环境变量 `PINGPLOT_PY38` 指定），找不到才退回 Python 3.13 + PySide6
+  （那只适合 Win10+）。产物仍是 `dist/PingPlot/PingPlot.exe`，可整体拷到 Win7 SP1 x64。
+- Win7 运行时需要的 VC++ 2015-2019 x64 运行库（`vcruntime140.dll` /
+  `vcruntime140_1.dll`）会随包带上；系统需为 Win7 SP1 x64。
+- 手工打包：`<py38>\python.exe -m PyInstaller curveview.spec --noconfirm --clean`
+  （在源码根目录执行即可）。
+- 正式版：Python 3.13 + PySide6，直接在 `win10+` 运行与打包，不受这套兼容层影响。
 
 ### 绿色版
 

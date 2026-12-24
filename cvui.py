@@ -13,6 +13,7 @@ import math
 import os
 from functools import lru_cache
 
+import cvqt  # noqa: F401  (Win7 兼容：须在 pyqtgraph 之前)
 import pyqtgraph as pg
 import cvtheme
 import cvi18n as i18n

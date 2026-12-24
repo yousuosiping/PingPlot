@@ -18,10 +18,19 @@ def install(log_dir: str | None = None) -> str:
         os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "curveview", "logs")
     os.makedirs(base, exist_ok=True)
     path = os.path.join(base, f"curveview-{datetime.now():%Y%m%d}.log")
-    logging.basicConfig(
-        filename=path, level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        encoding="utf-8")
+    _fmt = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+    if sys.version_info >= (3, 9):
+        logging.basicConfig(filename=path, level=logging.INFO, format=_fmt,
+                            encoding="utf-8")
+    else:
+        # Python 3.8（Win7 兼容版）的 basicConfig 不认 encoding 参数，直接建
+        # 带 UTF-8 的 FileHandler；否则日志初始化会报 Unrecognised argument。
+        _root = logging.getLogger()
+        _root.setLevel(logging.INFO)
+        if not _root.handlers:
+            _h = logging.FileHandler(path, encoding="utf-8")
+            _h.setFormatter(logging.Formatter(_fmt))
+            _root.addHandler(_h)
     old = sys.excepthook
 
     def hook(exc_type, exc, tb):
