@@ -16,7 +16,7 @@ CSV / text / Excel import · multi-subplot comparison · A/B cursor statistics �
 
 </div>
 
-![PingPlot 界面截图](docs/screenshot.png)
+![PingPlot 演示：多子图对比、A/B 区间统计与深色主题](docs/demo.gif)
 
 ---
 
