@@ -23,6 +23,7 @@ _big.csv
 # Inno Setup 安装包产物（约 43MB，本地交付用，不进库）
 /dist_installer/
 PingPlot_portable*.zip
+PingPlot_win7_portable*.zip
 curveview_portable*.zip
 *.spec.bak
 # 打包时由 curveview.spec 按 APP_VERSION 生成的 exe 版本资源（每次构建重建）

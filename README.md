@@ -1,399 +1,341 @@
+<div align="center">
+
 # PingPlot
 
-通用曲线查看器（PySide6 + pyqtgraph）：CSV / 文本 / Excel 导入，多子图对比、
-AB 游标统计、频谱、3D 正交投影、标记与书签。
+**通用曲线查看器 · General-purpose curve viewer**
 
-> 源码主文件名仍是 `curveview.py`（历史延续，自测与打包脚本都引它），产品名与
-> 可执行文件名是 **PingPlot**。
+CSV / 文本 / Excel 导入 · 多子图对比 · A/B 游标统计 · 频谱 · 3D 正交投影 · 无头导出  
+CSV / text / Excel import · multi-subplot comparison · A/B cursor statistics · FFT · 3D projection · headless export
 
-## 运行
+[![Release](https://img.shields.io/github/v/release/yousuosiping/PingPlot?style=flat-square)](https://github.com/yousuosiping/PingPlot/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.13%20%7C%203.8-3776AB.svg?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![Qt](https://img.shields.io/badge/Qt-PySide6%20%7C%20PySide2-41CD52.svg?style=flat-square&logo=qt&logoColor=white)](https://www.qt.io/)
 
-Windows（PowerShell）下优先用项目自带的启动器，它指向已装好依赖的解释器；
-CSV 文件也可以直接拖到 `run_curveview.bat` 上：
+[中文](#中文) · [English](#english)
+
+</div>
+
+![PingPlot 界面截图](docs/screenshot.png)
+
+---
+
+## 中文
+
+### 简介
+
+PingPlot 是一个本地桌面曲线查看器（Python + PySide6 + pyqtgraph）：导入 CSV / 文本 / Excel，
+多子图对比、A/B 游标统计、频谱、3D 正交投影、标记与书签，并支持脚本无人值守出图。
+
+> 源码主文件名仍是 `curveview.py`（历史延续，自测与打包脚本都引它），产品名与可执行文件名是 **PingPlot**。
+
+### 主要功能
+
+- **数据导入**：CSV / 文本 / Excel（xlsx），自动识别表头、编码与时间列；大文件分块流式解析；
+  打开/批量导入在后台线程完成，界面不卡顿，弹出进度框显示文件名、第几个/共几个、百分比，可取消。
+- **绘图**：2×2 多子图对比与联动缩放、独立 Y 轴、堆叠/归一化、任意列作横轴（含折返横轴）、
+  曲线剪贴板（Ctrl+C / Ctrl+X / Ctrl+V）、大点数抽稀。
+- **分析**：A/B 游标与底栏统计表（初值/终值/增量/峰值/谷值/均值/中位数/标准差/峰峰值/斜率/RMSE/主频/积分等）、
+  频谱、3D 正交投影、数据提示（Shift+左键打点）、书签标记、条件筛选、派生列/表达式计算与坐标转换页。
+- **导出与自动化**：PNG / JPG / WebP / BMP / SVG / PDF，统计表 CSV / JSON / XLSX；命令行无头模式
+  （`--export-png` / `--stats-out` / `--json` 等）；SVG 导出文字转矢量轮廓，跨机器一致。
+- **工程与界面**：`.cvproj.json` 工程文件保存数据清单、布局、样式、标题、A/B、书签、事件与派生列；
+  中英文界面即时切换；5 套主题（浅色 / 暗黑 / 午夜蓝 / 暖砂 / 高对比）；撤销重做；可选的性能埋点。
+
+### 下载与安装
+
+- **Windows 10 / 11（通用版，`main` 分支，当前 1.4.37）**：到
+  [Releases](https://github.com/yousuosiping/PingPlot/releases/latest) 下载：
+  - `PingPlot_setup_<版本>.exe`：安装包（开始菜单 + 桌面快捷方式 + 卸载项）
+  - `PingPlot_portable_v<版本>.zip`：绿色便携包，解压即可运行
+- **Windows 7 SP1 x64（`win7` 分支，当前 1.4.39）**：Win7 最后可用的组合是 Python 3.8.10 +
+  PySide2 5.15.2.1（Qt 5.15）。Win7 兼容层、PySide2 打包与字体/高 DPI 适配全部隔离在独立的
+  [`win7`](https://github.com/yousuosiping/PingPlot/tree/win7) 分支，不影响主分支；源码仍统一
+  `import PySide6`，由 `win7_compat/` 转发到 PySide2，并固定微软雅黑 UI 9pt + 高 DPI 缩放以对齐观感。
+  该分支产物统一带 `win7` 命名：`dist/PingPlot_win7/`、`PingPlot_win7_portable_v<版本>.zip`、
+  `PingPlot_win7_setup_<版本>.exe`（安装包最低 Win7 SP1 x64）。
+- 其他系统可从源码运行（需 Python 3.13+、PySide6、pyqtgraph、numpy）。
+
+### 从源码运行
 
 ```powershell
+python -m pip install -r requirements.txt
+python curveview.py
+# Windows 也可用启动器（已配置依赖时）：
 .\run_curveview.bat
 .\run_curveview.bat --csv a.csv
 ```
 
-若要用自己的 Python，先确认 `python -c "import numpy, PySide6, pyqtgraph"` 能跑通。
-PowerShell 里的 `python` 若指向 `%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe`
-（微软商店的占位别名），里面没有依赖；要么先 `python -m pip install -r requirements.txt`，
-要么改用上面的启动器。
+### 命令行与无头导出
 
-通用写法（已装好依赖的 Python）：
+不开窗口、不进事件循环，跑完即退；结果用退出码与 stdout 反馈，适合脚本或 AI 直接调用
+（Windows 上以隐藏方式离屏存在，Linux 服务器自动使用 offscreen 插件）。
+
+```powershell
+# 只列列名后退出（0 时间 / 1 高度 / 2 空速 …）
+python curveview.py --csv a.csv --list-columns
+
+# 出图：扩展名定格式（png/jpg/webp/bmp/svg/pdf），默认 1600x900
+python curveview.py --csv a.csv --select 高度,空速 --export-png out.png --size 1600x900 --theme light
+
+# 出统计：每条可见曲线一行（.csv 给人看，.json 给程序读）
+python curveview.py --csv a.csv --stats-out stats.csv --json
+
+# 带 A/B 区间：两端写数字或完整日期时间
+python curveview.py --csv a.csv --ab "2026-07-01 10:00:00,2026-07-01 10:05:00" --stats-out ab.json --json
+
+# 工程文件：把布局/样式/A-B/标记/事件整套存下来，下次原样打开
+python curveview.py --csv a.csv --select 高度,温度 --save-project a.cvproj.json
+python curveview.py --project a.cvproj.json
+python curveview.py --project a.cvproj.json --export-png out.png --stats-out s.csv --json
+```
+
+- `--json` 把摘要打到 stdout，例如 `{"ok":true,"curves":2,"series":2,"images":["..."],"stats_file":"..."}`；
+  出错走 stderr，退出码 2（列名写错还会给出相近名字）。
+- 没勾选任何曲线时自动全选全部数值列（摘要里 `auto_selected: true`）；用过 `--select` 则保持不变。
+- `--ab` 同时作用于统计与出图（图上画 A/B 两条竖线与区间标注）；出图与界面「导出图片」走同一套渲染。
+- 统计列：文件、曲线、横轴类型、起点、终点、点数、跨度、最小、最大、平均、中位、标准差、有效值、
+  峰峰值、过零次数、斜率、首值、末值、变化量。
+- `--profile`（或环境变量 `CVPROFILE=1`）开启交互耗时埋点：逐条落盘，单环节超过 500ms 自动记录主线程调用栈
+  （阈值 `CVPROFILE_WARN_MS`，日志路径 `CVPROFILE_LOG`）。
+
+### 工程文件（`.cvproj.json`）
+
+与界面「文件 → 保存工程」同一格式：记录数据文件清单 + 绘图区/子图布局 + 曲线颜色线型 +
+X 轴与标题 + A/B 区间 + 书签 + 事件 + 派生列，不含数据本身（数据仍从原文件读取）。
+
+- `--project` 与 `--csv` 二选一；`--columns` / `--x` 不与 `--project` 合用。
+- 给出任何产出文件参数（`--export-png` / `--stats-out` / `--save-project`）即无头运行；只给 `--project` 才开窗。
+- `--save-project` 可与 `--project` 连用实现「读入 → 命令行改 → 存回」。
+- 数据文件搬走后用 `--relocate 目录` 按文件名重定位；无头模式不会弹选择目录对话框。
+
+### 界面与主题
+
+- **语言**：视图 → 语言 → 中文 / English，即时切换菜单、对话框、按钮、表头、提示与命令行 `--help`，
+  并写入偏好；数据列名、文件名、图例名与自定义标题不会翻译。
+- **主题**：浅色（默认）/ 暗黑 / 午夜蓝 / 暖砂 / 高对比，切换立即生效并记住；颜色派生与调色板集中在
+  `cvtheme.py`，曲线颜色属于数据身份，手动指定的颜色不随主题改变。
+- **菜单**：文件 / 绘图样式 / 导出图片 / 视图 / 关于；左侧为文件区与工作区树（可折叠、可过滤），
+  右侧为子图与工具栏；各子图可改曲线、改标题、切换显示方式与 3D 视角。
+
+### 自测、预检与打包
+
+```powershell
+./run_tests.ps1
+python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvprocess.py cvxlsx.py
+python tools/preflight.py source --no-selftest   # 快速源码预检
+python tools/preflight.py                        # 源码 + 产物全套预检
+python tools/preflight.py artifacts              # 只查打包产物
+```
+
+- `selftest_curveview.py` 为离屏自测（`QT_QPA_PLATFORM=offscreen`），Windows 下 CI 跑同一脚本。
+- **版本号唯一来源**：`cvapp.py` 顶部的 `APP_VERSION`（`curveview.spec`、`tools/read_version.py`、
+  安装包与便携包名全部自动跟）。
+- **绿色版**：`python -m PyInstaller curveview.spec --noconfirm --clean`，或 `build_exe.bat`
+  → `dist/PingPlot/PingPlot.exe`（onedir，双击即用；窗口程序不弹黑窗，命令行参数照常可用）。
+- **安装包**：安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 后运行 `build_installer.bat`，
+  或 `ISCC /DMyAppVersion=<版本> /DMyAppVersion4=<版本>.0 installer\pingplot.iss`
+  → `dist_installer/PingPlot_setup_<版本>.exe`。
+- `win7` 分支的打包脚本与产物统一使用 `PingPlot_win7` / `dist/PingPlot_win7` / `PingPlot_win7_portable_*.zip` /
+  `PingPlot_win7_setup_*.exe` 命名，直接双击 `build_exe.bat`、`build_installer.bat` 即可。
+
+### 模块
+
+- `curveview.py`：主窗口与入口、文件/工作区、绘图区联动
+- `cvcanvas.py` / `cvplot.py` / `cvui.py`：画布、子图与交互组件
+- `cvtree.py`：工作区树、组与曲线勾选、筛选
+- `cvmodel.py`：数据模型、列解析、派生列
+- `cvstats.py`：曲线统计纯函数
+- `cvload.py`：后台载入线程与进度对话框
+- `cvheadless.py`：无头导出（`--export-png` / `--stats-out` 等）
+- `cvproject.py`：工程文件（`.cvproj.json`）读写
+- `cvstream.py` / `cvprocess.py` / `cvxlsx.py`：流式解析、滤波/重采样、统计报告 xlsx 写出
+- `cvtheme.py` / `cvi18n.py` / `cvstrings.py`：主题、界面语言与词表
+- `cvlog.py`：日志与异常记录
+- `tools/`：打包、压缩、版本读取与发版预检脚本
+
+### 最近更新
+
+完整更新历史见 [Releases](https://github.com/yousuosiping/PingPlot/releases) 与 `HANDOVER.md`。
+
+- **1.4.37**：大文件后台载入 + 模态进度条，界面不再卡顿。
+- **1.4.36**：多数据组按组轮转配色；颜色稳定性与工程还原。
+- **1.4.35**：子图点选联动与高亮、单击组名展开/折叠、大文件解析与绘制性能优化、曲线剪贴板。
+- **win7 分支 1.4.38 / 1.4.39**：Win7（Qt 5.15）兼容与观感对齐；产物统一带 `win7` 命名；
+  修复坐标轴与边框 1px 缝隙。
+
+### 许可
+
+本项目采用 [MIT License](LICENSE)。
+
+---
+
+## English
+
+### Overview
+
+PingPlot is a local desktop curve viewer built with Python, PySide6 and pyqtgraph. It imports
+CSV / text / Excel files and provides multi-subplot comparison, A and B cursor statistics, FFT,
+3D orthographic views, markers/bookmarks, and scriptable headless export.
+
+> The main source file is still named `curveview.py` for historical reasons (tests and build
+> scripts reference it); the product and executable name is **PingPlot**.
+
+### Highlights
+
+- **Import**: CSV / text / Excel (xlsx), with automatic header, encoding and time-column detection;
+  chunked streaming for large files; loading and batch import run in a background thread with a
+  modal progress dialog (file name, file index, percentage) that can be cancelled.
+- **Plotting**: 2×2 subplots with linked zoom, independent Y axes, stacking and normalization,
+  any column as X axis (including non-monotonic axes), curve clipboard (Ctrl+C / Ctrl+X / Ctrl+V),
+  and downsampling for very large series.
+- **Analysis**: A/B cursors with a statistics bar (first/last/delta/peak/valley/mean/median/std/p-p/
+  slope/RMSE/dominant frequency/integral), FFT, 3D orthographic projection, data hints (Shift+left
+  click), bookmarks, conditional filters, derived columns/expressions and coordinate conversion.
+- **Export & automation**: PNG / JPG / WebP / BMP / SVG / PDF images; statistics as CSV / JSON /
+  XLSX; headless CLI (`--export-png`, `--stats-out`, `--json`, etc.); SVG text is converted to
+  vector outlines for consistent rendering across machines.
+- **Projects & UI**: `.cvproj.json` projects store the data file list, layout, styles, titles,
+  A/B range, bookmarks, events and derived columns; instant Chinese/English UI switching; five
+  themes (Light / Dark / Midnight Blue / Warm Sand / High Contrast); undo/redo.
+
+### Download & install
+
+- **Windows 10 / 11 (general version, `main` branch, currently 1.4.37)**: download from
+  [Releases](https://github.com/yousuosiping/PingPlot/releases/latest):
+  - `PingPlot_setup_<version>.exe` — installer (Start Menu, desktop shortcut, uninstaller)
+  - `PingPlot_portable_v<version>.zip` — portable package, extract and run
+- **Windows 7 SP1 x64 (`win7` branch, currently 1.4.39)**: the last usable stack on Win7 is
+  Python 3.8.10 + PySide2 5.15.2.1 (Qt 5.15). All Win7 compatibility layers, PySide2 packaging and
+  font / high-DPI adjustments live in the separate
+  [`win7` branch](https://github.com/yousuosiping/PingPlot/tree/win7) and do not affect `main`.
+  Source code still imports `PySide6`; `win7_compat/` forwards it to PySide2 and fixes the default
+  font (Microsoft YaHei UI 9pt) and high-DPI scaling. Artifacts on that branch carry a `win7` naming:
+  `dist/PingPlot_win7/`, `PingPlot_win7_portable_v<version>.zip`,
+  `PingPlot_win7_setup_<version>.exe` (installer requires Win7 SP1 x64).
+- On other platforms, run from source (Python 3.13+, PySide6, pyqtgraph, numpy).
+
+### Run from source
 
 ```powershell
 python -m pip install -r requirements.txt
 python curveview.py
 ```
 
-## 命令行与无头导出（给脚本 / AI）
+On Windows you can also use `run_curveview.bat` (configured to call the Python environment with
+dependencies installed).
 
-不开窗口、不进事件循环，跑完即退；结果用退出码与 stdout 反馈，适合被脚本或
-AI 直接调用（不需要显示器：Windows 上窗口以隐藏方式离屏存在，Linux 服务器
-自动改用 offscreen 插件）。
+### Command line & headless export
+
+No window and no event loop: the process exits when done and reports results through stdout and
+the exit code. On Windows it runs with an offscreen window; on Linux servers it automatically uses
+the offscreen platform plugin.
 
 ```powershell
-# 只列列名后退出（0 日期 / 1 高度 / 2 温度 …）
+# List column names and exit
 python curveview.py --csv a.csv --list-columns
 
-# 出图：扩展名定格式（png/jpg/webp/bmp/svg/pdf），默认 1600x900
-python curveview.py --csv a.csv --select 高度,温度 --export-png out.png --size 1600x900 --theme light
+# Export an image (extension selects format: png/jpg/webp/bmp/svg/pdf; default 1600x900)
+python curveview.py --csv a.csv --select altitude,speed --export-png out.png --size 1600x900 --theme light
 
-# 出统计：每条可见曲线一行（.csv 给人看，.json 给程序读）
+# Export statistics: one row per visible curve (.csv for humans, .json for programs)
 python curveview.py --csv a.csv --stats-out stats.csv --json
 
-# 带区间：两端写数字或完整日期时间
+# A/B range: numeric values or full date-time strings
 python curveview.py --csv a.csv --ab "2026-07-01 10:00:00,2026-07-01 10:05:00" --stats-out ab.json --json
 
-# 工程文件：把布局/样式/A-B/标记/事件整套存下来，下次原样打开
-python curveview.py --csv a.csv --select 高度,温度 --save-project a.cvproj.json
-python curveview.py --project a.cvproj.json                  # 直接开窗看
+# Project files: save layout, styles, A/B range, markers and events
+python curveview.py --csv a.csv --select altitude,temp --save-project a.cvproj.json
+python curveview.py --project a.cvproj.json
 python curveview.py --project a.cvproj.json --export-png out.png --stats-out s.csv --json
 ```
 
-- `--json` 把摘要打到 stdout，例如
-  `{"ok":true,"curves":2,"series":2,"images":["..."],"stats_file":"..."}`；
-  出错时原因走 stderr，退出码 2（列名写错还会给出相近的名字）。
-- 一条曲线都没勾时自动全选全部数值列（摘要里 `auto_selected: true`）；用过
-  `--select` 就不动。
-- `--ab` 同时作用于统计与出图：图上会画出 A / B 两条竖线与区间标注。
-- 出图走的是界面里“导出图片”的同一套渲染，两条路看到的结果一致。
-- SVG 导出（以及复制到 Word 用的矢量）会把文字转成矢量轮廓：Qt 只写
-  `font-family="Arial,SimSun"` 这种族列表和一个起点，Office 找不到就换默认
-  字体、字距跟着重排。转轮廓后字形和位置由本机字体算出，任何渲染器都一致；
-  代价是 Word/Illustrator 里不能再改文字内容。环境没有字体库时自动保留原文。
-- 统计列：文件、曲线、横轴类型、起点、终点、点数、跨度、最小、最大、平均、
-  中位、标准差、有效值、峰峰值、过零次数、斜率、首值、末值、变化量。
+- `--json` prints a summary to stdout, e.g.
+  `{"ok":true,"curves":2,"series":2,"images":["..."],"stats_file":"..."}`; errors go to stderr
+  with exit code 2 (unknown column names also suggest close matches).
+- If no curve is selected, all numeric columns are selected automatically (`auto_selected: true`);
+  passing `--select` disables this.
+- `--ab` applies to both statistics and image export (draws A/B vertical lines and range labels).
+  Image export shares the same rendering path as the GUI's "Export image".
+- Statistics columns: file, curve, X-axis type, start, end, count, span, min, max, mean, median,
+  standard deviation, RMS, peak-to-peak, zero crossings, slope, first, last, delta.
+- `--profile` (or environment variable `CVPROFILE=1`) enables interaction timing logs; any step
+  over 500ms records the main-thread stack (`CVPROFILE_WARN_MS` changes the threshold,
+  `CVPROFILE_LOG` sets the log path).
 
-### 工程文件（`--project` / `--save-project`）
+### Project files (`.cvproj.json`)
 
-`.cvproj.json` 是界面里「文件 → 保存工程」的同一个格式：记的是数据文件清单 +
-绘图区/子图布局 + 每条曲线的颜色线型 + X 轴与标题 + A/B 区间 + 书签标记 + 事件 +
-派生列，不含数据本身（数据仍从原文件读）。
+Uses the same format as "File → Save project" in the GUI. It stores the data file list, plot area /
+subplot layout, curve colors and line styles, X axes and titles, A/B range, bookmarks, events and
+derived columns — not the data itself (data is read from the original files).
 
-- `--project` 与 `--csv` 二选一：工程里已经记着数据文件清单，再给 `--csv` 说不清
-  用哪份，直接报错退出。同理 `--columns` / `--x` 也不与 `--project` 合用，列选择
-  与横轴由工程决定。
-- 给了任何一个“产出文件”的参数（`--export-png` / `--stats-out` / `--save-project`）
-  就是跑一趟拿结果，不开窗；只给 `--project` 才是“以这个现场开窗”。
-- `--save-project` 可与 `--project` 合用，即“读入 → 命令行改 → 存回”；也可只配
-  `--csv` 把一次配置固化成工程。
-- 数据文件搬走了：`--relocate 目录` 让程序按文件名到新目录里找。无头模式不会弹
-  “选新目录”的对话框（没人值守的进程里那是死锁），而是把缺失的文件逐个列到
-  stderr 并提示用 `--relocate`。
-- 命令行给的 `--rows/--cols` 优先于工程里记的布局。
+- `--project` and `--csv` are mutually exclusive; `--columns` / `--x` cannot be combined with
+  `--project`.
+- Any output-file flag (`--export-png`, `--stats-out`, `--save-project`) runs headless; only
+  `--project` alone opens a window.
+- `--save-project` can be combined with `--project` for "load → modify via CLI → save back".
+- If data files have moved, use `--relocate <dir>` to find them by file name; headless mode never
+  opens a directory picker.
 
-## 自测与 lint
+### UI & themes
+
+- **Language**: View → Language → 中文 / English switches menus, dialogs, buttons, headers,
+  tooltips and `--help` instantly and persists the choice. Data column names, file names, legend
+  entries and custom titles are never translated.
+- **Themes**: Light (default) / Dark / Midnight Blue / Warm Sand / High Contrast; switching is
+  immediate and persisted. Curve colors are tied to the data: colors assigned automatically follow
+  the theme, while manually chosen colors are preserved.
+- **Layout**: menu bar (File / Plot style / Export image / View / About), left panel with file
+  browser and workspace tree (collapsible, filterable), right side with subplots and tool strip.
+
+### Testing, preflight & packaging
 
 ```powershell
 ./run_tests.ps1
 python -m ruff check curveview.py cvtheme.py cvmodel.py cvstats.py cvstream.py cvlog.py cvprocess.py cvxlsx.py
+python tools/preflight.py source --no-selftest   # fast source checks
+python tools/preflight.py                        # source + built artifacts
+python tools/preflight.py artifacts              # built artifacts only
 ```
 
-`selftest_curveview.py` 为离屏自测（`QT_QPA_PLATFORM=offscreen`），CI 也在 Windows 上跑同一脚本。
+- `selftest_curveview.py` is an offscreen test suite (`QT_QPA_PLATFORM=offscreen`); CI runs the
+  same script on Windows.
+- **Single source of truth for the version**: `APP_VERSION` at the top of `cvapp.py`; the spec
+  file, `tools/read_version.py`, installer and portable archive names all follow it.
+- **Portable build**: `python -m PyInstaller curveview.spec --noconfirm --clean`, or `build_exe.bat`
+  → `dist/PingPlot/PingPlot.exe` (onedir, windowed: no console window, CLI flags still work).
+- **Installer**: install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run
+  `build_installer.bat`, or `ISCC /DMyAppVersion=<ver> /DMyAppVersion4=<ver>.0 installer\pingplot.iss`
+  → `dist_installer/PingPlot_setup_<ver>.exe`.
+- On the `win7` branch, the build scripts and artifacts use the `PingPlot_win7` naming:
+  `dist/PingPlot_win7/`, `PingPlot_win7_portable_*.zip`, `PingPlot_win7_setup_*.exe`.
 
-## 交互耗时埋点（排查卡顿）
+### Project layout
 
-界面操作慢/卡死时，开埋点抓每个环节的耗时：
+- `curveview.py` — main window, entry point, file/workspace panes, plot area coordination
+- `cvcanvas.py` / `cvplot.py` / `cvui.py` — canvas, subplots and interactive widgets
+- `cvtree.py` — workspace tree, grouping, curve toggles and filtering
+- `cvmodel.py` — data model, column parsing, derived columns
+- `cvstats.py` — pure curve statistics functions
+- `cvload.py` — background loading thread and progress dialog
+- `cvheadless.py` — headless export (`--export-png`, `--stats-out`, etc.)
+- `cvproject.py` — project file (`.cvproj.json`) reader/writer
+- `cvstream.py` / `cvprocess.py` / `cvxlsx.py` — streaming parser, filters/resampling, xlsx report writer
+- `cvtheme.py` / `cvi18n.py` / `cvstrings.py` — themes, localization and string tables
+- `cvlog.py` — logging and exception capture
+- `tools/` — build, zip, version reading and preflight scripts
 
-```powershell
-.\run_curveview.bat --profile
-# 或：设环境变量后正常启动（PowerShell 写法）
-$env:CVPROFILE = "1"; .\run_curveview.bat
-```
+### Recent changes
 
-日志写到 `%LOCALAPPDATA%\curveview\logs\curveview-profile-<日期>.log`：
+Full history: [Releases](https://github.com/yousuosiping/PingPlot/releases) and `HANDOVER.md`.
 
-- 每个环节一行，**逐条落盘**，卡死也留得住卡之前的数据；
-- 某环节超过 500ms，看门狗自动把当时的主线程调用栈写进日志，直接指出卡在哪；
-- 退出时（或在 profile 日志末尾）有汇总：各环节的 次数 / 总耗时 / 最大 / 平均。
+- **1.4.37** — background loading and modal progress bar for large files; UI stays responsive.
+- **1.4.36** — per-group rotating color palette; color stability across add/remove/undo/projects.
+- **1.4.35** — subplot click highlights the matching workspace group, collapsible groups, large-file
+  parsing/plotting performance, curve clipboard.
+- **`win7` branch 1.4.38 / 1.4.39** — Windows 7 (Qt 5.15) compatibility and visual alignment,
+  `win7`-prefixed artifacts, 1px axis/border gap fix.
 
-埋点默认关闭、关闭时零开销。要改卡死阈值用 `CVPROFILE_WARN_MS`（默认 500），
-要指定日志路径用 `CVPROFILE_LOG`。自测里的源码文本检查会对带埋点的方法 `inspect.unwrap`，
-所以给生产方法加埋点装饰器时不必担心破坏这类断言。
+### License
 
-## 标记（时刻竖线）
-
-工具栏 **标记 → 添加标记** 在某一时刻打一条竖线，全区子图同步。
-（和下面「数据点标记」不是一回事：那个是曲线上采样点的小图形。）
-
-添加时：
-
-- **定位条件**：与「筛选数据」同一套规则（列 + 运算符 + 阈值），取第一个满足
-  条件的采样点作为标记；不勾选就按当前 A 游标或视野中心。
-- **名称可留空**：竖线旁不写名字，只留读数与时刻。
-- **读数**：默认显示，样式与 A-B 的 A 一致——曲线交点处打一个圆点，读数小方框
-  贴在交点旁边（靠边自动翻到另一侧），时刻块贴在横轴刻度行；可在 **标记 →
-  管理标记** 里逐条关掉。
-- **简化显示**：不画贯穿全高的虚线、不画轴下时刻块与顶部名字块，只留曲线交点
-  圆点和一个三行读数框（名称 / X: … / Y: …）。简化形态同样可以关读数，关掉后
-  只剩交点圆点。
-
-所有形态都保持"文字像素大小不随缩放变化"：名字块与时刻块用场景坐标贴边，读数框
-跟着数据点走但字高固定。
-
-工具条 **标记** 下拉里还有 **管理标记…**（改名/开关读数与简化/删除）和
-**清空标记**（一次清掉本区全部，清前会问一句，可撤销）。竖线可以直接拖：靠近
-任意竖线（A/B 或标记）时光标变成左右双箭头，此时按 ←/→ 就把那条线挪到相邻
-采样点，不需要先点一下或拖一下。
-
-## 数据点标记
-
-菜单 **绘图样式**（顶部菜单）里「数据点」一栏，管两件事：
-
-- **显示数据点标记**：总开关，默认关。开了以后每条可见曲线在**每个采样点**上
-  打标记；
-- **标记大小**：相对百分比，100% = 随子图尺寸自动（和曲线线宽同一口径，多格
-  布局下大小协调）。
-
-**点太多会实时隐藏**：每个采样点都画一个 symbol，几千个点挤在几百像素里只会
-叠成一条粗带。所以画不画是**跟着视野实时判断**的：`PlotCanvas` 在每次 X 轴
-缩放/平移后（防抖 140ms）数一遍当前窗口里的点，超过 3000 就把 symbol 摘掉，
-缩回点数少的一段又自动挂回来——开关本身不动，右下角浮出的提示条只在你"缩出去"的那一下
-提示一句「已暂时隐藏数据点标记（放大后自动恢复）」。样式对话框里的提示也用
-同一套数：它显示的是**当前应用范围、当前视野**里的点数。
-
-改标记/线宽/网格这类样式不会动缩放——用户放大到某一段看细节，改完样子视野
-还是那一段（只有切对数轴这种换了量纲的才重新按数据算）。
-
-**形状是逐条曲线的属性，和颜色一样**：载入数据时按列自动分配（空心圆 / 方块 /
-三角 / 菱形 / 实心圆 / 叉 / 十字，同一条数据里不重样）；往一格子里再加曲线时，
-新曲线会挑一个这格还没用过的形状。要改去 **更改曲线** 的「标记」列（选
-「（自动）」就交回本格轮流分配），或直接右键工作区里的那条曲线打开「曲线样式」
-（颜色、线型、点形状在同一个窗里）。
-
-**图例里也画标记**：图例样例是自绘的（`_MarkLegendSample`），一小段线 + 该曲线
-的形状，形状和"曲线上这一屏画不画点"解耦——被点数上限临时藏起来时，图例照样
-能看出谁是谁。总开关关掉时图例不画形状（那时曲线上确实没有点）。
-
-## 界面语言
-
-**视图 → 语言 → 中文 / English**，点一下即时切换整站界面（菜单、对话框、按钮、
-表头、提示、命令行 `--help` 都跟随），并写进偏好文件，下次启动沿用。翻译集中在
-`cvi18n.py`：内部 key（线型 `solid`、标记 `o_open`、筛选条件等）不翻译，数据列名、
-文件名、图例名、自定义标题也永不翻译——切换语言不影响数据与工程。
-
-## 更改曲线
-
-右键子图 → **更改曲线…**，一张表管完：每行一条曲线，列是 **显示 / 数据组 /
-X 轴 / Y 轴 / 图例名 / 颜色 / 线型 / 标记 / 独立Y / 删除**。数据组和列名分两列，
-不再把「文件名/列名」拼进一个格子（长文件名会把列名挤没）。表格上方还有
-**本子图横轴**：各行的 X 轴选「跟随子图」时用它；某一行单独选了别的列，就
-只有那一条按自己的横轴画（混用时轴标题会写成「X（各曲线不同：…）」）。
-
-## 标题
-
-右键子图 → **更改标题…**，一扇窗改三样：子图标题、横轴标题、纵轴标题。
-留空即用自动值（横轴是所选列名，纵轴按样式/堆叠状态），占位文字会把自动值
-写出来。三个标题都进工程文件与撤销栈。
-
-实现要点：标记就是 `PlotDataItem` 自带的 `symbol`（`setSymbol` / `setSymbolSize` /
-`setSymbolBrush` / `setSymbolPen`），跟着 `setData` 一起走，不另铺图层，所以
-归一化、堆叠、独立轴、显隐、切主题都自动同步。
-
-## AB 统计表
-
-底栏表格按「子图 / 曲线 / 起点 / 终点 / 间隔 / 数据量 / 初值 / 终值 / 增量 /
-峰值 / 谷值 / 峰值点 / 谷值点 / 均值 / 中位数 / 标准差 / 峰峰值 / 斜率 / RMSE /
-主频 / 积分」给出区间指标，列宽随窗口等比铺满；窗口特别窄时出现横向滚动条。
-
-## 界面主题
-
-菜单 **视图 → 界面主题** 切换，立即生效并记住，下次启动沿用：
-
-| 主题 | 观感 | 适合 |
-|---|---|---|
-| 浅色（默认） | 白底、近黑字、蓝强调 | 打印、截图进报告 |
-| 暗黑 | 石墨灰底、亮字、亮蓝强调 | 长时间盯屏、暗光机房 |
-| 午夜蓝 | 深蓝底、青蓝强调 | 与深色桌面/开发环境协调 |
-| 暖砂 | 米色底、赭石强调 | 白天强光、少一点蓝光 |
-| 高对比 | 纯黑底、白字、黄强调 | 投影、现场强光 |
-
-实现要点：
-
-- `cvtheme.py` 里每套主题只写 11 个基础色 + 20 色调色板 + 3 个标记色；悬停/选中/
-  禁用/表头/图例底/轴下时间块等都由 `mix()`、`shade()` 从基础色派生，一套主题
-  二十多个色值不用手工凑。加主题只需在 `THEMES` 里加一段。
-- 切换时 `apply_theme()` 先更新 `curveview` 的主题全局名（之后新建的图元自动用新色），
-  再换全局 QSS 与 pyqtgraph 背景/前景，最后让每个画布 `refresh_theme()` 重刷已画出的
-  底色、坐标轴、图例、标注与 AB/标记读数框。
-- **曲线颜色属于数据身份，不会整体跟着换**：只有"当初由调色板自动分配"的颜色按索引
-  换成新主题同位置的色（暗色主题整组提亮），用户手动指定的颜色原样保留——来回切
-  主题不会把颜色越改越偏。
-- 偏好存在 `%LOCALAPPDATA%\curveview\settings.json` 的 `theme` 键里，不写注册表；
-  文件损坏或缺失就退回浅色，不影响启动。
-
-## 版本号
-
-**唯一来源是 `cvapp.py` 顶部的 `APP_VERSION`**（拆分后从 `curveview.py` 下沉过去，
-`cv.APP_VERSION` 仍可用），其余全部自动跟：
-
-| 用处 | 怎么取 |
-|---|---|
-| 窗口标题、「关于」对话框 | 直接读 `APP_VERSION` |
-| exe 文件属性（右键 → 详细信息） | `curveview.spec` 按 `APP_VERSION` 生成 `version_info.txt` |
-| 安装包版本、`PingPlot_setup_<版本>.exe` | `build_installer.bat` → `tools/read_version.py` → `/D` 传给 ISCC |
-| 便携包名 `PingPlot_portable_v<版本>.zip` | `build_exe.bat` 同上 |
-
-发版前用一个脚本把上面四处版本、自测、lint、词表、产物冒烟全查一遍，
-任一失败退出码为 1：
-
-```powershell
-python tools/preflight.py             # 源码 + 产物，31 项
-python tools/preflight.py source      # 只查源码（打包前）
-python tools/preflight.py artifacts   # 只查产物（打包后）
-python tools/preflight.py source --no-selftest   # 迭代时跳过 40 秒自测
-```
-
-产物阶段会真跑绿色版和解压后的便携版：中文列名、无头出图的 JSON 摘要与
-1200×700 尺寸、`--size 0x0` 退 2、zip 条目数对齐。安装包只核对版本资源，
-不做实际安装（会改注册表与程序目录）。
-
-> 当前版本是 **1.4.37**（通用版：Python 3.13 + PySide6 / Qt 6；Win7 兼容另见 `win7` 分支）。
-> v1.4.37：**大文件后台载入 + 进度条**——打开或批量拖入数据文件时，解析与 numpy 转换移到
-> 后台线程，主界面保持响应并弹出模态进度条（当前文件名、第几个/共几个、百分比），可取消
-> （当前文件收尾后停止后续文件）；解析完成回主线程再套改名、派生列、配色并刷新界面，可撤销。
-> v1.4.36：多个数据组自动配色改为**按组轮转**——每组从调色板不同位置起排（接上一组
-> 用过的色位、避开已有组起始色），同名列在不同文件里不再被迫同色；组内新增列与
-> 重载新增列优先取全工作区未用色，用户手改颜色、工程还原颜色与撤销恢复均保持稳定。
-> v1.4.35 两块更新：① 交互三项——点子图自动高亮并定位工作区数据组名，
-> 清除绘图区（本格 / 本区 / 整个工作区）同步清空子图标题，单击组名行切换展开/折叠；
-> 同时取消原「双击树列高亮/变暗曲线」功能；② 大文件性能优化——大文本按块批量解析
-> （36MB 基准加载 40.8s→3.1s）、非默认 X 轴折线按段抽稀（43 万点单帧不再几百毫秒）、
-> 刷新/联动/移除复用缓存并去掉重复刷新（勾选加曲线约 0.24s、拖动缩放帧约 13ms、
-> 移除一组约 0.1s）。另新增曲线剪贴板：Ctrl+C 复制 / Ctrl+X 剪切本子图可见曲线，
-> 点目标子图后 Ctrl+V 粘贴（跨绘图区可用）；启动脚本改指向带依赖的 Python 环境。
-> v1.4.34 三项更新：① 修掉工作区折叠后仍露出一截被压扁组名的问题（折叠时组名行栈
-> 没跟着树一起隐藏）；② 「经纬高→北东天」页扩成通用**坐标转换**页，新增斜距、方位角、
-> 俯仰角、地距、通视五种方法（共享同一组输入、参考点三框合并到一行，界面更紧凑）；
-> ③ 北/东/地距/斜距输出改 **km**、天向高度差保持 m，列名带单位后缀（缩放放在表达式层，
-> 旧工程回放不受影响）。另外教程数据提示图四行说明改为随界面语言切换。
-> v1.4.33 三条反馈：① 3D 图例名按像素测宽、整块右对齐，长名在窄格里也能完整显示
-> （放不下才截断补省略号）；② 新建窗口/绘图区默认改成 **2×2** 布局（命令行不指定
-> 行列就保留默认，频谱/放大等单图仍显式 1×1）；③ 「关于」窗口扩成带 9 张示意图的
-> 详细使用教程（HTML + QPainter 现画、随主题与语言变化）。同时修掉 2×2 暴露的三个
-> 真实缺陷：整区复制时可视范围被联动覆盖、收起子图载入工程后翻倍、A/B 贴边读数框
-> 因坐标系混用飞出子图。
-> v1.4.32 是一轮代码审查的修复版：大文件（>1.5MB）无 BOM 中文 CSV 的 128KB 样本
-> 按字节截断半个字符时不再降级 latin-1（列名/曲线名不再乱码）；虚线 SVG 展开后
-> 属性间保留空格，导出文件恢复为合法 XML；xlsx 写出器清洗非法控制字符、正确处理
-> NaN/Inf 与数值标量、表名去重并转义；带时区 ISO 时间按真实偏移换算；列改名时
-> 带「日期」后缀的曲线横轴、子图横轴、筛选依据轴与收起的子图一起迁移；表达式
-> 拒绝复数与超大常量指数、col() 列名正确转义、中文列名子串不再误替换；SVG 路径
-> 支持相对命令与 Z 闭合；畸形工程 JSON 返回载入失败提示而不是抛异常。
-> v1.4.31 修 3 条反馈：① 3D 图例的样例线收到 20px，与 2D 图例等长（1.4.26 为了
-> 看清线型拉到 ~72px，比文字还长一截）；② 非默认 X 轴（折返横轴）的二维图改回
-> 按原始行序画参数折线——按列聚合会把来回折返的回环压成一列一条竖条的实心色带；
-> ③ 子图右键「显示方式」新增「取消同步缩放」：勾上后这一格退出联动，别的子图缩放
-> 时不跟着缩放，3D 页和非默认 X 轴的 2D 图也不再随之按时刻窗改数据范围（勾上时
-> 清掉自身的时刻窗口、恢复完整数据；工程保存与撤销都会记住这个开关）。
-> v1.4.30 把三键符号退回 17px（26px 在 32px 格子里太满），并把左边软件图标、
-> 菜单文字、右边三键的中线统一到 16：菜单项下移 4px（不能再靠 `QMenuBar::item`
-> 的 padding，得用菜单栏自身的 padding），三键则改成菜单栏里自己定位的子控件
-> ——否则它们会跟着这 4px 一起往下掉、离开窗口上沿，贴边就不变色了。
-> v1.4.29 让三键占满菜单栏高度、顶到窗口 y=0、彼此不留缝：**鼠标贴到窗口最上沿**
-> 时不再落在菜单条上，而是真的悬停在键上，所以既点得到、也会像普通按钮一样变色
-> （关闭键仍是红底）。符号放大到 1.5 倍那一条在 1.4.30 已按用户意见退回。
-> v1.4.28 把工作区顶上那条组名改成"行栈"：滚出视口的组名按顺序一行一个摞在
-> 列表上方，最后一行就是正在看的那一组，前面几组也一起摆着——点哪一行就展开并
-> 跳回哪一组（组多时最上面折成「↑ 前面还有 N 组」，点开是菜单）。顶上没滚出去
-> 的组时只写「N 个数据组」，不占多余的行。
-> v1.4.27 先把那条常驻组名条换成"用树表头吸顶"：表头不参与滚动，滚进某组曲线
-> 里就显示那一组的组名（箭头 + 名字 + 曲线数），点一下跳回该组。
-> v1.4.26 修 4 条反馈：按列绘制补缝同时看"横向缝"和"同一 x 上的纵向跳"，
-> 陡坡/跳变处不再断成一串短划；图例拖出子图后改由绘图区浮层绘制，压在
-> 其他子图之上，双击收回；3D 图例样例线再加长一倍到约 72 像素。
-> v1.4.25 按一批 13 条反馈落地：新增子图/曲线沿用兄弟子图的横轴窗口；撤销重做
-> 提速（27 格 6 万行 undo 0.46s→0.12~0.21s）并进「视图」菜单；工作区折叠态不再
-> 被勾曲线/点子图重置；按列绘制的跳变空白段按屏幕空隙补缝；3D 子图与非默认 x 轴
-> 子图按其他子图缩放后的**时间范围**筛数据；「复制子图到新绘图区」对 3D 子图生效；
-> 右键可一键清除本格/全区数据提示；筛选范围改小后越界提示隐藏而非贴边；出图线宽
-> ×1.6 让 Word 里不再发细发淡；图例可拖到子图外仍在最上层、且全透明无边框；游标
-> 菜单支持连续勾选并加「全部关闭」；3D 图例线段加长。
-> v1.4.24 加数据提示（Shift+左键在曲线上打点）：角贴点、可拖动、无列名。
-> v1.4.16 汇总自 1.4.15 打包后的一批改动：SVG 导出保真（汉字轮廓/字距、虚线实体化、
-> 散点与标记矢量）、标记/筛选/书签跨绘图区共享、整区与子图复制保留坐标范围、
-> 数据组与列名重命名（不改原文件）、设置关闭保存下次沿用、边界读数布局、
-> 抗锯齿按路径像素长度、窗口几何夹取、文件区双击载入 json 工程。
-> v1.4.15 修 3D 曲线子图的字不跟「绘图样式」走：3D 的刻度/轴名/图例/读数框
-> 是自绘 TextItem，以前只换了字号基准、没设 QFont，字体族与加粗/斜体完全
-> 无效，字号也要等下次缩放才更新；现在与 2D 刻度共用 `_ui_font`，样式一改
-> 立刻重画。
-> v1.4.14 只修一个**只有绿色版才暴露**的坑：PyInstaller 窗口版（`console=False`）
-> 里 `sys.stdout` / `sys.stderr` 都是 `None`，`print` 会抛 `AttributeError`，而
-> `--list-columns` 与无头摘要正好走这两条路——`main()` 入口补一个 `_NullStream`。
-> v1.4.13 命令行补工程文件（`--project` / `--save-project` / `--relocate`）；
-> v1.4.12 加无头子命令（`--export-png` / `--stats-out` / `--ab` / `--size` /
-> `--json` / `--theme`），详见上文「命令行与无头导出」。
-> v1.2.14 及之前：中英文即时切换（视图 → 语言），即时生效、写入偏好；数据列名/
-> 文件名/图例/自定义标题不会被误翻；短词不误伤、tooltip/placeholder/主题名等整句翻译。
-
-发版只改一处：
-
-```python
-APP_VERSION = "1.4.37"     # cvapp.py 顶部
-```
-
-采用语义化三段式（`主.次.修订`）：修 bug 加修订号、加功能加次版本、界面/数据格式不兼容才动主版本。
-
-## Windows 打包（无需 Python 即可运行）
-
-两种分发形态，都是本地大文件、不入 git：
-
-| 产物 | 体积 | 用途 |
-|---|---|---|
-| `dist/PingPlot/PingPlot.exe` | 155 MB（313 文件） | 绿色版，双击即用，整个文件夹可拷走 |
-| `PingPlot_portable_v1.4.37.zip` | 约 62 MB | 绿色版的压缩包（顶层 `PingPlot/`），方便发给别人 |
-| `dist_installer/PingPlot_setup_1.4.37.exe` | 约 43 MB | 安装包：开始菜单 + 桌面快捷方式 + 卸载项 |
-
-zip 是 `dist/PingPlot` 的原样压缩；安装包把同一份目录装到 `%LOCALAPPDATA%\Programs\PingPlot`（或 Program Files）。
-
-### 绿色版
-
-```powershell
-python -m pip install pyinstaller
-python -m PyInstaller curveview.spec --noconfirm --clean
-# 或直接双击 build_exe.bat（读版本号、按需生成图标、可选压 zip）
-```
-
-- `curveview.spec`：PyInstaller 配置（onedir；应用名/版本/图标都从源码与 `assets/` 读取，不硬编码）
-- `build_exe.bat`：一键打包，产物在 `dist/PingPlot/`
-- `assets/pingplot.ico`：exe 内嵌图标，由 `tools/make_icon.py` 从 `_app_icon_pixmap()` 逐尺寸渲染后合成
-- 绿色版是**窗口程序**（`console=False`）：双击不弹黑窗，命令行参数照常可用。因为
-  没有控制台时 `sys.stdout`/`sys.stderr` 是 `None`，`main()` 启动时补了空流；输出被
-  重定向到管道/文件时自动转 UTF-8（终端里仍用系统代码页，免得 cmd 花屏）。
-
-### 安装包（Inno Setup）
-
-前置：`winget install JRSoftware.InnoSetup`，且已由上面生成 `dist/PingPlot`。
-
-```powershell
-# 双击 build_installer.bat，或手动：
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=1.0.0 `
-    /DMyAppVersion4=1.0.0.0 installer\pingplot.iss
-```
-
-- `installer/pingplot.iss`：LZMA2 极限压缩 154MB→43MB；**默认「仅为我安装」免管理员**，安装时可切「为所有用户」；覆盖安装先删 `_internal` 防旧 DLL 残留；AppId 固定，升级替换而非并存
-- `installer/ChineseSimplified.isl`：简体中文消息文件（Inno 官方包不含中文，取自 jrsoftware/issrc）
-- `.iss` 里的 `#define MyAppVersion` 只是直接调 ISCC 时的兜底，正常走 bat 会被源码版本覆盖
-- 产物未做代码签名，首次运行会弹 SmartScreen「未知发布者」
-- 图标同时写进 exe 与 setup.exe：`SetupIconFile=..\assets\pingplot.ico`
-
-## 模块
-
-- `curveview.py`：主程序/入口、UI、绘图区
-- `cvtheme.py`：5 套预设主题（浅色/暗黑/午夜蓝/暖砂/高对比）、颜色派生、QSS 模板
-- `cvmodel.py`：Annotation / PlotStyle 轻量模型
-- `cvstats.py`：曲线统计纯函数
-- `cvheadless.py`：无头导出（`--export-png` / `--stats-out`），不开窗、跑完即退
-- `cvproject.py`：工程文件（`.cvproj.json`）读写，命令行 `--project/--save-project` 也走这里
-- `cvstream.py`：文本解码/切行/流式解析
-- `cvlog.py`：日志与异常记录
-- `cvprocess.py`：滤波/平滑/重采样
-- `cvxlsx.py`：统计报告 .xlsx 写出（标准库）
-- `tools/make_icon.py`：生成多尺寸 `.ico`
-- `tools/read_version.py`：向打包脚本输出 `应用名|版本|四段版本`
-- `tools/make_zip.py`：把 onedir 产物压成便携 zip
-- `tools/preflight.py`：发版前冒烟检查，分 `source` / `artifacts` / `all` 三段
+[MIT License](LICENSE)
