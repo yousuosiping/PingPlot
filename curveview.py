@@ -1240,6 +1240,9 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         self.btn_ws.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
         self.filter.setVisible(on)
         self.tree.setVisible(on)
+        # 整节折叠后只剩一行标题，"全部折叠"既没有可折叠的内容，也会被
+        # 封顶后的高度裁掉半截——跟着树一起隐藏，展开时再恢复。
+        self.btn_fold.setVisible(on)
         # 组名行栈贴在 tree 上方、有"至少一行"的 minimumSizeHint：只藏 tree
         # 它仍占一行高，折叠后就在标题下露出被压扁的组名（截图里那截文字）。
         # 跟着 tree 一起藏，_wsec 才能真正收缩到只剩标题行。

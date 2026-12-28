@@ -1854,10 +1854,13 @@ check("折叠工作区：过滤框和树都隐藏",
       not win.tree.isVisible() and not win.filter.isVisible(), "")
 check("折叠工作区：组名行栈也隐藏（不再露出压扁的组名）",
       not win.sticky.isVisible(), "")
+check("折叠工作区：全部折叠按钮隐藏（标题行不再裁字）",
+      not win.btn_fold.isVisible(), "")
 win.btn_ws.setChecked(True)
 app.processEvents()
 check("再展开工作区恢复",
       win.tree.isVisible() and win.filter.isVisible() and win.sticky.isVisible(), "")
+check("再展开工作区：全部折叠按钮恢复", win.btn_fold.isVisible(), "")
 
 # 两节都折叠：面板保留，两行标题紧凑排在面板顶部（不整栏消失）
 win.btn_files.setChecked(False)
