@@ -35,7 +35,8 @@ import numpy as np
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import (QColor, QDropEvent, QFont, QFontInfo, QFontMetrics,
                            QImage, QKeyEvent, QMouseEvent,
-                           QPainter, QPicture, QWheelEvent, QTextDocument)
+                           QPainter, QPicture, QPixmap, QWheelEvent,
+                           QTextDocument)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGroupBox,
                                QHeaderView, QLabel, QListWidget, QMessageBox,
@@ -52,6 +53,7 @@ import cvexport as cve
 import cvexpr as cvex
 import cvproject as cvj
 import cvstrings
+import cvsplash
 import cvsticky
 import cvsvgfix
 import cvtheme
@@ -223,9 +225,10 @@ check("菜单栏里没有对数 Y / 新建绘图区 / 自动缩放",
       str(menu_titles))
 _view_menu = next(m.menu() for m in mb.actions() if m.text() == "视图")
 _view_actions = [a.text() for a in _view_menu.actions() if a.text()]
-check("视图菜单含撤销/重做 + 左栏/底栏/界面主题/语言",
+check("视图菜单含撤销/重做 + 左栏/底栏/界面主题/语言/启动提示画面",
       _view_actions == ["撤销", "重做", "左栏（文件 / 工作区）",
-                        "底栏（A-B 区间统计）", "界面主题", "语言"],
+                        "底栏（A-B 区间统计）", "界面主题", "语言",
+                        "启动时显示提示画面"],
       str(_view_actions))
 # 1.4.25 起撤销/重做进菜单（原来只在窗口上挂快捷键，用户找不到入口）
 check("撤销/重做在菜单里且有快捷键",
@@ -13602,6 +13605,95 @@ finally:
     _w148.close()
     _w148.deleteLater()
     app.processEvents()
+
+# ---------------------------------------------------------------- 149. 启动提示画面
+print("\n=== 149. 启动提示画面（cvsplash） ===")
+_keys149 = cvsplash.tip_keys()
+check("启动提示语料不少于 25 条", len(_keys149) >= 25, str(len(_keys149)))
+_splash_keys149 = _keys149 + ["splash.label", "splash.skip", "splash.no_more",
+                              "menu.view.splash", "tip.view.splash"]
+_bad149 = [k for k in _splash_keys149
+           if k not in cvstrings.TEXT
+           or not cvstrings.TEXT[k].zh.strip()
+           or not cvstrings.TEXT[k].en.strip()]
+check("启动画面文案中英文齐全", not _bad149, str(_bad149[:3]))
+
+_imgs149 = cvsplash.splash_images()
+check("内置至少 3 张启动图片", len(_imgs149) >= 3, str(len(_imgs149)))
+_pms149 = [QPixmap(p) for p in _imgs149]
+check("启动图片均可解码", bool(_pms149) and all(not pm.isNull() for pm in _pms149))
+
+# ---- 动画推进（不 show，直接按 elapsed 推，结果确定）----
+_sp149 = cvsplash.SplashScreen(_pms149[0], tips=["测试提示一", "测试提示二"],
+                               shuffle=False)
+check("启动卡片尺寸适配屏幕",
+      520 <= _sp149.width() <= 780 and _sp149.height() > _sp149.width() * 0.5,
+      f"{_sp149.width()}x{_sp149.height()}")
+_sp149.advance(0)
+check("动画起点尚未出字", _sp149.shown_text() == "", repr(_sp149.shown_text()))
+_sp149.advance(200)
+_part149 = _sp149.shown_text()
+_sp149.advance(1200)
+check("打字机逐字出字并到达完整提示",
+      _sp149.shown_text() == "测试提示一"
+      and 0 < len(_part149) < len("测试提示一"),
+      f"{_part149!r} -> {_sp149.shown_text()!r}")
+_sp149.advance(2400)
+check("停留足够久后轮换到下一条", _sp149.current_text() == "测试提示二",
+      _sp149.current_text())
+_sp149.advance(3000)
+check("下一条同样完整显示", _sp149.shown_text() == "测试提示二",
+      _sp149.shown_text())
+
+# ---- 交互：不再显示 / 点击跳过 ----
+_closed149 = []
+_sp149.closed.connect(lambda: _closed149.append(1))
+_sp149.show()
+app.processEvents()
+_sp149.repaint()
+_hit149 = _sp149._nomore_hit
+check("不再显示复选框命中区有效", _hit149.width() > 40 and _hit149.height() >= 20,
+      str(_hit149))
+QTest.mouseClick(_sp149, Qt.LeftButton, Qt.NoModifier, _hit149.center())
+app.processEvents()
+check("点不再显示写入偏好关闭", _sp149._no_more is True
+      and cvsplash.splash_enabled() is False)
+check("点不再显示不会关闭当前画面", not _sp149.is_closed)
+QTest.mouseClick(_sp149, Qt.LeftButton, Qt.NoModifier, _hit149.center())
+app.processEvents()
+check("再点一次恢复开启偏好",
+      _sp149._no_more is False and cvsplash.splash_enabled() is True)
+QTest.mouseClick(_sp149, Qt.LeftButton, Qt.NoModifier, QPoint(30, 30))
+app.processEvents()
+check("点击任意处立即跳过并发出关闭信号",
+      _sp149.is_closed and _closed149 == [1] and not _sp149.isVisible(),
+      str(_closed149))
+
+# ---- finish 倒计时 & offscreen 不弹 ----
+_sp149b = cvsplash.SplashScreen(_pms149[0], tips=["测试提示一"], shuffle=False)
+_sp149b.show()
+app.processEvents()
+_sp149b.finish(None)
+check("主窗口就绪后至少再停留 MIN_SHOW_MS",
+      _sp149b._close_timer.isActive()
+      and _sp149b._close_timer.interval() == cvsplash.SplashScreen.MIN_SHOW_MS,
+      str(_sp149b._close_timer.interval()))
+_sp149b.dismiss()
+check("offscreen 平台不弹启动画面（无头/自测不阻塞）",
+      cvsplash.show_splash(app) is None)
+
+# ---- 视图菜单开关 ----
+_w149 = cv.MainWindow()
+check("视图菜单含启动提示画面开关",
+      hasattr(_w149, "act_splash") and _w149.act_splash.isCheckable()
+      and _w149.act_splash.isChecked(), _w149.act_splash.text())
+_w149.act_splash.setChecked(False)
+check("取消菜单勾选后偏好为关闭", cvsplash.splash_enabled() is False)
+_w149.act_splash.setChecked(True)
+check("重新勾选后偏好恢复开启", cvsplash.splash_enabled() is True)
+_w149.close()
+_w149.deleteLater()
+app.processEvents()
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127, _xlsx127,
