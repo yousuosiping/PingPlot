@@ -3962,3 +3962,31 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   在 `pyqtgraph < 0.14` 时包装 `generateDrawSpecs`，对返回的 `axisSpec` 补同样的偏移；
   新版原生已有，不做改动。实测真机 250% 缩放截图 Qt5 与 Qt6 的轴线/框线像素位置一致。
 - **自测/产物**：重打 Win7 包（版本 1.4.39），命名见上；全量自测与产物预检通过。
+### 启动提示画面（模拟器式使用指南，2026-12-29）
+
+- **模块**：新增 `cvsplash.py`：`SplashScreen(QWidget)` 无边框启动卡片，上方为一
+  `assets/splash/` 配图（`splash_1.jpg`~`splash_3.jpg`，1280 宽 JPEG，约 100~123KB，
+  AI 生成无版权风险，启动时随机取一张），下方为“小贴士 / TIP”标签 + 打字机逐字
+  的提示句；底部左侧“点击任意处跳过”，右侧自绘“启动时不再显示”复选框。
+- **节奏与交互**：`TICK_MS=33`，`TYPING_MIN/MAX_MS=350/850`、`TYPING_PER_CHAR_MS=30`、
+  `HOLD_MS=1700`、`FADE_MS=220`、`MIN_SHOW_MS=2400`；`advance(elapsed_ms)` 为纯函数
+  推进（自测不依赖定时器）；点击任意处/按任意键立即 `dismiss()`；点击复选框只切换
+  `show_splash` 偏好不关窗；`finish(win)` 在主窗口 `show()` 后重新计时并至少停留
+  `MIN_SHOW_MS` 再自动关闭。
+- **偏好**：`settings.json` 的 `show_splash`（缺省 True），`cvsplash.splash_enabled()`
+  / `set_splash_enabled()` 合并读写，不覆盖其余偏好。`splash_enabled()` 为 False 或
+  `QPA=offscreen/minimal` 或 `headless`（`--export-png` / `--stats-out` /
+  `--save-project`）时不显示；图片缺失/损坏静默退回不显示。
+- **文案**：`cvstrings` 新增 `splash.label`、`splash.skip`、`splash.no_more`、
+  `menu.view.splash`、`tip.view.splash` 及 `splash.tip.01`~`30`（30 条中英双语提示，
+  语料取自实际功能：勾选/双击载入、缩放平移、A-B 与书签、筛选、频谱、标记、导出、
+  3D、F9/F10、主题/语言等）。
+- **入口**：`curveview.main()` 在 `QApplication` 就绪、`apply_theme` 之后
+  `cvsplash.show_splash(app)`，`win.show()` 后 `splash.finish(win)`；视图菜单新增
+  “启动时显示提示画面”勾选项（同步偏好），`curveview.spec` 通过 `datas` 打包
+  `assets/splash` 并加入 `cvsplash` 的 hiddenimports。
+- **自测**：新增第 149 节（30 条提示中英齐全、3 张图可解码、卡片尺寸适配、逐字→完整
+  →轮换、复选框命中/偏好切换不关窗、点击跳过、`finish` 计时、offscreen 不弹、视图
+  菜单开关）；全量 **1930 PASS / 0 FAIL**。
+- **注意**：版本号未单独改动（main 仍 1.4.37、win7 仍 1.4.39），发版时两分支各自递增；
+  `win7` 分支已合并本功能（同名资源与模块），自测需在 Python 3.8 + PySide2 下复跑。

@@ -55,8 +55,14 @@ for _m in ("cvtheme", "cvmodel", "cvstats", "cvstream", "cvlog",
            "cvprocess", "cvxlsx", "cvi18n", "cvconfig", "cvformat", "cvdata",
            "cvexpr", "cvui", "cvdialogs", "cvcanvas", "cvplot",
            "cvapp", "cvexport", "cvtree", "cvproject", "cv3dmath",
-           "cvheadless", "cvstrings", "cvguide", "cvabout", "cvload", "cvqt"):
+           "cvheadless", "cvstrings", "cvguide", "cvabout", "cvload",
+           "cvqt", "cvsplash"):
     hiddenimports += collect_submodules(_m)
+
+# 启动提示画面的配图（assets/splash/*.jpg）：运行时由 cvsplash 从资源目录读取
+_splash_dir = os.path.join("assets", "splash")
+_splash_datas = ([(_splash_dir, os.path.join("assets", "splash"))]
+                 if os.path.isdir(_splash_dir) else [])
 
 block_cipher = None
 
@@ -96,7 +102,7 @@ a = Analysis(
     ["curveview.py"],
     pathex=_pathex,
     binaries=[],
-    datas=[],
+    datas=_splash_datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

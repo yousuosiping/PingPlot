@@ -115,6 +115,7 @@ from PySide6.QtWidgets import (  # noqa: F401
 from PySide6.QtWidgets import QCheckBox, QWidgetAction  # noqa: F401
 
 import cvabout
+import cvsplash
 import cvtheme
 # 无头导出层：main() 里 --ab 要提前落到绘图区（存工程时得带上 A-B），
 # 所以这里就把它导进来，不再在分支里延迟 import。
@@ -1584,6 +1585,17 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             m_lang.addAction(act)
             self._lang_acts[key] = act
 
+        # 启动提示画面开关：默认开启；关闭后下次启动直接进主界面。
+        # 启动画面底部也有"启动时不再显示"复选框，两处读写同一个偏好，
+        # 所以菜单弹出时按偏好重新同步勾选（那期间可能刚被改过）。
+        m_view.addSeparator()
+        self.act_splash = _act("menu.view.splash", "tip.view.splash")
+        self.act_splash.setCheckable(True)
+        self.act_splash.setChecked(cvsplash.splash_enabled())
+        self.act_splash.toggled.connect(self._set_show_splash)
+        m_view.addAction(self.act_splash)
+        m_view.aboutToShow.connect(self._sync_splash_act)
+
         act_about = QAction(self)
         i18n.set_text(act_about, "menu.about")
         act_about.triggered.connect(self._show_about)
@@ -1677,6 +1689,17 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def _show_about(self) -> None:
         """打开功能介绍窗口（内嵌 HTML，版本取自 APP_VERSION）。"""
         cvabout.show_about(self)
+
+    def _sync_splash_act(self) -> None:
+        """菜单弹出时同步"启动时显示提示画面"的勾选状态。"""
+        act = getattr(self, "act_splash", None)
+        if act is not None:
+            act.setChecked(cvsplash.splash_enabled())
+
+    @staticmethod
+    def _set_show_splash(on: bool) -> None:
+        """写回启动提示画面开关（下次启动生效）。"""
+        cvsplash.set_splash_enabled(bool(on))
 
     def set_theme(self, name: str) -> None:
         """切换界面主题：立即生效、写进偏好文件，下次启动沿用。"""
@@ -3507,6 +3530,11 @@ def main(argv: list[str] | None = None) -> int:
                                   or cvtheme.DEFAULT_THEME), app)
     app.setWindowIcon(_app_icon())
 
+    # 启动提示画面（图片 + 打字机式使用指南）：只给 GUI 启动；无头导出和
+    # offscreen 平台不弹，避免批处理被一段过场动画卡住。主窗口建好、show()
+    # 后再把它关掉（见文件末尾的 finish），构建期间先亮着图片。
+    splash = None if headless else cvsplash.show_splash(app)
+
     win = MainWindow()
     if headless:
         # 工程里存着"上次最大化"时，载入会调 showMaximized()；先把离屏声明好，
@@ -3628,6 +3656,8 @@ def main(argv: list[str] | None = None) -> int:
         return cvheadless.run(win, args)
 
     win.show()
+    if splash is not None:
+        splash.finish(win)
     return app.exec()
 
 
