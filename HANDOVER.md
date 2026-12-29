@@ -3980,7 +3980,7 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   复选框，也不显示“点击任意处跳过”文字（行为保留：点任意位置或按任意键直接跳过，不写偏好）；
   关闭启动画面只用主窗口菜单“视图 → 启动时显示提示画面”。
 - **节奏与交互**：`TICK_MS=33`，`TYPING_MIN/MAX_MS=350/850`、`TYPING_PER_CHAR_MS=30`、
-  `HOLD_MS=1700`、`FADE_MS=220`、`MIN_SHOW_MS=2400`；`advance(elapsed_ms)` 为纯函数
+  `HOLD_MS=1700`、`FADE_MS=220`、`MIN_SHOW_MS=6000`（原 2400，用户要求停留久些，可点击/按键提前跳过）；`advance(elapsed_ms)` 为纯函数
   推进（自测不依赖定时器）；点击任意处/按任意键立即 `dismiss()`，不写偏好；`finish(win)`
   在主窗口 `show()` 后重新计时并至少停留 `MIN_SHOW_MS` 再自动关闭。
 - **偏好**：`settings.json` 的 `show_splash`（缺省 True），`cvsplash.splash_enabled()`

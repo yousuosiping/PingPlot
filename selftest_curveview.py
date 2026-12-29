@@ -13687,6 +13687,9 @@ check("主窗口就绪后至少再停留 MIN_SHOW_MS",
       _sp149b._close_timer.isActive()
       and _sp149b._close_timer.interval() == cvsplash.SplashScreen.MIN_SHOW_MS,
       str(_sp149b._close_timer.interval()))
+check("启动画面默认停留时间足够长（>=5 秒，可点按提前跳过）",
+      cvsplash.SplashScreen.MIN_SHOW_MS >= 5000,
+      str(cvsplash.SplashScreen.MIN_SHOW_MS))
 _sp149b.dismiss()
 check("offscreen 平台不弹启动画面（无头/自测不阻塞）",
       cvsplash.show_splash(app) is None)
