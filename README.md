@@ -159,7 +159,7 @@ python tools/preflight.py artifacts              # 只查打包产物
 
 完整更新历史见 [Releases](https://github.com/yousuosiping/PingPlot/releases) 与 `HANDOVER.md`。
 
-- **启动提示画面**：每次启动显示一张配图 + 打字机式使用小贴士（30 条中英双语、随机轮换），
+- **启动提示画面**：每次启动显示一张配图 + 白昼日记手写体打字机式使用小贴士（17 条中英双语预渲染提示图、随机轮换），
   约停留 6 秒，点击/按键可提前跳过；关闭请用“视图 → 启动时显示提示画面”，无头模式不弹出。折叠工作区时隐藏“全部折叠”按钮。
 - **1.4.37**：大文件后台载入 + 模态进度条，界面不再卡顿。
 - **1.4.36**：多数据组按组轮转配色；颜色稳定性与工程还原。
@@ -334,10 +334,10 @@ python tools/preflight.py artifacts              # built artifacts only
 
 Full history: [Releases](https://github.com/yousuosiping/PingPlot/releases) and `HANDOVER.md`.
 
-- **Startup tips screen** — an illustration plus typewriter-style usage tips (30 bilingual tips,
-  random rotation) on every launch; click or press any key to skip; turn it off from
-  View → Show startup tips; never shown in headless mode. The "Collapse all" button is now hidden
-  while the workspace is collapsed.
+- **Startup tips screen** — an illustration plus typewriter-style usage tips in a handwritten
+  font (17 bilingual tips pre-rendered as images, random rotation) on every launch; stays about 6 seconds, click or
+  press any key to skip; turn it off from View → Show startup tips; never shown in headless
+  mode. The "Collapse all" button is now hidden while the workspace is collapsed.
 - **1.4.37** — background loading and modal progress bar for large files; UI stays responsive.
 - **1.4.36** — per-group rotating color palette; color stability across add/remove/undo/projects.
 - **1.4.35** — subplot click highlights the matching workspace group, collapsible groups, large-file
