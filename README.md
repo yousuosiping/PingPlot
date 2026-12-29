@@ -40,7 +40,8 @@ PingPlot 是一个本地桌面曲线查看器（Python + PySide6 + pyqtgraph）�
 - **导出与自动化**：PNG / JPG / WebP / BMP / SVG / PDF，统计表 CSV / JSON / XLSX；命令行无头模式
   （`--export-png` / `--stats-out` / `--json` 等）；SVG 导出文字转矢量轮廓，跨机器一致。
 - **工程与界面**：`.cvproj.json` 工程文件保存数据清单、布局、样式、标题、A/B、书签、事件与派生列；
-  中英文界面即时切换；5 套主题（浅色 / 暗黑 / 午夜蓝 / 暖砂 / 高对比）；撤销重做；可选的性能埋点。
+  中英文界面即时切换；5 套主题（浅色 / 暗黑 / 午夜蓝 / 暖砂 / 高对比）；撤销重做；
+  启动时显示配图与打字机式使用小贴士（可跳过，也可在“视图 → 启动时显示提示画面”关闭）；可选的性能埋点。
 
 ### 下载与安装
 
@@ -158,6 +159,8 @@ python tools/preflight.py artifacts              # 只查打包产物
 
 完整更新历史见 [Releases](https://github.com/yousuosiping/PingPlot/releases) 与 `HANDOVER.md`。
 
+- **启动提示画面**：每次启动显示一张配图 + 打字机式使用小贴士（30 条中英双语、随机轮换），
+  点击/按键跳过；“启动时不再显示”与“视图”菜单同步，无头模式不弹出。折叠工作区时隐藏“全部折叠”按钮。
 - **1.4.37**：大文件后台载入 + 模态进度条，界面不再卡顿。
 - **1.4.36**：多数据组按组轮转配色；颜色稳定性与工程还原。
 - **1.4.35**：子图点选联动与高亮、单击组名展开/折叠、大文件解析与绘制性能优化、曲线剪贴板。
@@ -197,7 +200,9 @@ CSV / text / Excel files and provides multi-subplot comparison, A and B cursor s
   vector outlines for consistent rendering across machines.
 - **Projects & UI**: `.cvproj.json` projects store the data file list, layout, styles, titles,
   A/B range, bookmarks, events and derived columns; instant Chinese/English UI switching; five
-  themes (Light / Dark / Midnight Blue / Warm Sand / High Contrast); undo/redo.
+  themes (Light / Dark / Midnight Blue / Warm Sand / High Contrast); undo/redo; an optional
+  startup screen with an illustration and typewriter-style usage tips (click to skip, or turn
+  it off under View → Show startup tips).
 
 ### Download & install
 
@@ -329,6 +334,10 @@ python tools/preflight.py artifacts              # built artifacts only
 
 Full history: [Releases](https://github.com/yousuosiping/PingPlot/releases) and `HANDOVER.md`.
 
+- **Startup tips screen** — an illustration plus typewriter-style usage tips (30 bilingual tips,
+  random rotation) on every launch; click or press any key to skip; "don't show again" stays in
+  sync with the View menu; never shown in headless mode. The "Collapse all" button is now hidden
+  while the workspace is collapsed.
 - **1.4.37** — background loading and modal progress bar for large files; UI stays responsive.
 - **1.4.36** — per-group rotating color palette; color stability across add/remove/undo/projects.
 - **1.4.35** — subplot click highlights the matching workspace group, collapsible groups, large-file
