@@ -129,7 +129,7 @@ class SplashScreen(QWidget):
 
     # 动画节奏（毫秒）
     TICK_MS = 33
-    MIN_SHOW_MS = 2400          # 主窗口就绪后至少再停留这么久（保证读完一条）
+    MIN_SHOW_MS = 6000          # 主窗口就绪后至少再停留这么久（能看完一两条；点击/按键可提前关闭）
     TYPING_MIN_MS = 350         # 一条提示逐字打完的最短/最长用时
     TYPING_MAX_MS = 850
     TYPING_PER_CHAR_MS = 30
