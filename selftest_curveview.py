@@ -13609,7 +13609,7 @@ finally:
 # ---------------------------------------------------------------- 149. 启动提示画面
 print("\n=== 149. 启动提示画面（cvsplash） ===")
 _keys149 = cvsplash.tip_keys()
-check("启动提示语料不少于 25 条", len(_keys149) >= 25, str(len(_keys149)))
+check("启动提示语料为 17 条（用户挑选保留）", len(_keys149) == 17, str(len(_keys149)))
 _splash_keys149 = _keys149 + ["splash.label",
                               "menu.view.splash", "tip.view.splash"]
 _bad149 = [k for k in _splash_keys149
@@ -13622,6 +13622,60 @@ _imgs149 = cvsplash.splash_images()
 check("内置至少 3 张启动图片", len(_imgs149) >= 3, str(len(_imgs149)))
 _pms149 = [QPixmap(p) for p in _imgs149]
 check("启动图片均可解码", bool(_pms149) and all(not pm.isNull() for pm in _pms149))
+
+# ---- 预渲染手写体提示图（白昼日记，assets/splash/tips）----
+_tidx149 = cvsplash.tip_asset_index()
+_it_zh149 = _tidx149.get("zh") or []
+_it_en149 = _tidx149.get("en") or []
+check("预渲染提示图索引含中英各 17 条",
+      len(_it_zh149) == 17 and len(_it_en149) == 17,
+      f"zh={len(_it_zh149)} en={len(_it_en149)}")
+_txt_ok149 = bool(_it_zh149) and bool(_it_en149) and all(
+    getattr(cvstrings.TEXT[k], lg) == it.get("text")
+    for lg, items in (("zh", _it_zh149), ("en", _it_en149))
+    for k, it in zip(_keys149, items))
+check("预渲染文本与词表逐条一致", _txt_ok149)
+_asset_ok149 = []
+for _items in (_it_zh149, _it_en149):
+    for _it in _items:
+        _pm = QPixmap(cvsplash.tip_asset_path(_it))
+        _lines = _it.get("lines") or []
+        _bad_line = any(
+            len(ln.get("xs") or []) != int(ln.get("count", 0)) + 1
+            for ln in _lines)
+        _xs_ok = all(
+            all(float(xs[i + 1]) >= float(xs[i]) for i in range(len(xs) - 1))
+            for xs in (ln.get("xs") or [] for ln in _lines))
+        _asset_ok149.append(
+            not _pm.isNull() and bool(_lines) and not _bad_line and _xs_ok
+            and _it.get("chars") == len(_it.get("text", "")))
+check("34 张预渲染提示图可解码、字符边界单调齐全",
+      len(_asset_ok149) == 34 and all(_asset_ok149),
+      f"{sum(_asset_ok149)}/{len(_asset_ok149)}")
+_sp149a = cvsplash.SplashScreen(_pms149[0], tips=cvsplash.tips_current()[:1],
+                                shuffle=False)
+_item149a = _sp149a._text_assets.get(_sp149a.current_text())
+check("内置提示匹配到预渲染手写体资产",
+      _item149a is not None
+      and os.path.isfile(cvsplash.tip_asset_path(_item149a)),
+      str((_item149a or {}).get("file", "")))
+_sp149z = cvsplash.SplashScreen(_pms149[0], tips=["测试提示一"], shuffle=False)
+check("自定义提示无资产、走动态回退",
+      "测试提示一" not in _sp149z._text_assets)
+_sp149a.show()
+app.processEvents()
+_sp149a._timer.stop()
+_sp149a._close_timer.stop()
+_sp149a.advance(300)
+_grab149a = _sp149a.grab()
+_sp149a.advance(2000)
+_grab149b = _sp149a.grab()
+check("预渲染提示图画到卡片上不报错且随进度变化",
+      not _grab149a.isNull() and not _grab149b.isNull()
+      and _grab149a.toImage() != _grab149b.toImage())
+check("着色缓存按文字色生成手写提示图",
+      not _sp149a._tip_pixmap(_item149a, "#123456").isNull())
+_sp149a.dismiss()
 
 # ---- 动画推进（不 show，直接按 elapsed 推，结果确定）----
 _sp149 = cvsplash.SplashScreen(_pms149[0], tips=["测试提示一", "测试提示二"],
@@ -13638,6 +13692,20 @@ check("打字机逐字出字并到达完整提示",
       _sp149.shown_text() == "测试提示一"
       and 0 < len(_part149) < len("测试提示一"),
       f"{_part149!r} -> {_sp149.shown_text()!r}")
+_sp149c = cvsplash.SplashScreen(_pms149[0], tips=["测试提示一"], shuffle=False)
+_sp149c.advance(200)
+_cursor_typing149 = _sp149c._cursor_visible
+_sp149c.advance(1200)
+check("打字过程中显示手写光标，打完后收起",
+      _cursor_typing149 is True and _sp149c._cursor_visible is False,
+      f"{_cursor_typing149} -> {_sp149c._cursor_visible}")
+_hand_zh149 = cvsplash.hand_family("双击左侧文件即可载入数据")
+_hand_en149 = cvsplash.hand_family("Double-click a file on the left")
+check("手写体选择：中英文各自返回可用字体族（缺字体时回退空串）",
+      isinstance(_hand_zh149, str) and isinstance(_hand_en149, str)
+      and (not _hand_zh149 or _hand_zh149 in cvsplash.HAND_FONTS_ZH)
+      and (not _hand_en149 or _hand_en149 in cvsplash.HAND_FONTS_EN),
+      f"zh={_hand_zh149!r} en={_hand_en149!r}")
 _sp149.advance(2400)
 check("停留足够久后轮换到下一条", _sp149.current_text() == "测试提示二",
       _sp149.current_text())

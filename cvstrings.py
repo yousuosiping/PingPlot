@@ -1463,95 +1463,56 @@ _RAW.update({
     "tip.view.splash": (
         "启动时显示配图与使用提示，取消勾选则不再显示",
         "Show a picture and usage tip at startup; uncheck to turn off"),
-    # 启动时随机轮换的使用指南（每条尽量不超过两行）
+    # 启动时随机轮换的使用指南（共 17 条，每条尽量不超过两行）
     "splash.tip.01": (
         "双击左侧文件即可载入数据，再勾选列名把曲线画出来。",
         "Double-click a file on the left to load it, then tick columns to plot them."),
     "splash.tip.02": (
-        "勾选工作区里的列名，曲线会加进当前子图。",
-        "Tick a column in the workspace to add its curve to the active subplot."),
-    "splash.tip.03": (
         "左键框选缩放，右键拖动平移，滚轮也能缩放。",
         "Left-drag to zoom to a box, right-drag to pan, and use the wheel to zoom."),
-    "splash.tip.04": (
+    "splash.tip.03": (
         "右键子图可以更改标题、复制到剪贴板或单独导出。",
         "Right-click a subplot to change its title, copy it or export it separately."),
-    "splash.tip.05": (
+    "splash.tip.04": (
         "打开 A-B 游标后拖动两条竖线，底栏统计会即时更新。",
         "Turn on A-B cursors and drag the two lines; the bottom stats update live."),
-    "splash.tip.06": (
+    "splash.tip.05": (
         "按 Ctrl+Z 撤销，按 Ctrl+Shift+Z 重做，放心调整。",
         "Press Ctrl+Z to undo and Ctrl+Shift+Z to redo; feel free to experiment."),
-    "splash.tip.07": (
-        "在“视图 → 界面主题”里可以切换浅色、深色等五种主题。",
-        "Switch among five themes, light or dark, under View → Theme."),
-    "splash.tip.08": (
+    "splash.tip.06": (
         "右侧竖条的漏斗按钮可以按条件筛选数据，整区生效。",
         "The funnel button on the right filters data by conditions for the whole area."),
-    "splash.tip.09": (
+    "splash.tip.07": (
         "频谱分析前先打开 A-B 游标，再点右侧的频谱按钮。",
         "Before running a spectrum, turn on the A-B cursors and click the spectrum button."),
-    "splash.tip.10": (
+    "splash.tip.08": (
         "书签菜单可以保存当前 A-B 区间，方便来回对比。",
         "Save the current A-B range as a bookmark for quick comparisons."),
-    "splash.tip.11": (
+    "splash.tip.09": (
         "右侧时间点按钮可以在曲线上插旗，标记关键事件时刻。",
         "Use the pin button on the right to flag key moments on the curves."),
-    "splash.tip.12": (
-        "导出图片支持 PNG、SVG 和 PDF，矢量图放大也不糊。",
-        "Export images as PNG, SVG or PDF; vector files stay sharp at any zoom."),
-    "splash.tip.13": (
-        "“导出图片”菜单里可以一次批量导出所有子图。",
-        "Batch export every subplot at once from the export menu."),
-    "splash.tip.14": (
-        "右侧的行、列数字可以随时调整当前绘图区的子图布局。",
-        "The row and column spinners on the right rearrange the active plot area."),
-    "splash.tip.15": (
+    "splash.tip.10": (
         "选中子图按 Ctrl+C，点到另一个子图按 Ctrl+V 就能粘贴曲线。",
         "Select a subplot, press Ctrl+C, then click another and press Ctrl+V to paste curves."),
-    "splash.tip.16": (
+    "splash.tip.11": (
         "按住 Shift 点击曲线可以添加数据提示，拖动读数框改位置。",
         "Shift-click a curve to add a data tip; drag the readout to reposition it."),
-    "splash.tip.17": (
+    "splash.tip.12": (
         "数据里混有异常行？先用筛选条件剔除，再画图分析。",
         "Bad rows in your data? Filter them out first, then plot."),
-    "splash.tip.18": (
-        "工作区上方的搜索框可以按列名快速过滤，长列表也不怕。",
-        "The search box above the workspace filters columns by name."),
-    "splash.tip.19": (
+    "splash.tip.13": (
         "右键数据组可以重命名数据组和显示列名，不会改动原文件。",
         "Right-click a data group to rename it or its columns without changing the file."),
-    "splash.tip.20": (
+    "splash.tip.14": (
         "保存绘图（工程文件）会记住布局、样式和 A-B 区间。",
         "Saving a plot project keeps the layout, styles and A-B ranges for next time."),
-    "splash.tip.21": (
-        "命令行也能出图：--csv 配合 --export-png，适合写进批处理。",
-        "Batch export from the command line: pair --csv with --export-png."),
-    "splash.tip.22": (
-        "载入大文件时有进度条，点取消就能立刻中止，不用干等。",
-        "Large files load with a progress bar; click Cancel to stop right away."),
-    "splash.tip.23": (
+    "splash.tip.15": (
         "想从空间角度看数据？在“更改曲线”里切到 3D 页指定 X/Y/Z。",
         "View data in 3D: open Change curves, go to the 3D page and pick X/Y/Z."),
-    "splash.tip.24": (
-        "按 F9 收起左侧栏，按 F10 开关底部统计面板，视野更大。",
-        "Press F9 to hide the side panel and F10 to toggle the bottom stats panel."),
-    "splash.tip.25": (
-        "界面语言可以随时在“视图 → 语言”里切换，中英文即时生效。",
-        "Switch between Chinese and English anytime under View → Language."),
-    "splash.tip.26": (
-        "同一绘图区的子图默认联动缩放，方便对齐时间位置。",
-        "Subplots in one area zoom together by default to keep time positions aligned."),
-    "splash.tip.27": (
-        "子图上的曲线太多？右键子图进入“更改曲线”逐条勾选。",
-        "Too many curves? Right-click a subplot, open Change curves and pick them one by one."),
-    "splash.tip.28": (
+    "splash.tip.16": (
         "数据提示的读数框可以拖到不挡曲线的角落。",
         "Drag a data tip's readout to a corner where it hides no curves."),
-    "splash.tip.29": (
-        "高对比主题在投影或强光环境下更清晰，汇报前可以试试。",
-        "The high-contrast theme reads better on projectors and in bright rooms."),
-    "splash.tip.30": (
+    "splash.tip.17": (
         "在工作区右键一条曲线，可以改它的颜色、线型和数据点标记。",
         "Right-click a curve in the workspace to change its color, line style and markers."),
 })

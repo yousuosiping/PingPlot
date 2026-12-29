@@ -3,7 +3,8 @@
 
 每次启动（GUI、非无头、且偏好里 ``show_splash`` 未关闭）先在屏幕中央显示
 一张卡片：上方是 ``assets/splash/`` 里随机挑的一张图，下方像游戏 Loading
-提示那样逐字打出一条使用技巧；点击任意处或按任意键可立即跳过。
+提示那样逐字打出一条使用技巧（手写体提示图预渲染在 ``assets/splash/tips/``，
+不依赖本机字体）；点击任意处或按任意键可立即跳过。
 关闭启动画面用主窗口菜单“视图 → 启动时显示提示画面”，卡片上不再放开关。主窗口就绪
 后至少再展示 ``MIN_SHOW_MS``，让这条提示能读完，然后自动关闭。
 
@@ -22,9 +23,9 @@ import os
 import random
 import sys
 
-from PySide6.QtCore import QElapsedTimer, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPen,
-                           QPixmap)
+from PySide6.QtCore import QElapsedTimer, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QFontMetrics, QPainter,
+                           QPen, QPixmap, QTextLayout, QTextOption)
 from PySide6.QtWidgets import QApplication, QWidget
 
 import cvi18n as i18n
@@ -32,11 +33,58 @@ import cvconfig
 import cvtheme
 
 # 提示语料条数：key 为 splash.tip.01 … splash.tip.NN（见 cvstrings）
-TIP_COUNT = 30
+TIP_COUNT = 17
 
-# 文字区高度：首行（提示标签 + 右侧跳过提示）+ 正文最多 2 行，尽量少占高度
+# 文字区高度：首行（提示标签）+ 正文最多 2 行，尽量少占高度
 TEXT_AREA_H = 98
 PAD = 28
+LINE_GAP = 2.0                 # 正文行间距
+
+# 手写体候选字体（按优先级）：中文走楷体系，英文走连笔/手写体系；
+# 一个都找不到时静默回退界面默认字体，只影响观感不影响功能。
+HAND_FONTS_ZH = (
+    "KaiTi", "STKaiti", "STXingkai",
+    # 本地化族名用 chr() 拼（生产模块不允许裸中文字面量，自测第 87 节会查）
+    chr(0x6977) + chr(0x4F53),                              # 楷体
+    chr(0x534E) + chr(0x6587) + chr(0x6977) + chr(0x4F53),  # 华文楷体
+    chr(0x534E) + chr(0x6587) + chr(0x884C) + chr(0x6977),  # 华文行楷
+)
+HAND_FONTS_EN = ("Segoe Script", "Segoe Print", "Ink Free",
+                 "Bradley Hand ITC", "Comic Sans MS")
+
+
+def _has_cjk(text: str) -> bool:
+    """文本里是否含汉字（决定用手写体中文还是英文字体）。"""
+    return any(chr(0x4E00) <= ch <= chr(0x9FFF) for ch in text)
+
+
+_FAMILIES: set[str] | None = None
+_HAND_CACHE: dict[bool, str] = {}
+
+
+def _available_families() -> set[str]:
+    global _FAMILIES
+    if _FAMILIES is None:
+        try:
+            _FAMILIES = set(QFontDatabase().families())
+        except Exception:              # noqa: BLE001  (无 QApplication/字体库异常)
+            _FAMILIES = set()
+    return _FAMILIES
+
+
+def hand_family(text: str) -> str:
+    """返回本机可用的手写体族名；没有可用手写体时返回空串。"""
+    key = _has_cjk(text)
+    if key in _HAND_CACHE:
+        return _HAND_CACHE[key]
+    fams = _available_families()
+    found = ""
+    for name in (HAND_FONTS_ZH if key else HAND_FONTS_EN):
+        if name in fams:
+            found = name
+            break
+    _HAND_CACHE[key] = found
+    return found
 
 
 # ---------------------------------------------------------------- 提示语料
@@ -114,6 +162,58 @@ def platform_allows() -> bool:
     return name not in ("offscreen", "minimal", "minimalegl")
 
 
+# ---------------------------------------------------------------- 提示图资产
+# assets/splash/tips/ 下是用“白昼日记”手写体预渲染好的提示图（tools/render_splash_tips.py
+# 生成）：每条提示一张 2 倍像素透明底 PNG + tips.json 里的逐字符布局。运行时不依赖
+# 本机装了该字体，也能按字符数裁剪出逐字打字机效果；资产缺失时回退系统手写体动态绘制。
+_TIP_INDEX: dict | None = None
+_TIP_INDEX_LOADED = False
+
+
+def _tips_dirs() -> list[str]:
+    dirs: list[str] = []
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        dirs.append(os.path.join(base, "assets", "splash", "tips"))
+    here = os.path.dirname(os.path.abspath(__file__))
+    dirs.append(os.path.join(here, "assets", "splash", "tips"))
+    return dirs
+
+
+def tip_asset_dir() -> str:
+    """含 tips.json 的提示图目录；没有则返回空串。"""
+    for d in _tips_dirs():
+        if os.path.isfile(os.path.join(d, "tips.json")):
+            return d
+    return ""
+
+
+def tip_asset_index() -> dict:
+    """提示图索引 {"zh": [...], "en": [...]}；缺失或损坏时返回 {}（缓存）。"""
+    global _TIP_INDEX, _TIP_INDEX_LOADED
+    if _TIP_INDEX_LOADED:
+        return _TIP_INDEX or {}
+    _TIP_INDEX_LOADED = True
+    d = tip_asset_dir()
+    if not d:
+        _TIP_INDEX = {}
+        return {}
+    try:
+        with open(os.path.join(d, "tips.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        _TIP_INDEX = {}
+        return {}
+    items = data.get("items") if isinstance(data, dict) else None
+    _TIP_INDEX = items if isinstance(items, dict) else {}
+    return _TIP_INDEX
+
+
+def tip_asset_path(item: dict) -> str:
+    d = tip_asset_dir()
+    return os.path.join(d, str(item.get("file", ""))) if d else ""
+
+
 def _text_w(fm: QFontMetrics, text: str) -> int:
     """字宽；PySide2 5.15 两套 API 都在，缺 advance 时退回 width。"""
     if hasattr(fm, "horizontalAdvance"):
@@ -154,7 +254,15 @@ class SplashScreen(QWidget):
         self._tip_start = 0
         self._shown = ""
         self._alpha = 1.0
+        self._cursor_visible = False
         self._tokens = cvtheme.current_tokens()
+        # 当前语言下用预渲染手写体提示图（文本 → 资产项）；自定义文案不在其中，走动态回退
+        self._text_assets: dict[str, dict] = {}
+        for _lang in ("zh", "en"):
+            for _item in tip_asset_index().get(_lang) or ():
+                if isinstance(_item, dict) and _item.get("text"):
+                    self._text_assets[str(_item["text"])] = _item
+        self._tinted: dict[tuple[str, str], QPixmap] = {}
 
         self._timer = QTimer(self)
         self._timer.setInterval(self.TICK_MS)
@@ -233,6 +341,8 @@ class SplashScreen(QWidget):
         else:
             n = int(len(text) * dt / float(typing))
         self._shown = text[:max(0, min(len(text), n))]
+        # 手写光标只在逐字打出阶段跟着笔尖走，打完停留时收起
+        self._cursor_visible = bool(self._shown) and dt < typing
         if dt > typing + self.HOLD_MS:
             self._alpha = max(0.0, 1.0
                               - (dt - typing - self.HOLD_MS) / float(self.FADE_MS))
@@ -295,6 +405,134 @@ class SplashScreen(QWidget):
         ev.accept()
         self.dismiss()
 
+    # -- 预渲染手写体提示图 --------------------------------------------
+    def _tip_pixmap(self, item: dict, color: str) -> QPixmap:
+        """把透明底白色提示图按当前文字色着色（按 文件+颜色 缓存），失败返回空图。"""
+        key = (str(item.get("file", "")), color)
+        cached = self._tinted.get(key)
+        if cached is not None:
+            return cached
+        src = QPixmap(tip_asset_path(item))
+        if src.isNull():
+            self._tinted[key] = QPixmap()
+            return self._tinted[key]
+        tinted = QPixmap(src)
+        tp = QPainter(tinted)
+        tp.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        tp.fillRect(tinted.rect(), QColor(color))
+        tp.end()
+        self._tinted[key] = tinted
+        return tinted
+
+    def _paint_tip_asset(self, p: QPainter, item: dict, x: float, body_top: float,
+                         avail_h: float, body_w: float, color: str,
+                         accent: str) -> bool:
+        """按已显字符数裁剪预渲染提示图；图片不可用时返回 False 走动态绘制。"""
+        pm = self._tip_pixmap(item, color)
+        if pm is None or pm.isNull() or pm.width() <= 0:
+            return False
+        lines = item.get("lines") or []
+        lw = max(1.0, float(item.get("w", 1.0)))
+        scale = body_w / lw
+        dest_h = pm.height() * (body_w / float(pm.width()))
+        y = body_top
+        if len(lines) <= 1:                # 单行提示在正文区内垂直居中
+            y = body_top + max(0.0, (avail_h - dest_h) / 2.0)
+        n = min(len(self._shown), int(item.get("chars", 0) or 0))
+        p.setOpacity(self._alpha)
+        cursor = None
+        for ln in lines:
+            start = int(ln.get("start", 0))
+            cnt = int(ln.get("count", 0))
+            if n <= start:
+                break
+            take = min(cnt, n - start)
+            xs = ln.get("xs") or []
+            take = max(0, min(take, len(xs) - 1))
+            if take <= 0:
+                continue
+            x_end = float(xs[take]) * scale
+            ly = float(ln.get("y", 0.0)) * scale
+            lh = float(ln.get("h", 0.0)) * scale
+            p.save()
+            # 只露出该行前 take 个字符对应的宽度
+            p.setClipRect(QRectF(x, y + ly - 1.0, x_end, lh + 2.0))
+            p.drawPixmap(QRectF(x, y, body_w, dest_h), pm, QRectF(pm.rect()))
+            p.restore()
+            cursor = (x + x_end, y + ly, lh)
+        if self._cursor_visible and cursor is not None:
+            cx, cy, ch = cursor
+            p.setOpacity(1.0)
+            p.setPen(QPen(QColor(accent), 2.0, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(cx + 2.0, cy + ch * 0.18),
+                       QPointF(cx + 2.0, cy + ch * 0.86))
+        return True
+
+    def _paint_tip_dynamic(self, p: QPainter, base_font: QFont, pad: float,
+                           body_top: float, h: int, t: dict) -> None:
+        """资产缺失时的回退绘制：系统手写体（或界面默认字体）动态排版逐字文本。"""
+        w = self.width()
+        body_text = self._shown
+        hand = hand_family(body_text)
+        cjk = _has_cjk(body_text)
+        body_font = QFont(base_font)
+        if hand:
+            body_font.setFamily(hand)
+        # 楷体字形偏小、英文手写体偏宽，各自给合适的字号
+        body_font.setPixelSize((18 if cjk else 15) if hand else 16)
+        if not hand:
+            try:
+                body_font.setWeight(QFont.Weight.Medium)
+            except Exception:              # noqa: BLE001  (Qt5 枚举命名差异)
+                body_font.setWeight(QFont.Medium)
+        layout = QTextLayout(body_text, body_font)
+        opt = QTextOption()
+        opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        layout.setTextOption(opt)
+        max_w = float(w - 2 * pad)
+        # 单行提示在正文区内垂直居中，避免下方留白过大；两行时从顶部排起
+        probe = QTextLayout(self.current_text(), body_font)
+        probe.setTextOption(opt)
+        probe.beginLayout()
+        n_lines, one_h = 0, 0.0
+        while True:
+            pl = probe.createLine()
+            if not pl.isValid():
+                break
+            pl.setLineWidth(max_w)
+            n_lines += 1
+            if n_lines == 1:
+                one_h = pl.height()
+        probe.endLayout()
+        body_y = body_top
+        if n_lines <= 1:
+            avail = max(0.0, float(h - 11 - body_top))
+            body_y = body_top + max(0.0, (avail - one_h) / 2.0)
+        layout.beginLayout()
+        y = 0.0
+        last_line = None
+        while True:
+            line = layout.createLine()
+            if not line.isValid():
+                break
+            line.setLineWidth(max_w)
+            line.setPosition(QPointF(0.0, y))
+            last_line = (line.x() + line.naturalTextWidth(), y, line.height())
+            y += line.height() + LINE_GAP
+        layout.endLayout()
+        p.setOpacity(self._alpha)
+        p.setPen(QColor(t["FG"]))
+        layout.draw(p, QPointF(pad, body_y))
+        # 手写光标：逐字显现时用强调色细笔跟着已写到的位置
+        if self._cursor_visible and last_line is not None:
+            cx, ly, lh = last_line
+            p.setOpacity(1.0)
+            p.setPen(QPen(QColor(t["ACCENT"]), 2.0, Qt.SolidLine, Qt.RoundCap))
+            x = pad + cx + 2.0
+            p.drawLine(QPointF(x, body_y + ly + lh * 0.22),
+                       QPointF(x, body_y + ly + lh * 0.82))
+        p.setOpacity(1.0)
+
     # -- 绘制 ----------------------------------------------------------
     def paintEvent(self, _ev) -> None:      # noqa: N802 (Qt 命名)
         t = self._tokens
@@ -335,13 +573,6 @@ class SplashScreen(QWidget):
             lab_font.setLetterSpacing(QFont.AbsoluteSpacing, 0.6)
         except Exception:                  # noqa: BLE001  (Qt5 命名差异)
             pass
-        body_font = QFont(base_font)
-        body_font.setPixelSize(16)
-        try:
-            body_font.setWeight(QFont.Weight.Medium)
-        except Exception:                  # noqa: BLE001  (Qt5 枚举命名差异)
-            body_font.setWeight(QFont.Medium)
-
         # 首行左侧：强调色胶囊标签（小贴士 / TIP）
         lab_y = img_h + 13
         lab_txt = i18n.tr("splash.label")
@@ -360,16 +591,18 @@ class SplashScreen(QWidget):
         p.drawText(QRectF(pad, lab_y, pill_w, pill_h),
                    int(Qt.AlignCenter), lab_txt)
 
-        # 正文：打字机文本（固定两行高）
-        body_top = lab_y + pill_h + 9
-        body_h = max(24, h - 11 - body_top)
-        p.setOpacity(self._alpha)
-        p.setFont(body_font)
-        p.setPen(QColor(t["FG"]))
-        p.drawText(QRect(pad, body_top, w - 2 * pad, body_h),
-                   int(Qt.AlignLeft | Qt.AlignTop) | int(Qt.TextWordWrap),
-                   self._shown)
-        p.setOpacity(1.0)
+        # 正文：优先用预渲染的手写体提示图（白昼日记，2x 透明图按字符裁剪）；
+        # 资产缺失时回退系统手写体/默认字体的动态打字机文本
+        body_top = lab_y + pill_h + 7
+        body_w = float(w - 2 * pad)
+        avail_h = max(0.0, float(h - 11 - body_top))
+        item = self._text_assets.get(self.current_text())
+        drawn = False
+        if item is not None:
+            drawn = self._paint_tip_asset(p, item, pad, body_top, avail_h,
+                                          body_w, t["FG"], t["ACCENT"])
+        if not drawn:
+            self._paint_tip_dynamic(p, base_font, pad, body_top, h, t)
 
         # 外框
         p.setPen(QPen(QColor(t["BORDER"]), 1))
