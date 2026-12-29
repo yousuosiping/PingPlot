@@ -3,7 +3,8 @@
 
 每次启动（GUI、非无头、且偏好里 ``show_splash`` 未关闭）先在屏幕中央显示
 一张卡片：上方是 ``assets/splash/`` 里随机挑的一张图，下方像游戏 Loading
-提示那样逐字打出一条使用技巧；点击任意处或按任意键可立即跳过。主窗口就绪
+提示那样逐字打出一条使用技巧；点击任意处或按任意键可立即跳过。
+关闭启动画面用主窗口菜单“视图 → 启动时显示提示画面”，卡片上不再放开关。主窗口就绪
 后至少再展示 ``MIN_SHOW_MS``，让这条提示能读完，然后自动关闭。
 
 几个约定：
@@ -21,10 +22,9 @@ import os
 import random
 import sys
 
-from PySide6.QtCore import (QElapsedTimer, QPointF, QRect, QRectF, Qt,
-                            QTimer, Signal)
+from PySide6.QtCore import QElapsedTimer, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPen,
-                           QPixmap, QPolygonF)
+                           QPixmap)
 from PySide6.QtWidgets import QApplication, QWidget
 
 import cvi18n as i18n
@@ -34,9 +34,9 @@ import cvtheme
 # 提示语料条数：key 为 splash.tip.01 … splash.tip.NN（见 cvstrings）
 TIP_COUNT = 30
 
-# 提示区固定高度（标签 + 正文最多 3~4 行 + 底部跳过/不再显示）
-TEXT_AREA_H = 148
-PAD = 26
+# 文字区高度：首行（提示标签 + 右侧跳过提示）+ 正文最多 2 行，尽量少占高度
+TEXT_AREA_H = 98
+PAD = 28
 
 
 # ---------------------------------------------------------------- 提示语料
@@ -154,8 +154,6 @@ class SplashScreen(QWidget):
         self._tip_start = 0
         self._shown = ""
         self._alpha = 1.0
-        self._no_more = False
-        self._nomore_hit = QRect()
         self._tokens = cvtheme.current_tokens()
 
         self._timer = QTimer(self)
@@ -289,17 +287,7 @@ class SplashScreen(QWidget):
         self.close()
 
     # -- 交互 ----------------------------------------------------------
-    def toggle_no_more(self) -> None:
-        """切换"启动时不再显示"并立即写进偏好（下次启动生效）。"""
-        self._no_more = not self._no_more
-        set_splash_enabled(not self._no_more)
-        self.update()
-
     def mousePressEvent(self, ev) -> None:  # noqa: N802 (Qt 命名)
-        if ev.button() == Qt.LeftButton and self._nomore_hit.contains(ev.pos()):
-            self.toggle_no_more()
-            ev.accept()
-            return
         ev.accept()
         self.dismiss()
 
@@ -341,27 +329,40 @@ class SplashScreen(QWidget):
 
         base_font = QFont(self.font())
         lab_font = QFont(base_font)
-        lab_font.setPixelSize(11)
+        lab_font.setPixelSize(10)
         lab_font.setBold(True)
+        try:
+            lab_font.setLetterSpacing(QFont.AbsoluteSpacing, 0.6)
+        except Exception:                  # noqa: BLE001  (Qt5 命名差异)
+            pass
         body_font = QFont(base_font)
-        body_font.setPixelSize(15)
-        small_font = QFont(base_font)
-        small_font.setPixelSize(11)
+        body_font.setPixelSize(16)
+        try:
+            body_font.setWeight(QFont.Weight.Medium)
+        except Exception:                  # noqa: BLE001  (Qt5 枚举命名差异)
+            body_font.setWeight(QFont.Medium)
 
-        # 小标签：一个强调色圆点 + "小贴士 / TIP"
-        lab_y = img_h + 20
+        # 首行左侧：强调色胶囊标签（小贴士 / TIP）
+        lab_y = img_h + 13
+        lab_txt = i18n.tr("splash.label")
+        fm_lab = QFontMetrics(lab_font)
+        pill_w = _text_w(fm_lab, lab_txt) + 18
+        pill_h = 18
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(t["ACCENT"]))
-        p.drawEllipse(QRectF(pad, lab_y + 4, 7, 7))
+        accent = QColor(t["ACCENT"])
+        accent_bg = QColor(accent)
+        accent_bg.setAlphaF(0.14)
+        p.setBrush(accent_bg)
+        p.drawRoundedRect(QRectF(pad, lab_y, pill_w, pill_h), pill_h / 2.0,
+                          pill_h / 2.0)
         p.setFont(lab_font)
-        p.setPen(QColor(t["FG_MUTED"]))
-        p.drawText(QRect(pad + 14, lab_y, w - 2 * pad - 14, 18),
-                   int(Qt.AlignLeft | Qt.AlignVCenter), i18n.tr("splash.label"))
+        p.setPen(accent)
+        p.drawText(QRectF(pad, lab_y, pill_w, pill_h),
+                   int(Qt.AlignCenter), lab_txt)
 
-        # 正文：打字机文本（固定高度，最多约 4 行）
-        body_top = lab_y + 24
-        by = h - 14 - 18
-        body_h = max(24, by - 8 - body_top)
+        # 正文：打字机文本（固定两行高）
+        body_top = lab_y + pill_h + 9
+        body_h = max(24, h - 11 - body_top)
         p.setOpacity(self._alpha)
         p.setFont(body_font)
         p.setPen(QColor(t["FG"]))
@@ -369,41 +370,6 @@ class SplashScreen(QWidget):
                    int(Qt.AlignLeft | Qt.AlignTop) | int(Qt.TextWordWrap),
                    self._shown)
         p.setOpacity(1.0)
-
-        # 底部左侧：跳过提示
-        p.setFont(small_font)
-        p.setPen(QColor(t["FG_MUTED"]))
-        p.drawText(QRect(pad, by, max(80, w // 2), 18),
-                   int(Qt.AlignLeft | Qt.AlignVCenter), i18n.tr("splash.skip"))
-
-        # 底部右侧："启动时不再显示" 复选框（自绘，跨平台不依赖 QSS）
-        fm = QFontMetrics(small_font)
-        no_more_txt = i18n.tr("splash.no_more")
-        tw = _text_w(fm, no_more_txt)
-        total = 13 + 6 + tw
-        bx = w - pad - total
-        box = QRect(bx, by + 2, 13, 13)
-        if self._no_more:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(t["ACCENT"]))
-            p.drawRoundedRect(box, 3, 3)
-            p.setPen(QPen(QColor("#ffffff"), 1.8, Qt.SolidLine,
-                          Qt.RoundCap, Qt.RoundJoin))
-            p.setBrush(Qt.NoBrush)
-            p.drawPolyline(QPolygonF([
-                QPointF(box.x() + 3.0, box.y() + 6.8),
-                QPointF(box.x() + 5.6, box.y() + 9.4),
-                QPointF(box.x() + 10.2, box.y() + 3.8),
-            ]))
-        else:
-            p.setPen(QPen(QColor(t["FG_MUTED"]), 1.0))
-            p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(box, 3, 3)
-        p.setFont(small_font)
-        p.setPen(QColor(t["FG"] if self._no_more else t["FG_MUTED"]))
-        p.drawText(QRect(bx + 19, by, tw + 4, 18),
-                   int(Qt.AlignLeft | Qt.AlignVCenter), no_more_txt)
-        self._nomore_hit = QRect(bx - 8, by - 5, total + 16, 28)
 
         # 外框
         p.setPen(QPen(QColor(t["BORDER"]), 1))

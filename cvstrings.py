@@ -1459,12 +1459,10 @@ _RAW.update({
 _RAW.update({
     # ===== 启动提示画面（cvsplash）=====
     "splash.label": ("小贴士", "TIP"),
-    "splash.skip": ("点击任意处跳过", "Click anywhere to skip"),
-    "splash.no_more": ("启动时不再显示", "Don't show on startup"),
     "menu.view.splash": ("启动时显示提示画面", "Show startup tips"),
     "tip.view.splash": (
-        "每次启动时先显示一张图和使用提示；点击或按任意键可跳过",
-        "Show an image and a usage tip at startup; click or press any key to skip"),
+        "启动时显示配图与使用提示，取消勾选则不再显示",
+        "Show a picture and usage tip at startup; uncheck to turn off"),
     # 启动时随机轮换的使用指南（每条尽量不超过两行）
     "splash.tip.01": (
         "双击左侧文件即可载入数据，再勾选列名把曲线画出来。",

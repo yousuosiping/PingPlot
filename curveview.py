@@ -1586,8 +1586,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self._lang_acts[key] = act
 
         # 启动提示画面开关：默认开启；关闭后下次启动直接进主界面。
-        # 启动画面底部也有"启动时不再显示"复选框，两处读写同一个偏好，
-        # 所以菜单弹出时按偏好重新同步勾选（那期间可能刚被改过）。
+        # 这是唯一的关闭入口（卡片上不再放开关），菜单弹出时按偏好重新同步勾选。
         m_view.addSeparator()
         self.act_splash = _act("menu.view.splash", "tip.view.splash")
         self.act_splash.setCheckable(True)

@@ -13620,7 +13620,7 @@ finally:
 print("\n=== 149. 启动提示画面（cvsplash） ===")
 _keys149 = cvsplash.tip_keys()
 check("启动提示语料不少于 25 条", len(_keys149) >= 25, str(len(_keys149)))
-_splash_keys149 = _keys149 + ["splash.label", "splash.skip", "splash.no_more",
+_splash_keys149 = _keys149 + ["splash.label",
                               "menu.view.splash", "tip.view.splash"]
 _bad149 = [k for k in _splash_keys149
            if k not in cvstrings.TEXT
@@ -13655,29 +13655,28 @@ _sp149.advance(3000)
 check("下一条同样完整显示", _sp149.shown_text() == "测试提示二",
       _sp149.shown_text())
 
-# ---- 交互：不再显示 / 点击跳过 ----
+# ---- 文字区收紧 & 卡片上不再有"不再显示"复选框 ----
+check("文字区高度收紧（不超过 100px）", cvsplash.TEXT_AREA_H <= 100,
+      str(cvsplash.TEXT_AREA_H))
+check("卡片不再保留「启动时不再显示」复选框与跳过提示文字",
+      not hasattr(_sp149, "_no_more") and not hasattr(_sp149, "_nomore_hit")
+      and "splash.no_more" not in cvstrings.TEXT
+      and "splash.skip" not in cvstrings.TEXT)
+
+# ---- 交互：点击任意处跳过（含原复选框位置），不写偏好 ----
 _closed149 = []
 _sp149.closed.connect(lambda: _closed149.append(1))
+_before149 = cvsplash.splash_enabled()
 _sp149.show()
 app.processEvents()
 _sp149.repaint()
-_hit149 = _sp149._nomore_hit
-check("不再显示复选框命中区有效", _hit149.width() > 40 and _hit149.height() >= 20,
-      str(_hit149))
-QTest.mouseClick(_sp149, Qt.LeftButton, Qt.NoModifier, _hit149.center())
+QTest.mouseClick(_sp149, Qt.LeftButton, Qt.NoModifier,
+                 QPoint(_sp149.width() - 30, _sp149.height() - 12))
 app.processEvents()
-check("点不再显示写入偏好关闭", _sp149._no_more is True
-      and cvsplash.splash_enabled() is False)
-check("点不再显示不会关闭当前画面", not _sp149.is_closed)
-QTest.mouseClick(_sp149, Qt.LeftButton, Qt.NoModifier, _hit149.center())
-app.processEvents()
-check("再点一次恢复开启偏好",
-      _sp149._no_more is False and cvsplash.splash_enabled() is True)
-QTest.mouseClick(_sp149, Qt.LeftButton, Qt.NoModifier, QPoint(30, 30))
-app.processEvents()
-check("点击任意处立即跳过并发出关闭信号",
+check("点右下角（原复选框处）也直接跳过并发出关闭信号",
       _sp149.is_closed and _closed149 == [1] and not _sp149.isVisible(),
       str(_closed149))
+check("跳过不会改写启动画面偏好", cvsplash.splash_enabled() is _before149)
 
 # ---- finish 倒计时 & offscreen 不弹 ----
 _sp149b = cvsplash.SplashScreen(_pms149[0], tips=["测试提示一"], shuffle=False)
