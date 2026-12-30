@@ -11,7 +11,8 @@ Qt 默认把粘贴当成"在光标处插入"：点进一个显示成 ``0.000000`
 * 没有选中文本时 Ctrl+C 复制整个数值（有选区照常复制选区）。
 
 只影响 QAbstractSpinBox（含其内部 QLineEdit）；普通 QLineEdit 和可编辑
-下拉框保持 Qt 原生行为。右键菜单不做定制，键盘快捷键即可。
+下拉框保持 Qt 原生行为。数字框上右键不弹菜单（直接吞掉），全选等操作走
+键盘快捷键即可（Ctrl+A 为 Qt 原生全选）。
 """
 from __future__ import annotations
 
@@ -137,6 +138,10 @@ class _InputFilter(QObject):
         spin = _spin_of(obj)
         if spin is None:
             return False
+        if ev.type() == QEvent.ContextMenu:
+            # 数字框不需要右键菜单：复制/粘贴用快捷键即可，右键直接不弹菜单
+            ev.accept()
+            return True
         if ev.type() != QEvent.KeyPress:
             return False
         if not spin.isEnabled() or spin.isReadOnly():
