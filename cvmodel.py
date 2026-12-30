@@ -975,7 +975,7 @@ def _load_group_stream(path: str, uid: str, keep: set[str] | None = None,
     回调抛异常（如取消）会原样向上传播，不会被下面的解析失败兜底吞掉。
     """
     ext = os.path.splitext(path)[1].lower()
-    if ext in (".xlsx", ".xlsm", ".xls"):
+    if ext in (".xlsx", ".xlsm", ".xls", ".mat"):
         return None
     try:
         total_bytes = max(1, os.path.getsize(path))

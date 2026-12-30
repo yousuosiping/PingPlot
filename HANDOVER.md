@@ -1316,9 +1316,10 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `_split_text_rows` | `cvdata.py` | 编码、分隔符识别（逗号/分号/Tab/竖线/空白），跳过 `#` `//` 注释行 |
 | `_finalize_table` | `cvdata.py` | 跳表头前杂行、判无表头、清洗/去重表头、补列裁空列 |
 | `_xlsx_peek_header` / `_xlsx_sheet_headers` / `_load_group_xlsx` | `cvdata.py` / `curveview.py` | 标准库 xlsx：表头只读各表前 80 行并取并集；`load_groups` 把每张有效工作表导成独立组（`Group.sheet` 记录表名），`load_group(sheet=)` 精确取单表；载入按选中列流式解析（旧整表 `_read_xlsx` 已在 v67 删除） |
-| `cvinput.py` | `cvinput.py` | 挂在 `QApplication` 上的幂等事件过滤器：数字框（`QAbstractSpinBox` 及内部 `QLineEdit`）Ctrl+V / Shift+Insert 整值替换（清洗全角/负号/千分位/前后缀后夹紧到上下限），Ctrl+C 无选区复制整值，右键菜单换为复制/粘贴/全选；普通 `QLineEdit`/下拉框不受影响 |
+| `cvinput.py` | `cvinput.py` | 挂在 `QApplication` 上的幂等事件过滤器：数字框（`QAbstractSpinBox` 及内部 `QLineEdit`）Ctrl+V / Shift+Insert 整值替换（清洗全角/负号/千分位/前后缀后夹紧到上下限），Ctrl+C 无选区复制整值；只处理快捷键，不定制右键菜单；普通 `QLineEdit`/下拉框不受影响 |
+| `cvmat.py` | `cvmat.py` | 纯标准库 + numpy 的 MAT 读取：v4/v5/v6/v7（含 zlib 压缩元素、SDE 小元素），数值/逻辑/字符/结构体/结构体数组/元胞标量/稀疏；`read_mat` 返回变量字典，`mat_tables` 整理成可绘制表；v7.3（HDF5）抛带 `-v7` 另存提示的 `MatError` |
 | `load_group` / `build_series` | `cvmodel.py` | 读成 `Group`；`build_series` 会**跳过常量列**（`CONST_UNIQUE_MAX`） |
-| `Group` | `cvmodel.py` | `uid / path / short / sheet / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")`；`sheet` 为 xlsx 工作表名（单表文件为空），同一文件多表各成一组靠它区分 |
+| `Group` | `cvmodel.py` | `uid / path / short / sheet / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")`；`sheet` 为 xlsx 工作表名或 MAT 变量名（普通文本/CSV 为空），同一文件多表/多变量各成一组靠它区分 |
 | `Series` | `cvmodel.py` | `key="uid/idx"`、`idx`、`name`、`y`、`color`、`lstyle`、`lo/hi` |
 | `PlotStyle` | `cvmodel.py` | 字号(相对%)、线宽(相对%)、网格、边框、轴标题、logY、`legend_tag`、`y_label` |
 
@@ -3981,3 +3982,38 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   v7.3 是 HDF5 必须依赖 `h5py`；当前环境无 scipy/h5py、打包 spec 明确 excludes scipy/pandas，且 Win7 版
   （Python 3.8 + PySide2）额外打包这些重型依赖体积/兼容性代价大。建议若要做先只支持 v4/v5 数值+字符串+
   结构体数组（纯标准库），v7.3 给出"请用 `save -v7` 另存"的明确提示。
+
+### 启动提示单条 5 秒 / 取消输入框右键菜单 / MATLAB `.mat` 读取（2026-12-30 晚）
+
+- **启动提示画面**：每次启动只随机抽 1 条提示展示（`SplashScreen.__init__` 候选池 shuffle 后
+  只保留第一条，`_tips` 长度恒为 1），不再顺序轮换；`advance()` 去掉轮换与淡出，逐字打出后一直完整
+  停留到自动关闭；`MIN_SHOW_MS` 由 6000 改为 5000（主窗口就绪后 5 秒自动关闭，点击/按键仍可提前跳过）；
+  删除 `HOLD_MS`/`FADE_MS`（`_cycle_ms` 保留为逐字时长兼容）。自测第 149 节更新为
+  "只展示一条不轮换、随机抽一条、更久仍同一条且 alpha=1、`MIN_SHOW_MS == 5000`"。
+- **输入框右键菜单取消**：`cvinput.py` 不再拦截 `QEvent.ContextMenu`，删除 `_show_spin_menu` 与
+  `QMenu`/`cvi18n` 依赖，只保留数字框 Ctrl+V / Shift+Insert 整值粘贴与 Ctrl+C 复制快捷键；
+  `cvstrings` 删除 `input.cut/copy/paste/select_all` 4 个词条；第 150 节对应断言改为校验词条已移除。
+  （取代上一条 2026-12-30 记录中的"右键菜单换成 复制/粘贴/全选"）
+- **MATLAB `.mat` 读取（新增 `cvmat.py`）**：
+  - 纯标准库 `struct` + `zlib` + numpy（不引入 scipy/h5py）：v5/v6/v7（含 `miCOMPRESSED` zlib 压缩，
+    兼容 scipy 写的压缩元素不补 8 字节——按下一标签是否合法决定补 0~7 字节；SDE 小数据元素）；
+    数值矩阵（列主序还原）、逻辑、字符（UTF-8/UTF-16/UTF-32）、结构体（标量 dict / 数组 list[dict]）、
+    元胞数组、稀疏矩阵（CSC 转稠密）；v4（含大端、字符、稀疏、复数）；v7.3（`MATLAB 7.3` 头或
+    HDF5 魔数）抛 `MatError` 提示在 MATLAB 里用 `save(..., '-v7')` 另存；畸形/截断文件统一
+    `MatError`（`err.data.mat_bad`）。
+  - `mat_tables(path)`：数值变量→表（单列列名=变量名，1×N / N×1 视作单列，N×M 为 `变量_1..M`）；
+    标量结构体等长数值字段合成一表（列名=字段名），长度不一拆 `变量.字段`；结构体数组（各元素字段
+    皆标量）字段成列；元胞全数值标量成列；字符/复数/标量 1 行/标量字段跳过。
+  - 集成：`curveview.DATA_EXTS` 加 `.mat`；`load_groups`/`load_group` 分发到 `_load_groups_mat`/
+    `_load_group_mat`（每个可绘制变量一组，组名 `文件名 [变量名]`，`Group.sheet`=变量名，首变量沿用
+    传入 uid、其余 `uid_i`；`sheet=` 指定变量；`keep` 列选择匹配不到时整变量导入）；`cvdata.peek_columns`/
+    `available_columns` 取所有变量列并集；`cvmodel._load_group_stream` 跳过 `.mat`；改名记忆 / 工程
+    `sheet` / `reload_group` 直接复用 xlsx 多表那套 `路径 + sheet` 区分逻辑；`LoadWorker` / CLI 自动兼容。
+  - `cvstrings` 新增 `err.data.mat_v73/mat_bad/mat_no_numeric`，`file.filter.data` 加 `*.mat`；
+    `curveview.spec` hiddenimports 加 `cvmat`（仍 excludes scipy/pandas）。
+  - 验证：临时目录安装的 scipy 1.18.1（仅测试用，不进依赖）用 `savemat` 生成压缩/未压缩真实 v5 文件
+    与 v4 文件，`cvmat.read_mat` 与 `scipy.io.loadmat` 对齐（数值 / 中文文本 / 结构体 / 结构体数组 /
+    元胞 / 稀疏 / 复数）；主窗口载入、改名+派生列、工程往返、重载、重复载入均通过。
+  - 自测：新增第 151 节（合成 v5 数值/字符/结构体/压缩、v4、v7.3 提示、损坏文件、列并集、
+    `load_groups`/`load_group(sheet)`/keep、主窗口载入/工程/重载/重复载入）；全量自测
+    **1995 PASS / 0 FAIL**（约 4 分钟），生产模块 `ruff` 全通过。

@@ -8,11 +8,10 @@ Qt 默认把粘贴当成"在光标处插入"：点进一个显示成 ``0.000000`
 
 * 数字框里 Ctrl+V / Shift+Insert 一律按**整值替换**处理：先清洗文本
   （全角数字、全角符号、Unicode 负号、前后缀、千分位、空白），再 setValue；
-* 没有选中文本时 Ctrl+C 复制整个数值（有选区照常复制选区）；
-* 右键菜单换成同源的 复制 / 粘贴 / 全选，不依赖原生菜单的"插入"语义。
+* 没有选中文本时 Ctrl+C 复制整个数值（有选区照常复制选区）。
 
 只影响 QAbstractSpinBox（含其内部 QLineEdit）；普通 QLineEdit 和可编辑
-下拉框保持 Qt 原生行为。
+下拉框保持 Qt 原生行为。右键菜单不做定制，键盘快捷键即可。
 """
 from __future__ import annotations
 
@@ -20,10 +19,7 @@ import math
 import re
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QLineEdit,
-                               QMenu, QSpinBox)
-
-import cvi18n as i18n
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit, QSpinBox
 
 _FULLWIDTH = str.maketrans({
     "０": "0", "１": "1", "２": "2", "３": "3", "４": "4",
@@ -134,65 +130,34 @@ def copy_from_spin(spin) -> bool:
     return True
 
 
-def _show_spin_menu(spin, global_pos) -> None:
-    menu = QMenu(spin)
-    le = spin.lineEdit()
-    enabled = bool(spin.isEnabled() and not spin.isReadOnly())
-    act_copy = menu.addAction(i18n.tr("input.copy"))
-    act_copy.setEnabled(enabled)
-    act_paste = menu.addAction(i18n.tr("input.paste"))
-    cb = QApplication.clipboard()
-    act_paste.setEnabled(enabled and bool(cb is not None and cb.text()))
-    menu.addSeparator()
-    act_all = menu.addAction(i18n.tr("input.select_all"))
-    act_all.setEnabled(bool(spin.isEnabled()))
-    chosen = menu.exec(global_pos)
-    if chosen is act_copy:
-        copy_from_spin(spin)
-    elif chosen is act_paste:
-        paste_into_spin(spin)
-    elif chosen is act_all and le is not None:
-        le.setFocus(Qt.OtherFocusReason)
-        le.selectAll()
-
-
 class _InputFilter(QObject):
-    """挂在 QApplication 上的数字框粘贴/复制/右键菜单过滤器。"""
+    """挂在 QApplication 上的数字框粘贴/复制过滤器（只处理快捷键）。"""
 
     def eventFilter(self, obj, ev) -> bool:      # noqa: N802
         spin = _spin_of(obj)
         if spin is None:
             return False
-        et = ev.type()
-        if et == QEvent.KeyPress:
-            if not spin.isEnabled() or spin.isReadOnly():
-                return False
-            key = ev.key()
-            mods = ev.modifiers()
-            if mods & Qt.AltModifier:
-                return False
-            ctrl = bool(mods & (Qt.ControlModifier | Qt.MetaModifier))
-            shift = bool(mods & Qt.ShiftModifier)
-            if ((ctrl and not shift and key == Qt.Key_V)
-                    or (shift and not ctrl and key == Qt.Key_Insert)):
-                paste_into_spin(spin)
+        if ev.type() != QEvent.KeyPress:
+            return False
+        if not spin.isEnabled() or spin.isReadOnly():
+            return False
+        key = ev.key()
+        mods = ev.modifiers()
+        if mods & Qt.AltModifier:
+            return False
+        ctrl = bool(mods & (Qt.ControlModifier | Qt.MetaModifier))
+        shift = bool(mods & Qt.ShiftModifier)
+        if ((ctrl and not shift and key == Qt.Key_V)
+                or (shift and not ctrl and key == Qt.Key_Insert)):
+            paste_into_spin(spin)
+            ev.accept()
+            return True          # 非法文本也吞掉，别退回"光标处插入"
+        if (ctrl and key == Qt.Key_C) or (ctrl and not shift
+                                          and key == Qt.Key_Insert):
+            if copy_from_spin(spin):
                 ev.accept()
-                return True          # 非法文本也吞掉，别退回"光标处插入"
-            if (ctrl and key == Qt.Key_C) or (ctrl and not shift
-                                              and key == Qt.Key_Insert):
-                if copy_from_spin(spin):
-                    ev.accept()
-                    return True
-                return False
-        elif et == QEvent.ContextMenu:
-            if not spin.isEnabled():
-                return False
-            try:
-                pos = ev.globalPos()
-            except AttributeError:
-                pos = spin.mapToGlobal(spin.rect().center())
-            _show_spin_menu(spin, pos)
-            return True
+                return True
+            return False
         return False
 
 

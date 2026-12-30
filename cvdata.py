@@ -503,20 +503,38 @@ def _read_table(path: str, keep: set[str] | None = None) -> tuple[list[str], lis
     return header, body, ""
 
 
+def _mat_all_columns(path: str) -> list[str]:
+    """MAT 文件里所有可绘制表的列名并集（按首次出现顺序去重）。"""
+    import cvmat
+
+    cols: list[str] = []
+    seen: set[str] = set()
+    for tbl in cvmat.mat_tables(path):
+        for c in tbl.header:
+            if c and c not in seen:
+                seen.add(c)
+                cols.append(c)
+    return cols
+
+
 def available_columns(path: str) -> list[str]:
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
         # 所有工作表都会被导入：列清单给各表表头的并集
         return _xlsx_all_columns(path)
+    if ext == ".mat":
+        return _mat_all_columns(path)
     header, _body, _note = _read_table(path)
     return header
 
 
 def peek_columns(path: str) -> list[str]:
-    """只读表头（文本读 128KB 样本；xlsx 取所有工作表表头的并集）。"""
+    """只读表头（文本读 128KB 样本；xlsx 取所有工作表表头的并集；mat 取所有变量列并集）。"""
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
         return _xlsx_all_columns(path)
+    if ext == ".mat":
+        return _mat_all_columns(path)
     if ext == ".xls":
         return available_columns(path)
     try:

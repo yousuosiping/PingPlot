@@ -4,8 +4,8 @@
 
 **通用曲线查看器 · General-purpose curve viewer**
 
-CSV / 文本 / Excel 导入 · 多子图对比 · A/B 游标统计 · 频谱 · 3D 正交投影 · 无头导出  
-CSV / text / Excel import · multi-subplot comparison · A/B cursor statistics · FFT · 3D projection · headless export
+CSV / 文本 / Excel / MAT 导入 · 多子图对比 · A/B 游标统计 · 频谱 · 3D 正交投影 · 无头导出  
+CSV / text / Excel / MAT import · multi-subplot comparison · A/B cursor statistics · FFT · 3D projection · headless export
 
 [![Release](https://img.shields.io/github/v/release/yousuosiping/PingPlot?style=flat-square)](https://github.com/yousuosiping/PingPlot/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
@@ -24,15 +24,16 @@ CSV / text / Excel import · multi-subplot comparison · A/B cursor statistics �
 
 ### 简介
 
-PingPlot 是一个本地桌面曲线查看器（Python + PySide6 + pyqtgraph）：导入 CSV / 文本 / Excel，
+PingPlot 是一个本地桌面曲线查看器（Python + PySide6 + pyqtgraph）：导入 CSV / 文本 / Excel / MAT，
 多子图对比、A/B 游标统计、频谱、3D 正交投影、标记与书签，并支持脚本无人值守出图。
 
 > 源码主文件名仍是 `curveview.py`（历史延续，自测与打包脚本都引它），产品名与可执行文件名是 **PingPlot**。
 
 ### 主要功能
 
-- **数据导入**：CSV / 文本 / Excel（xlsx），自动识别表头、编码与时间列；xlsx 含多张工作表时全部导入，
-  每张数据表各成独立数据组（`文件名 [表名]`）；大文件分块流式解析；
+- **数据导入**：CSV / 文本 / Excel（xlsx）/ MAT（v4/v5/v6/v7，纯标准库，v7.3 HDF5 会提示另存为 `-v7`），
+  自动识别表头、编码与时间列；xlsx 含多张工作表时全部导入，每张数据表各成独立数据组（`文件名 [表名]`）；
+  MAT 每个可绘制的数值变量各成一组（`文件名 [变量名]`，结构体按字段成列）；大文件分块流式解析；
   打开/批量导入在后台线程完成，界面不卡顿，弹出进度框显示文件名、第几个/共几个、百分比，可取消。
 - **绘图**：2×2 多子图对比与联动缩放、独立 Y 轴、堆叠/归一化、任意列作横轴（含折返横轴）、
   曲线剪贴板（Ctrl+C / Ctrl+X / Ctrl+V）、大点数抽稀。
@@ -42,7 +43,8 @@ PingPlot 是一个本地桌面曲线查看器（Python + PySide6 + pyqtgraph）�
   （`--export-png` / `--stats-out` / `--json` 等）；SVG 导出文字转矢量轮廓，跨机器一致。
 - **工程与界面**：`.cvproj.json` 工程文件保存数据清单、布局、样式、标题、A/B、书签、事件与派生列；
   中英文界面即时切换；5 套主题（浅色 / 暗黑 / 午夜蓝 / 暖砂 / 高对比）；撤销重做；
-  启动时显示配图与打字机式使用小贴士（可跳过，也可在“视图 → 启动时显示提示画面”关闭）；可选的性能埋点。
+  启动时显示配图与打字机式使用小贴士（每次随机显示 1 条，停留约 5 秒自动关闭，可点击/按键提前跳过，
+  也可在“视图 → 启动时显示提示画面”关闭）；可选的性能埋点。
 
 ### 下载与安装
 
@@ -152,6 +154,7 @@ python tools/preflight.py artifacts              # 只查打包产物
 - `cvheadless.py`：无头导出（`--export-png` / `--stats-out` 等）
 - `cvproject.py`：工程文件（`.cvproj.json`）读写
 - `cvstream.py` / `cvprocess.py` / `cvxlsx.py`：流式解析、滤波/重采样、统计报告 xlsx 写出
+- `cvmat.py`：MAT 文件读取（v4/v5/v6/v7 数值/字符/结构体/稀疏/元胞标量，纯标准库）
 - `cvtheme.py` / `cvi18n.py` / `cvstrings.py`：主题、界面语言与词表
 - `cvlog.py`：日志与异常记录
 - `tools/`：打包、压缩、版本读取与发版预检脚本
@@ -160,8 +163,12 @@ python tools/preflight.py artifacts              # 只查打包产物
 
 完整更新历史见 [Releases](https://github.com/yousuosiping/PingPlot/releases) 与 `HANDOVER.md`。
 
-- **启动提示画面**：每次启动显示一张配图 + 白昼日记手写体打字机式使用小贴士（17 条中英双语预渲染提示图、随机轮换），
-  约停留 6 秒，点击/按键可提前跳过；关闭请用“视图 → 启动时显示提示画面”，无头模式不弹出。折叠工作区时隐藏“全部折叠”按钮。
+- **启动提示画面**：每次启动显示一张配图 + 白昼日记手写体打字机式使用小贴士（17 条中英双语预渲染提示图，
+  每次随机展示 1 条、不轮播），停留 5 秒后自动关闭，点击/按键可提前跳过；关闭请用“视图 → 启动时显示提示画面”，
+  无头模式不弹出。折叠工作区时隐藏“全部折叠”按钮。
+- **MAT 导入**：支持 MAT v4/v5/v6/v7（含 zlib 压缩）；每个可绘制变量成一个数据组（`文件名 [变量名]`），
+  多列矩阵/结构体字段成列，改名/派生列/重载/工程保存均按变量区分；v7.3（HDF5）提示在 MATLAB 中用 `-v7` 另存。
+- **输入框**：数字输入框支持 Ctrl+V / Shift+Insert 整值粘贴与 Ctrl+C 复制（不再提供定制右键菜单）。
 - **1.4.37**：大文件后台载入 + 模态进度条，界面不再卡顿。
 - **1.4.36**：多数据组按组轮转配色；颜色稳定性与工程还原。
 - **1.4.35**：子图点选联动与高亮、单击组名展开/折叠、大文件解析与绘制性能优化、曲线剪贴板。
@@ -179,7 +186,7 @@ python tools/preflight.py artifacts              # 只查打包产物
 ### Overview
 
 PingPlot is a local desktop curve viewer built with Python, PySide6 and pyqtgraph. It imports
-CSV / text / Excel files and provides multi-subplot comparison, A and B cursor statistics, FFT,
+CSV / text / Excel / MAT files and provides multi-subplot comparison, A and B cursor statistics, FFT,
 3D orthographic views, markers/bookmarks, and scriptable headless export.
 
 > The main source file is still named `curveview.py` for historical reasons (tests and build
@@ -187,9 +194,12 @@ CSV / text / Excel files and provides multi-subplot comparison, A and B cursor s
 
 ### Highlights
 
-- **Import**: CSV / text / Excel (xlsx), with automatic header, encoding and time-column detection;
-  chunked streaming for large files; loading and batch import run in a background thread with a
-  modal progress dialog (file name, file index, percentage) that can be cancelled.
+- **Import**: CSV / text / Excel (xlsx) / MAT (v4/v5/v6/v7, pure standard library; v7.3 HDF5 prompts to
+  resave with `-v7`), with automatic header, encoding and time-column detection; every sheet of an xlsx
+  becomes its own group (`file [sheet]`), and every plottable MAT variable becomes its own group
+  (`file [variable]`, struct fields become columns); chunked streaming for large files; loading and
+  batch import run in a background thread with a modal progress dialog (file name, file index,
+  percentage) that can be cancelled.
 - **Plotting**: 2×2 subplots with linked zoom, independent Y axes, stacking and normalization,
   any column as X axis (including non-monotonic axes), curve clipboard (Ctrl+C / Ctrl+X / Ctrl+V),
   and downsampling for very large series.
@@ -327,6 +337,7 @@ python tools/preflight.py artifacts              # built artifacts only
 - `cvheadless.py` — headless export (`--export-png`, `--stats-out`, etc.)
 - `cvproject.py` — project file (`.cvproj.json`) reader/writer
 - `cvstream.py` / `cvprocess.py` / `cvxlsx.py` — streaming parser, filters/resampling, xlsx report writer
+- `cvmat.py` — pure-stdlib MAT reader (v4/v5/v6/v7 numeric/char/struct/sparse/cell-of-scalars)
 - `cvtheme.py` / `cvi18n.py` / `cvstrings.py` — themes, localization and string tables
 - `cvlog.py` — logging and exception capture
 - `tools/` — build, zip, version reading and preflight scripts
@@ -336,9 +347,15 @@ python tools/preflight.py artifacts              # built artifacts only
 Full history: [Releases](https://github.com/yousuosiping/PingPlot/releases) and `HANDOVER.md`.
 
 - **Startup tips screen** — an illustration plus typewriter-style usage tips in a handwritten
-  font (17 bilingual tips pre-rendered as images, random rotation) on every launch; stays about 6 seconds, click or
-  press any key to skip; turn it off from View → Show startup tips; never shown in headless
-  mode. The "Collapse all" button is now hidden while the workspace is collapsed.
+  font (17 bilingual tips pre-rendered as images; one random tip per launch, no rotation); closes
+  automatically after 5 seconds, click or press any key to skip; turn it off from View → Show
+  startup tips; never shown in headless mode. The "Collapse all" button is now hidden while the
+  workspace is collapsed.
+- **MAT import** — MAT v4/v5/v6/v7 (including zlib-compressed elements); each plottable variable
+  becomes a group (`file [variable]`), matrices/struct fields become columns, renames, derived columns,
+  reload and project files are tracked per variable; v7.3 (HDF5) shows a resave-with-`-v7` hint.
+- **Input boxes** — numeric spin boxes support whole-value paste (Ctrl+V / Shift+Insert) and copy
+  (Ctrl+C); the custom right-click menu was removed.
 - **1.4.37** — background loading and modal progress bar for large files; UI stays responsive.
 - **1.4.36** — per-group rotating color palette; color stability across add/remove/undo/projects.
 - **1.4.35** — subplot click highlights the matching workspace group, collapsible groups, large-file

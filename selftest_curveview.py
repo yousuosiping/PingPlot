@@ -13767,11 +13767,20 @@ check("手写体选择：中英文各自返回可用字体族（缺字体时回�
       and (not _hand_en149 or _hand_en149 in cvsplash.HAND_FONTS_EN),
       f"zh={_hand_zh149!r} en={_hand_en149!r}")
 _sp149.advance(2400)
-check("停留足够久后轮换到下一条", _sp149.current_text() == "测试提示二",
-      _sp149.current_text())
+check("只展示一条提示，不顺序轮换",
+      len(_sp149._tips) == 1 and _sp149.current_text() == "测试提示一",
+      f"{len(_sp149._tips)}/{_sp149.current_text()}")
 _sp149.advance(3000)
-check("下一条同样完整显示", _sp149.shown_text() == "测试提示二",
-      _sp149.shown_text())
+check("停留更久仍是同一条、文字完整且不淡出",
+      _sp149.current_text() == "测试提示一"
+      and _sp149.shown_text() == "测试提示一"
+      and abs(_sp149._alpha - 1.0) < 1e-6,
+      f"{_sp149.shown_text()!r} alpha={_sp149._alpha}")
+_sp149r = cvsplash.SplashScreen(_pms149[0], tips=["提示甲", "提示乙", "提示丙"])
+check("多条候选时随机抽一条展示",
+      len(_sp149r._tips) == 1 and _sp149r.current_text() in ("提示甲", "提示乙", "提示丙"),
+      str(_sp149r._tips))
+_sp149r.dismiss()
 
 # ---- 文字区收紧 & 卡片上不再有"不再显示"复选框 ----
 check("文字区高度收紧（不超过 100px）", cvsplash.TEXT_AREA_H <= 100,
@@ -13805,8 +13814,8 @@ check("主窗口就绪后至少再停留 MIN_SHOW_MS",
       _sp149b._close_timer.isActive()
       and _sp149b._close_timer.interval() == cvsplash.SplashScreen.MIN_SHOW_MS,
       str(_sp149b._close_timer.interval()))
-check("启动画面默认停留时间足够长（>=5 秒，可点按提前跳过）",
-      cvsplash.SplashScreen.MIN_SHOW_MS >= 5000,
+check("主窗口就绪后停留 5 秒自动关闭（可点按提前跳过）",
+      cvsplash.SplashScreen.MIN_SHOW_MS == 5000,
       str(cvsplash.SplashScreen.MIN_SHOW_MS))
 _sp149b.dismiss()
 check("offscreen 平台不弹启动画面（无头/自测不阻塞）",
@@ -13952,10 +13961,11 @@ check("ENU 参考点框可粘贴，并自动改用该参考点",
 _dlg150e.enu_first.setChecked(True)
 check("重新勾选首点恢复回显", abs(_dlg150e.enu_lat0.value() - 39.9) < 1e-6,
       str(_dlg150e.enu_lat0.value()))
-check("输入框复制/粘贴/参考点提示文案中英文齐全",
-      all(k in cvstrings.TEXT for k in ("input.copy", "input.paste",
-                                        "input.select_all", "input.cut"))
-      and "tip.derived.enu_ref" in cvstrings.TEXT, "")
+check("参考点提示文案中英文齐全（输入框不再定制右键菜单）",
+      "tip.derived.enu_ref" in cvstrings.TEXT
+      and not any(k in cvstrings.TEXT for k in ("input.copy", "input.paste",
+                                                "input.select_all", "input.cut")),
+      "")
 _dlg150e.close()
 _dlg150e.deleteLater()
 
@@ -14060,6 +14070,186 @@ try:
     app.processEvents()
 finally:
     shutil.rmtree(_root150, ignore_errors=True)
+
+# ---- 151. MAT 文件读取（v5 数值/字符/结构体/压缩、v4、v7.3 提示、载入/工程） ----
+print("\n=== 151. MAT 文件（cvmat） ===")
+import struct as _st151
+import zlib as _zl151
+import cvmat as _cvm151
+
+
+def _mb151(t, payload):
+    n = len(payload)
+    return _st151.pack("<II", t, n) + payload + b"\0" * ((-n) % 8)
+
+
+def _mx151(name, dims, cls, data):
+    return _mb151(14, _mb151(6, _st151.pack("<II", cls, 0))
+                  + _mb151(5, _st151.pack("<" + "i" * len(dims), *dims))
+                  + _mb151(1, name.encode("utf-8")) + data)
+
+
+def _matfile151(elems):
+    return (b"MATLAB 5.0 MAT-file, selftest".ljust(116, b" ") + b"\0" * 8
+            + b"\x00\x01IM" + b"".join(elems))
+
+
+_root151 = tempfile.mkdtemp(prefix="curveview_s151_")
+try:
+    _p151 = os.path.join(_root151, "mat151.mat")
+    _vel151 = np.array([[0.0, 16.0], [1.0, 9.0], [2.0, 4.0], [3.0, 1.0]])
+    _alt151 = np.array([[10.0], [20.0], [30.0], [40.0]])
+    _s151 = _mb151(5, _st151.pack("<i", 32))
+    _s151 += _mb151(1, b"gain".ljust(32, b"\0") + b"ok".ljust(32, b"\0"))
+    _s151 += _mb151(9, _st151.pack("<d", 1.5))
+    _s151 += _mb151(9, _st151.pack("<d", 2.5))
+    with open(_p151, "wb") as _f151:
+        _f151.write(_matfile151([
+            _mx151("vel", [4, 2], 6, _mb151(9, _vel151.astype("<f8").tobytes(order="F"))),
+            _mb151(15, _zl151.compress(_mx151(
+                "alt", [4, 1], 6, _mb151(9, _alt151.astype("<f8").tobytes(order="F"))))),
+            _mx151("note", [1, 5], 4, _mb151(16, "hello".encode("utf-8"))),
+            _mx151("cfg", [1, 1], 2, _s151),
+            _mx151("flag", [1, 1], 6, _mb151(9, _st151.pack("<d", 0.25))),
+        ]))
+    _raw151 = _cvm151.read_mat(_p151)
+    check("MAT v5 变量顺序与数值矩阵列主序",
+          list(_raw151) == ["vel", "alt", "note", "cfg", "flag"]
+          and np.allclose(_raw151["vel"], _vel151)
+          and np.allclose(_raw151["alt"], _alt151),
+          str(list(_raw151)))
+    check("MAT v5 压缩元素 / 字符 / 结构体",
+          np.allclose(_raw151["alt"].ravel(), _alt151.ravel())
+          and _raw151["note"] == "hello"
+          and isinstance(_raw151["cfg"], dict)
+          and set(_raw151["cfg"]) == {"gain", "ok"}
+          and abs(float(_raw151["cfg"]["gain"].ravel()[0]) - 1.5) < 1e-12,
+          str(_raw151.get("cfg")))
+    _p151v4 = os.path.join(_root151, "old151.mat")
+    _v4rows = 3
+    with open(_p151v4, "wb") as _f151:
+        _f151.write(_st151.pack("<5i", 0, _v4rows, 1, 0, 2) + b"v\0"
+                    + np.array([[1.5], [2.5], [3.5]], dtype="<f8").tobytes(order="F"))
+    _raw151b = _cvm151.read_mat(_p151v4)
+    _v4tbl = _cvm151.mat_tables(_p151v4)
+    check("MAT v4 数值矩阵可读并转表",
+          list(_raw151b) == ["v"] and np.allclose(_raw151b["v"].ravel(), [1.5, 2.5, 3.5])
+          and [(t.name, t.header, t.rows) for t in _v4tbl] == [("v", ["v"], 3)],
+          str([(t.name, t.header) for t in _v4tbl]))
+    _p151v73 = os.path.join(_root151, "v73.mat")
+    with open(_p151v73, "wb") as _f151:
+        _f151.write(b"MATLAB 7.3 MAT-file".ljust(512, b" ") + b"\x89HDF\r\n\x1a\n")
+    try:
+        _cvm151.read_mat(_p151v73)
+        check("MAT v7.3 给出另存 -v7 的提示", False, "未抛异常")
+    except ValueError as _e151:
+        check("MAT v7.3 给出另存 -v7 的提示",
+              "v7.3" in str(_e151) and "-v7" in str(_e151), str(_e151))
+    try:
+        _p151bad = os.path.join(_root151, "bad151.mat")
+        with open(_p151bad, "wb") as _f151:
+            _f151.write(b"not a mat file at all, definitely not")
+        _cvm151.read_mat(_p151bad)
+        check("损坏的 MAT 报可读错误而非崩溃", False, "未抛异常")
+    except _cvm151.MatError as _e151b:
+        check("损坏的 MAT 报可读错误而非崩溃",
+              "151" in str(_e151b) or ".mat" in str(_e151b), str(_e151b))
+
+    _tbls151 = _cvm151.mat_tables(_p151)
+    check("MAT 转表：多列编号/单列用变量名/字符与标量跳过",
+          [(t.name, t.header, t.rows) for t in _tbls151]
+          == [("vel", ["vel_1", "vel_2"], 4), ("alt", ["alt"], 4)],
+          str([(t.name, t.header, t.rows) for t in _tbls151]))
+    check("MAT 列并集（peek_columns / available_columns）",
+          cv.peek_columns(_p151) == ["vel_1", "vel_2", "alt"]
+          and cv.available_columns(_p151) == ["vel_1", "vel_2", "alt"], "")
+
+    _gs151 = cv.load_groups(_p151, "u151")
+    check("MAT 每个数值变量各成一组（组名/变量名/uid）",
+          [(g.uid, g.short, g.sheet) for g in _gs151]
+          == [("u151", "mat151 [vel]", "vel"), ("u151_1", "mat151 [alt]", "alt")]
+          and {s.name for s in _gs151[0].series} == {"vel_1", "vel_2"},
+          str([(g.uid, g.short, g.sheet) for g in _gs151]))
+    _ga151 = cv.load_group(_p151, "u152", sheet="alt")
+    _gf151 = cv.load_group(_p151, "u153")
+    check("MAT 按变量名取组 / 缺省取首个变量",
+          _ga151.sheet == "alt" and _ga151.header == ["alt"]
+          and np.allclose(_ga151.num[0], _alt151[:, 0])
+          and _gf151.sheet == "vel", str((_ga151.sheet, _gf151.sheet)))
+    _gk151 = cv.load_groups(_p151, "u154", keep={"vel_2"})
+    check("MAT 列选择：匹配列裁剪，不匹配的变量整组导入",
+          [(g.sheet, g.header) for g in _gk151]
+          == [("vel", ["vel_2"]), ("alt", ["alt"])],
+          str([(g.sheet, g.header) for g in _gk151]))
+
+    _p151v4g = cv.load_groups(_p151v4, "u155")
+    check("MAT v4 走同一载入入口",
+          len(_p151v4g) == 1 and _p151v4g[0].sheet == "v"
+          and np.allclose(_p151v4g[0].num[0], [1.5, 2.5, 3.5]), "")
+    try:
+        cv.load_groups(_p151v73, "u156")
+        check("MAT v7.3 在主窗口载入路径同样报错", False, "未抛异常")
+    except ValueError as _e151c:
+        check("MAT v7.3 在主窗口载入路径同样报错", "-v7" in str(_e151c), str(_e151c))
+
+    # ---- 主窗口：载入 / 改名+派生 / 工程往返 / 重载 / 重复载入 ----
+    _w151 = cv.MainWindow()
+    _w151.load_paths([_p151])
+    app.processEvents()
+    check("主窗口载入 MAT 变量组",
+          len(_w151._groups) == 2
+          and [g.sheet for g in _w151._groups] == ["vel", "alt"],
+          str([(g.sheet, g.short) for g in _w151._groups]))
+    _gv151, _gl151 = _w151._groups
+    cvmodel.apply_headers(_gv151, ["vel_1", "速度"])
+    _w151.add_derived_column(_gv151, "二倍速度", "速度 * 2")
+    check("MAT 组可改名（重复列名修正为 速度）与建派生列",
+          _gv151.header == ["vel_1", "速度", "二倍速度"]
+          and np.allclose(_gv151.num[2], _gv151.num[1] * 2),
+          str(_gv151.header))
+    _pj151 = os.path.join(_root151, "mat151.cvproj.json")
+    _okpj151 = _w151.save_project(_pj151)
+    with open(_pj151, encoding="utf-8") as _fh151:
+        _pd151 = json.load(_fh151)
+    check("MAT 工程记录带 sheet=变量名",
+          _okpj151 == _pj151
+          and any(r.get("sheet") == "vel" and r.get("name") == "二倍速度"
+                  for r in _pd151.get("derived_exprs", [])),
+          str(_pd151.get("derived_exprs"))[:120])
+    _w151b = cv.MainWindow()
+    _w151b.resize(1100, 760)
+    check("MAT 工程可载入", _w151b.load_project(_pj151))
+    app.processEvents()
+    _gv151b = next((g for g in _w151b._groups if g.sheet == "vel"), None)
+    _gl151b = next((g for g in _w151b._groups if g.sheet == "alt"), None)
+    check("MAT 工程载入后按变量还原改名与派生列",
+          _gv151b is not None and _gl151b is not None
+          and _gv151b.header == ["vel_1", "速度", "二倍速度"]
+          and _gl151b.header == ["alt"]
+          and np.allclose(_gv151b.num[2], _gv151b.num[1] * 2),
+          str([(g.sheet, g.header) for g in _w151b._groups]))
+    _uid151 = _gv151b.uid
+    _w151b.reload_group(_gv151b)
+    app.processEvents()
+    _gv151c = next((g for g in _w151b._groups if g.sheet == "vel"), None)
+    check("MAT 重载保留变量/sheet/改名/派生",
+          _gv151c is not None and _gv151c.uid == _uid151
+          and _gv151c.sheet == "vel"
+          and _gv151c.header == ["vel_1", "速度", "二倍速度"]
+          and np.allclose(_gv151c.num[2], _gv151c.num[1] * 2),
+          str((_gv151c.header if _gv151c else None, _gv151c.uid if _gv151c else None)))
+    _w151b.load_paths([_p151])
+    app.processEvents()
+    check("重复载入同一 MAT 不产生重复组",
+          len(_w151b._groups) == 2
+          and [g.sheet for g in _w151b._groups] == ["vel", "alt"],
+          str([(g.sheet, g.short) for g in _w151b._groups]))
+    for _wx151 in (_w151, _w151b):
+        _wx151.close()
+        _wx151.deleteLater()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root151, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127, _xlsx127,

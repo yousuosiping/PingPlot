@@ -4,9 +4,9 @@
 每次启动（GUI、非无头、且偏好里 ``show_splash`` 未关闭）先在屏幕中央显示
 一张卡片：上方是 ``assets/splash/`` 里随机挑的一张图，下方像游戏 Loading
 提示那样逐字打出一条使用技巧（手写体提示图预渲染在 ``assets/splash/tips/``，
-不依赖本机字体）；点击任意处或按任意键可立即跳过。
-关闭启动画面用主窗口菜单“视图 → 启动时显示提示画面”，卡片上不再放开关。主窗口就绪
-后至少再展示 ``MIN_SHOW_MS``，让这条提示能读完，然后自动关闭。
+不依赖本机字体）；点击任意处或按任意键可立即跳过。每次只展示一条提示，
+不轮播。关闭启动画面用主窗口菜单“视图 → 启动时显示提示画面”，卡片上不再
+放开关。主窗口就绪后停留 ``MIN_SHOW_MS``（5 秒）自动关闭。
 
 几个约定：
 - 只负责"显示与跳过"，不碰主窗口逻辑；实例由 ``curveview.main`` 在
@@ -229,12 +229,10 @@ class SplashScreen(QWidget):
 
     # 动画节奏（毫秒）
     TICK_MS = 33
-    MIN_SHOW_MS = 6000          # 主窗口就绪后至少再停留这么久（能看完一两条；点击/按键可提前关闭）
+    MIN_SHOW_MS = 5000          # 主窗口就绪后停留 5 秒自动关闭（点击/按键可提前关闭）
     TYPING_MIN_MS = 350         # 一条提示逐字打完的最短/最长用时
     TYPING_MAX_MS = 850
     TYPING_PER_CHAR_MS = 30
-    HOLD_MS = 1700              # 打完停留多久后淡出换下一条
-    FADE_MS = 220
 
     def __init__(self, pixmap: QPixmap, tips: list[str] | None = None,
                  shuffle: bool = True, parent: QWidget | None = None) -> None:
@@ -242,10 +240,11 @@ class SplashScreen(QWidget):
         self._pixmap = pixmap
         pool = [str(t).strip() for t in (tips if tips is not None
                                          else tips_current()) if str(t).strip()]
-        self._tips: list[str] = pool or [""]
-        self._order = list(range(len(self._tips)))
-        if shuffle:
-            random.shuffle(self._order)
+        # 每次启动只展示一条提示、不顺序轮播：随机抽一条（shuffle=False 时取第一条）
+        if pool and shuffle:
+            random.shuffle(pool)
+        self._tips: list[str] = [pool[0]] if pool else [""]
+        self._order = [0]
         self._pos = 0
 
         self._closed = False
@@ -319,18 +318,15 @@ class SplashScreen(QWidget):
                    min(cls.TYPING_MAX_MS, n * cls.TYPING_PER_CHAR_MS))
 
     def _cycle_ms(self, text: str) -> int:
-        return self._typing_ms(text) + self.HOLD_MS + self.FADE_MS
+        """兼容保留：单条提示的逐字打出时长（不再用于轮换）。"""
+        return self._typing_ms(text)
 
     def advance(self, elapsed_ms: int) -> None:
-        """把动画推进到自计时起点算起的 elapsed_ms；不依赖定时器。"""
+        """把动画推进到自计时起点算起的 elapsed_ms；不依赖定时器。
+
+        只展示一条提示：逐字打出后一直完整停留到自动关闭，不轮换、不淡出。
+        """
         t = max(0, int(elapsed_ms))
-        # 停留足够久时自动轮换到下一条
-        for _ in range(10000):
-            text = self.current_text()
-            if t - self._tip_start < self._cycle_ms(text):
-                break
-            self._tip_start += self._cycle_ms(text)
-            self._pos = (self._pos + 1) % len(self._order)
         text = self.current_text()
         dt = t - self._tip_start
         typing = self._typing_ms(text)
@@ -343,11 +339,7 @@ class SplashScreen(QWidget):
         self._shown = text[:max(0, min(len(text), n))]
         # 手写光标只在逐字打出阶段跟着笔尖走，打完停留时收起
         self._cursor_visible = bool(self._shown) and dt < typing
-        if dt > typing + self.HOLD_MS:
-            self._alpha = max(0.0, 1.0
-                              - (dt - typing - self.HOLD_MS) / float(self.FADE_MS))
-        else:
-            self._alpha = 1.0
+        self._alpha = 1.0
 
     def _tick(self) -> None:
         if self._closed or not self._started:
