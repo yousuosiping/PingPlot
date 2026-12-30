@@ -48,7 +48,7 @@ PingPlot 是一个本地桌面曲线查看器（Python + PySide6 + pyqtgraph）�
 
 ### 下载与安装
 
-- **Windows 10 / 11（通用版，`main` 分支，当前 1.4.37）**：到
+- **Windows 10 / 11（通用版，`main` 分支，当前 1.4.38）**：到
   [Releases](https://github.com/yousuosiping/PingPlot/releases/latest) 下载：
   - `PingPlot_setup_<版本>.exe`：安装包（开始菜单 + 桌面快捷方式 + 卸载项）
   - `PingPlot_portable_v<版本>.zip`：绿色便携包，解压即可运行
@@ -169,6 +169,8 @@ python tools/preflight.py artifacts              # 只查打包产物
 - **MAT 导入**：支持 MAT v4/v5/v6/v7（含 zlib 压缩）；每个可绘制变量成一个数据组（`文件名 [变量名]`），
   多列矩阵/结构体字段成列，改名/派生列/重载/工程保存均按变量区分；v7.3（HDF5）提示在 MATLAB 中用 `-v7` 另存。
 - **输入框**：数字输入框支持 Ctrl+V / Shift+Insert 整值粘贴与 Ctrl+C 复制；数字框上右键不弹出菜单。
+- **1.4.38**：读取 MATLAB `.mat`（v4/v5/v6/v7）；xlsx 导入全部工作表；数字输入框整值粘贴/复制（右键不弹菜单）；
+  点击空白子图不再联动数据组展开状态；启动提示每次随机 1 条、停留 5 秒。
 - **1.4.37**：大文件后台载入 + 模态进度条，界面不再卡顿。
 - **1.4.36**：多数据组按组轮转配色；颜色稳定性与工程还原。
 - **1.4.35**：子图点选联动与高亮、单击组名展开/折叠、大文件解析与绘制性能优化、曲线剪贴板。
@@ -217,7 +219,7 @@ CSV / text / Excel / MAT files and provides multi-subplot comparison, A and B cu
 
 ### Download & install
 
-- **Windows 10 / 11 (general version, `main` branch, currently 1.4.37)**: download from
+- **Windows 10 / 11 (general version, `main` branch, currently 1.4.38)**: download from
   [Releases](https://github.com/yousuosiping/PingPlot/releases/latest):
   - `PingPlot_setup_<version>.exe` — installer (Start Menu, desktop shortcut, uninstaller)
   - `PingPlot_portable_v<version>.zip` — portable package, extract and run
@@ -356,6 +358,9 @@ Full history: [Releases](https://github.com/yousuosiping/PingPlot/releases) and 
   reload and project files are tracked per variable; v7.3 (HDF5) shows a resave-with-`-v7` hint.
 - **Input boxes** — numeric spin boxes support whole-value paste (Ctrl+V / Shift+Insert) and copy
   (Ctrl+C); right-clicking a numeric box shows no menu.
+- **1.4.38** — MATLAB `.mat` (v4/v5/v6/v7) import; all xlsx sheets imported; whole-value paste/copy in numeric
+  inputs (no right-click menu); clicking an empty subplot no longer changes the data-group tree; startup tip
+  shows one random tip for 5 seconds.
 - **1.4.37** — background loading and modal progress bar for large files; UI stays responsive.
 - **1.4.36** — per-group rotating color palette; color stability across add/remove/undo/projects.
 - **1.4.35** — subplot click highlights the matching workspace group, collapsible groups, large-file

@@ -1,11 +1,11 @@
 # PingPlot 交接文档
 
 > 交接对象：接手本项目的下一位 Agent
-> 当前版本：**PingPlot 1.4.16**（**已打包**：绿色版 + 便携 zip + 安装包，见 §9）
-> 分支：**`main`**（已合并 `refactor/optimize`，当前 `18ccc0d`）；发布 tag：`v1.2.18`
-> 自测：**1589 条 PASS / 100 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
-> 模块：`curveview.py` 2988 行 + 26 个 `cv*.py` 模块（合计 24163 行，不含自测 10901 行）
-> 最后更新：**2026-12-01**
+> 当前版本：**PingPlot 1.4.38**（**已打包**：绿色版 + 便携 zip + 安装包，见文末「v1.4.38」）
+> 分支：**`main`**（通用版，PySide6 / Qt6）；Win7 兼容在长期分支 `win7`（当前 1.4.39）
+> 自测：**1996 条 PASS / 151 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 模块：`curveview.py` + `cv*.py` 共 29 个生产模块（含 `cvinput.py` / `cvmat.py` / `cvload.py`）
+> 最后更新：**2026-12-30**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
 
@@ -4092,3 +4092,30 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   - 自测：新增第 151 节（合成 v5 数值/字符/结构体/压缩、v4、v7.3 提示、损坏文件、列并集、
     `load_groups`/`load_group(sheet)`/keep、主窗口载入/工程/重载/重复载入）；全量自测
     **1996 PASS / 0 FAIL**（约 4.5 分钟），生产模块 `ruff` 全通过。
+
+### v1.4.38：输入框粘贴 / 空白子图 / xlsx 多表 / 启动提示 / MATLAB `.mat`（2026-12-30 发版）
+
+本版汇总 2026-12-29～12-30 的六项改动（细节见上方各小节），版本号三处同步为 **1.4.38**
+（`cvapp.py` / `pyproject.toml` / `version_info.txt`）：
+
+- 输入框复制粘贴：数字框 Ctrl+V / Shift+Insert 整值粘贴、Ctrl+C 复制整值，右键不弹菜单；
+  坐标变换页经纬高参考点框常驻可编辑，修改即自动改用该参考点；可搜索下拉粘贴完整选项名直接选中。
+- 点击空白子图不再展开/选中数据组；有曲线的子图行为不变。
+- xlsx 导入全部工作表：每张有数值数据的表各成一组 `文件名 [表名]`，列选择取所有表表头并集，
+  改名记忆 / 工程 / 派生列 / 处理组 / 曲线样式按 `路径 + 工作表` 区分，兼容旧工程与旧改名记录。
+- 启动提示画面每次随机显示 1 条（不轮播），主窗口就绪后停留 5 秒自动关闭，点击/按键可提前跳过。
+- 支持读取 MATLAB 生成的 `.mat`（v4/v5/v6/v7，含 zlib 压缩元素，纯标准库 + numpy）：
+  每个可绘制变量一组 `文件名 [变量名]`，结构体字段成列；v7.3（HDF5）提示用 `-v7` 另存。
+- 自测 **1996 PASS / 0 FAIL**（1996 条 / 151 节）；生产模块 `ruff` 全通过。
+
+**产物**（2026-12-30 23:18 打包；`python tools/preflight.py source` **13 通过 / 0 失败**
+（自测 1996 PASS / 0 FAIL、ruff 零告警），`artifacts` **18 通过 / 0 失败 / 1 警告**
+（警告为未做安装包实际装卸））：
+- `dist/PingPlot/`（360 文件 / 157 MB；比 1.4.37 的 313 文件多出的 47 个是启动画面配图与
+  预渲染提示图 `assets/splash/`），`PingPlot.exe` 6.59 MB（6,908,636 字节），版本资源 1.4.38
+- `PingPlot_portable_v1.4.38.zip`（360 条 / 63.5 MB / 66,566,248 字节，顶层 `PingPlot/`）
+- `dist_installer/PingPlot_setup_1.4.38.exe`（45 MB / 47,130,436 字节，FileVersion 1.4.38.0）
+- 额外冒烟：绿色版 exe 直接读真实 MATLAB v5（压缩/非压缩）与 v4 `.mat` 文件列出列名、
+  无头出图 3 条曲线均成功（验证 `cvmat` 已打进包）。
+- 打包前旧 `dist/PingPlot` 改名为 `dist/_PingPlot_v1437_backup`；`build` 由 `--clean` 重建。
+- 注意：`win7` 分支版本独立（1.4.39），本次合并只同步功能与文档，`APP_VERSION` 等版本行保留 win7 自己的值。
