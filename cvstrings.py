@@ -94,6 +94,11 @@ _RAW: dict[str, tuple[str, str]] = {
     "btn.apply": ("应用", "Apply"),
     "btn.load": ("载入", "Load"),
     "btn.analyze": ("分析", "Analyze"),
+    # ---- 输入框右键菜单（数字框由 cvinput 统一接管，复制/粘贴都按整值走）
+    "input.cut": ("剪切", "Cut"),
+    "input.copy": ("复制", "Copy"),
+    "input.paste": ("粘贴", "Paste"),
+    "input.select_all": ("全选", "Select All"),
 
     # ---- P2 TitleDialog
     "dlg.title.window": ("更改标题", "Change titles"),
@@ -425,6 +430,7 @@ _RAW: dict[str, tuple[str, str]] = {
     "lbl.derived.enu_lon0": ("参考经度 (°)", "Ref longitude (°)"),
     "lbl.derived.enu_lat0": ("参考纬度 (°)", "Ref latitude (°)"),
     "lbl.derived.enu_alt0": ("参考高度 (m)", "Ref height (m)"),
+    "tip.derived.enu_ref": ("修改后自动改用此参考点", "Editing switches to this reference point"),
     "hint.derived.enu": ("WGS84 椭球精确转换；经纬度按度、高度按米，以参考原点为基准。"
                          "北/东/地距/斜距输出 km，天向高度差输出 m；方位角正北 0° 顺时针，"
                          "俯仰角水平 0° 向上为正；通视=1 表示不被地球曲率遮挡"

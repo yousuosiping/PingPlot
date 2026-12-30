@@ -142,7 +142,8 @@ class ProjectStoreMixin:
 
     def _project_dict(self) -> dict:
         # 逐条曲线的颜色/线型/点形状：键（uid/idx）每次载入都会变，只能按"文件+列名"记
-        series = [{"group": os.path.abspath(g.path), "name": s.name,
+        series = [{"group": os.path.abspath(g.path), "sheet": g.sheet,
+                   "name": s.name,
                    "color": s.color, "lstyle": s.lstyle, "mark": s.mark,
                    "legend": s.legend, "xsel": s.xsel}
                   for g in self._groups for s in g.series]
@@ -163,10 +164,11 @@ class ProjectStoreMixin:
             # 工程换台机器打开时名字也跟着走，所以必须存进工程而不是只存偏好。
             "renames": self._rename_records(),
             "derived_exprs": [
-                {"group": os.path.abspath(g.path), "name": name, "expr": expr}
+                {"group": os.path.abspath(g.path), "sheet": g.sheet,
+                 "name": name, "expr": expr}
                 for g in self._groups for name, expr in g.exprs],
             "processed": [
-                {"group": os.path.abspath(g.path), **rec}
+                {"group": os.path.abspath(g.path), "sheet": g.sheet, **rec}
                 for g in self._groups for rec in g.processed],
             "current": self.tabs.currentIndex(),
             "window": self._window_state(),
@@ -229,16 +231,25 @@ class ProjectStoreMixin:
         偏好里的改名会渗进这个工程（工程没提到某列，就该显示原列名）。
         """
         recs = {}
+        legacy: dict[str, dict] = {}
         for rec in data.get("renames") or []:
             if isinstance(rec, dict) and rec.get("path"):
-                recs[os.path.normcase(os.path.abspath(str(rec["path"])))] = rec
+                path = os.path.normcase(os.path.abspath(str(rec["path"])))
+                sheet = str(rec.get("sheet") or "")
+                recs[(path, sheet)] = rec
+                if not sheet:
+                    legacy[path] = rec     # 旧工程只有 path，没记工作表
         changed = False
         for g in self._groups:
             cvmodel.reset_renames(g)
             g.tag_custom = ""
             # reset_renames 可能把列名恢复成文件原名：配色账本的键同步对齐
             g.color_of = {s.name.lower(): s.color for s in g.series if s.color}
-            rec = recs.get(os.path.normcase(os.path.abspath(g.path))) or {}
+            norm = os.path.normcase(os.path.abspath(g.path))
+            rec = recs.get((norm, g.sheet))
+            if rec is None and g.sheet:
+                rec = legacy.get(norm)
+            rec = rec or {}
             cols = rec.get("columns")
             if isinstance(cols, dict) and cols:
                 want = [str(cols.get(h, h)) for h in g.header]
@@ -258,8 +269,11 @@ class ProjectStoreMixin:
     def _apply_series_styles(self, data: dict) -> None:
         for rec in (data.get("series") or []):
             ap = os.path.abspath(str(rec.get("group", "")))
+            sheet = rec.get("sheet")
             for g in self._groups:
                 if os.path.abspath(g.path) != ap:
+                    continue
+                if sheet is not None and str(sheet) != g.sheet:
                     continue
                 s = next((s for s in g.series if s.name == rec.get("name")), None)
                 if s is not None:

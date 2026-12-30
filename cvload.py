@@ -27,12 +27,12 @@ class LoadWorker(QThread):
     """后台逐文件载入；结果按任务顺序放进 results。"""
 
     progress = Signal(int, int, str)   # 千分比 0~1000, 当前文件下标(0起), 文件名
-    done = Signal(object)              # [(path, uid, keep, hdr, Group|None, err|None), ...]
+    done = Signal(object)              # [(path, uid, keep, hdr, [Group, ...]|None, err|None), ...]
 
     def __init__(self, tasks, loader, parent=None) -> None:
         super().__init__(parent)
         self._tasks = list(tasks)          # [(path, uid, keep, hdr), ...]
-        self._loader = loader              # load_group(path, uid, keep, progress=...)
+        self._loader = loader              # 返回 [Group, ...] 的载入函数
         self.results: list = []
         self.cancelled = False
         self._cancel = False
@@ -75,11 +75,17 @@ class LoadWorker(QThread):
                     frac = max(0.0, min(1.0, frac))
                     self._emit_progress(_base + _size * frac, _idx, _name)
 
-                g = None
+                groups = None
                 err = None
                 self._emit_progress(base_bytes, idx, name)
                 try:
-                    g = self._loader(path, uid, keep, progress=_cb)
+                    got = self._loader(path, uid, keep, progress=_cb)
+                    if got is None:
+                        groups = []
+                    elif isinstance(got, list):
+                        groups = got
+                    else:
+                        groups = [got]      # 兼容只返回单个 Group 的旧 loader
                 except LoadCancelled:
                     self.cancelled = True
                     break
@@ -87,7 +93,7 @@ class LoadWorker(QThread):
                     err = str(exc)
                 except Exception as exc:  # noqa: BLE001 - 后台异常不能让进度条卡死
                     err = str(exc)
-                self.results.append((path, uid, keep, hdr, g, err))
+                self.results.append((path, uid, keep, hdr, groups, err))
                 done_bytes += size
                 self._emit_progress(done_bytes, idx, name)
         finally:

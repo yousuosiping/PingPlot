@@ -1315,9 +1315,10 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `_read_table` | `cvdata.py` | 文本统一入口：解码 → 切行 → 清洗表头/数据行；xlsx 走独立流式路径 |
 | `_split_text_rows` | `cvdata.py` | 编码、分隔符识别（逗号/分号/Tab/竖线/空白），跳过 `#` `//` 注释行 |
 | `_finalize_table` | `cvdata.py` | 跳表头前杂行、判无表头、清洗/去重表头、补列裁空列 |
-| `_xlsx_peek_header` / `_load_group_xlsx` | `cvdata.py` | 标准库 xlsx：表头只读前 80 行；载入按选中列流式解析（旧整表 `_read_xlsx` 已在 v67 删除） |
+| `_xlsx_peek_header` / `_xlsx_sheet_headers` / `_load_group_xlsx` | `cvdata.py` / `curveview.py` | 标准库 xlsx：表头只读各表前 80 行并取并集；`load_groups` 把每张有效工作表导成独立组（`Group.sheet` 记录表名），`load_group(sheet=)` 精确取单表；载入按选中列流式解析（旧整表 `_read_xlsx` 已在 v67 删除） |
+| `cvinput.py` | `cvinput.py` | 挂在 `QApplication` 上的幂等事件过滤器：数字框（`QAbstractSpinBox` 及内部 `QLineEdit`）Ctrl+V / Shift+Insert 整值替换（清洗全角/负号/千分位/前后缀后夹紧到上下限），Ctrl+C 无选区复制整值，右键菜单换为复制/粘贴/全选；普通 `QLineEdit`/下拉框不受影响 |
 | `load_group` / `build_series` | `cvmodel.py` | 读成 `Group`；`build_series` 会**跳过常量列**（`CONST_UNIQUE_MAX`） |
-| `Group` | `cvmodel.py` | `uid / path / short / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")` |
+| `Group` | `cvmodel.py` | `uid / path / short / sheet / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")`；`sheet` 为 xlsx 工作表名（单表文件为空），同一文件多表各成一组靠它区分 |
 | `Series` | `cvmodel.py` | `key="uid/idx"`、`idx`、`name`、`y`、`color`、`lstyle`、`lo/hi` |
 | `PlotStyle` | `cvmodel.py` | 字号(相对%)、线宽(相对%)、网格、边框、轴标题、logY、`legend_tag`、`y_label` |
 
@@ -1335,7 +1336,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | 脏表头 | 去引号/BOM/全角，空名补 `列N`，重名加 `_2`，前置 "设备/导出时间/sep=;" 杂行自动跳过 |
 | 脏数据 | 千分位、小数逗号（整列回退识别）、全角数字、`--`/`N/A`/`NaN`/`NULL` 等 → NaN，括号负数、百分号也认 |
 | 宽窄不一 | 短行补空、多余列补表头、整列为空的尾列自动裁掉 |
-| XLSX | 共享字符串/内联字符串/日期格式（1899-12-30 序列）→ 日期文本；多工作表选数据最多的一张，`short` 里带 `[表名]` |
+| XLSX | 共享字符串/内联字符串/日期格式（1899-12-30 序列）→ 日期文本；多张工作表**全部导入**成独立数据组（`short` 形如 `文件名 [表名]`，组名/列名改名记忆、工程文件、派生列、处理组、曲线样式均按 `路径 + sheet` 区分；重复载入同一文件按路径整体替换不重复；仅纯文本无数值的工作表跳过） |
 
 ### 4.2 画布 `PlotCanvas(pg.PlotWidget)` —— `cvcanvas.py`
 
@@ -4013,3 +4014,43 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   也直接跳过且不改偏好、`finish` 计时、offscreen 不弹、视图菜单开关）。
 - **注意**：版本号未单独改动（main 仍 1.4.37、win7 仍 1.4.39），发版时两分支各自递增；
   `win7` 分支已合并本功能（同名资源与模块），自测需在 Python 3.8 + PySide2 下复跑。
+
+### 输入框复制粘贴 / 空白子图不联动树 / xlsx 多工作表全部导入（2026-12-30）
+
+- **数字输入框复制粘贴（`cvinput.py` 新增）**：在 `QApplication` 上安装幂等事件过滤器
+  （`cvinput.install()`，`MainWindow.__init__` 与对话框统一入口 `_ok_cancel()` 都会调用）。
+  只拦截 `QAbstractSpinBox` 及其内部 `QLineEdit`：`Ctrl+V` / `Shift+Insert` 一律按**整值替换**
+  （先清洗全角数字/符号、Unicode 负号、前后缀、千分位、逗号小数 `1,5`、多行取首行，再
+  `setValue` 并按上下限夹紧；非法文本/原值拼接文本如 `0.000116.39` 直接吞掉，不再走 Qt 默认的
+  "光标处插入"）；无选区 `Ctrl+C` 复制整个数值、有选区复制选区；右键菜单换成 复制 / 粘贴 / 全选
+  （`cvstrings` 新增 `input.cut/copy/paste/select_all` 中英词条）。普通 `QLineEdit` 与下拉框保持原生行为。
+- **坐标转换页参考点**：`DerivedDialog` 的经/纬/高三个参考点框不再因勾选"以首点作为参考点"而禁用
+  （`setEnabled(manual)` 已删，正是此前无法粘贴的根因）；勾选时由 `_sync_enu()` 把首点坐标回显进三框
+  （`_enu_syncing` 防递归），键入/粘贴/微调任一框触发 `_on_enu_manual_edit` 自动取消勾选、改用手动参考点；
+  新增 tooltip 词条 `tip.derived.enu_ref`。
+- **可搜索下拉粘贴精确项**：`_PickCombo._filter_rows` 发现输入/粘贴文本与某选项完全相等时，用单次
+  `QTimer` 延到本轮事件结束后再 `setCurrentIndex`（`_commit_exact_pending`）——同步改 index 会触发
+  `currentIndexChanged` 槽重建下拉（如更改曲线表格），把过滤结果和取值冲回旧项；回车 `_commit_first_match`
+  会清掉待落定项。`Ctrl+V` 粘贴完整列名后焦点离开/点确定即取到新值。
+- **空白子图点击**：`cvtree._on_subplot_clicked` 开头判断该格是否真画着曲线（`canvas.visible_keys()`，
+  兼容 3D `_in_3d/_3d_curves`），没有可见曲线就直接返回，不再用 `data_source_of` 的回退首组去展开/选中树；
+  只由 `set_active` 切活动格并重建树（`_ws_shut` 保留各组收起态）。有曲线的子图仍定位并展开其数据源组。
+- **xlsx 多工作表全部导入**：`Group` 新增 `sheet` 字段记录工作表名。`curveview.load_groups()`（非 xlsx
+  包装为单元素列表）调用 `_load_groups_xlsx`：逐张表用 `_xlsx_sheet_headers`（每表前 80 行）建组
+  （组名 `文件名 [表名]`，首表沿用传入 uid，其余 `_next_uid()` 或 `uid_i`），无数值表的纯文本表跳过；
+  `load_group(path, uid, keep, sheet=None)` 按表精确读取；`peek_columns/available_columns` 返回所有表表头并集
+  （列选择按改名前的 `orig_header` 匹配，匹配不到时整表导入不漏表）；重复载入同一 xlsx 按路径整体
+  替换但不误删其它文件组（`_prepare_load_tasks` 路径去重）。改名记忆键改为 `normcase(abspath)::sheet`
+  （旧纯路径记录可回退读取并在写回时清理）；工程 `series` / `derived_exprs` / `processed` / `renames` 均带
+  `sheet`，载入时按 `路径 + sheet` 匹配（旧工程无 sheet 字段时仍兼容）；`reload_group` 按 `g.sheet` 重载；
+  CLI `--csv` 走 `load_groups` 全部展开。`LoadWorker` 结果第 5 项改为列表（兼容旧单 `Group` 返回）。
+- **自测**：新增第 150 节（数字清洗/整数框/上下限夹紧、真实 `Ctrl+V`/`Shift+Insert`/`Ctrl+C` 事件、
+  普通输入框不受影响、可搜索下拉粘贴选中、ENU 参考点可编辑/回显/粘贴自动切手动/重新勾选恢复、
+  多表 xlsx 改名+派生列+处理组+同名列曲线颜色工程往返与按工作表改名记忆）；第 42 节补 `load_groups`
+  多表/并集/按表读取断言并修正重复载入断言（txt 组保留）；第 145 节改为先验空白子图不改展开态与选中、
+  画上曲线后再点击才展开选中（并适配 `set_active` 重建树后的新条目）。主环境全量自测 **1975 PASS / 0 FAIL**
+  （约 8 分钟），生产模块 `ruff` 全通过，`curveview.spec` hiddenimports 加 `cvinput`。
+- **mat 读取评估（仅评估，未实现）**：v4/v5/v7 MAT 可用标准库 `struct+zlib` 写解析器覆盖数值矩阵/字符串/结构体，
+  v7.3 是 HDF5 必须依赖 `h5py`；当前环境无 scipy/h5py、打包 spec 明确 excludes scipy/pandas，且 Win7 版
+  （Python 3.8 + PySide2）额外打包这些重型依赖体积/兼容性代价大。建议若要做先只支持 v4/v5 数值+字符串+
+  结构体数组（纯标准库），v7.3 给出"请用 `save -v7` 另存"的明确提示。

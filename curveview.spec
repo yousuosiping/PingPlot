@@ -53,7 +53,7 @@ with open(_version_file, "w", encoding="utf-8") as _f:
 hiddenimports = []
 for _m in ("cvtheme", "cvmodel", "cvstats", "cvstream", "cvlog",
            "cvprocess", "cvxlsx", "cvi18n", "cvconfig", "cvformat", "cvdata",
-           "cvexpr", "cvui", "cvdialogs", "cvcanvas", "cvplot",
+           "cvexpr", "cvui", "cvinput", "cvdialogs", "cvcanvas", "cvplot",
            "cvapp", "cvexport", "cvtree", "cvproject", "cv3dmath",
            "cvheadless", "cvstrings", "cvguide", "cvabout", "cvload",
            "cvqt", "cvsplash"):
