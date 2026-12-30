@@ -13895,6 +13895,15 @@ _cb150.setText("42")
 QApplication.sendEvent(_sp150s,
                        QKeyEvent(QEvent.KeyPress, Qt.Key_V, Qt.ControlModifier))
 check("整数框 Ctrl+V 整值粘贴", _sp150s.value() == 42, str(_sp150s.value()))
+from PySide6.QtGui import QContextMenuEvent as _CME150
+_flt150 = _cvin150._FILTER
+_cev150 = _CME150(QContextMenuEvent.Mouse, QPoint(4, 4), QPoint(4, 4))
+_le150c = QLineEdit("abc")
+_cev150b = _CME150(QContextMenuEvent.Mouse, QPoint(4, 4), QPoint(4, 4))
+check("数字框右键不弹菜单（过滤器吞掉 ContextMenu）；普通文本框保留原生菜单",
+      _flt150 is not None
+      and _flt150.eventFilter(_sp150d, _cev150) is True
+      and _flt150.eventFilter(_le150c, _cev150b) is False, "")
 
 _sp150d.setValue(12.5)
 _sp150d.lineEdit().deselect()

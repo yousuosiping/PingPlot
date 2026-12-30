@@ -1316,7 +1316,7 @@ CLI 参数（`main()`）：`--csv`（可重复）、`--x`、`--columns`、`--sel
 | `_split_text_rows` | `cvdata.py` | 编码、分隔符识别（逗号/分号/Tab/竖线/空白），跳过 `#` `//` 注释行 |
 | `_finalize_table` | `cvdata.py` | 跳表头前杂行、判无表头、清洗/去重表头、补列裁空列 |
 | `_xlsx_peek_header` / `_xlsx_sheet_headers` / `_load_group_xlsx` | `cvdata.py` / `curveview.py` | 标准库 xlsx：表头只读各表前 80 行并取并集；`load_groups` 把每张有效工作表导成独立组（`Group.sheet` 记录表名），`load_group(sheet=)` 精确取单表；载入按选中列流式解析（旧整表 `_read_xlsx` 已在 v67 删除） |
-| `cvinput.py` | `cvinput.py` | 挂在 `QApplication` 上的幂等事件过滤器：数字框（`QAbstractSpinBox` 及内部 `QLineEdit`）Ctrl+V / Shift+Insert 整值替换（清洗全角/负号/千分位/前后缀后夹紧到上下限），Ctrl+C 无选区复制整值；只处理快捷键，不定制右键菜单；普通 `QLineEdit`/下拉框不受影响 |
+| `cvinput.py` | `cvinput.py` | 挂在 `QApplication` 上的幂等事件过滤器：数字框（`QAbstractSpinBox` 及内部 `QLineEdit`）Ctrl+V / Shift+Insert 整值替换（清洗全角/负号/千分位/前后缀后夹紧到上下限），Ctrl+C 无选区复制整值；右键 `ContextMenu` 直接吞掉不弹菜单；普通 `QLineEdit`/下拉框不受影响 |
 | `cvmat.py` | `cvmat.py` | 纯标准库 + numpy 的 MAT 读取：v4/v5/v6/v7（含 zlib 压缩元素、SDE 小元素），数值/逻辑/字符/结构体/结构体数组/元胞标量/稀疏；`read_mat` 返回变量字典，`mat_tables` 整理成可绘制表；v7.3（HDF5）抛带 `-v7` 另存提示的 `MatError` |
 | `load_group` / `build_series` | `cvmodel.py` | 读成 `Group`；`build_series` 会**跳过常量列**（`CONST_UNIQUE_MAX`） |
 | `Group` | `cvmodel.py` | `uid / path / short / sheet / header / num[] / times{} / rows / series[] / x_idx / x_any / x_kind / x_label / kind("data"\|"spectrum")`；`sheet` 为 xlsx 工作表名或 MAT 变量名（普通文本/CSV 为空），同一文件多表/多变量各成一组靠它区分 |
@@ -3990,9 +3990,11 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   停留到自动关闭；`MIN_SHOW_MS` 由 6000 改为 5000（主窗口就绪后 5 秒自动关闭，点击/按键仍可提前跳过）；
   删除 `HOLD_MS`/`FADE_MS`（`_cycle_ms` 保留为逐字时长兼容）。自测第 149 节更新为
   "只展示一条不轮换、随机抽一条、更久仍同一条且 alpha=1、`MIN_SHOW_MS == 5000`"。
-- **输入框右键菜单取消**：`cvinput.py` 不再拦截 `QEvent.ContextMenu`，删除 `_show_spin_menu` 与
-  `QMenu`/`cvi18n` 依赖，只保留数字框 Ctrl+V / Shift+Insert 整值粘贴与 Ctrl+C 复制快捷键；
-  `cvstrings` 删除 `input.cut/copy/paste/select_all` 4 个词条；第 150 节对应断言改为校验词条已移除。
+- **输入框右键菜单取消**：`cvinput.py` 删除 `_show_spin_menu` 与 `QMenu`/`cvi18n` 依赖，
+  只保留数字框 Ctrl+V / Shift+Insert 整值粘贴与 Ctrl+C 复制快捷键；`QEvent.ContextMenu` 在数字框上
+  直接 `accept()` 吞掉（右键不弹任何菜单，普通 `QLineEdit`/下拉框保留原生菜单）；
+  `cvstrings` 删除 `input.cut/copy/paste/select_all` 4 个词条；第 150 节对应断言改为校验词条已移除，
+  并新增"数字框 ContextMenu 被过滤器吞掉、普通文本框不拦截"断言。
   （取代上一条 2026-12-30 记录中的"右键菜单换成 复制/粘贴/全选"）
 - **MATLAB `.mat` 读取（新增 `cvmat.py`）**：
   - 纯标准库 `struct` + `zlib` + numpy（不引入 scipy/h5py）：v5/v6/v7（含 `miCOMPRESSED` zlib 压缩，
@@ -4016,4 +4018,4 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
     元胞 / 稀疏 / 复数）；主窗口载入、改名+派生列、工程往返、重载、重复载入均通过。
   - 自测：新增第 151 节（合成 v5 数值/字符/结构体/压缩、v4、v7.3 提示、损坏文件、列并集、
     `load_groups`/`load_group(sheet)`/keep、主窗口载入/工程/重载/重复载入）；全量自测
-    **1995 PASS / 0 FAIL**（约 4 分钟），生产模块 `ruff` 全通过。
+    **1996 PASS / 0 FAIL**（约 4.5 分钟），生产模块 `ruff` 全通过。
