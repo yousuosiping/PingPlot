@@ -94,11 +94,6 @@ _RAW: dict[str, tuple[str, str]] = {
     "btn.apply": ("应用", "Apply"),
     "btn.load": ("载入", "Load"),
     "btn.analyze": ("分析", "Analyze"),
-    # ---- 输入框右键菜单（数字框由 cvinput 统一接管，复制/粘贴都按整值走）
-    "input.cut": ("剪切", "Cut"),
-    "input.copy": ("复制", "Copy"),
-    "input.paste": ("粘贴", "Paste"),
-    "input.select_all": ("全选", "Select All"),
 
     # ---- P2 TitleDialog
     "dlg.title.window": ("更改标题", "Change titles"),
@@ -995,8 +990,8 @@ _RAW.update({
     "status.processed_added": ("已生成处理曲线：{name}", "Processed curve generated: {name}"),
     "status.load_first_derived": ("先载入数据再建自定义数据", "Load data before creating custom data"),
     "dlg.open_data": ("打开数据文件（可多选）", "Open data files (multiple allowed)"),
-    "file.filter.data": ("数据文件 (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm);;所有文件 (*)",
-                         "Data files (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm);;All files (*)"),
+    "file.filter.data": ("数据文件 (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm *.mat);;所有文件 (*)",
+                         "Data files (*.csv *.txt *.tsv *.dat *.tab *.xlsx *.xlsm *.mat);;All files (*)"),
     "status.title_groups": ("{name} — {n} 组数据", "{name} — {n} data groups"),
     "status.readout_more": ("    …共 {n} 条", "    …{n} items total"),
     # ----- CLI -----
@@ -1149,6 +1144,12 @@ _RAW.update({
     "err.data.workbook_empty": ("{name}：工作簿里没有数据", "{name}: no data in workbook"),
     "err.data.xls_unsupported": ("{name}：旧版 .xls 不支持，请另存为 .xlsx 或 CSV",
                                   "{name}: legacy .xls unsupported; save as .xlsx or CSV"),
+    "err.data.mat_v73": ("{name}：MAT v7.3 为 HDF5 格式，请在 MATLAB 中用 save(..., '-v7') 另存后再导入",
+                         "{name}: MAT v7.3 is HDF5; resave with save(..., '-v7') in MATLAB and import again"),
+    "err.data.mat_bad": ("{name}：不是有效的 MAT 文件（{detail}）",
+                         "{name}: not a valid MAT file ({detail})"),
+    "err.data.mat_no_numeric": ("{name}：MAT 文件里没有可绘制的数值变量",
+                                "{name}: no plottable numeric variables in MAT file"),
     "err.data.no_columns": ("没有选择任何列", "No columns selected"),
 })
 _RAW.update({

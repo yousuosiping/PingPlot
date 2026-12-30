@@ -434,7 +434,7 @@ def _apply_theme_palette(app: QApplication) -> None:
 
 # 文件列表里"能载入"的扩展名。其余文件照样列出来，只是灰着、双击不载入——
 # 目录里一半是说明文档和 log，藏起来反而让人以为文件没了。
-DATA_EXTS = (".csv", ".txt", ".tsv", ".dat", ".tab", ".xlsx", ".xlsm")
+DATA_EXTS = (".csv", ".txt", ".tsv", ".dat", ".tab", ".xlsx", ".xlsm", ".mat")
 # 绘图设置工程文件（save_project 存出来的 *.json）。文件区双击直接载入，
 # 和数据文件分开标记：工程会清场重铺，误点一次代价不小，得让人一眼认出。
 PROJECT_EXTS = (".json",)
@@ -542,12 +542,90 @@ def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None,
     raise ValueError(os.path.basename(path) + i18n.tr("err.no_numeric_col"))
 
 
+def _mat_build_group(path: str, uid: str, tbl, keep: set[str] | None) -> Group | None:
+    """一个 MAT 变量（或结构体字段组）→ Group；变量名存进 g.sheet。"""
+    header = list(tbl.header)
+    cols = [np.asarray(c, dtype=float) for c in tbl.columns]
+    n = int(tbl.rows)
+    if keep is not None and header:
+        idx = [i for i, nm in enumerate(header) if nm in keep]
+        if idx:
+            header = [header[i] for i in idx]
+            cols = [cols[i] for i in idx]
+        # 该变量的列名都不在勾选集合里时整变量导入，避免漏掉数据
+    if n < 2 or not cols or len(header) != len(cols):
+        return None
+    stem = os.path.splitext(os.path.basename(path))[0]
+    short = f"{stem} [{tbl.name}]"
+    g = _assemble_group(uid, path, short, header,
+                        [True] * len(header), [False] * len(header),
+                        cols, n)
+    if g is not None:
+        g.sheet = tbl.name
+    return g
+
+
+def _load_groups_mat(path: str, uid: str, keep: set[str] | None = None,
+                     progress=None, next_uid=None) -> list[Group]:
+    """MAT 文件载入：每个可绘制的数值变量（或结构体字段组）各成一个数据组。
+
+    纯标准库解析见 ``cvmat``（v4/v5/v6/v7；v7.3 HDF5 给出另存提示）。
+    组名形如 ``文件名 [变量名]``，变量名同时记在 ``Group.sheet`` 里，
+    改名记忆 / 工程保存 / 重载都按它区分同一文件的不同变量。
+    """
+    import cvmat
+
+    if progress is not None:
+        progress(0.0)
+    tables = cvmat.mat_tables(path)
+    out: list[Group] = []
+    for ti, tbl in enumerate(tables):
+        gid = uid if not out else (next_uid() if next_uid
+                                   else f"{uid}_{ti}")
+        g = _mat_build_group(path, gid, tbl, keep)
+        if g is not None:
+            out.append(g)
+        if progress is not None:
+            progress((ti + 1) / max(1, len(tables)))
+    if not out:
+        raise ValueError(i18n.tr("err.data.mat_no_numeric",
+                                 name=os.path.basename(path)))
+    if progress is not None:
+        progress(1.0)
+    return out
+
+
+def _load_group_mat(path: str, uid: str, keep: set[str] | None = None,
+                    progress=None, sheet: str | None = None) -> Group:
+    """MAT 载入单个变量（``sheet`` 即变量名；不给时取第一个可绘制变量）。"""
+    import cvmat
+
+    if progress is not None:
+        progress(0.0)
+    tables = cvmat.mat_tables(path)
+    if sheet:
+        order = ([t for t in tables if t.name == sheet]
+                 + [t for t in tables if t.name != sheet])
+    else:
+        order = list(tables)
+    for tbl in order:
+        g = _mat_build_group(path, uid, tbl, keep)
+        if g is not None:
+            if progress is not None:
+                progress(1.0)
+            return g
+    raise ValueError(i18n.tr("err.data.mat_no_numeric",
+                             name=os.path.basename(path)))
+
+
 def load_groups(path: str, uid: str, keep: set[str] | None = None,
                 progress=None, next_uid=None) -> list[Group]:
-    """读一个数据文件成若干组：xlsx 每张工作表一组，其余格式就是一组。"""
+    """读一个数据文件成若干组：xlsx 每张工作表一组、mat 每个变量一组，其余格式就是一组。"""
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
         return _load_groups_xlsx(path, uid, keep, progress, next_uid)
+    if ext == ".mat":
+        return _load_groups_mat(path, uid, keep, progress, next_uid)
     return [load_group(path, uid, keep, progress)]
 
 
@@ -556,11 +634,14 @@ def load_group(path: str, uid: str, keep: set[str] | None = None,
     """读一个数据文件成一个组；大文本走流式，其余走整表解析。
 
     xlsx 不带 ``sheet`` 时取第一张有效工作表（要一次导入全部工作表用
-    ``load_groups``）。progress: 可选进度回调 progress(0.0~1.0)。
+    ``load_groups``）；mat 的 ``sheet`` 是变量名，不带时取第一个可绘制变量。
+    progress: 可选进度回调 progress(0.0~1.0)。
     """
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
         return _load_group_xlsx(path, uid, keep, progress, sheet=sheet)
+    if ext == ".mat":
+        return _load_group_mat(path, uid, keep, progress, sheet=sheet)
     gfast = _load_group_stream(path, uid, keep, progress)
     if gfast is not None:
         return gfast
