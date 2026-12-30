@@ -410,11 +410,12 @@ def _iter_xlsx_rows(z, target: str, shared: list[str], date_styles: set[int]):
                 yield cells
 
 
-def _xlsx_peek_header(path: str) -> tuple[list[str], str, int]:
-    """只读每张表前 80 行取表头，供列选择使用。"""
+def _xlsx_sheet_headers(path: str) -> list[tuple[str, list[str]]]:
+    """每张工作表读前 80 行取表头；返回 [(工作表名, 表头), ...]（跳过空表/坏表）。"""
     import zipfile
 
     sheets, shared, styles = _xlsx_meta(path)
+    out: list[tuple[str, list[str]]] = []
     with zipfile.ZipFile(path) as z:
         for name, target in sheets:
             rows: list[list[str]] = []
@@ -429,10 +430,35 @@ def _xlsx_peek_header(path: str) -> tuple[list[str], str, int]:
                 continue
             try:
                 header, _body = _finalize_table(rows)
-                return header, name, len(sheets)
             except ValueError:
                 continue
-    raise ValueError(i18n.tr("err.data.workbook_empty", name=os.path.basename(path)))
+            out.append((name, header))
+    return out
+
+
+def _xlsx_all_columns(path: str) -> list[str]:
+    """工作簿所有工作表的表头并集（按首次出现顺序去重）。"""
+    cols: list[str] = []
+    seen: set[str] = set()
+    for _name, header in _xlsx_sheet_headers(path):
+        for c in header:
+            if c and c not in seen:
+                seen.add(c)
+                cols.append(c)
+    return cols
+
+
+def _xlsx_peek_header(path: str) -> tuple[list[str], str, int]:
+    """只读各表前 80 行：返回第一张有效表的表头 / 表名 / 工作表总数。"""
+    hdrs = _xlsx_sheet_headers(path)
+    if not hdrs:
+        raise ValueError(i18n.tr("err.data.workbook_empty", name=os.path.basename(path)))
+    try:
+        n_sheets = len(_xlsx_meta(path)[0])
+    except (OSError, ValueError):
+        n_sheets = len(hdrs)
+    name, header = hdrs[0]
+    return header, name, n_sheets
 
 
 def _time_column(cells: list[str]) -> np.ndarray | None:
@@ -480,16 +506,17 @@ def _read_table(path: str, keep: set[str] | None = None) -> tuple[list[str], lis
 def available_columns(path: str) -> list[str]:
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
-        return _xlsx_peek_header(path)[0]
+        # 所有工作表都会被导入：列清单给各表表头的并集
+        return _xlsx_all_columns(path)
     header, _body, _note = _read_table(path)
     return header
 
 
 def peek_columns(path: str) -> list[str]:
-    """只读表头（文本读 128KB 样本；xlsx 仍走整表解析）。"""
+    """只读表头（文本读 128KB 样本；xlsx 取所有工作表表头的并集）。"""
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
-        return _xlsx_peek_header(path)[0]
+        return _xlsx_all_columns(path)
     if ext == ".xls":
         return available_columns(path)
     try:

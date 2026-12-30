@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFontDatabase, QIcon, QPainter, QPen,
                            QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
@@ -278,6 +278,11 @@ class _PickCombo(_SearchCombo):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._filtering = False
+        self._exact_needle = ""
+        self._exact_timer = QTimer(self)
+        self._exact_timer.setSingleShot(True)
+        self._exact_timer.setInterval(0)
+        self._exact_timer.timeout.connect(self._commit_exact_pending)
         self.view().setMinimumWidth(self._POPUP_MIN_WIDTH)
         self.setMaxVisibleItems(12)        # 再多就靠打字，滚动条留着
         self.lineEdit().returnPressed.connect(self._commit_first_match)
@@ -288,6 +293,19 @@ class _PickCombo(_SearchCombo):
         self._filtering = True
         try:
             hits = super()._filter_rows(text)
+            # 输入/粘贴的文字恰好等于某个选项（忽略大小写）时选中它：粘贴列名
+            # 后不必再按回车，焦点离开或点"确定"也不会退回旧列。**不能在这里
+            # 同步 setCurrentIndex**——currentIndexChanged 的槽常会重建下拉
+            # （如更改曲线表格），会把刚过滤好的列表和取值冲回旧项；延到本轮
+            # 事件处理完再落定（见 _commit_exact_pending）。
+            needle = (text or "").strip().lower()
+            if needle:
+                for i in range(self.count()):
+                    if self.itemText(i).strip().lower() == needle:
+                        if i != self.currentIndex():
+                            self._exact_needle = needle
+                            self._exact_timer.start()
+                        break
             # 高亮跟着过滤走：过滤后列表第一行就是"首选"，回车即取它。
             # 只动列表自己的 currentIndex，combo 的取值仍等回车才改（实测不联动）。
             if hits:
@@ -298,6 +316,18 @@ class _PickCombo(_SearchCombo):
         finally:
             self._filtering = False
 
+    def _commit_exact_pending(self) -> None:
+        """延迟落定精确匹配：输入/粘贴的文字正好是某个选项时选中它。"""
+        needle = self._exact_needle
+        self._exact_needle = ""
+        if not needle:
+            return
+        for i in range(self.count()):
+            if self.itemText(i).strip().lower() == needle:
+                if i != self.currentIndex():
+                    self.setCurrentIndex(i)
+                break
+
     def _commit_first_match(self) -> None:
         """回车：落到第一条匹配项。
 
@@ -306,6 +336,8 @@ class _PickCombo(_SearchCombo):
         找第一条。一条都不匹配则还原成原值——这里不能"不动"，否则半截搜索词
         会跟着对话框一起交出去（调用方读的虽是 currentData，但人眼看着是错的）。
         """
+        self._exact_needle = ""
+        self._exact_timer.stop()
         le = self.lineEdit()
         needle = (le.text() if le is not None else "").strip().lower()
         if not needle:
@@ -3169,7 +3201,11 @@ class DerivedDialog(QDialog):
         i18n.set_text(self.enu_first, "chk.derived.enu_first")
         self.enu_first.setChecked(True)
         uf.addRow("", self.enu_first)
-        # 参考点三个数并排一行：各带短标签，取消勾选首点时启用
+        # 参考点三个数并排一行：各带短标签。**始终可编辑/可粘贴**——勾选
+        # 首点时框里回显首点坐标（只是预览），一旦手动改值或粘贴就自动
+        # 取消勾选、改用这里填的参考点。以前勾选时禁用三框，用户想粘坐标
+        # 粘不进去，正是"有的输入框无法粘贴"的由来。
+        self._enu_syncing = False
         self.enu_lon0 = QDoubleSpinBox()
         self.enu_lat0 = QDoubleSpinBox()
         self.enu_alt0 = QDoubleSpinBox()
@@ -3178,7 +3214,8 @@ class DerivedDialog(QDialog):
                            (self.enu_alt0, -1e7, 1e7)):
             sp.setRange(lo, hi)
             sp.setDecimals(6)
-            sp.setToolTip(sp.suffix())
+            i18n.set_text(sp, "tip.derived.enu_ref", slot="tooltip")
+            sp.valueChanged.connect(self._on_enu_manual_edit)
         ref_row = QHBoxLayout()
         ref_row.setSpacing(4)
         for _sp, _key in ((self.enu_lon0, "lbl.derived.enu_lon0"),
@@ -3189,6 +3226,8 @@ class DerivedDialog(QDialog):
             ref_row.addWidget(_lab)
             ref_row.addWidget(_sp, 1)
         uf.addRow("", ref_row)
+        for _combo in (self.enu_lon, self.enu_lat, self.enu_alt):
+            _combo.currentIndexChanged.connect(self._sync_enu)
         self.enu_prefix = QLineEdit()
         i18n.set_text(self.enu_prefix, "ph.derived.enu_prefix", slot="placeholder")
         self.enu_prefix.setText("ENU")
@@ -3331,12 +3370,38 @@ class DerivedDialog(QDialog):
         self._reload_manage()
 
     def _sync_enu(self, _checked: object = None) -> None:
-        """参考原点：勾选"用首点"时锁住三个参考点输入框；切换方法时清提示。"""
-        manual = not self.enu_first.isChecked()
-        for sp in (self.enu_lon0, self.enu_lat0, self.enu_alt0):
-            sp.setEnabled(manual)
+        """参考原点：勾选"用首点"时把首点坐标回显进三个参考点框（仍可编辑、
+        可粘贴）；手动改任一个框会自动取消勾选，改用它当参考点。"""
+        if self.enu_first.isChecked():
+            g = self.group()
+            vals: list[float] = []
+            for idx in (self.enu_lon.currentData(), self.enu_lat.currentData(),
+                        self.enu_alt.currentData()):
+                v = 0.0
+                try:
+                    arr = g.num[int(idx)] if (g is not None and idx is not None) else None
+                    if arr is not None and len(arr):
+                        f = float(arr[0])
+                        if np.isfinite(f):
+                            v = f
+                except (TypeError, ValueError, IndexError):
+                    pass
+                vals.append(v)
+            self._enu_syncing = True
+            try:
+                for sp, v in zip((self.enu_lon0, self.enu_lat0, self.enu_alt0),
+                                 vals):
+                    sp.setValue(v)
+            finally:
+                self._enu_syncing = False
         if self.tabs.currentIndex() == 2:
             self._clear_info()
+
+    def _on_enu_manual_edit(self, _value: float = 0.0) -> None:
+        """参考点被粘贴/键入/微调：从"用首点"切到"手动参考点"。"""
+        if self._enu_syncing or not self.enu_first.isChecked():
+            return
+        self.enu_first.setChecked(False)
 
     def _conv_method(self) -> str:
         return self.conv_method.currentData() or "enu"

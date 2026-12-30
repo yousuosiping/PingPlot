@@ -438,68 +438,128 @@ DATA_EXTS = (".csv", ".txt", ".tsv", ".dat", ".tab", ".xlsx", ".xlsm")
 # 和数据文件分开标记：工程会清场重铺，误点一次代价不小，得让人一眼认出。
 PROJECT_EXTS = (".json",)
 
-def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None,
-                     progress=None) -> Group:
-    """xlsx 流式载入：只按选中列落数组，不把 1.7GB XML 变成整表字符串。"""
+def _xlsx_build_group(z, path: str, uid: str, sheet_name: str, target: str,
+                      n_sheets: int, shared, styles,
+                      keep: set[str] | None) -> Group | None:
+    """解析工作簿里的一张工作表 → Group（没有可用数值列返回 None）。"""
+    it = _iter_xlsx_rows(z, target, shared, styles)
+    sample: list[list[str]] = []
+    try:
+        for row in it:
+            sample.append(row)
+            if len(sample) >= 120:
+                break
+    except (KeyError, OSError, ValueError):
+        return None
+    if not sample:
+        return None
+    try:
+        header, body = _finalize_table(sample)
+    except ValueError:
+        return None
+    all_header = list(header)
+    keep_idx = [i for i, n in enumerate(all_header)
+                if keep is None or n in keep]
+    if not keep_idx and keep is not None:
+        # 多工作表表头各不相同：该表列都不在用户勾选的并集里时仍导入整表，
+        # 不能让"导入所有 sheet"悄悄漏掉某一页。
+        keep_idx = list(range(len(all_header)))
+    if not keep_idx:
+        return None
+    header = [all_header[i] for i in keep_idx]
+    num_flags, time_flags = cvmodel.column_flags(body, keep_idx)
+    if not any(num_flags):
+        return None
+    buckets, nrows = cvmodel.fill_buckets(
+        itertools.chain(body, it), keep_idx, num_flags, time_flags,
+        len(all_header))
+    if nrows < 2:
+        return None
+    short = os.path.splitext(os.path.basename(path))[0]
+    if n_sheets > 1:
+        short += f" [{sheet_name}]"
+    g = _assemble_group(uid, path, short, header, num_flags,
+                        time_flags, buckets, nrows)
+    if g is not None:
+        g.sheet = sheet_name
+    return g
+
+
+def _load_groups_xlsx(path: str, uid: str, keep: set[str] | None = None,
+                      progress=None, next_uid=None) -> list[Group]:
+    """xlsx 流式载入：每张有数值数据的工作表各成一个数据组。
+
+    同一工作簿的组名是 ``文件名 [工作表名]``（只有一张表时维持原名），
+    逐表流式解析、只按选中列落数组，不把大 XML 变成整表字符串；空表、
+    纯文本表自动跳过。``next_uid`` 为其余工作表分配 uid（不给时在首个
+    uid 后加后缀，同样保证不重复）。
+    """
     import zipfile
 
     sheets, shared, styles = _xlsx_meta(path)
     if progress is not None:
         progress(0.0)
+    out: list[Group] = []
     with zipfile.ZipFile(path) as z:
         for si, (sheet_name, target) in enumerate(sheets):
-            it = _iter_xlsx_rows(z, target, shared, styles)
-            sample: list[list[str]] = []
-            try:
-                for row in it:
-                    sample.append(row)
-                    if len(sample) >= 120:
-                        break
-            except (KeyError, OSError, ValueError):
-                continue
-            if not sample:
-                continue
-            try:
-                header, body = _finalize_table(sample)
-            except ValueError:
-                continue
-            all_header = list(header)
-            keep_idx = [i for i, n in enumerate(all_header)
-                        if keep is None or n in keep]
-            if not keep_idx:
-                continue
-            header = [all_header[i] for i in keep_idx]
-            num_flags, time_flags = cvmodel.column_flags(body, keep_idx)
-            if not any(num_flags):
-                continue
-            buckets, nrows = cvmodel.fill_buckets(
-                itertools.chain(body, it), keep_idx, num_flags, time_flags,
-                len(all_header))
-            if nrows < 2:
-                continue
-            short = os.path.splitext(os.path.basename(path))[0]
-            if len(sheets) > 1:
-                short += f" [{sheet_name}]"
-            g = _assemble_group(uid, path, short, header, num_flags,
-                                time_flags, buckets, nrows)
+            gid = uid if not out else (next_uid() if next_uid
+                                       else f"{uid}_{si}")
+            g = _xlsx_build_group(z, path, gid, sheet_name, target,
+                                  len(sheets), shared, styles, keep)
+            if g is not None:
+                out.append(g)
+            if progress is not None:
+                progress((si + 1) / max(1, len(sheets)))
+    if not out:
+        raise ValueError(os.path.basename(path) + i18n.tr("err.no_numeric_col"))
+    if progress is not None:
+        progress(1.0)
+    return out
+
+
+def _load_group_xlsx(path: str, uid: str, keep: set[str] | None = None,
+                     progress=None, sheet: str | None = None) -> Group:
+    """xlsx 载入单个工作表（默认第一张有效表；``sheet`` 指定时优先找该表）。"""
+    import zipfile
+
+    sheets, shared, styles = _xlsx_meta(path)
+    if progress is not None:
+        progress(0.0)
+    if sheet:
+        order = [(n, t) for n, t in sheets if n == sheet]
+        order += [(n, t) for n, t in sheets if n != sheet]
+    else:
+        order = list(sheets)
+    with zipfile.ZipFile(path) as z:
+        for sheet_name, target in order:
+            g = _xlsx_build_group(z, path, uid, sheet_name, target,
+                                  len(sheets), shared, styles, keep)
             if g is not None:
                 if progress is not None:
                     progress(1.0)
                 return g
-            if progress is not None:
-                progress((si + 1) / max(1, len(sheets)))
     raise ValueError(os.path.basename(path) + i18n.tr("err.no_numeric_col"))
 
 
+def load_groups(path: str, uid: str, keep: set[str] | None = None,
+                progress=None, next_uid=None) -> list[Group]:
+    """读一个数据文件成若干组：xlsx 每张工作表一组，其余格式就是一组。"""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".xlsx", ".xlsm"):
+        return _load_groups_xlsx(path, uid, keep, progress, next_uid)
+    return [load_group(path, uid, keep, progress)]
+
+
 def load_group(path: str, uid: str, keep: set[str] | None = None,
-               progress=None) -> Group:
+               progress=None, sheet: str | None = None) -> Group:
     """读一个数据文件成一个组；大文本走流式，其余走整表解析。
 
-    progress: 可选进度回调 progress(0.0~1.0)，后台载入时用于驱动进度条。
+    xlsx 不带 ``sheet`` 时取第一张有效工作表（要一次导入全部工作表用
+    ``load_groups``）。progress: 可选进度回调 progress(0.0~1.0)。
     """
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
-        return _load_group_xlsx(path, uid, keep, progress)
+        return _load_group_xlsx(path, uid, keep, progress, sheet=sheet)
     gfast = _load_group_stream(path, uid, keep, progress)
     if gfast is not None:
         return gfast
@@ -713,6 +773,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         # 子图的高亮收掉。事件走的是各控件自己，只能挂到 QApplication 上；
         # 别处窗口的事件靠 window() is self 挡掉。
         QApplication.instance().installEventFilter(self)
+        # 数字输入框（QSpinBox/QDoubleSpinBox）统一整值粘贴/复制；过滤器
+        # 挂在 QApplication 上且幂等，对话框/无主窗口场景也由 cvui 补挂。
+        import cvinput
+        cvinput.install()
         # 样式表挂在窗口上（不是 QApplication 上）：换主题时只要重挂这一张，
         # 不必让 Qt 把所有顶层窗口重算一遍，见 apply_theme 的注释。
         self.setStyleSheet(QSS)
@@ -2537,12 +2601,17 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         """
         tasks: list[tuple[str, str, set[str] | None, list[str]]] = []
         failed: list[str] = []
-        old_exprs = {os.path.abspath(g.path): list(g.exprs)
+        # 旧派生列按 (文件绝对路径, 工作表) 记：同一 xlsx 的各工作表各算各的
+        old_exprs = {(os.path.abspath(g.path), g.sheet): list(g.exprs)
                      for g in self._groups if g.exprs}
+        seen: set[str] = set()
         for p in paths:
+            pkey = os.path.normcase(os.path.abspath(p))
+            if pkey in seen:        # 工程 files 里多工作表会重复同一路径
+                continue
+            seen.add(pkey)
             try:
                 hdr = peek_columns(p)
-                pkey = os.path.normcase(os.path.abspath(p))
                 remembered = keeps.get(pkey)
                 go_on, keep = self._choose_columns(p, hdr, remembered=remembered)
                 if not go_on:
@@ -2553,26 +2622,38 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
                 failed.append(str(exc))
         return tasks, failed, old_exprs
 
-    def _apply_loaded_group(self, p: str, g: Group, keep: set[str] | None,
-                            hdr: list[str],
-                            old_exprs: dict[str, list[tuple[str, str]]]) -> None:
-        """把刚读完的组套上列选择/记忆改名/旧派生列，并替换进工作区。"""
-        if keep is not None:
-            g.kept_columns = [c for c in hdr if c in keep]
-        # 上次给这个文件改过的组名/列名（存在偏好里）：载入即还原。
-        # 放在派生列之前，表达式才认得改名后的列。
-        self._apply_saved_renames(g)
-        for dname, dexpr in old_exprs.get(os.path.abspath(p), []):
-            try:
-                self._append_derived(g, dname, dexpr)
-            except ValueError:
-                pass
+    def _apply_loaded_groups(self, p: str, groups: list[Group],
+                             keep: set[str] | None, hdr: list[str],
+                             old_exprs: dict) -> int:
+        """把刚读完的一组/多组（xlsx 多工作表）套上列选择、记忆改名、旧派生列，
+        并替换进工作区；返回实际加入的组数。"""
         key = os.path.normcase(os.path.abspath(p))
+        ap = os.path.abspath(p)
         self._groups = [
             old for old in self._groups
             if os.path.normcase(os.path.abspath(old.path)) != key
         ]
-        self._groups.append(g)
+        added = 0
+        for g in groups:
+            if keep is not None:
+                base_hdr = g.orig_header or g.header
+                g.kept_columns = [c for c in base_hdr if c in keep]
+            # 上次给这个文件（这张表）改过的组名/列名：载入即还原。
+            # 放在派生列之前，表达式才认得改名后的列。
+            self._apply_saved_renames(g)
+            for dname, dexpr in old_exprs.get((ap, g.sheet), []):
+                try:
+                    self._append_derived(g, dname, dexpr)
+                except ValueError:
+                    pass
+            self._groups.append(g)
+            added += 1
+        return added
+
+    def _apply_loaded_group(self, p: str, g: Group, keep: set[str] | None,
+                            hdr: list[str], old_exprs: dict) -> None:
+        """单个组的旧入口（保留给外部/旧调用）：等价于 _apply_loaded_groups。"""
+        self._apply_loaded_groups(p, [g], keep, hdr, old_exprs)
 
     def load_paths(self, paths: list[str],
                    keeps: dict[str, list[str]] | None = None) -> None:
@@ -2591,12 +2672,12 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         try:
             for p, uid, keep, hdr in tasks:
                 try:
-                    g = load_group(p, uid, keep)
-                    self._apply_loaded_group(p, g, keep, hdr, old_exprs)
+                    groups = load_groups(p, uid, keep)
+                    ok += self._apply_loaded_groups(p, groups, keep, hdr,
+                                                    old_exprs)
                 except (ValueError, OSError) as exc:
                     failed.append(str(exc))
                     continue
-                ok += 1
         finally:
             QApplication.restoreOverrideCursor()
         self._finish_load_paths(ok, failed)
@@ -2615,7 +2696,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             self._finish_load_paths(0, failed)
             return
 
-        worker = LoadWorker(tasks, load_group, self)
+        worker = LoadWorker(tasks, load_groups, self)
         dlg = LoadProgressDialog(self)
         dlg.canceled.connect(worker.cancel)
         dlg_total = len(tasks)
@@ -2645,30 +2726,35 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         results = state["results"] if state["results"] is not None else worker.results
         ok = 0
         for rec in results or []:
-            p, uid, keep, hdr, g, err = rec
-            if g is None:
+            p, uid, keep, hdr, gs, err = rec
+            if not gs:
                 if err:
                     failed.append(err)
                 continue
             try:
-                self._apply_loaded_group(p, g, keep, hdr, old_exprs)
+                ok += self._apply_loaded_groups(p, gs, keep, hdr, old_exprs)
             except (ValueError, OSError) as exc:
                 failed.append(str(exc))
                 continue
-            ok += 1
         self._finish_load_paths(ok, failed)
         if worker.cancelled:
             self._flash(i18n.tr("status.load_cancelled", ok=ok), 5000)
 
-    # -- 重命名的记忆（按文件绝对路径存进偏好）-------------------------
+    # -- 重命名的记忆（按文件绝对路径 + 工作表存进偏好）----------------
     @staticmethod
-    def _rename_key(path: str) -> str:
-        return os.path.normcase(os.path.abspath(path))
+    def _rename_key(path: str, sheet: str = "") -> str:
+        k = os.path.normcase(os.path.abspath(path))
+        return f"{k}::{sheet}" if sheet else k
 
     def _apply_saved_renames(self, g: Group) -> None:
-        """把偏好里给这个文件记的组名/列名套上（没有就什么都不做）。"""
+        """把偏好里给这个文件（这张工作表）记的组名/列名套上。"""
         mem = load_settings().get("renames")
-        rec = mem.get(self._rename_key(g.path)) if isinstance(mem, dict) else None
+        if not isinstance(mem, dict):
+            return
+        rec = mem.get(self._rename_key(g.path, g.sheet))
+        if rec is None and g.sheet:
+            # 兼容升级前按纯路径记的单表 xlsx 改名
+            rec = mem.get(self._rename_key(g.path))
         if not isinstance(rec, dict):
             return
         cols = rec.get("columns")
@@ -2687,17 +2773,21 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         mem = load_settings().get("renames")
         mem = dict(mem) if isinstance(mem, dict) else {}
         for g in self._groups:
-            key = self._rename_key(g.path)
+            key = self._rename_key(g.path, g.sheet)
             if g.renames or g.tag_custom:
                 mem[key] = {"group": g.tag_custom, "columns": dict(g.renames)}
             else:
                 mem.pop(key, None)
+            if g.sheet:
+                # 升级前按纯路径存的那条旧记录不再保留，避免清掉改名后
+                # 又被旧键的回退读取复活
+                mem.pop(self._rename_key(g.path), None)
         save_settings(renames=mem)
 
     def _rename_records(self) -> list[dict]:
         """工程文件里的改名记录（相对路径由 _replace_paths 统一处理）。"""
-        return [{"path": os.path.abspath(g.path), "group": g.tag_custom,
-                 "columns": dict(g.renames)}
+        return [{"path": os.path.abspath(g.path), "sheet": g.sheet,
+                 "group": g.tag_custom, "columns": dict(g.renames)}
                 for g in self._groups if g.renames or g.tag_custom]
 
     def _finish_load_paths(self, ok: int, failed: list[str]) -> None:
@@ -2743,7 +2833,7 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
         renames = dict(g.renames)
         tag_custom = g.tag_custom
         try:
-            ng = load_group(g.path, g.uid, keep)
+            ng = load_group(g.path, g.uid, keep, sheet=g.sheet or None)
         except (ValueError, OSError) as exc:
             self._flash(i18n.tr("err.reload_failed", exc=exc), 8000)
             return
@@ -3143,8 +3233,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
     def _apply_processed(self, data: dict) -> None:
         for rec in data.get("processed") or []:
             ap = os.path.abspath(str(rec.get("group", "")))
+            sh = rec.get("sheet")
             src = next((g for g in self._groups
-                        if os.path.abspath(g.path) == ap), None)
+                        if os.path.abspath(g.path) == ap
+                        and (sh is None or str(sh) == g.sheet)), None)
             if src is None:
                 continue
             try:
@@ -3214,8 +3306,10 @@ class MainWindow(ExportMixin, TreeControllerMixin, ProjectStoreMixin, QMainWindo
             return
         for rec in recs:
             ap = os.path.abspath(str(rec.get("group", "")))
+            sh = rec.get("sheet")
             g = next((g for g in self._groups
-                      if os.path.abspath(g.path) == ap), None)
+                      if os.path.abspath(g.path) == ap
+                      and (sh is None or str(sh) == g.sheet)), None)
             if g is None:
                 continue
             try:
@@ -3535,7 +3629,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.csv:
         try:
-            groups = [load_group(p, win._next_uid()) for p in args.csv]
+            groups = []
+            for p in args.csv:
+                groups.extend(load_groups(p, win._next_uid()))
         except (ValueError, OSError) as exc:
             # 命令行场景不该甩一屏 traceback
             print(i18n.tr("cli.error", msg=exc), file=sys.stderr)

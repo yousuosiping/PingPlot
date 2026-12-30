@@ -14,6 +14,7 @@ import os
 from functools import lru_cache
 
 import pyqtgraph as pg
+import cvinput
 import cvtheme
 import cvi18n as i18n
 from PySide6.QtCore import QFileInfo, QPointF, QRectF, Qt
@@ -71,6 +72,7 @@ def _ok_cancel(parent, ok_key: str = "btn.ok") -> QDialogButtonBox:
     要换"确定"字样的调用点传 ``"btn.apply"`` / ``"btn.load"`` 之类，
     不再往这里塞中文字符串——塞了就等于绕开新机制、回到按内容匹配的老路。
     """
+    cvinput.install()                 # 数字输入框整值复制/粘贴（幂等）
     box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent)
     i18n.set_text(box.button(QDialogButtonBox.Ok), ok_key)
     i18n.set_text(box.button(QDialogButtonBox.Cancel), "btn.cancel")

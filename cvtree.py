@@ -563,9 +563,21 @@ class TreeControllerMixin:
         """点子图：工作区树高亮它的数据源组名，并滚到该组的数据列。
 
         连接顺序见 cvplot：set_active 先切活动格并重建树，这里再定位。
+        空白子图（没有画着任何曲线）不碰工作区树——它的"数据源"只是
+        ``data_source_of`` 回退到的第一组，拿去定位/展开会莫名其妙改变
+        别组的展开折叠状态；只切活动格即可。
         """
         tre = getattr(self, "tree", None)
         if tre is None or sp is None:
+            return
+        has_data = False
+        try:
+            has_data = bool(sp.canvas.visible_keys())
+        except Exception:               # noqa: BLE001  兜底：取不到就按可见集合算
+            has_data = bool(getattr(sp, "visible", None))
+        if not has_data and getattr(sp, "_in_3d", False):
+            has_data = bool(getattr(sp, "_3d_curves", None))
+        if not has_data:
             return
         area = getattr(sp, "owner_area", None)
         g = area.data_source_of(sp) if area is not None else None

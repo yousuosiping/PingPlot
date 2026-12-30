@@ -38,15 +38,18 @@ from PySide6.QtGui import (QColor, QDropEvent, QFont, QFontInfo, QFontMetrics,
                            QPainter, QPicture, QPixmap, QWheelEvent,
                            QTextDocument)
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGroupBox,
-                               QHeaderView, QLabel, QListWidget, QMessageBox,
-                               QPushButton, QStatusBar, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QDoubleSpinBox,
+                               QFileDialog, QGroupBox, QHeaderView, QLabel,
+                               QLineEdit, QListWidget, QMessageBox,
+                               QPushButton, QSpinBox, QStatusBar, QVBoxLayout)
 
 import curveview as cv
 import cvi18n as i18n
 import cvdialogs as cvd
 import cvcanvas as cvc
 import cvheadless as cvh
+import cvinput
+import cvmodel
 import cvplot as cvp
 import cvtree as cvt
 import cvexport as cve
@@ -3909,6 +3912,26 @@ try:
           and abs(float(g_x.times[0][0])
                   - base_t.replace(tzinfo=cv.timezone.utc).timestamp()) < 1.0,
           f"{g_x.x_kind}/{float(g_x.times[0][0]) if 0 in g_x.times else None}")
+    # 多工作表：读取时每张有数值数据的工作表都导入成独立数据组
+    _gs42 = cv.load_groups(p_xlsx, "u_xl_multi")
+    check("XLSX load_groups 导入所有工作表",
+          len(_gs42) == 2 and [_g.sheet for _g in _gs42] == ["数据", "备用"]
+          and [_g.short for _g in _gs42]
+          == ["dirty [数据]", "dirty [备用]"],
+          str([(_g.sheet, _g.short) for _g in _gs42]))
+    check("XLSX 各工作表数据各自完整",
+          _gs42[0].rows == 40 and _gs42[0].header == ["Time", "Alt", "Alt_2", "列4", "Mach"]
+          and _gs42[1].rows == 2 and _gs42[1].header == ["x", "y"],
+          str([(_g.rows, _g.header) for _g in _gs42]))
+    _gs42u = {g.uid for g in _gs42}
+    check("XLSX 多工作表 uid 互不相同", len(_gs42u) == 2, str(_gs42u))
+    check("XLSX 列预览为所有工作表表头并集",
+          cv.peek_columns(p_xlsx)
+          == ["Time", "Alt", "Alt_2", "列4", "Mach", "x", "y"],
+          str(cv.peek_columns(p_xlsx)))
+    check("XLSX 单表重载按 sheet 精确取表",
+          cv.load_group(p_xlsx, "u_sh", sheet="备用").header == ["x", "y"]
+          and cv.load_group(p_xlsx, "u_sh", sheet="备用").rows == 2, "")
 
     # 6) xlsx：共享字符串（真实 Excel 最常见的存法）
     p_shared = os.path.join(root42, "shared.xlsx")
@@ -3938,10 +3961,21 @@ try:
     try:
         w42.load_paths([p_txt, p_xlsx])
         app.processEvents()
-        check("主窗口可同时载入 txt 与 xlsx", len(w42._groups) == 2,
-              str(len(w42._groups)))
+        check("主窗口可同时载入 txt 与 xlsx（xlsx 两张表各成一组）",
+              len(w42._groups) == 3
+              and sorted(g.sheet for g in w42._groups if g.sheet) == ["备用", "数据"],
+              str([(g.short, g.sheet) for g in w42._groups]))
         check("主窗口工作区有曲线", sum(len(g.series) for g in w42._groups) >= 6,
               str(sum(len(g.series) for g in w42._groups)))
+        # 同一 xlsx 再次载入：按路径整体替换，不重复累积（txt 组仍在）
+        w42.load_paths([p_xlsx])
+        app.processEvents()
+        check("重复载入同一 xlsx 不产生重复组",
+              len(w42._groups) == 3
+              and sorted(g.sheet for g in w42._groups if g.sheet)
+              == ["备用", "数据"]
+              and sum(1 for g in w42._groups if not g.sheet) == 1,
+              str([(g.short, g.sheet) for g in w42._groups]))
     finally:
         w42.close()
         w42.deleteLater()
@@ -13339,10 +13373,36 @@ try:
     _sp145 = _a145.subplots[1]
     _g145 = _a145.data_source_of(_sp145)
     check("子图能解析出数据源组", _g145 is not None)
+    # 空白子图（没有可见曲线）：点击不改数据组展开/折叠状态，也不改树选中
+    _top145b0 = _w145.tree.topLevelItem(0)
+    _top145b0.setExpanded(False)
+    app.processEvents()
+    _w145.tree.setCurrentItem(_top145b0)
+    _sp145.activated.emit(_sp145)
+    app.processEvents()
+    # set_active 会重建树（条目指针换新，选中项被清掉），展开态按组名重新取；
+    # 关键是空白子图不会像有曲线的子图那样把某个组展开/选中。
+    _top145b1 = _w145.tree.topLevelItem(0)
+    _cur145 = _w145.tree.currentItem()
+    check("点空白子图不改变数据组展开折叠状态",
+          _top145b1 is not None and not _top145b1.isExpanded()
+          and (_cur145 is None or _cur145 is _top145b1),
+          f"expanded={_top145b1.isExpanded() if _top145b1 else None} "
+          f"cur={_cur145.text(0) if _cur145 is not None else None}")
+    _top145b1.setExpanded(True)
+    app.processEvents()
+    # 给这一格画上曲线后再点：树定位到它的数据源组并展开
+    _g145_s = _g145.series[0].key
+    _sp145.visible.add(_g145_s)
+    _sp145.refresh()
+    app.processEvents()
+    _top145 = _w145.tree.topLevelItem(0)
+    _top145.setExpanded(False)
+    app.processEvents()
     _sp145.activated.emit(_sp145)
     app.processEvents()
     _top145 = _w145.tree.currentItem()
-    check("点子图后工作区选中该组名",
+    check("有点击子图后工作区选中该组名",
           _top145 is not None
           and _top145.data(0, Qt.UserRole)[0] == "group"
           and _top145.data(0, Qt.UserRole)[1] == _g145.uid,
@@ -13764,6 +13824,242 @@ check("重新勾选后偏好恢复开启", cvsplash.splash_enabled() is True)
 _w149.close()
 _w149.deleteLater()
 app.processEvents()
+
+# ---- 150. 数字框整值粘贴 / 输入框复制粘贴 / xlsx 多表工程 ----
+_cvin150 = cvinput
+_cvm150 = cvmodel
+check("数字框输入过滤器安装幂等",
+      _cvin150.install(app) is True and _cvin150.install(app) is True)
+_sp150s = QSpinBox()
+_sp150s.setRange(-100, 100)
+_sp150d = QDoubleSpinBox()
+_sp150d.setRange(-1000.0, 1000.0)
+_sp150d.setDecimals(3)
+_sp150d.setPrefix("$")
+_sp150d.setSuffix(" mm")
+check("粘贴解析：全角数字/符号归一、Unicode 负号、千分位、逗号小数、前后缀",
+      _cvin150.parse_number("１２３．４５", _sp150d) == 123.45
+      and _cvin150.parse_number("−3.5", _sp150d) == -3.5
+      and _cvin150.parse_number("1,234.5", _sp150d) == 1234.5
+      and _cvin150.parse_number("1,5", _sp150d) == 1.5
+      and _cvin150.parse_number("$12.5 mm", _sp150d) == 12.5,
+      f"{_cvin150.parse_number('１２３．４５', _sp150d)}/"
+      f"{_cvin150.parse_number('$12.5 mm', _sp150d)}")
+check("粘贴解析：多行取首个非空行、非法/原值拼接文本返回 None",
+      _cvin150.parse_number("45.6\n78.9", _sp150d) == 45.6
+      and _cvin150.parse_number("abc", _sp150d) is None
+      and _cvin150.parse_number("0.000116.390000", _sp150d) is None,
+      "")
+check("整数框粘贴：12.0 接受、12.5 拒绝",
+      _cvin150.parse_number("12.0", _sp150s) == 12
+      and _cvin150.parse_number("12.5", _sp150s) is None, "")
+check("粘贴超范围按上下限夹紧",
+      _cvin150.paste_into_spin(_sp150d, "99999") and _sp150d.value() == 1000.0
+      and _cvin150.paste_into_spin(_sp150d, "-99999")
+      and _sp150d.value() == -1000.0, str(_sp150d.value()))
+
+_cb150 = QApplication.clipboard()
+_sp150d.setValue(0.0)
+_cb150.setText("116.391234")
+QApplication.sendEvent(_sp150d,
+                       QKeyEvent(QEvent.KeyPress, Qt.Key_V, Qt.ControlModifier))
+check("数字框 Ctrl+V 整值替换（不是光标处插入）",
+      abs(_sp150d.value() - 116.391) < 1e-6, str(_sp150d.value()))
+_cb150.setText("50")
+QApplication.sendEvent(_sp150d,
+                       QKeyEvent(QEvent.KeyPress, Qt.Key_V, Qt.ControlModifier))
+check("再次粘贴仍是整值替换", abs(_sp150d.value() - 50.0) < 1e-9,
+      str(_sp150d.value()))
+_cb150.setText("not a number")
+QApplication.sendEvent(_sp150d,
+                       QKeyEvent(QEvent.KeyPress, Qt.Key_V, Qt.ControlModifier))
+check("非法粘贴被吞掉、原值与原文本都不变",
+      abs(_sp150d.value() - 50.0) < 1e-9 and _sp150d.text() == "$50.000 mm",
+      f"{_sp150d.value()}/{_sp150d.text()!r}")
+_cb150.setText("-12.5")
+QApplication.sendEvent(_sp150d, QKeyEvent(QEvent.KeyPress, Qt.Key_Insert,
+                                          Qt.ShiftModifier))
+check("Shift+Insert 同样整值粘贴", abs(_sp150d.value() + 12.5) < 1e-9,
+      str(_sp150d.value()))
+_sp150s.setValue(0)
+_cb150.setText("42")
+QApplication.sendEvent(_sp150s,
+                       QKeyEvent(QEvent.KeyPress, Qt.Key_V, Qt.ControlModifier))
+check("整数框 Ctrl+V 整值粘贴", _sp150s.value() == 42, str(_sp150s.value()))
+
+_sp150d.setValue(12.5)
+_sp150d.lineEdit().deselect()
+_cb150.clear()
+QApplication.sendEvent(_sp150d,
+                       QKeyEvent(QEvent.KeyPress, Qt.Key_C, Qt.ControlModifier))
+check("Ctrl+C 无选区时复制整个数值",
+      _cb150.text() == _sp150d.text(), f"{_cb150.text()!r}/{_sp150d.text()!r}")
+_sp150d.lineEdit().setSelection(1, 2)
+QApplication.sendEvent(_sp150d,
+                       QKeyEvent(QEvent.KeyPress, Qt.Key_C, Qt.ControlModifier))
+check("Ctrl+C 有选区时复制选区",
+      _cb150.text() == "12", repr(_cb150.text()))
+_le150 = QLineEdit("abc")
+_le150.selectAll()
+_cb150.setText("XYZ")
+QTest.keyClick(_le150, Qt.Key_V, Qt.ControlModifier)
+check("普通文本框保持原生粘贴行为", _le150.text() == "XYZ", repr(_le150.text()))
+
+_pk150 = cvd._PickCombo()
+for _i150, _nm150 in enumerate(("alpha", "beta", "gamma")):
+    _pk150.addItem(_nm150, _i150)
+_pk150.setCurrentIndex(0)
+_cb150.setText("gamma")
+_lepk150 = _pk150.lineEdit()
+_lepk150.setFocus(Qt.OtherFocusReason)
+_lepk150.selectAll()
+QTest.keyClick(_lepk150, Qt.Key_V, Qt.ControlModifier)
+app.processEvents()
+_pk150.hidePopup()
+app.processEvents()
+check("可搜索下拉粘贴完整选项名即选中该项",
+      _pk150.currentIndex() == 2 and _pk150.currentData() == 2,
+      f"idx={_pk150.currentIndex()} data={_pk150.currentData()} "
+      f"text={_lepk150.text()!r}")
+
+_g150e = cv.Group(uid="u150e", path=os.path.abspath("enu150.csv"),
+                  short="enu150", tag="enu150", rows=3,
+                  header=["Lon", "Lat", "Alt"],
+                  num=[np.array([116.391234, 116.4, 116.5]),
+                       np.array([39.9, 40.0, 40.1]),
+                       np.array([50.0, 51.0, 52.0])],
+                  x_any=[(0, "Lon")], x_idx=0, x_kind="value", x_col="Lon")
+cv.build_series(_g150e)
+_dlg150e = cvd.DerivedDialog([_g150e], 0, None)
+_dlg150e.tabs.setCurrentIndex(2)
+check("ENU 参考点三框始终可编辑（不因勾选首点而禁用）",
+      all(w.isEnabled() for w in (_dlg150e.enu_lon0, _dlg150e.enu_lat0,
+                                  _dlg150e.enu_alt0))
+      and _dlg150e.enu_first.isChecked(), "")
+check("ENU 勾选首点时回显首点坐标",
+      abs(_dlg150e.enu_lon0.value() - 116.391234) < 1e-6
+      and abs(_dlg150e.enu_lat0.value() - 39.9) < 1e-6
+      and abs(_dlg150e.enu_alt0.value() - 50.0) < 1e-6,
+      f"{_dlg150e.enu_lon0.value()}/{_dlg150e.enu_lat0.value()}/"
+      f"{_dlg150e.enu_alt0.value()}")
+_cb150.setText("31.230416")
+QApplication.sendEvent(_dlg150e.enu_lat0,
+                       QKeyEvent(QEvent.KeyPress, Qt.Key_V, Qt.ControlModifier))
+check("ENU 参考点框可粘贴，并自动改用该参考点",
+      abs(_dlg150e.enu_lat0.value() - 31.230416) < 1e-6
+      and not _dlg150e.enu_first.isChecked(),
+      f"lat={_dlg150e.enu_lat0.value()} first={_dlg150e.enu_first.isChecked()}")
+_dlg150e.enu_first.setChecked(True)
+check("重新勾选首点恢复回显", abs(_dlg150e.enu_lat0.value() - 39.9) < 1e-6,
+      str(_dlg150e.enu_lat0.value()))
+check("输入框复制/粘贴/参考点提示文案中英文齐全",
+      all(k in cvstrings.TEXT for k in ("input.copy", "input.paste",
+                                        "input.select_all", "input.cut"))
+      and "tip.derived.enu_ref" in cvstrings.TEXT, "")
+_dlg150e.close()
+_dlg150e.deleteLater()
+
+# ---- xlsx 多工作表：改名/派生列/处理组/曲线样式随工程按 sheet 还原 ----
+_root150 = tempfile.mkdtemp(prefix="curveview_s150_")
+try:
+    _p150 = os.path.join(_root150, "multi_proj.xlsx")
+    _rows150a = [["t", "v"]] + [[float(i), 100.0 + i] for i in range(24)]
+    _rows150b = [["t", "w"]] + [[float(i), 200.0 + 2 * i] for i in range(24)]
+    _make_xlsx42(_p150, [("甲", _rows150a), ("乙", _rows150b)])
+    _w150 = cv.MainWindow()
+    _w150.load_paths([_p150])
+    app.processEvents()
+    check("xlsx 两张工作表载入为两个数据组",
+          len(_w150._groups) == 2
+          and [_g.sheet for _g in _w150._groups] == ["甲", "乙"],
+          str([(g.short, g.sheet) for g in _w150._groups]))
+    _g150a, _g150b = _w150._groups
+    _ren150 = (_cvm150.apply_headers(_g150a, ["t", "V值"])
+               and _cvm150.apply_headers(_g150b, ["t", "W值"]))
+    _g150a.tag_custom = "甲组"
+    _g150b.tag_custom = "乙组"
+    _w150.add_derived_column(_g150b, "二倍W", "W值 * 2")
+    _gp150 = _w150.process_group_column(_g150b, 1, "平滑W", "smooth", 5.0)
+    _st150a = next((s for s in _g150a.series if s.name == "t"), None)
+    if _st150a is not None:
+        _st150a.color = "#123456"
+    check("xlsx 分表改名/派生列/处理组已建立",
+          _ren150 and _gp150 is not None
+          and _g150a.header == ["t", "V值"]
+          and _g150b.header == ["t", "W值", "二倍W"]
+          and len(_w150._groups) == 3,
+          str([(g.sheet, g.header) for g in _w150._groups]))
+
+    _pj150 = os.path.join(_root150, "multi.cvproj.json")
+    check("多表 xlsx 工程可保存",
+          _w150.save_project(_pj150) == _pj150
+          and os.path.exists(_pj150), _pj150)
+    with open(_pj150, encoding="utf-8") as _fh150:
+        _pd150 = json.load(_fh150)
+    check("工程记录按工作表区分改名/派生列/处理组/曲线样式",
+          any(r.get("sheet") == "乙" and r.get("name") == "二倍W"
+              for r in _pd150.get("derived_exprs", []))
+          and [r.get("sheet") for r in _pd150.get("processed", [])] == ["乙"]
+          and {(r.get("sheet"), r.get("group"))
+               for r in _pd150.get("renames", [])}
+          == {("甲", "甲组"), ("乙", "乙组")}
+          and any(r.get("sheet") == "甲" and r.get("name") == "t"
+                  and r.get("color") == "#123456"
+                  for r in _pd150.get("series", [])),
+          str(_pd150.get("processed")))
+
+    _w150b = cv.MainWindow()
+    _w150b.resize(1100, 760)
+    check("多表 xlsx 工程可载入", _w150b.load_project(_pj150))
+    app.processEvents()
+    _ga150 = next((g for g in _w150b._groups if g.sheet == "甲"), None)
+    _gb150 = next((g for g in _w150b._groups if g.sheet == "乙"), None)
+    _go150 = [g for g in _w150b._groups if g is not _ga150 and g is not _gb150]
+    check("载入后两张表各保留自己的组名/列名",
+          _ga150 is not None and _gb150 is not None
+          and _ga150.tag_custom == "甲组" and _gb150.tag_custom == "乙组"
+          and _ga150.header == ["t", "V值"]
+          and _gb150.header == ["t", "W值", "二倍W"],
+          str([(g.sheet, g.tag_custom, g.header) for g in _w150b._groups]))
+    _dbl150ok = bool(
+        _gb150 is not None
+        and "二倍W" in _gb150.header
+        and np.allclose(_gb150.num[_gb150.header.index("二倍W")],
+                        _gb150.num[1] * 2.0))
+    check("派生列只恢复到对应工作表",
+          _ga150 is not None and "二倍W" not in _ga150.header and _dbl150ok,
+          str([g.header for g in _w150b._groups]))
+    check("处理组只按来源工作表重建一次",
+          len(_go150) == 1 and _go150[0].series[0].name == "平滑W"
+          and os.path.abspath(_go150[0].path) == os.path.abspath(_p150),
+          str([(g.sheet, [s.name for s in g.series]) for g in _go150]))
+    _sa150 = (next((s for s in _ga150.series if s.name == "t"), None)
+              if _ga150 is not None else None)
+    _sb150 = (next((s for s in _gb150.series if s.name == "t"), None)
+              if _gb150 is not None else None)
+    check("同名列曲线样式按工作表区分还原",
+          _sa150 is not None and _sb150 is not None
+          and _sa150.color == "#123456" and _sb150.color != "#123456",
+          f"{getattr(_sa150, 'color', None)}/{getattr(_sb150, 'color', None)}")
+
+    _w150._remember_renames()
+    _w150c = cv.MainWindow()
+    _w150c.load_paths([_p150])
+    app.processEvents()
+    _ga150c = next((g for g in _w150c._groups if g.sheet == "甲"), None)
+    _gb150c = next((g for g in _w150c._groups if g.sheet == "乙"), None)
+    check("xlsx 改名记忆按工作表分别生效",
+          _ga150c is not None and _gb150c is not None
+          and _ga150c.tag_custom == "甲组" and _gb150c.tag_custom == "乙组"
+          and _ga150c.header == ["t", "V值"]
+          and _gb150c.header == ["t", "W值"],
+          str([(g.sheet, g.tag_custom, g.header) for g in _w150c._groups]))
+    for _wx150 in (_w150, _w150b, _w150c):
+        _wx150.close()
+        _wx150.deleteLater()
+    app.processEvents()
+finally:
+    shutil.rmtree(_root150, ignore_errors=True)
 
 # ---------------------------------------------------------------- 收尾
 for p in (NUM, BIG, GBK, DATE, DUP, _png127, _csv127, _json127, _xlsx127,
