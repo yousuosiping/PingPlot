@@ -13745,7 +13745,68 @@ check("预渲染提示图画到卡片上不报错且随进度变化",
       and _grab149a.toImage() != _grab149b.toImage())
 check("着色缓存按文字色生成手写提示图",
       not _sp149a._tip_pixmap(_item149a, "#123456").isNull())
+check("静态底层（配图+标签）按尺寸缓存复用，不随每帧重画",
+      _sp149a._static_layer() is _sp149a._static_layer()
+      and not _sp149a._static_layer().isNull())
 _sp149a.dismiss()
+
+# ---- 打字节奏平滑性：60fps 逐字、每字 22ms、长停顿截断、打完停表 ----
+_smooth_ok149, _smooth_bad149 = True, ""
+for _it in list(_it_zh149) + list(_it_en149):
+    _txt = str(_it.get("text", ""))
+    _sp = cvsplash.SplashScreen(_pms149[0], tips=[_txt], shuffle=False)
+    _prev149, _done149 = 0, -1
+    for _t in range(0, 2600, cvsplash.SplashScreen.TICK_MS):
+        _sp.advance(_t)
+        _n = len(_sp.shown_text())
+        if _n - _prev149 > 1:
+            _smooth_ok149 = False
+            _smooth_bad149 = f"{_txt[:8]} t={_t} +{_n - _prev149}"
+            break
+        _prev149 = _n
+        if _sp.shown_text() == _txt:
+            _done149 = _t
+            break
+    if _done149 < 0 or _done149 > cvsplash.SplashScreen.TYPING_MAX_MS + 16:
+        _smooth_ok149 = False
+        _smooth_bad149 = f"{_txt[:8]} 完成于 {_done149}ms"
+    _sp.dismiss()
+check("60fps 下逐字显现：每帧最多新增 1 字，所有内置提示在 TYPING_MAX_MS 内打完",
+      _smooth_ok149, _smooth_bad149)
+check("逐字节奏：每字 22ms、极短提示保底 350ms、超长封顶 2200ms",
+      cvsplash.SplashScreen.TICK_MS <= 17
+      and cvsplash.SplashScreen.TYPING_PER_CHAR_MS == 22
+      and cvsplash.SplashScreen._typing_ms("字" * 25) == 550
+      and cvsplash.SplashScreen._typing_ms("字") == 350
+      and cvsplash.SplashScreen._typing_ms("x" * 200) == 2200,
+      f"{cvsplash.SplashScreen._typing_ms('字' * 25)}/"
+      f"{cvsplash.SplashScreen._typing_ms('字')}/"
+      f"{cvsplash.SplashScreen._typing_ms('x' * 200)}")
+_sp149t = cvsplash.SplashScreen(_pms149[0], tips=["测试提示一"], shuffle=False)
+_sp149t._started = True
+_sp149t._need_anchor = False
+_sp149t._clock.start()
+_sp149t._anim_ms = 10 ** 6
+_sp149t._timer.start()
+_sp149t._tick()
+check("逐字定时器为精确计时，文字打完后自动停表不再空转重绘",
+      _sp149t._timer.timerType() == Qt.PreciseTimer
+      and _sp149t.shown_text() == "测试提示一"
+      and not _sp149t._timer.isActive(),
+      f"type={_sp149t._timer.timerType()} active={_sp149t._timer.isActive()}")
+_sp149t.dismiss()
+_sp149u = cvsplash.SplashScreen(_pms149[0], tips=["测试提示" * 8], shuffle=False)
+_sp149u._started = True
+_sp149u._need_anchor = False
+_sp149u._clock.start()
+time.sleep(0.12)
+_sp149u._tick()
+_sp149u._timer.stop()
+check("主窗口首绘等长停顿不换算成一串字（单帧最多计入 MAX_STEP_MS）",
+      _sp149u._anim_ms == cvsplash.SplashScreen.MAX_STEP_MS
+      and len(_sp149u.shown_text()) == 1,
+      f"anim={_sp149u._anim_ms} shown={_sp149u.shown_text()!r}")
+_sp149u.dismiss()
 
 # ---- 动画推进（不 show，直接按 elapsed 推，结果确定）----
 _sp149 = cvsplash.SplashScreen(_pms149[0], tips=["测试提示一", "测试提示二"],
