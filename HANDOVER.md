@@ -4088,3 +4088,21 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   `GetCurrentProcess/TerminateProcess` 原型，全绿退出码确定为 0。
 - 注意：已打包的 1.4.38 三件产物是本次修复之前构建的，不含该改动；下次打包时才编入
   （版本号未改，main 仍 1.4.38）。
+
+### 启动提示回退为普通文字显示（2026-12-31）
+
+用户评估后认为手写体方案（预渲染 PNG + tips.json 资产、字体依赖）代价太大，要求回退到正常
+文字显示：
+
+- `cvsplash.py`：删除手写体字体选择（`hand_family` / `HAND_FONTS_*` / `_has_cjk`）与预渲染
+  提示图资产逻辑（`tip_asset_index` / `tip_asset_path` / `_tip_pixmap` / `_paint_tip_asset`），
+  `SplashScreen` 只保留 `_paint_tip_dynamic()`：用界面默认字体（`QFont(self.font())`，
+  16px Medium）经 `QTextLayout` 动态排版已显文本，保留逐字打字机、强调色光标与单行垂直居中。
+- 删除 `assets/splash/tips/`（34 张 PNG + `tips.json`，约 548KB）与 `tools/render_splash_tips.py`；
+  启动配图 `assets/splash/splash_01..12.jpg` 保留。
+- 保留此前所有节奏/交互修复：`TICK_MS=16` + `Qt.PreciseTimer`、每字 22ms（350~2200ms）、
+  `_anim_ms` 累计 + `MAX_STEP_MS=40`、`finish()` 首拍对时、打完停表、`_static_layer()` 静态层缓存、
+  每次随机 1 条不轮播、停留 5 秒、点按跳过、无复选框。
+- `selftest_curveview.py` 第 149 节：移除预渲染资产与手写体断言，改为断言无手写体/资产接口、
+  普通文字提示随进度变化、静态层缓存、60fps 逐字节奏（用 `cvstrings.TEXT` 中英 34 条文本循环）。
+- 版本号未改（main 仍 1.4.38）；需重新打包时再一并编入。
