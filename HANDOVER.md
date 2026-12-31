@@ -4179,3 +4179,20 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
 - `selftest_curveview.py` 第 149 节：移除预渲染资产与手写体断言，改为断言无手写体/资产接口、
   普通文字提示随进度变化、静态层缓存、60fps 逐字节奏（用 `cvstrings.TEXT` 中英 34 条文本循环）。
 - 版本号未改（main 仍 1.4.38）；需重新打包时再一并编入。
+
+### 重新打包：1.4.38（main）与 1.4.39（win7），2026-12-31
+
+启动提示回退为普通文字后按原版本号重新打包（未升版本）：
+
+- **main 1.4.38**（Python 3.13 + PySide6）：`dist/PingPlot/`（325 文件 / 156 MB，已无
+  `assets/splash/tips/` 提示图资产）、`PingPlot_portable_v1.4.38.zip`（66,124,142 字节 / 63.1 MB）、
+  `dist_installer/PingPlot_setup_1.4.38.exe`（46,675,767 字节 / 45 MB）；`PingPlot.exe` 6,905,313 字节，
+  版本资源 1.4.38。
+- **win7 1.4.39**（Python 3.8 + PySide2/Qt5）：`dist/PingPlot_win7/`（252 文件 / 144 MB）、
+  `PingPlot_win7_portable_v1.4.39.zip`（57,391,183 字节 / 54.7 MB）、
+  `dist_installer/PingPlot_win7_setup_1.4.39.exe`（38,260,566 字节 / 37 MB）；
+  `PingPlot.exe` 3,805,312 字节，版本资源 1.4.39。
+- 两个 exe 均做无头冒烟（`--csv samples/import/date_only.csv --stats-out ... --json`）：退出码 0，
+  输出 `ok: true, curves: 2, series: 2`。
+- win7 安装包首次编译时旧同名文件被系统占用（`EndUpdateResource failed 110`），改为先编译到临时名，
+  占用释放后 `copy /y` 覆盖为正式文件名并删除临时文件。
