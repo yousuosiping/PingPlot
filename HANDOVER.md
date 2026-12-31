@@ -3,9 +3,9 @@
 > 交接对象：接手本项目的下一位 Agent
 > 当前版本：**PingPlot 1.4.38**（**已打包**：绿色版 + 便携 zip + 安装包，见文末「v1.4.38」）
 > 分支：**`main`**（通用版，PySide6 / Qt6）；Win7 兼容在长期分支 `win7`（当前 1.4.39）
-> 自测：**1996 条 PASS / 151 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
+> 自测：**2001 条 PASS / 151 节**（`python selftest_curveview.py`，`QT_QPA_PLATFORM=offscreen`）
 > 模块：`curveview.py` + `cv*.py` 共 29 个生产模块（含 `cvinput.py` / `cvmat.py` / `cvload.py`）
-> 最后更新：**2026-12-30**
+> 最后更新：**2026-12-31**
 > **注意**：2026-11-17 用 `git filter-repo` 清除了三个 241MB 级样本的历史副本，**所有提交 hash 已重写**（改造点之后 37 个 hash 变更，更早的 36 个不变）。旧 hash 记录的文档/日志一律以本文档为准。
 > 实验分支 `backup/v77-curve-dialog`（`557c53e`）保留 v74～v77 被放弃的曲线管理对话框实验，**不要默认切回去**。
 
@@ -3918,7 +3918,8 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   卡片上不显示“启动时不再显示”复选框，也不显示“点击任意处跳过”文字（行为保留：点任意位置
   或按任意键直接跳过，不写偏好）；关闭启动画面只用主窗口菜单“视图 → 启动时显示提示画面”。
 - **节奏与交互**：`TICK_MS=33`，`TYPING_MIN/MAX_MS=350/850`、`TYPING_PER_CHAR_MS=30`、
-  `HOLD_MS=1700`、`FADE_MS=220`、`MIN_SHOW_MS=6000`（原 2400，用户要求停留久些，可点击/按键提前跳过）；`advance(elapsed_ms)` 为纯函数
+  `HOLD_MS=1700`、`FADE_MS=220`、`MIN_SHOW_MS=6000`（原 2400，用户要求停留久些，可点击/按键提前跳过）
+  ——2026-12-31 已调整为 `TICK_MS=16` / 每字 22ms / 上限 2200ms 并修掉卡顿，见文末；`advance(elapsed_ms)` 为纯函数
   推进（自测不依赖定时器）；点击任意处/按任意键立即 `dismiss()`，不写偏好；`finish(win)`
   在主窗口 `show()` 后重新计时并至少停留 `MIN_SHOW_MS` 再自动关闭。
 - **偏好**：`settings.json` 的 `show_splash`（缺省 True），`cvsplash.splash_enabled()`
@@ -4046,3 +4047,44 @@ x轴非默认列的二维图曲线错乱了。子图右键显示方式中增加�
   无头出图 3 条曲线均成功（验证 `cvmat` 已打进包）。
 - 打包前旧 `dist/PingPlot` 改名为 `dist/_PingPlot_v1437_backup`；`build` 由 `--clean` 重建。
 - 注意：`win7` 分支版本独立（1.4.39），本次合并只同步功能与文档，`APP_VERSION` 等版本行保留 win7 自己的值。
+
+### 启动提示打字机卡顿修复（2026-12-31）
+
+用户反馈"手写体打字机效果有些卡顿"。在真实窗口平台（`QT_QPA_PLATFORM=windows`）给
+`SplashScreen` 的 `_tick` / `paintEvent` 打点实测，定位并修掉四处：
+
+- **时钟基准**：旧实现在 `finish()`（`win.show()` 后紧接调用、`app.exec()` 之前）重启
+  `QElapsedTimer`，打字进度又按墙钟算；事件循环启动时主窗口首绘占住主线程 ~200-300ms，
+  第一拍到来时已过去 ~300ms，首帧直接蹦到 9/25（中文）或 ~26/75（英文）字。
+  现在 `finish()` 只置 `_need_anchor=True`，第一拍只对时；`_tick` 改用"累计有效帧间隔"
+  `_anim_ms += min(gap, MAX_STEP_MS=40)` 推进，主窗口首绘等长停顿被截断，不会换算成
+  一串字（0.12s 停顿实测只前进 1 字）。
+- **帧率与步进**：旧 `TICK_MS=33` 且是默认 CoarseTimer，Windows 实测间隔 ~48-50ms
+  （约 20fps），加上"整条提示塞进 ≤850ms"的封顶，中文每帧跳 2 字、英文每帧跳 3-5 字。
+  现在 `TICK_MS=16` + `Qt.PreciseTimer`（实测 ~16-20ms 一拍），节奏改为
+  `TYPING_PER_CHAR_MS=22` / `TYPING_MIN_MS=350` / `TYPING_MAX_MS=2200`：中文 20~36 字
+  约 0.44~0.79s、英文 56~84 字符约 1.2~1.8s；16ms 步进下 `advance()` 每步最多新增 1 字。
+- **空转重绘**：旧实现打完后定时器不关，剩余 ~4s 以 20fps 重画整个窗口（一次启动 88 次
+  paint，其中 60+ 次画面完全不变）。现在文字完整且光标收起后 `_timer.stop()`，只留
+  `_close_timer` 到点自动关闭；实测一次启动 41 次 paint（全部在打字阶段）。
+- **每帧重画静态层**：底色 + 顶部 1280x731 配图的 cover 裁剪 + 分隔线 + 标签胶囊做成按
+  (宽, 高, devicePixelRatio) 缓存的 `_static_layer()`（`QPixmap`），每帧只 blit 底层 +
+  画提示图裁剪条 + 光标；`showEvent` 不再启动逐字（主窗口构建期间停在空白文字区，不会
+  先蹦出半个字再被 `finish()` 清空）。
+
+实现原理回顾（详见上文"启动提示画面"小节与 `tools/render_splash_tips.py`）：
+"白昼日记"手写体由 `tools/render_splash_tips.py` 在开发机预渲染成 2x 透明底白字 PNG
+（`assets/splash/tips/tip_{zh,en}_NN.png`，1448 宽），同时输出 `tips.json`：每行
+`start/count/y/h` 与逐字符右边界 `xs`；运行时 `_tip_pixmap()` 用 `SourceIn` 按当前主题
+文字色着色并缓存，`_paint_tip_asset()` 按"已显字符数 n"把每行裁剪到 `xs[n]` 再画整图，
+配一根强调色 2px 竖线当"笔尖"跟着走——逐字显现不要求本机装手写体，也不是每帧重排文字。
+
+- 自测：第 149 节新增 5 条（静态底层缓存复用、34 条内置提示 60fps 逐字每步 ≤1 字且在
+  `TYPING_MAX_MS` 内打完、逐字节奏 550/350/2200、精确计时与打完停表、长停顿单帧计入 40ms）；
+  全量 **2001 PASS / 0 FAIL**。
+- 顺带修自测收尾：`ctypes.windll.kernel32` 未声明 `argtypes` 时 `TerminateProcess` 的
+  HANDLE 被截断成 32 位，调用失败（返回 0 但不结束进程），仍走 `os._exit` 并在 Qt DLL
+  detach 阶段偶发崩溃、全绿也随机报非 0 退出码（本次全量运行就出现 `EXIT:127`）；现已声明
+  `GetCurrentProcess/TerminateProcess` 原型，全绿退出码确定为 0。
+- 注意：已打包的 1.4.38 三件产物是本次修复之前构建的，不含该改动；下次打包时才编入
+  （版本号未改，main 仍 1.4.38）。
